@@ -4871,8 +4871,31 @@ const inputStyle = {
 
 /* ============================== APP =============================== */
 
+const PAGE_NAMES = {
+  profile: "PROFILE",
+  stats: "STATS",
+  wall: "WALL",
+  shop: "SHOP",
+  timer: "TIMER",
+  log: "LOG",
+  charts: "CHARTS",
+  items: "SETTINGS",
+};
+
 export default function CrimpQuest() {
-  const [tab, setTab] = useState("stats");
+  const [page, setPage] = useState("home");
+  /* The menu is one step back in the browser's history, so the phone's own
+     back gesture leads there too. */
+  const openPage = (id) => {
+    window.history.pushState({ page: id }, "");
+    setPage(id);
+    window.scrollTo(0, 0);
+  };
+  useEffect(() => {
+    const onPop = () => setPage("home");
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState(null);
@@ -5021,11 +5044,6 @@ export default function CrimpQuest() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, trainingXP, trainingLevel]);
 
-  const equippedTitle =
-    data && data.profile.equippedTitleId
-      ? TITLES.find((t) => t.id === data.profile.equippedTitleId && t.check(data, bw))
-      : null;
-
   const maxLevel =
     SCALE_ORDER.reduce((s, k) => s + SCALES[k].tiers.length - 1, 0) + 1;
 
@@ -5055,146 +5073,32 @@ export default function CrimpQuest() {
     );
   }
 
+  if (page === "home") {
+    return (
+      <Shell>
+        <MainMenu {...{ data, bw, persist, trainingLevel, trainingPct, err }} onGo={openPage} />
+        {xpToast && <XPToast toast={xpToast} onDone={() => setXpToast(null)} />}
+        <LevelUpReveal info={levelUp} onClose={() => setLevelUp(null)} />
+      </Shell>
+    );
+  }
+
+  const back = () => window.history.back();
   return (
     <Shell>
-      {/* ---------------- HEADER ---------------- */}
-      <div style={{ marginBottom: 16 }}>
-        <h1
-          style={{
-            fontFamily: "'Press Start 2P', monospace",
-            fontSize: 20,
-            lineHeight: 1.4,
-            color: C.bone,
-            margin: 0,
-            textShadow: `3px 3px 0 ${C.magenta}, 6px 6px 0 ${C.bgDeep}`,
-            letterSpacing: 1,
-          }}
+      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 14 }}>
+        <button
+          className="cq-btn"
+          onClick={back}
+          style={{ ...pixelFont(9, C.bone), padding: "11px 12px 10px 9px", background: C.panel, border: `2px solid ${C.panelHi}`, cursor: "pointer" }}
         >
-          CRIMP
-          <br />
-          QUEST
-        </h1>
-        <div
-          style={{
-            fontFamily: "'VT323', monospace",
-            fontSize: 18,
-            color: C.boneDim,
-            marginTop: 10,
-          }}
-        >
-          finger training log · 15mm · half-crimp
-        </div>
-        <div
-          style={{
-            fontFamily: "'Press Start 2P', monospace",
-            fontSize: 12,
-            color: C.gold,
-            marginTop: 10,
-          }}
-        >
+          ◀ MENU
+        </button>
+        <h1 style={{ ...pixelFont(13, C.bone), flex: 1, margin: 0 }}>{PAGE_NAMES[page]}</h1>
+        <span style={{ ...pixelFont(10, C.gold), whiteSpace: "nowrap" }}>
           <CoinIcon /> {data.coins ?? 50}
-        </div>
+        </span>
       </div>
-
-      <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.gold}>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "baseline",
-            marginBottom: 10,
-          }}
-        >
-          <span
-            style={{
-              fontFamily: "'Press Start 2P', monospace",
-              fontSize: 12,
-              color: C.gold,
-            }}
-          >
-            RANK LVL {level}
-          </span>
-          <span
-            style={{
-              fontFamily: "'VT323', monospace",
-              fontSize: 18,
-              color: C.boneDim,
-            }}
-          >
-            {bw} kg bodyweight
-          </span>
-        </div>
-        <XPBar pct={(level - 1) / (maxLevel - 1)} color={C.gold} segments={16} />
-        <div
-          style={{
-            fontFamily: "'VT323', monospace",
-            fontSize: 16,
-            color: C.boneDim,
-            marginTop: 8,
-          }}
-        >
-          Rank Level = sum of your best-ever ranks across all four benchmarks. Max {maxLevel}.
-        </div>
-        {equippedTitle && (
-          <div
-            style={{
-              marginTop: 10,
-              fontFamily: "'Press Start 2P', monospace",
-              fontSize: 9,
-              color: C.bgDeep,
-              background: RARITY[equippedTitle.rarity].color,
-              display: "inline-block",
-              padding: "6px 8px",
-            }}
-          >
-            {equippedTitle.name}
-          </div>
-        )}
-      </Panel>
-
-      <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.magenta}>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "baseline",
-            marginBottom: 10,
-          }}
-        >
-          <span
-            style={{
-              fontFamily: "'Press Start 2P', monospace",
-              fontSize: 12,
-              color: C.magenta,
-            }}
-          >
-            TRAINING LVL {trainingLevel}
-          </span>
-          <span
-            style={{
-              fontFamily: "'VT323', monospace",
-              fontSize: 18,
-              color: C.boneDim,
-            }}
-          >
-            {trainingXP} XP
-          </span>
-        </div>
-        <XPBar pct={trainingPct} color={C.magenta} segments={16} />
-        <div
-          style={{
-            fontFamily: "'VT323', monospace",
-            fontSize: 16,
-            color: C.boneDim,
-            marginTop: 8,
-          }}
-        >
-          {trainingLevel >= TRAINING_LEVEL_MAX
-            ? "Max training level reached."
-            : `${nextThresh - trainingXP} XP to Training Lvl ${trainingLevel + 1}.`}{" "}
-          From logging sessions, hitting new ranks, and training consistency — separate from Rank Level.
-        </div>
-      </Panel>
 
       {err && (
         <div
@@ -5212,92 +5116,117 @@ export default function CrimpQuest() {
         </div>
       )}
 
-      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 10 }}>
-        <button
-          onClick={() => setTab("items")}
-          title="Settings"
-          style={{
-            background: C.panel,
-            border: `2px solid ${C.panelHi}`,
-            color: C.boneDim,
-            fontFamily: "'Press Start 2P', monospace",
-            fontSize: 12,
-            padding: "8px 12px",
-            cursor: "pointer",
-          }}
-        >
-          ⚙
-        </button>
-      </div>
-
-      {tab === "items" ? (
-        <ItemsPage data={data} persist={persist} onBack={() => setTab("profile")} />
-      ) : (
+      {page === "items" && <ItemsPage data={data} persist={persist} onBack={back} />}
+      {page === "profile" && <ProfileTab data={data} bw={bw} persist={persist} />}
+      {page === "stats" && (
         <>
-      {/* ---------------- TABS ---------------- */}
-      <div style={{ display: "flex", gap: 4, marginBottom: 14 }}>
-        {[
-          ["profile", "PROFILE"],
-          ["stats", "STATS"],
-          ["wall", "WALL"],
-          ["shop", "SHOP"],
-          ["timer", "TIMER"],
-          ["log", "LOG"],
-          ["charts", "CHART"],
-        ].map(([id, label]) => (
-          <button
-            key={id}
-            onClick={() => setTab(id)}
+          <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.gold}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "baseline",
+                marginBottom: 10,
+              }}
+            >
+              <span
+                style={{
+                  fontFamily: "'Press Start 2P', monospace",
+                  fontSize: 12,
+                  color: C.gold,
+                }}
+              >
+                RANK LVL {level}
+              </span>
+              <span
+                style={{
+                  fontFamily: "'VT323', monospace",
+                  fontSize: 18,
+                  color: C.boneDim,
+                }}
+              >
+                {bw} kg bodyweight
+              </span>
+            </div>
+            <XPBar pct={(level - 1) / (maxLevel - 1)} color={C.gold} segments={16} />
+            <div
+              style={{
+                fontFamily: "'VT323', monospace",
+                fontSize: 16,
+                color: C.boneDim,
+                marginTop: 8,
+              }}
+            >
+              Rank Level = sum of your best-ever ranks across all four benchmarks. Max {maxLevel}.
+            </div>
+          </Panel>
+          <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.magenta}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "baseline",
+                marginBottom: 10,
+              }}
+            >
+              <span
+                style={{
+                  fontFamily: "'Press Start 2P', monospace",
+                  fontSize: 12,
+                  color: C.magenta,
+                }}
+              >
+                TRAINING LVL {trainingLevel}
+              </span>
+              <span
+                style={{
+                  fontFamily: "'VT323', monospace",
+                  fontSize: 18,
+                  color: C.boneDim,
+                }}
+              >
+                {trainingXP} XP
+              </span>
+            </div>
+            <XPBar pct={trainingPct} color={C.magenta} segments={16} />
+            <div
+              style={{
+                fontFamily: "'VT323', monospace",
+                fontSize: 16,
+                color: C.boneDim,
+                marginTop: 8,
+              }}
+            >
+              {trainingLevel >= TRAINING_LEVEL_MAX
+                ? "Max training level reached."
+                : `${nextThresh - trainingXP} XP to Training Lvl ${trainingLevel + 1}.`}{" "}
+              From logging sessions, hitting new ranks, and training consistency — separate from Rank Level.
+            </div>
+          </Panel>
+          <StatsTab data={data} bw={bw} persist={persist} />
+          <div
             style={{
-              flex: 1,
-              fontFamily: "'Press Start 2P', monospace",
-              fontSize: 8,
-              padding: "12px 2px",
-              background: tab === id ? C.magenta : C.panel,
-              color: tab === id ? C.bgDeep : C.boneDim,
-              border: "none",
-              borderTop: `3px solid ${tab === id ? "rgba(255,255,255,0.35)" : C.panelHi}`,
-              borderLeft: `3px solid ${tab === id ? "rgba(255,255,255,0.35)" : C.panelHi}`,
-              borderRight: `3px solid ${C.bgDeep}`,
-              borderBottom: `3px solid ${C.bgDeep}`,
-              cursor: "pointer",
+              fontFamily: "'VT323', monospace",
+              fontSize: 15,
+              color: C.boneDim,
+              marginTop: 24,
+              borderTop: `2px solid ${C.panel}`,
+              paddingTop: 12,
+              lineHeight: 1.5,
             }}
           >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {tab === "profile" && (
-        <ProfileTab data={data} bw={bw} persist={persist} />
-      )}
-      {tab === "stats" && (
-        <StatsTab data={data} bw={bw} persist={persist} />
-      )}
-      {tab === "wall" && <WallTab data={data} persist={persist} trainingLevel={trainingLevel} />}
-      {tab === "shop" && <ShopTab data={data} persist={persist} />}
-      {tab === "timer" && <TimerTab />}
-      {tab === "log" && <LogTab data={data} persist={persist} />}
-      {tab === "charts" && <ChartsTab data={data} bw={bw} />}
+            Ranks marked YOUR OWN SCALE are invented for motivation — they're not
+            population data. The V-grade ladder is derived from a third-party
+            reconstruction of Lattice's chart, converted with your assumed 0.90
+            edge coefficient. Treat all of it as a training signal, not a ranking.
+          </div>
         </>
       )}
-
-      <div
-        style={{
-          fontFamily: "'VT323', monospace",
-          fontSize: 15,
-          color: C.boneDim,
-          marginTop: 24,
-          borderTop: `2px solid ${C.panel}`,
-          paddingTop: 12,
-          lineHeight: 1.5,
-        }}
-      >
-        Ranks marked YOUR OWN SCALE are invented for motivation — they're not
-        population data. The V-grade ladder is derived from a third-party
-        reconstruction of Lattice's chart, converted with your assumed 0.90
-        edge coefficient. Treat all of it as a training signal, not a ranking.
-      </div>
+      {page === "wall" && <WallTab data={data} persist={persist} trainingLevel={trainingLevel} />}
+      {page === "shop" && <ShopTab data={data} persist={persist} />}
+      {page === "timer" && <TimerTab />}
+      {page === "log" && <LogTab data={data} persist={persist} />}
+      {page === "charts" && <ChartsTab data={data} bw={bw} />}
 
       {xpToast && <XPToast toast={xpToast} onDone={() => setXpToast(null)} />}
       <LevelUpReveal info={levelUp} onClose={() => setLevelUp(null)} />
@@ -5329,6 +5258,7 @@ function Shell({ children }) {
             transparent 1px, transparent 3px);
         }
         input, select, textarea { border-radius: 0 !important; }
+        @media (max-height: 720px) { .cq-logo { display: none; } } /* it would cover the climber's face */
         .cq-rays { animation: cqspin 14s linear infinite; }
         @keyframes cqspin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
         .cq-pop { animation: cqpop 0.4s cubic-bezier(0.34, 1.56, 0.64, 1); }
@@ -11415,17 +11345,18 @@ const getScene = (def) => {
 };
 
 /* ------------------------------- ROOMS ------------------------------ */
-/* What the shop and the climber's den share: a window onto the mountains, in
-   a wall at z = 0, given as { x0, x1, y0, y1 }. */
-const windowFrame = ({ box }, { x0, x1, y0, y1 }) => {
+/* What rooms share: a window onto the mountains, given as
+   { x0, x1, y0, y1, z }, where z is the wall it's in. */
+const windowFrame = ({ box }, { x0, x1, y0, y1, z = 0 }) => {
   const [across, up] = [(x0 + x1) / 2, (y0 + y1) / 2];
-  box(x0 - 0.05, x1 + 0.05, y0 - 0.06, y0, -0.02, 0.05, "wood");
-  box(x0 - 0.05, x1 + 0.05, y1, y1 + 0.05, -0.02, 0.05, "wood");
-  box(x0 - 0.05, x0, y0, y1, -0.02, 0.05, "wood");
-  box(x1, x1 + 0.05, y0, y1, -0.02, 0.05, "wood");
-  box(across - 0.015, across + 0.015, y0, y1, -0.02, 0.05, "wood");
-  box(x0, x1, up - 0.01, up + 0.02, -0.02, 0.05, "wood");
-  box(x0 - 0.09, x1 + 0.09, y0 - 0.1, y0 - 0.06, 0, 0.16, "wood");
+  const bar = (a, b, c, d) => box(a, b, c, d, z - 0.02, z + 0.05, "wood");
+  bar(x0 - 0.05, x1 + 0.05, y0 - 0.06, y0);
+  bar(x0 - 0.05, x1 + 0.05, y1, y1 + 0.05);
+  bar(x0 - 0.05, x0, y0, y1);
+  bar(x1, x1 + 0.05, y0, y1);
+  bar(across - 0.015, across + 0.015, y0, y1);
+  bar(x0, x1, up - 0.01, up + 0.02);
+  box(x0 - 0.09, x1 + 0.09, y0 - 0.1, y0 - 0.06, z, z + 0.16, "wood");
 };
 // hour, sky at the top and bottom of the window, light in the room
 const ROOM_DAY = [
@@ -11445,8 +11376,8 @@ const roomTime = (h) => {
 const FAR_HILL = hexColor("#3b3a7a");
 const NEAR_HILL = hexColor("#1d2450");
 const drawWindowView = (f, project, window, T, t) => {
-  const [x0, y0] = project([window.x0, window.y1, 0]);
-  const [x1, y1] = project([window.x1, window.y0, 0]);
+  const [x0, y0] = project([window.x0, window.y1, window.z || 0]);
+  const [x1, y1] = project([window.x1, window.y0, window.z || 0]);
   for (let y = Math.floor(y0); y <= y1; y++) {
     for (let x = Math.floor(x0); x <= x1; x++) {
       if (!f.isSky(y * f.W + x)) continue;
@@ -11819,6 +11750,95 @@ const SHOP_DEF = {
   aspect: `${SHOP_VIEW.width} / ${SHOP_VIEW.height}`,
 };
 
+/* ------------------------------- STAGE ------------------------------ */
+/* What any scene with the user's climber in it can draw. */
+const SHADE = hexColor("#1b1730");
+const drawPicture = (f, { w, h, data }, x0, y0) => {
+  for (let o = 0; o < w * h; o++) {
+    const i = o * 4;
+    if (data[i + 3] > 127) f.pixel(x0 + (o % w), y0 + Math.floor(o / w), [data[i], data[i + 1], data[i + 2]].map((v) => v / 255));
+  }
+};
+
+/* A row of cups, one per title, standing at a pixel. */
+const TROPHY = ["h#####h", "h#####h", "h#####h", ".#####.", "..###..", "...#...", "...#...", "..###..", ".bbbbb.", ".bbbbb."];
+const CUP_BASE = hexColor("#7c4a34");
+const CUPS_SHOWN = 7;
+const drawCups = (f, cups, at) => {
+  const [x0, y0] = at.map(Math.round);
+  cups.slice(0, CUPS_SHOWN).forEach((color, n) =>
+    TROPHY.forEach((row, j) =>
+      [...row].forEach((ch, i) => {
+        if (ch === ".") return;
+        const c = ch === "b" ? CUP_BASE : mix3(color, i < 3 ? [1, 1, 1] : [0.1, 0.05, 0.2], ch === "h" ? 0.2 : i < 3 ? 0.4 : i > 4 ? 0.3 : 0);
+        f.pixel(x0 + n * 8 + i, y0 - TROPHY.length + j, c);
+      })
+    )
+  );
+};
+
+/* Unopened chests: a picture that hops now and then, and how many wait. */
+const drawChest = (f, { picture, count, color }, at, t, wind) => {
+  const [cx, floor] = f.project(at).map(Math.round);
+  const { w, h } = picture;
+  const beat = wind ? 0.5 + 0.5 * Math.sin(t * 2.4) : 0.5;
+  f.halo([at[0], at[1] + 0.16, at[2]], 30, color, 0.16 + 0.12 * beat);
+  for (let x = -w / 2; x < w / 2; x++) f.pixel(Math.round(cx + x), floor, SHADE, 0.5);
+  const hop = wind && t % 5 < 0.5 ? Math.round(3 * Math.sin((t % 5) * 2 * Math.PI)) : 0;
+  drawPicture(f, picture, cx - (w >> 1), floor - h - Math.max(0, hop));
+  const text = String(Math.min(99, count));
+  const [bx, by] = [cx + (w >> 1) - 9, floor - h - 4];
+  for (let y = 0; y < 9; y++) for (let x = 0; x < text.length * 4 + 3; x++) f.pixel(bx + x, by + y, color);
+  tinyText(text, (x, y) => f.pixel(bx + 2 + x, by + 2 + y, SHADE));
+};
+
+// What the climber does for a moment when something happens.
+const CLIMBER_MOODS = {
+  wave: { pose: "wave", look: "front", joy: true, seconds: 1.8 },
+  flex: { pose: "flex", look: "front", joy: true, seconds: 1.8 },
+  cheer: { pose: "cheer", look: "front", joy: true, hop: true, chalk: true, seconds: 1.6 },
+  admire: { look: "down", seconds: 1.6 },
+};
+/* The climber standing at pixel `at`, `scale` pixels per metre. Returns what
+   draws them: `tint` is the light on them, white if left out. */
+const stageClimber = ({ at, scale }) => {
+  const [standX, standY] = at.map(Math.round);
+  const u = scale / 95;
+  const size = { w: 2 * Math.round(62 * u), h: Math.round(170 * u) };
+  const climber = createClimber({ ...size, scale, feet: size.h - 8, light: [-0.45, 0.8, 0.62] });
+  return (f, { look, gear, mood, since }, t, wind, tint) => {
+    climber.dress(look, gear);
+    for (let y = Math.floor(-4 * u); y <= 5 * u; y++)
+      for (let x = Math.floor(-30 * u); x <= 34 * u; x++)
+        if (Math.hypot((x / u - 2) / 31, y / u / 4.6) < 1) f.pixel(standX + x, standY + y, SHADE, 0.38);
+    const busy = mood && since < CLIMBER_MOODS[mood].seconds;
+    const doing = busy ? CLIMBER_MOODS[mood] : {};
+    const glance = t % 17;
+    const idle = !wind || glance < 9 ? "ahead" : glance < 13 ? "front" : glance < 15 ? "right" : "ahead";
+    const hop = wind && doing.hop ? Math.round(4 * u * Math.abs(Math.sin(since * 8))) : 0;
+    climber.draw(
+      {
+        pose: doing.pose,
+        look: doing.look || idle,
+        joy: doing.joy,
+        lift: wind && Math.sin(t * 1.8) > 0.2 ? 1 : 0,
+        blink: wind > 0 && !doing.joy && (t % 4.1 < 0.15 || (t + 2) % 12.3 < 0.15),
+      },
+      (x, y, c, a) =>
+        f.pixel(standX - (size.w >> 1) + x, standY - size.h + 8 + y - hop, tint ? [c[0] * tint[0], c[1] * tint[1], c[2] * tint[2]] : c, a)
+    );
+    // a puff of chalk
+    if (doing.chalk && wind)
+      for (let i = 0; i < 26; i++) {
+        const a = clamp(since / doing.seconds);
+        const angle = hash(i, 3) * 6.28;
+        const r = (8 + 30 * hash(i, 5)) * Math.sqrt(a) * u;
+        const [hx, hy] = [standX + (i % 2 ? 40 : -44) * u, standY - 138 * u];
+        f.pixel(Math.round(hx + Math.cos(angle) * r), Math.round(hy + Math.sin(angle) * r + a * 9), [1, 1, 1], 0.75 * (1 - a));
+      }
+  };
+};
+
 /* --------------------------- CLIMBER'S DEN -------------------------- */
 /* The user's own room, at the top of Profile: their climber on a crash pad,
    the training tool they've picked on the wall, a cup for each title, their
@@ -11868,8 +11888,6 @@ const textPixels = (text) => {
   }
   return signTexts[key];
 };
-
-const TROPHY = ["h#####h", "h#####h", "h#####h", ".#####.", "..###..", "...#...", "...#...", "..###..", ".bbbbb.", ".bbbbb."];
 
 const createDen = () =>
   createScene(DEN_VIEW, (kit) => {
@@ -12019,12 +12037,6 @@ const createDen = () =>
             f.pixel(x0 + x, y0 + y, mix3(NEON, [0, 0.35, 0.75], 0.55), 0.85 * on);
         }
     };
-    const drawPicture = (f, { w, h, data }, x0, y0) => {
-      for (let o = 0; o < w * h; o++) {
-        const i = o * 4;
-        if (data[i + 3] > 127) f.pixel(x0 + (o % w), y0 + Math.floor(o / w), [data[i], data[i + 1], data[i + 2]].map((v) => v / 255));
-      }
-    };
     const drawTool = (f, tool) => {
       const [cx, cy] = project([DEN.toolX, BOARD.y + BOARD.len / 2, 0.07]).map(Math.round);
       const [x0, y0] = [cx - (tool.w >> 1), cy - (tool.h >> 1)];
@@ -12033,80 +12045,18 @@ const createDen = () =>
         if (tool.data[o * 4 + 3] > 127) f.pixel(x0 + 2 + (o % tool.w), y0 + 2 + Math.floor(o / tool.w), P.woodD, 0.55);
       drawPicture(f, tool, x0, y0);
     };
-    const drawCups = (f, cups) => {
-      const { shelf } = DEN;
-      const [x0, y0] = project([shelf.x0 + 0.05, shelf.y, 0.1]).map(Math.round);
-      cups.slice(0, DEN_CUPS).forEach((color, n) =>
-        TROPHY.forEach((row, j) =>
-          [...row].forEach((ch, i) => {
-            if (ch === ".") return;
-            const c = ch === "b" ? P.woodD : mix3(color, i < 3 ? [1, 1, 1] : [0.1, 0.05, 0.2], ch === "h" ? 0.2 : i < 3 ? 0.4 : i > 4 ? 0.3 : 0);
-            f.pixel(x0 + n * 8 + i, y0 - TROPHY.length + j, c);
-          })
-        )
-      );
-    };
-    const drawChest = (f, { picture, count, color }, t, wind) => {
-      const [cx, floor] = project(DEN.chest).map(Math.round);
-      const { w, h } = picture;
-      const beat = wind ? 0.5 + 0.5 * Math.sin(t * 2.4) : 0.5;
-      f.halo([DEN.chest[0], 0.16, DEN.chest[2]], 30, color, 0.16 + 0.12 * beat);
-      for (let x = -w / 2; x < w / 2; x++) f.pixel(Math.round(cx + x), floor, P.black, 0.5);
-      const hop = wind && t % 5 < 0.5 ? Math.round(3 * Math.sin((t % 5) * 2 * Math.PI)) : 0;
-      drawPicture(f, picture, cx - (w >> 1), floor - h - Math.max(0, hop));
-      // how many are waiting
-      const text = String(Math.min(99, count));
-      const [bx, by] = [cx + (w >> 1) - 9, floor - h - 4];
-      for (let y = 0; y < 9; y++) for (let x = 0; x < text.length * 4 + 3; x++) f.pixel(bx + x, by + y, color);
-      tinyText(text, (x, y) => f.pixel(bx + 2 + x, by + 2 + y, P.black));
-    };
-
-    const scale = CAM.f / (CAM.z - DEN.climber[2]);
-    const size = { w: 124, h: 170 };
-    const climber = createClimber({ ...size, scale: scale * 0.97, feet: size.h - 8, light: [-0.45, 0.8, 0.62] });
-    const [standX, standY] = project(DEN.climber).map(Math.round);
+    const climber = stageClimber({ at: project(DEN.climber), scale: (0.97 * CAM.f) / (CAM.z - DEN.climber[2]) });
     let roomShown = false;
-    const drawClimber = (f, { look, gear, mood, since }, t, wind) => {
-      climber.dress(look, gear);
-      // a shadow on the pad
-      for (let y = -4; y <= 5; y++)
-        for (let x = -30; x <= 34; x++)
-          if (Math.hypot((x - 2) / 31, y / 4.6) < 1) f.pixel(standX + x, standY + y, P.black, 0.38);
-      const busy = mood && since < DEN_MOODS[mood].seconds;
-      const doing = busy ? DEN_MOODS[mood] : {};
-      const glance = t % 17;
-      const idle = !wind || glance < 9 ? "ahead" : glance < 13 ? "front" : glance < 15 ? "right" : "ahead";
-      const hop = wind && doing.hop ? Math.round(4 * Math.abs(Math.sin(since * 8))) : 0;
-      climber.draw(
-        {
-          pose: doing.pose,
-          look: doing.look || idle,
-          joy: doing.joy,
-          lift: wind && Math.sin(t * 1.8) > 0.2 ? 1 : 0,
-          blink: wind > 0 && !doing.joy && (t % 4.1 < 0.15 || (t + 2) % 12.3 < 0.15),
-        },
-        (x, y, c, a) => f.pixel(standX - (size.w >> 1) + x, standY - size.h + 8 + y - hop, c, a)
-      );
-      // a puff of chalk
-      if (doing.chalk && wind)
-        for (let i = 0; i < 26; i++) {
-          const a = clamp(since / doing.seconds);
-          const angle = hash(i, 3) * 6.28;
-          const r = (8 + 30 * hash(i, 5)) * Math.sqrt(a);
-          const [hx, hy] = [standX + (i % 2 ? 40 : -44), standY - 138];
-          f.pixel(Math.round(hx + Math.cos(angle) * r), Math.round(hy + Math.sin(angle) * r + a * 9), [1, 1, 1], 0.75 * (1 - a));
-        }
-    };
 
     const animate = (f, T, t, wind, show) => {
       drawWindowView(f, project, WINDOW, T, t);
       if (!show) return;
       drawName(f, show.name, t, wind);
       if (show.tool) drawTool(f, show.tool);
-      drawCups(f, show.cups);
-      if (show.chest) drawChest(f, show.chest, t, wind);
+      drawCups(f, show.cups, project([DEN.shelf.x0 + 0.05, DEN.shelf.y, 0.1]));
+      if (show.chest) drawChest(f, show.chest, DEN.chest, t, wind);
       // The room shows first; the climber takes a moment to draw.
-      if (roomShown) drawClimber(f, show, t, wind);
+      if (roomShown) climber(f, show, t, wind);
       roomShown = true;
     };
 
@@ -12119,20 +12069,876 @@ const createDen = () =>
       lampSkips: ["black"],
     };
   });
-const DEN_CUPS = 7;
-// What the climber does for a moment when something happens.
-const DEN_MOODS = {
-  wave: { pose: "wave", look: "front", joy: true, seconds: 1.8 },
-  flex: { pose: "flex", look: "front", joy: true, seconds: 1.8 },
-  cheer: { pose: "cheer", look: "front", joy: true, hop: true, chalk: true, seconds: 1.6 },
-  admire: { look: "down", seconds: 1.6 },
-};
 const DEN_DEF = {
   key: "den",
   create: createDen,
   grid: [DEN_VIEW.width, DEN_VIEW.height],
   aspect: `${DEN_VIEW.width} / ${DEN_VIEW.height}`,
 };
+
+/* ---------------------------- HOME SCENES --------------------------- */
+/* Where the climber stands on the main menu. Every scene is as tall as a
+   phone and has them in the same spot, so the menu fits over all of them. */
+const HOME_VIEW = {
+  width: 240,
+  height: 520,
+  camera: { y: 1.2, z: 4.2, f: 504, horizon: 196 },
+  board: { w: 1, len: 0.5, y: 1, lean: 0 }, // no board here, but the engine wants one
+};
+const HOME_CHEST = [0.76, 0, 0.12];
+const HOME_SCALE = HOME_VIEW.camera.f / HOME_VIEW.camera.z; // pixels per metre where they stand
+const HOME_FEET = [HOME_VIEW.width / 2, HOME_VIEW.camera.horizon + HOME_VIEW.camera.y * HOME_SCALE];
+/* World to pixels, on the main menu. */
+const homePixel = ([x, y, z]) => {
+  const { width, camera } = HOME_VIEW;
+  const k = camera.f / (camera.z - z);
+  return [width / 2 + x * k, camera.horizon - (y - camera.y) * k];
+};
+const homeClimber = () => stageClimber({ at: HOME_FEET, scale: HOME_SCALE });
+/* The light on the climber outdoors: that of the scene, but never too dark
+   to see them. */
+const outdoorTint = (T) => {
+  const l = [0, 1, 2].map((i) => T.amb[i] * 0.75 + T.col[i] * 0.55);
+  const most = Math.max(...l);
+  const level = clamp(0.5 + most * 0.55, 0.62, 1);
+  return l.map((v) => clamp((v / most) * 0.55 + 0.45) * level);
+};
+
+/* The sky over an outdoor scene, repainted a few rows at a time: it's most
+   of the screen, and clouds are slow. `far(x, y, T, color)` can put distant land
+   in front of it. */
+const SKY_PARTS = 8; // frames to repaint it all
+const createSky = ({ W, H }, far) => {
+  const sky = new Float32Array(W * H * 3);
+  let frame = 0;
+  let lit = null;
+  return (f, T, t, orb) => {
+    const all = T !== lit;
+    lit = T;
+    frame++;
+    const base = HOME_VIEW.camera.horizon;
+    const cloudLit = mix3(T.low, [1, 1, 1], 0.6 * (1 - T.night));
+    const cloudDim = mix3(T.top, T.low, 0.6);
+    for (let y = 0; y < H; y++) {
+      if (!all && (y + frame) % SKY_PARTS) continue;
+      const up = clamp(y / base);
+      const band = mix3(T.top, T.low, Math.round(Math.pow(up, 1.35) * 16) / 16);
+      for (let x = 0; x < W; x++) {
+        const o = y * W + x;
+        if (!f.isSky(o)) continue;
+        let c = far && far(x, y, T, band, t);
+        if (!c) {
+          c = band;
+          const r = Math.hypot(x - orb[0], y - orb[1]);
+          if (T.day) {
+            if (r < 46) c = mix3(c, [1, 0.92, 0.66], r < 24 ? 0.4 : 0.18);
+            if (r < 12) c = [1, 0.98, 0.84];
+          } else {
+            if (T.night > 0.3 && hash(x, y) > 0.988) c = mix3(c, [1, 1, 1], T.night * (0.5 + 0.4 * Math.sin(t * 2 + x * 7 + y)));
+            if (r < 26) c = mix3(c, [0.8, 0.85, 1], 0.12);
+            if (r < 10) c = Math.hypot(x - orb[0] + 4, y - orb[1] - 2) < 8 ? c : [0.97, 0.96, 0.86];
+          }
+          const drift = x + t * 0.7;
+          const n = noise(drift * 0.016, y * 0.045 + 3) * 0.62 + noise(drift * 0.05, y * 0.12 + 9) * 0.28 + noise(drift * 0.16, y * 0.3) * 0.1;
+          const edge = 0.58 + 0.1 * up;
+          if (n > edge) c = mix3(c, n > edge + 0.07 ? cloudLit : cloudDim, 0.85 - 0.6 * T.night);
+        }
+        sky.set(c, o * 3);
+      }
+    }
+    for (let o = 0; o < W * H; o++) {
+      if (!f.isSky(o)) continue;
+      const i = o * 3;
+      f.frame[i] = sky[i];
+      f.frame[i + 1] = sky[i + 1];
+      f.frame[i + 2] = sky[i + 2];
+    }
+  };
+};
+/* Where the sun or moon stands in the picture. */
+const homeOrb = (T) => [120 - Math.cos(Math.PI * T.m) * 118, 190 - Math.sin(Math.PI * T.m) * 118];
+
+/* A lumpy ball of rock. `r` is its half-size each way. */
+const rock = ({ tri, part }, [cx, cy, cz], [rx, ry, rz], seed, mat, rough = 0.2) => {
+  part();
+  const [rows, cols] = [18, 30];
+  const at = (i, j) => {
+    const a = (i / rows) * Math.PI;
+    const b = ((j % cols) / cols) * 2 * Math.PI;
+    const d = [Math.sin(a) * Math.cos(b), Math.cos(a), Math.sin(a) * Math.sin(b)];
+    // squarer than a ball, with a few flat faces
+    const square = 1 / Math.pow(Math.abs(d[0]) ** 3.2 + Math.abs(d[1]) ** 3.2 + Math.abs(d[2]) ** 3.2, 1 / 3.2);
+    const bump = 1 - rough / 2 + rough * noise(d[0] * 2.2 + seed, d[1] * 2.2 + d[2] * 1.7 + seed * 3) - 0.05 * noise(d[0] * 7 + seed, d[1] * 6 + d[2] * 5);
+    return [cx + d[0] * rx * square * bump, cy + d[1] * ry * square * bump, cz + d[2] * rz * square * bump];
+  };
+  for (let i = 0; i < rows; i++)
+    for (let j = 0; j < cols; j++) {
+      tri(at(i, j), at(i + 1, j), at(i + 1, j + 1), mat);
+      tri(at(i, j), at(i + 1, j + 1), at(i, j + 1), mat);
+    }
+};
+/* Land from a height function: finer up close, wide enough to fill the view. */
+const landscape = ({ tri, part }, height, rows, mat, cols = 40) => {
+  part();
+  const { z: eye } = HOME_VIEW.camera;
+  const at = (row, col) => {
+    const z = rows[row];
+    const x = ((col / cols) * 2 - 1) * (eye - z) * 0.27;
+    return [x, height(x, z), z];
+  };
+  for (let i = 0; i + 1 < rows.length; i++)
+    for (let j = 0; j < cols; j++) {
+      tri(at(i, j), at(i, j + 1), at(i + 1, j + 1), mat);
+      tri(at(i, j), at(i + 1, j + 1), at(i + 1, j), mat);
+    }
+};
+/* Loose leaves in a ball. */
+const leafBall = (rnd, [cx, cy, cz], [rx, ry, rz], count, size, sway, colors) =>
+  Array.from({ length: count }, () => {
+    const a = rnd() * 6.283;
+    const b = Math.acos(2 * rnd() - 1);
+    const r = Math.pow(rnd(), 0.4);
+    const d = [Math.sin(b) * Math.cos(a), Math.cos(b), Math.sin(b) * Math.sin(a)];
+    return {
+      p: [cx + d[0] * rx * r, cy + d[1] * ry * r, cz + d[2] * rz * r],
+      n: normalize([d[0] + rnd() - 0.5, d[1] + 0.5, d[2] + 0.5]),
+      s: size * (0.6 + rnd() * 0.8),
+      a: rnd() * 6.283,
+      sway,
+      c: colors[Math.floor(rnd() * colors.length)],
+    };
+  });
+const breeze = (t, wind) => {
+  const gust = wind * (0.55 + 0.45 * Math.sin(t * 0.6) * Math.sin(t * 0.23 + 1));
+  return (l) => {
+    const phase = t * 2.1 - l.p[0] * 0.9 + l.p[1] * 0.4;
+    const k = l.sway * gust;
+    return [k * (0.1 * Math.sin(phase) + 0.035 * Math.sin(t * 6 + l.a * 3)), k * 0.035 * Math.sin(phase * 1.7 + l.a), 0];
+  };
+};
+/* A small fire: flames, sparks, and the light it throws on what's near. */
+const FLAMES = ["#c93a22", "#ff7a2a", "#ffc23f", "#fff0a8"].map(hexColor);
+const drawFire = (f, [x, y, z], t, on) => {
+  const reach = 3.2;
+  const strength = on * (0.9 + 0.1 * Math.sin(t * 9) * Math.sin(t * 6.1));
+  f.addLight((px, py, pz, nx, ny, nz) => {
+    const [dx, dy, dz] = [x - px, y + 0.25 - py, z - pz];
+    const r2 = dx * dx + dy * dy + dz * dz;
+    if (r2 > reach * reach) return null;
+    const facing = Math.max(0, dx * nx + dy * ny + dz * nz) / Math.sqrt(r2 + 0.01);
+    const k = Math.round(((facing * 0.8 + 0.2) / (0.4 + r2 * 0.9)) * (1 - Math.sqrt(r2) / reach) * strength * 8) / 8;
+    return k > 0 ? [1.35 * k, 0.7 * k, 0.26 * k] : null;
+  });
+  const [cx, floor, near] = f.project([x, y, z]);
+  const m = HOME_VIEW.camera.f * near; // pixels per metre
+  const [half, tall] = [0.15 * m, 0.4 * m];
+  for (let j = 0; j < tall * 1.3; j++)
+    for (let i = -Math.ceil(half * 1.3); i <= half * 1.3; i++) {
+      const up = j / tall;
+      const across = (i + 2 * Math.sin(t * 5 + j * 0.25) * up) / half;
+      const heat = 1.05 - up * 1.05 - across * across * (0.5 + up * 1.6) + 0.75 * (noise(i * 0.32 + 5, j * 0.2 - t * 6) - 0.45);
+      if (heat > 0.12) f.pixel(Math.round(cx) + i, Math.round(floor) - j, FLAMES[heat > 0.85 ? 3 : heat > 0.58 ? 2 : heat > 0.32 ? 1 : 0], on);
+    }
+  f.halo([x, y + 0.15, z], 52, [1, 0.5, 0.16], 0.2 * strength);
+  for (let i = 0; i < 9; i++) {
+    const a = (t * 0.45 + i * 0.37) % 1;
+    f.point([x + 0.14 * Math.sin(i * 5 + t * 1.6) * (0.3 + a), y + 0.3 + a * 1.1, z], [1, 0.7, 0.3], (1 - a) * on);
+  }
+};
+
+/* ---- the bedroom, up under the roof ---- */
+const BEDROOM = {
+  back: -2.3,
+  half: 1.46, // half its width
+  knee: 1.72, // height of the side walls
+  ridge: 3.1,
+  shelf: { x0: -1.34, x1: -0.62, y: 1.3 },
+  tool: [0.98, 1.36],
+};
+const createBedroom = () =>
+  createScene(HOME_VIEW, (kit) => {
+    const { part, quad, box, beam, project } = kit;
+    const { back, half, knee, ridge, shelf } = BEDROOM;
+    const P = hexColors({
+      wall: "#3f6f86",
+      wallB: "#386479",
+      groove: "#284a5e",
+      plank: "#c08a58",
+      plankB: "#ae7a4b",
+      plankC: "#cd9966",
+      gap: "#5f3d2f",
+      roof: "#96603f",
+      roofB: "#875438",
+      roofGap: "#4a2c28",
+      beam: "#6d4030",
+      wood: "#b5764a",
+      woodB: "#a4683f",
+      woodD: "#7c4a34",
+      sheet: "#f0e6d8",
+      duvet: "#d8486f",
+      duvetB: "#ffcf4d",
+      pillow: "#fbf4ea",
+      rug: "#2f9c94",
+      rugB: "#f2e6cf",
+      rugC: "#ff8a3c",
+      cork: "#b98a5c",
+      black: "#1b1730",
+      shade: "#ffd98a",
+      red: "#d2483f",
+      blue: "#3a7fc0",
+      green: "#4d9a5a",
+      cream: "#f2e6cf",
+      orange: "#ff8a3c",
+      ropeB: "#ffe0a8",
+      pot: "#d4663c",
+      plant: "#5fae52",
+      plantB: "#3f8a4c",
+      sky: "#ffb25c",
+      peak: "#4b3f7d",
+      peakB: "#2d2853",
+    });
+    const PLAIN = "woodD beam sheet pillow black red blue green cream orange ropeB pot plant plantB".split(" ");
+    const POSTER = { x0: -1.2, x1: -0.74, y0: 1.55, y1: 2.04 };
+    const materials = {
+      wall: (x, y, z) => {
+        const u = ((Math.abs(x) > half - 0.01 ? z : x) + 9) / 0.19;
+        return u % 1 < 0.07 ? P.groove : hash(Math.floor(u)) > 0.5 ? P.wall : P.wallB;
+      },
+      floor: (x, y, z) => {
+        const plank = (x + 9) / 0.2;
+        if (plank % 1 < 0.05) return P.gap;
+        const cut = (z + 9 + hash(Math.floor(plank)) * 2) / 1.5;
+        if (cut % 1 < 0.012) return P.gap;
+        const tone = hash(Math.floor(plank), Math.floor(cut)) + 0.35 * (noise(x * 30, z * 3) - 0.5);
+        return tone > 0.66 ? P.plankC : tone > 0.33 ? P.plank : P.plankB;
+      },
+      roof: (x, y, z) => {
+        const plank = (Math.abs(x) * 1.4 + 9) / 0.21;
+        return plank % 1 < 0.07 ? P.roofGap : hash(Math.floor(plank), Math.floor((z + 20) / 1.3 + hash(Math.floor(plank)))) > 0.5 ? P.roof : P.roofB;
+      },
+      wood: (x, y, z) => (noise(x * 2 + z * 3, y * 14) > 0.55 ? P.woodB : P.wood),
+      duvet: (x, y, z) => ((z + 9) / 0.42) % 1 < 0.2 ? P.duvetB : P.duvet,
+      rug: (x, y, z) => {
+        const r = Math.hypot(x / 0.95, (z - 0.05) / 0.85);
+        return r > 0.92 ? P.rugC : r > 0.8 ? P.rugB : Math.floor(r * 10) % 4 === 1 ? P.rugB : P.rug;
+      },
+      cork: (x, y) => (hash(Math.floor(x * 60), Math.floor(y * 60)) > 0.8 ? P.woodB : P.cork),
+      lampshade: () => P.shade,
+      bulb: () => P.shade,
+      poster: (x, y) => {
+        const u = (x - POSTER.x0) / (POSTER.x1 - POSTER.x0);
+        const v = (y - POSTER.y0) / (POSTER.y1 - POSTER.y0);
+        if (u < 0.07 || u > 0.93 || v < 0.06 || v > 0.94) return P.cream;
+        if (v < 0.2) return Math.abs(v - 0.13) < 0.03 && u > 0.2 && u < 0.8 ? P.cream : P.peakB;
+        if (v < 0.78 - Math.abs(u - 0.58) * 1.5) return u > 0.58 ? P.peakB : v > 0.62 - Math.abs(u - 0.58) ? P.cream : P.peak;
+        return Math.hypot(u - 0.26, v - 0.74) < 0.1 ? P.cream : P.sky;
+      },
+      ...Object.fromEntries(PLAIN.map((name) => [name, () => P[name]])),
+    };
+
+    const WINDOW = { x0: -0.46, x1: 0.46, y0: 1.72, y1: 2.42, z: back };
+    const roofAt = (x) => ridge - (Math.abs(x) / half) * (ridge - knee);
+    const LAMP = [1.24, 0.98, -1.95];
+
+    const build = () => {
+      part();
+      quad([-half, 0, 3.4], [half, 0, 3.4], [half, 0, back], [-half, 0, back], "floor");
+      // the gable wall, around its window
+      const wall = (x0, x1, low, high0, high1) => quad([x0, low, back], [x1, low, back], [x1, high1, back], [x0, high0, back], "wall");
+      const { x0, x1, y0, y1 } = WINDOW;
+      part();
+      wall(-half, x0, 0, roofAt(-half), roofAt(x0));
+      wall(x1, half, 0, roofAt(x1), roofAt(half));
+      wall(x0, x1, 0, y0, y0);
+      wall(x0, 0, y1, roofAt(x0), ridge);
+      wall(0, x1, y1, ridge, roofAt(x1));
+      windowFrame(kit, WINDOW);
+      for (const s of [-1, 1]) {
+        part();
+        quad([s * half, 0, 3.4], [s * half, 0, back], [s * half, knee, back], [s * half, knee, 3.4], "wall");
+        part();
+        quad([s * half, knee, 3.4], [s * half, knee, back], [0, ridge, back], [0, ridge, 3.4], "roof");
+        for (const z of [-2.24, -1.35, -0.45, 0.45]) beam([s * half, knee - 0.03, z], [0, ridge - 0.05, z], 0.05, "beam");
+        box(s > 0 ? half - 0.02 : -half, s > 0 ? half : -half + 0.02, 0, 0.1, back, 3.4, "woodD");
+      }
+      beam([0, ridge - 0.07, back], [0, ridge - 0.07, 3], 0.06, "beam");
+      for (const z of [-1.35, -0.45]) box(-0.55, 0.55, roofAt(0.55) - 0.05, roofAt(0.55) + 0.05, z - 0.04, z + 0.04, "beam");
+      box(-half, half, 0, 0.1, back, back + 0.02, "woodD");
+
+      // the bed along the left wall
+      const bed = { x0: -half + 0.03, x1: -0.58, z0: back + 0.06, z1: -0.72 };
+      box(bed.x0, bed.x1, 0.12, 0.32, bed.z0, bed.z1, "wood");
+      box(bed.x0, bed.x1, 0.1, 0.78, bed.z0 - 0.03, bed.z0 + 0.03, "wood");
+      box(bed.x0, bed.x1, 0.1, 0.5, bed.z1, bed.z1 + 0.06, "wood");
+      box(bed.x0 + 0.03, bed.x1 - 0.02, 0.32, 0.46, bed.z0 + 0.03, bed.z1 - 0.01, "sheet");
+      box(bed.x0 + 0.01, bed.x1 + 0.02, 0.4, 0.51, bed.z0 + 0.52, bed.z1 - 0.02, "duvet");
+      box(bed.x0 + 0.14, bed.x1 - 0.14, 0.46, 0.58, bed.z0 + 0.08, bed.z0 + 0.42, "pillow");
+      // cup shelf and poster over it
+      box(shelf.x0, shelf.x1, shelf.y - 0.045, shelf.y, back, back + 0.2, "wood");
+      for (const x of [shelf.x0 + 0.08, shelf.x1 - 0.12]) box(x, x + 0.035, shelf.y - 0.15, shelf.y - 0.045, back, back + 0.12, "woodD");
+      box(POSTER.x0, POSTER.x1, POSTER.y0, POSTER.y1, back, back + 0.012, "poster");
+
+      // the training corner: a cork board, and a desk under it
+      const [tx, ty] = BEDROOM.tool;
+      box(tx - 0.43, tx + 0.43, ty - 0.27, ty + 0.27, back, back + 0.04, "cork");
+      box(tx - 0.46, tx + 0.46, ty + 0.27, ty + 0.31, back, back + 0.07, "wood");
+      box(tx - 0.46, tx + 0.46, ty - 0.31, ty - 0.27, back, back + 0.07, "wood");
+      box(0.56, half - 0.02, 0.68, 0.73, back + 0.02, back + 0.55, "wood");
+      box(0.6, 0.64, 0, 0.68, back + 0.45, back + 0.5, "woodD");
+      box(1.02, half - 0.04, 0.12, 0.68, back + 0.05, back + 0.5, "wood");
+      for (const y of [0.3, 0.49]) box(1.05, half - 0.07, y, y + 0.012, back + 0.5, back + 0.505, "woodD");
+      for (const y of [0.21, 0.4, 0.58]) box(1.2, 1.25, y, y + 0.02, back + 0.5, back + 0.52, "cream");
+      // books and a lamp on it
+      [["red", 0.05, 0.2], ["blue", 0.04, 0.24], ["green", 0.06, 0.18], ["cream", 0.035, 0.22]].reduce((x, [mat, w, h]) => {
+        box(x, x + w, 0.73, 0.73 + h, back + 0.1, back + 0.26, mat);
+        return x + w + 0.004;
+      }, 0.64);
+      beam([LAMP[0], 0.73, LAMP[2]], [LAMP[0], 0.75, LAMP[2]], 0.05, "black");
+      beam([LAMP[0], 0.75, LAMP[2]], [LAMP[0], 0.96, LAMP[2]], 0.01, "black");
+      beam([LAMP[0], 0.93, LAMP[2]], [LAMP[0], 1.05, LAMP[2]], 0.085, "lampshade", 0.05, { glow: "lamp" });
+      // a rope on the right wall
+      const coil = (y, z) => {
+        const at = (n, ring) => {
+          const a = (n / 14) * 2 * Math.PI;
+          const r = 0.1 + ring * 0.018;
+          return [half - 0.05 - ring * 0.02, y - 0.16 + Math.sin(a) * r * 1.6, z + Math.cos(a) * r * 0.8];
+        };
+        for (let ring = 0; ring < 3; ring++) for (let n = 0; n < 14; n++) beam(at(n, ring), at(n + 1, ring), 0.015, (n + ring) % 4 ? "orange" : "ropeB");
+      };
+      coil(1.4, -1.25);
+      // a plant by the bed
+      const pot = [-0.86, 0, -0.42];
+      beam(pot, [pot[0], 0.22, pot[2]], 0.08, "pot", 0.11);
+      for (let i = 0; i < 13; i++) {
+        const a = i * 2.4;
+        const r = 0.1 + 0.05 * (i % 3);
+        const mid = [pot[0] + Math.cos(a) * r * 0.6, 0.38 + 0.05 * (i % 4), pot[2] + Math.sin(a) * r * 0.5];
+        const tip = [pot[0] + Math.cos(a) * r * 1.5, 0.47 + 0.045 * (i % 4), pot[2] + Math.sin(a) * r];
+        beam([pot[0], 0.2, pot[2]], mid, 0.012, "plantB", 0.02);
+        beam(mid, tip, 0.027, i % 2 ? "plant" : "plantB", 0.006);
+      }
+      // the rug
+      part();
+      const at = (n) => [Math.cos((n / 32) * 2 * Math.PI) * 0.95, 0.006, 0.05 + Math.sin((n / 32) * 2 * Math.PI) * 0.85];
+      for (let n = 0; n < 32; n++) kit.tri([0, 0.006, 0.05], at(n), at(n + 1), "rug");
+    };
+
+    // little lights strung under the roof
+    const BULBS = [-1, 1].flatMap((s) =>
+      Array.from({ length: 9 }, (_, i) => {
+        const a = (i + 0.5) / 9;
+        const x = s * (half - 0.05) * (1 - a);
+        return [x, roofAt(x) - 0.13 - 0.05 * Math.abs(Math.sin(a * Math.PI * 3)), -1.28];
+      })
+    );
+    const lamps = [
+      { p: [-0.5, 2.6, 2.4], aim: [0.05, 0.5, -0.5], power: 1.25, inner: 0.55, outer: 1.1, falloff: 0.05, color: [1, 0.88, 0.7] },
+      { p: [LAMP[0] - 0.05, 1.15, LAMP[2] + 0.12], aim: [0.95, 0.5, -1.4], power: 1.1, inner: 0.7, outer: 1.5, falloff: 0.5, on: (T) => 0.35 + 0.65 * T.lamps },
+    ];
+    const extraLight = (p, n, T, out) => {
+      // from the window
+      const [x, y, z] = sub([0, 2.05, back + 0.05], p);
+      const d2 = 0.25 + x * x + y * y + z * z;
+      const facing = Math.max(0, (n[0] * x + n[1] * y + n[2] * z) / Math.sqrt(d2)) * 0.75 + 0.25;
+      const w = ((T.day ? 1.15 : 0.35) * facing) / d2;
+      for (let i = 0; i < 3; i++) out[i] += mix3(T.low, [1, 1, 1], T.day ? 0.4 : 0)[i] * w;
+      // and the string lights, once it's dark
+      const g = (0.05 + 0.1 * T.lamps) / (0.25 + Math.max(0, roofAt(p[0]) - p[1]) ** 2 + (p[2] + 1.28) ** 2 * 0.5);
+      out[0] += g;
+      out[1] += g * 0.72;
+      out[2] += g * 0.36;
+    };
+
+    const climber = homeClimber();
+    let shown = false;
+    const animate = (f, T, t, wind, show) => {
+      drawWindowView(f, project, WINDOW, T, t);
+      BULBS.forEach((b, i) => {
+        const on = 0.75 + 0.25 * Math.sin(t * 1.4 + i * 2.1) * (wind ? 1 : 0);
+        f.point(b, [1, 0.93, 0.7]);
+        f.halo(b, 5, [1, 0.6, 0.25], (0.12 + 0.2 * T.lamps) * on);
+      });
+      if (T.lamps) f.halo(LAMP, 26, [1, 0.7, 0.35], 0.16 * T.lamps);
+      // dust in the daylight
+      if (T.day && wind)
+        for (let i = 0; i < 14; i++) {
+          const p = [-0.7 + 1.4 * hash(i, 1) + 0.1 * Math.sin(t * 0.3 + i), (2.3 * hash(i, 2) + 9 - t * 0.03) % 2.3, -1.6 + hash(i, 3)];
+          f.point(p, [1, 0.95, 0.8], 0.3 + 0.2 * Math.sin(t + i));
+        }
+      if (!show) return;
+      drawCups(f, show.cups, project([shelf.x0 + 0.03, shelf.y, back + 0.1]));
+      if (show.tool) {
+        const { w, h, data } = show.tool;
+        const [cx, cy] = project([...BEDROOM.tool, back + 0.05]).map(Math.round);
+        for (let o = 0; o < w * h; o++) if (data[o * 4 + 3] > 127) f.pixel(cx - (w >> 1) + 1 + (o % w), cy - (h >> 1) + 2 + Math.floor(o / w), P.woodD, 0.55);
+        drawPicture(f, show.tool, cx - (w >> 1), cy - (h >> 1));
+      }
+      if (show.chest) drawChest(f, show.chest, HOME_CHEST, t, wind);
+      if (shown) climber(f, show, t, wind);
+      shown = true;
+    };
+    return {
+      ...{ materials, build, animate, lamps, extraLight },
+      timeOfDay: (h) => {
+        const T = roomTime(h);
+        return { ...T, amb: T.amb.map((v) => v * 0.8) };
+      },
+      glow: (tag, T) => [1, 0.86, 0.52, 0.35 + 0.6 * T.lamps],
+      skyFill: 0.2,
+      bounce: 0,
+      shades: 60,
+      lampSkips: ["roof", "beam", "lampshade"],
+    };
+  });
+
+/* Hour, sky at the top and the horizon, light. */
+const HOME_DAY = [
+  [0, "#0a1030", "#24356b", [0.24, 0.29, 0.47]],
+  [4.8, "#0c1336", "#33407a", [0.25, 0.3, 0.47]],
+  [5.8, "#3b4a90", "#f0937a", [0.42, 0.38, 0.5]],
+  [6.7, "#5c8fd6", "#ffcf8a", [0.52, 0.46, 0.48]],
+  [8, "#4f9fe6", "#ffeec0", [0.56, 0.55, 0.55]],
+  [10, "#3f96e8", "#c4e8f7", [0.56, 0.6, 0.66]],
+  [15.5, "#4298e4", "#cdeaf5", [0.56, 0.59, 0.64]],
+  [16.8, "#5a8fd8", "#ffd99a", [0.54, 0.5, 0.5]],
+  [17.9, "#5a55a8", "#ff9455", [0.47, 0.38, 0.46]],
+  [18.8, "#2c2b6b", "#d0607a", [0.35, 0.3, 0.46]],
+  [20, "#0f1640", "#35407c", [0.26, 0.3, 0.48]],
+  [24, "#0a1030", "#24356b", [0.24, 0.29, 0.47]],
+].map(([h, top, low, light]) => [h, hexColor(top), hexColor(low), light]);
+const homeTime = (h) => {
+  const [top, low, amb] = atHour(HOME_DAY, h);
+  const T = { ...daylight(h), top, low, amb };
+  T.col = T.col.map((v) => v * 0.72);
+  // The sun is behind the camera's left shoulder at noon, so the climber is
+  // lit the way they're drawn.
+  T.dir = normalize([-0.75 + 0.6 * T.m, 0.35 + 0.75 * Math.sin(Math.PI * T.m), 0.75]);
+  T.orb = homeOrb(T);
+  return T;
+};
+
+/* ---- green hills ---- */
+const createHills = () =>
+  createScene(HOME_VIEW, (kit) => {
+    const { W, H, CAM, part, box, beam, project, tri } = kit;
+    const HZ = CAM.horizon;
+    const rnd = seededRandom(23);
+    const P = hexColors({
+      grass: "#62a544",
+      grassB: "#54963f",
+      grassC: "#76b64b",
+      grassD: "#47853a",
+      far: "#7fb98a",
+      farB: "#8cc3a8",
+      path: "#d8b27a",
+      pathB: "#c89f68",
+      rock: "#a9a5b0",
+      rockB: "#928e9e",
+      rockC: "#bdb9c1",
+      moss: "#7a9a4e",
+      chalk: "#f4f1ee",
+      bark: "#7d5740",
+      barkB: "#6a4736",
+      tent: "#ff8a3c",
+      tentB: "#ffb347",
+      tentIn: "#5a2f3f",
+      pole: "#d9d4e4",
+      stone: "#8d8a99",
+      log: "#7d5740",
+      mtn: "#7d8fc4",
+      mtnB: "#6678b0",
+      snow: "#eef3fa",
+      white: "#fdfbf4",
+    });
+    /* We stand on a hilltop; it drops away behind, and more hills follow. */
+    const height = (x, z) => {
+      if (z > -1.2) return 0;
+      const away = -1.2 - z;
+      const top = -0.9 * smoothstep(0, 7, away) - 0.055 * away;
+      const roll = 0.24 * away * (noise(x * 0.085 + 4, z * 0.1 + 2) - 0.36) + 0.05 * away * (noise(x * 0.25, z * 0.25 + 7) - 0.5);
+      return top + roll * smoothstep(1, 10, away);
+    };
+    const pathX = (z) => 0.1 + 0.55 * Math.sin((z + 1) * 0.42) - 0.03 * z;
+    const materials = {
+      grass: (x, y, z) => {
+        const away = Math.max(0, -z);
+        const trail = Math.abs(x - pathX(z)) - (0.3 + 0.012 * away);
+        if (z < -0.9 && away < 26 && trail < 0.09 * noise(x * 7, z * 4)) return noise(x * 6, z * 5) > 0.55 ? P.pathB : P.path;
+        const patch = noise(x * 0.7 + 3, z * 0.55) * 0.6 + noise(x * 3, z * 2.4) * 0.4;
+        const blade = hash(Math.floor(x * 74), Math.floor(z * 34));
+        const tone = patch + (blade - 0.5) * 0.24 * clamp(1.4 - away / 12);
+        const c = tone > 0.66 ? P.grassC : tone > 0.46 ? P.grass : tone > 0.3 ? P.grassB : P.grassD;
+        return mix3(c, away > 30 ? P.farB : P.far, smoothstep(6, 42, away) * 0.85);
+      },
+      rock: (x, y, z) => {
+        const n = noise(x * 5 + z * 3, y * 6) * 0.6 + noise(x * 17, y * 15 + z * 9) * 0.4;
+        const holds = [[-1.42, 1.02], [-1.08, 1.22], [-1.24, 0.72], [-0.86, 0.86], [-1.0, 0.46], [-1.5, 0.5]];
+        if (z > -2.6 && holds.some(([a, b]) => Math.hypot(x - a, (y - b) * 1.5) < 0.05 + 0.05 * noise(x * 20, y * 20))) return P.chalk;
+        if (y > 1.35 && n > 0.42) return P.moss;
+        if (Math.abs(noise(x * 2.2 + 5, y * 1.6 + z) - 0.5) < 0.018) return P.stone;
+        return n > 0.6 ? P.rockC : n > 0.36 ? P.rock : P.rockB;
+      },
+      stone: (x, y) => (noise(x * 14, y * 14) > 0.5 ? P.stone : P.rockB),
+      bark: (x, y) => (noise(x * 22, y * 4) > 0.5 ? P.bark : P.barkB),
+      tent: (x, y, z) => (((x + 9) / 0.34) % 1 < 0.12 ? P.tentB : P.tent),
+      tentIn: () => P.tentIn,
+      pole: () => P.pole,
+      log: () => P.log,
+      sheep: () => P.white,
+    };
+    const FIRE = [0.98, 0.03, -1.5];
+    const TENT = { x: 1.05, z: -4.4 };
+    const build = () => {
+      landscape(kit, height, [3.4, 2.6, 2, 1.5, 1, 0.5, 0, -0.5, -1, -1.4, -1.8, -2.2, -2.7, -3.2, -3.8, -4.5, -5.3, -6.2, -7.2, -8.4, -9.8, -11.4, -13.2, -15.3, -17.7, -20.4, -23.5, -27, -29, -31, -33.5, -36, -39, -42, -46, -50, -55, -60, -66, -72], "grass", 72);
+      // a fine boulder, well chalked, and small ones round it
+      rock(kit, [-1.2, 0.6, -3.05], [0.72, 0.95, 0.62], 4, "rock", 0.26);
+      rock(kit, [-0.44, -0.02, -2.5], [0.2, 0.16, 0.18], 8, "stone");
+      rock(kit, [-1.05, -0.02, -1.7], [0.15, 0.11, 0.13], 2, "stone");
+      // the tent
+      const g = height(TENT.x, TENT.z) - 0.05;
+      const [l, r, b, f0] = [TENT.x - 0.75, TENT.x + 0.75, TENT.z - 1, TENT.z + 0.55];
+      const top = g + 1.12;
+      part();
+      tri([l, g, f0], [TENT.x, top, f0], [TENT.x, top, b], "tent");
+      tri([l, g, f0], [TENT.x, top, b], [l, g, b], "tent");
+      part();
+      tri([r, g, f0], [TENT.x, top, f0], [TENT.x, top, b], "tent");
+      tri([r, g, f0], [TENT.x, top, b], [r, g, b], "tent");
+      part();
+      tri([l, g, f0 - 0.02], [TENT.x, top, f0 - 0.02], [TENT.x - 0.2, g, f0 - 0.02], "tent");
+      tri([r, g, f0 - 0.02], [TENT.x, top, f0 - 0.02], [TENT.x + 0.2, g, f0 - 0.02], "tent");
+      part();
+      tri([TENT.x - 0.2, g, f0 - 0.06], [TENT.x, top, f0 - 0.06], [TENT.x + 0.2, g, f0 - 0.06], "tentIn", { glow: "tent" });
+      // the campfire: a ring of stones round crossed logs
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * 2 * Math.PI;
+        rock(kit, [FIRE[0] + Math.cos(a) * 0.2, 0.02, FIRE[2] + Math.sin(a) * 0.17], [0.055, 0.045, 0.05], i, "stone");
+      }
+      for (const a of [0.3, 1.4, 2.5]) beam([FIRE[0] - Math.cos(a) * 0.14, 0.02, FIRE[2] - Math.sin(a) * 0.12], [FIRE[0] + Math.cos(a) * 0.14, 0.09, FIRE[2] + Math.sin(a) * 0.12], 0.022, "log");
+      // a tree that frames the view
+      [
+        [[1.62, -0.2, -3.2], [1.5, 1.4, -3.15], 0.16, 0.12],
+        [[1.5, 1.4, -3.15], [1.05, 2.5, -3], 0.11, 0.06],
+        [[1.5, 1.4, -3.15], [1.75, 2.6, -3.1], 0.1, 0.06],
+        [[1.42, 1.65, -3.1], [0.75, 2.05, -2.9], 0.05, 0.025],
+      ].forEach(([p, q, a, c]) => beam(p, q, a, "bark", c));
+      // sheep on the far slope
+      for (const [x, z] of [[-1.55, -9], [-0.95, -10.2], [-2.3, -11.5], [0.75, -10.5]]) {
+        const y = height(x, z);
+        box(x - 0.2, x + 0.2, y + 0.12, y + 0.42, z - 0.1, z + 0.1, "sheep");
+        box(x + 0.18, x + 0.32, y + 0.28, y + 0.46, z, z + 0.1, "log");
+        for (const d of [-0.13, 0.1]) box(x + d, x + d + 0.05, y - 0.05, y + 0.14, z, z + 0.05, "log");
+      }
+    };
+    const GREENS = ["#4f8f38", "#5fa440", "#7dbd4e", "#3d7a34"].map(hexColor);
+    const leaves = [
+      ...leafBall(rnd, [1.55, 2.95, -3.1], [0.95, 0.6, 0.7], 420, 0.15, 1, GREENS),
+      ...leafBall(rnd, [0.85, 2.5, -2.9], [0.6, 0.38, 0.5], 230, 0.14, 1, GREENS),
+      ...leafBall(rnd, [1.75, 2.35, -2.9], [0.5, 0.35, 0.4], 150, 0.13, 1, GREENS),
+      ...leafBall(rnd, [-1.72, 0.12, -2.4], [0.35, 0.25, 0.25], 120, 0.09, 0.35, GREENS),
+      ...leafBall(rnd, [1.75, 0.15, -2.7], [0.4, 0.28, 0.25], 130, 0.09, 0.35, GREENS),
+    ];
+    /* Mountains past the last hill, and birds are all that's in the sky. */
+    const ridge = (x, seed, low, tall) => HZ + 16 - low - tall * (0.6 * noise(x * 0.021 + seed, seed) + 0.28 * noise(x * 0.06, seed + 4) + 0.12 * noise(x * 0.2, seed + 8));
+    const far = (x, y, T, sky) => {
+      const light = T.amb.map((v, i) => clamp(v + T.col[i] * 0.45));
+      const shade = (c, haze) => mix3([c[0] * light[0], c[1] * light[1], c[2] * light[2]], sky, haze);
+      const front = ridge(x, 11, 12, 34);
+      if (y > front) return shade(P.mtnB, 0.32);
+      const back = ridge(x, 3, 22, 92);
+      if (y < back) return null;
+      const lit = noise(x * 0.07 + 2, y * 0.04) > 0.48;
+      const snowline = back + 13 + 9 * noise(x * 0.3, 2);
+      return shade(y < snowline ? P.snow : lit ? P.mtn : P.mtnB, y < snowline ? 0.3 : 0.5);
+    };
+    const sky = createSky(kit, far);
+
+    /* Grass and flowers near the camera, each blade its own triangle. */
+    const FLOWERS = ["#ffffff", "#ffd23c", "#ff7aa8", "#b08cff"].map(hexColor);
+    const TUFTS = Array.from({ length: 150 }, () => {
+      const z = 1.9 - Math.pow(rnd(), 0.8) * 4.4;
+      const reach = (CAM.z - z) * 0.25;
+      return { x: (rnd() * 2 - 1) * reach, z, tall: 0.07 + rnd() * 0.09, s: rnd(), flower: rnd() > 0.68 ? FLOWERS[Math.floor(rnd() * 4)] : null };
+    }).filter(({ x, z }) => Math.hypot(x / 0.5, (z - 0.05) / 0.45) > 1 && Math.hypot(x - FIRE[0], z - FIRE[2]) > 0.34);
+
+    const climber = homeClimber();
+    let shown = false;
+    const animate = (f, T, t, wind, show) => {
+      sky(f, T, t, T.orb);
+      const light = T.amb.map((v, i) => clamp(v + T.col[i] * 0.6));
+      // the wind running over the meadow
+      if (wind && T.day)
+        f.addLight((x, y, z, nx, ny) => {
+          if (ny < 0.6 || z > 1.5 || z < -24) return null;
+          const n = Math.sin(x * 1.3 - t * 1.5 + 1.6 * Math.sin(z * 0.9 + t * 0.3));
+          return n > 0.86 ? [0.1 * light[0], 0.12 * light[1], 0.05 * light[2]] : null;
+        });
+      const sway = breeze(t, wind);
+      f.drawLeaves(sway);
+      for (const g of TUFTS) {
+        const lean = wind * (0.045 * Math.sin(t * 2 - g.x * 1.6 + g.s * 2) + 0.02);
+        const y = height(g.x, g.z);
+        const c = [0, 1, 2].map((i) => GREENS[1 + (g.s > 0.5 ? 1 : 0)][i] * light[i]);
+        for (const d of [-0.03, 0.005, 0.035]) f.tri([g.x + d - 0.008, y, g.z], [g.x + d + 0.012, y, g.z], [g.x + d * 1.8 + lean, y + g.tall, g.z], c);
+        if (g.flower) {
+          const tip = [g.x + lean, y + g.tall + 0.015, g.z];
+          const petal = g.flower.map((v, i) => v * light[i]);
+          for (const [dx, dy] of [[0, 0], [0.012, 0], [-0.012, 0], [0, 0.012], [0, -0.012]]) f.point([tip[0] + dx, tip[1] + dy, tip[2]], petal);
+        }
+      }
+      // butterflies by day, fireflies by night
+      for (let i = 0; i < 4; i++) {
+        const a = t * (0.35 + 0.1 * i) + i * 2;
+        const p = [1.0 * Math.sin(a) * (i % 2 ? 1 : 0.8), 0.45 + 0.22 * Math.sin(a * 2.3 + i) + 0.12 * i, 0.2 - 1.2 * hash(i)];
+        if (T.day) {
+          const open = Math.sin(t * 12 + i * 2) > 0 ? 0.022 : 0.01;
+          for (const d of [-open, open]) f.point([p[0] + d, p[1] + open * 0.5, p[2]], FLOWERS[(i + 1) % 4]);
+          f.point(p, SHADE);
+        } else if (Math.sin(t * 1.7 + i * 1.9) > -0.2) {
+          f.point(p, [0.95, 1, 0.5]);
+          f.halo(p, 6, [0.7, 1, 0.3], 0.25);
+        }
+      }
+      if (T.lamps > 0) drawFire(f, FIRE, t, T.lamps);
+      if (!show) return;
+      if (show.chest) drawChest(f, show.chest, HOME_CHEST, t, wind);
+      const tint = outdoorTint(T);
+      if (shown) climber(f, show, t, wind, tint.map((v, i) => Math.min(1, v + T.lamps * [0.3, 0.12, 0][i])));
+      shown = true;
+    };
+    return {
+      ...{ materials, build, animate, leaves },
+      timeOfDay: homeTime,
+      sunArea: { center: [0, 0.8, -2.4], radius: 6 },
+      glow: (tag, T) => [1, 0.75, 0.36, 0.85 * T.lamps],
+      shades: 60,
+    };
+  });
+
+/* ---- the beach, under a sea arch ---- */
+const createBeach = () =>
+  createScene(HOME_VIEW, (kit) => {
+    const { W, H, CAM, part, box, beam, tri, project } = kit;
+    const HZ = CAM.horizon;
+    const rnd = seededRandom(41);
+    const P = hexColors({
+      sand: "#e3c48c",
+      sandB: "#d7b37a",
+      sandC: "#ecd2a0",
+      wet: "#c79f6c",
+      rock: "#dcb184",
+      rockB: "#c4936a",
+      rockC: "#eac79c",
+      crack: "#8f6250",
+      moss: "#6f9650",
+      chalk: "#fdf8ee",
+      trunk: "#a0795a",
+      trunkB: "#86624a",
+      frond: "#4f9c46",
+      frondB: "#377f3e",
+      frondC: "#79bd54",
+      coco: "#6b4636",
+      deep: "#1f6f9e",
+      sea: "#2f97b8",
+      shallow: "#6fd0c8",
+      foam: "#f6fbf8",
+      pad: "#ff5f86",
+      padB: "#ffcf4d",
+      padSide: "#a83a62",
+      board: "#fdf3dc",
+      boardB: "#ff8a3c",
+      wood: "#a9764a",
+      shell: "#ffb9a0",
+    });
+    const SHORE = -4.4;
+    const SEA = -0.17; // the water's level
+    const height = (x, z) => {
+      const dune = 0.1 * noise(x * 0.8 + 3, z * 0.9 + 1) * smoothstep(-0.7, -1.8, z);
+      return dune * smoothstep(-3.4, -2.4, z) - 0.24 * smoothstep(-2.6, SHORE, z);
+    };
+    const materials = {
+      sand: (x, y, z) => {
+        if (z < -3.3 + 0.35 * noise(x * 1.1, 4)) return P.wet;
+        const ripple = Math.sin(z * 24 + 5 * noise(x * 1.6, z * 1.5)) * 0.5 + 0.5;
+        const n = noise(x * 4, z * 3) * 0.55 + ripple * 0.3 + hash(Math.floor(x * 60), Math.floor(z * 30)) * 0.15;
+        return n > 0.64 ? P.sandC : n > 0.32 ? P.sand : P.sandB;
+      },
+      cliff: (x, y, z) => {
+        const layer = noise(x * 0.35 + z * 0.4, y * 2.6) * 0.65 + noise(x * 2.4 + z, y * 5) * 0.35;
+        if (y > 4.1 + 0.5 * noise(x * 2, 3)) return noise(x * 5, y * 5) > 0.45 ? P.moss : P.frondB;
+        if (Math.abs(noise(x * 0.9 + 7, y * 0.8) - 0.5) < 0.014) return P.crack;
+        if (y < 0.12) return P.crack;
+        return layer > 0.62 ? P.rockC : layer > 0.4 ? P.rock : P.rockB;
+      },
+      trunk: (x, y) => ((y + 9) / 0.09) % 1 < 0.25 ? P.trunkB : P.trunk,
+      coco: () => P.coco,
+      stone: (x, y, z) => (noise(x * 9 + z * 5, y * 9) > 0.5 ? P.rockC : P.rock),
+      pad: (x) => (Math.abs(((x + 9) % 0.62) - 0.31) < 0.05 ? P.padB : P.pad),
+      padSide: () => P.padSide,
+      board: (x, y) => (Math.abs(y - 0.75) < 0.05 || Math.abs(y - 0.92) < 0.025 ? P.boardB : P.board),
+      wood: (x, y) => (noise(x * 20, y * 5) > 0.5 ? P.wood : P.trunkB),
+      shell: () => P.shell,
+    };
+    const FIRE = [0.95, 0.02, -1.35];
+    const PALM = { foot: [-1.3, 0, -2.2], top: [-0.72, 2.62, -2] };
+    const trunkAt = (a) => {
+      const p = mix3(PALM.foot, PALM.top, a);
+      p[0] -= 0.28 * Math.sin(a * Math.PI) * (1 - a * 0.3);
+      return p;
+    };
+    /* The arch: a thick bent tube of limestone standing in the sea. */
+    const archPoint = (a) => {
+      const angle = Math.PI * a;
+      return [1.75 + Math.cos(angle) * -1.95, 0.1 + 3.3 * Math.pow(Math.sin(angle), 0.75), -13 - 1.2 * a];
+    };
+    const build = () => {
+      landscape(kit, height, [3.4, 2.6, 2, 1.6, 1.2, 0.8, 0.4, 0, -0.4, -0.8, -1.2, -1.6, -2, -2.4, -2.8, -3.2, -3.6, -4, SHORE], "sand", 40);
+      part();
+      const [rings, sides] = [26, 16];
+      const at = (i, j) => {
+        const a = i / rings;
+        const c = archPoint(a);
+        const ahead = normalize(sub(archPoint(Math.min(1, a + 0.02)), archPoint(Math.max(0, a - 0.02))));
+        const side = normalize(cross(ahead, [0, 0, 1]));
+        const b = ((j % sides) / sides) * 2 * Math.PI;
+        const thick = (a < 0.5 ? 0.72 : 1.35) + 0.45 * Math.abs(a - 0.5) + 0.5 * (noise(a * 9 + 2, Math.cos(b) * 1.6 + 4) - 0.5) + 0.35 * (noise(a * 23, Math.sin(b) * 3 + 9) - 0.5);
+        return c.map((v, k) => v + side[k] * Math.cos(b) * thick + (k === 2 ? Math.sin(b) * thick * 0.9 : 0));
+      };
+      for (let i = 0; i < rings; i++)
+        for (let j = 0; j < sides; j++) {
+          tri(at(i, j), at(i + 1, j), at(i + 1, j + 1), "cliff");
+          tri(at(i, j), at(i + 1, j + 1), at(i, j + 1), "cliff");
+        }
+      rock(kit, [-3.3, 0.15, -17], [0.7, 0.85, 0.6], 5, "cliff", 0.3);
+      // the palm
+      for (let i = 0; i < 12; i++) beam(trunkAt(i / 12), trunkAt((i + 1) / 12 + 0.01), 0.085 - 0.003 * i, "trunk", 0.08 - 0.003 * i);
+      for (const [dx, dz] of [[-0.09, 0.08], [0.07, 0.1], [0, -0.05]]) rock(kit, [PALM.top[0] + dx, PALM.top[1] - 0.09, PALM.top[2] + dz], [0.065, 0.07, 0.065], 3, "coco", 0.05);
+      // a surfboard stuck in the sand
+      part();
+      const N = 14;
+      const edge = (n, s) => {
+        const v = n / N;
+        const wide = 0.17 * Math.pow(Math.sin(Math.PI * Math.min(1, 0.09 + v * 0.93)), 0.55);
+        return [1.2 + s * wide + v * 0.12, -0.05 + v * 1.55, -2.35 - v * 0.18];
+      };
+      for (let n = 0; n < N; n++) {
+        tri(edge(n, -1), edge(n, 1), edge(n + 1, 1), "board");
+        tri(edge(n, -1), edge(n + 1, 1), edge(n + 1, -1), "board");
+      }
+      // crash pad leaning on a boulder
+      rock(kit, [-1.12, 0.18, -1.35], [0.34, 0.3, 0.28], 9, "stone", 0.2);
+      box(-1.02, -0.52, 0.02, 0.1, -1.05, -0.62, "padSide");
+      box(-1.02, -0.52, 0.1, 0.112, -1.05, -0.62, "pad");
+      // driftwood for the fire, a starfish's worth of shells
+      for (const a of [0.2, 1.3, 2.4]) beam([FIRE[0] - Math.cos(a) * 0.17, 0.02, FIRE[2] - Math.sin(a) * 0.13], [FIRE[0] + Math.cos(a) * 0.17, 0.1, FIRE[2] + Math.sin(a) * 0.13], 0.024, "wood");
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * 2 * Math.PI;
+        rock(kit, [FIRE[0] + Math.cos(a) * 0.23, 0.02, FIRE[2] + Math.sin(a) * 0.18], [0.055, 0.045, 0.05], i, "stone");
+      }
+      for (const [x, z] of [[0.62, 0.75], [-0.55, 0.98], [0.35, 1.35]]) rock(kit, [x, 0.03, z], [0.024, 0.014, 0.02], 1, "shell", 0.1);
+    };
+    const sky = createSky(kit, (x, y, T, band) => (y < HZ ? null : band)); // the sea covers the rest
+
+    /* The sea, from the horizon to the waterline. */
+    const drawSea = (f, T, t) => {
+      const light = T.amb.map((v, i) => clamp(v * 1.05 + T.col[i] * 0.5));
+      const glare = T.day ? mix3([1, 0.96, 0.8], T.low, 0.35) : [0.75, 0.82, 1];
+      for (let y = HZ; y < HZ + 78; y++) {
+        const d = (CAM.f * (CAM.y - SEA)) / (y + 0.5 - HZ); // metres off
+        const z = CAM.z - d;
+        const near = smoothstep(26, 8, d);
+        for (let x = 0; x < W; x++) {
+          const wx = ((x + 0.5 - W / 2) * d) / CAM.f;
+          // the waterline comes and goes
+          const edge = SHORE + 0.62 + 0.3 * Math.sin(t * 0.55) + 0.22 * Math.sin(wx * 1.7 + t * 0.4) + 0.12 * noise(wx * 4, t * 0.3);
+          if (z > edge || !f.visible([wx, SEA, z])) continue;
+          let c = mix3(P.deep, P.sea, near);
+          c = mix3(c, P.shallow, Math.round(smoothstep(SHORE - 5.5, SHORE + 0.4, z) * 5) / 5);
+          const swell = noise(wx * 0.9 + t * 0.25, z * 1.5 + t * 0.55);
+          if (swell > 0.62) c = mix3(c, P.shallow, 0.35);
+          else if (swell < 0.3) c = mix3(c, P.deep, 0.3);
+          c = [c[0] * light[0], c[1] * light[1], c[2] * light[2]];
+          c = mix3(c, T.low, 0.34 * (1 - near) + 0.1);
+          // light on the water under the sun or moon
+          const spread = 9 + (y - HZ) * 0.45;
+          if (Math.abs(x - T.orb[0]) < spread && noise(x * 0.5 + 3, y * 1.4 - t * 2.4) > 0.6) c = mix3(c, glare, 0.75);
+          const foam = edge - z;
+          const waves = z / 2.6 - t * 0.12 + 0.08 * Math.sin(wx * 0.9);
+          const wave = Math.floor(waves);
+          if (foam < 0.12 + 0.1 * noise(wx * 6, t)) c = mix3(P.foam.map((v, i) => v * light[i]), P.foam, 0.35);
+          else if (z > SHORE - 9 && waves - wave < 0.1 && noise(wx * 1.1, wave * 5) > 0.45) c = P.foam.map((v, i) => v * light[i]);
+          f.pixel(x, y, c);
+        }
+      }
+    };
+    const FRONDS = Array.from({ length: 11 }, (_, i) => {
+      const a = (i / 11) * 2 * Math.PI + 0.3;
+      return { a, len: 0.95 + 0.25 * hash(i, 2), rise: 0.34 + 0.22 * hash(i, 5), c: [P.frond, P.frondB, P.frondC][i % 3] };
+    });
+    const drawPalm = (f, light, t, wind) => {
+      for (const { a, len, rise, c } of FRONDS) {
+        const sway = wind * 0.07 * Math.sin(t * 1.3 + a * 2);
+        const spine = (u) => [
+          PALM.top[0] + Math.cos(a) * len * u + sway * u,
+          PALM.top[1] + rise * Math.sin(u * 2.1) * 1.05 - 0.75 * u * u + sway * 0.5 * u,
+          PALM.top[2] + Math.sin(a) * len * u * 0.7,
+        ];
+        for (let n = 1; n < 15; n++) {
+          const u = n / 15;
+          const [p, q] = [spine(u - 0.06), spine(u + 0.05)];
+          const long = 0.3 * Math.sin(Math.PI * Math.min(1, u * 0.9 + 0.12));
+          const flutter = wind * 0.02 * Math.sin(t * 4 + n + a * 5);
+          for (const s of [-1, 1]) {
+            const tip = [(p[0] + q[0]) / 2 + Math.cos(a) * 0.1 - Math.sin(a) * s * long * 0.55, (p[1] + q[1]) / 2 - long * 0.62 + flutter, p[2] + Math.cos(a) * s * long * 0.5];
+            const k = s > 0 ? 1 : 0.8;
+            f.tri(p, q, tip, [c[0] * light[0] * k, c[1] * light[1] * k, c[2] * light[2] * k]);
+          }
+        }
+      }
+    };
+
+    const climber = homeClimber();
+    let shown = false;
+    const animate = (f, T, t, wind, show) => {
+      sky(f, T, t, T.orb);
+      drawSea(f, T, t);
+      const light = T.amb.map((v, i) => clamp(v + T.col[i] * 0.6));
+      drawPalm(f, light, t, wind);
+      // a sail far out, gulls nearer
+      const boat = 26 + ((t * 0.35) % 60);
+      const sail = mix3([light[0], light[1], light[2]], T.low, 0.3);
+      for (let j = 0; j < 9; j++) for (let i = 0; i <= j * 0.55; i++) f.pixel(Math.floor(boat) + i, HZ - 8 + j, sail);
+      for (let i = -2; i < 6; i++) f.pixel(Math.floor(boat) + i, HZ + 1, P.crack);
+      if (T.day)
+        for (let i = 0; i < 3; i++) {
+          const x = Math.floor(((t * 7 + i * 47) % 320) - 40);
+          const y = Math.floor(112 + i * 13 + Math.sin(t * 0.8 + i) * 5);
+          const up = Math.sin(t * 5 + i * 2) > 0 ? 1 : 0;
+          for (const [dx, dy] of [[0, 0], [1, 0], [-1, -up], [2, -up], [-2, -up * 2], [3, -up * 2]]) if (f.isClear((y + dy) * W + x + dx)) f.pixel(x + dx, y + dy, [0.96, 0.96, 0.98]);
+        }
+      if (T.lamps > 0) drawFire(f, FIRE, t, T.lamps);
+      if (!show) return;
+      if (show.chest) drawChest(f, show.chest, HOME_CHEST, t, wind);
+      const tint = outdoorTint(T);
+      if (shown) climber(f, show, t, wind, tint.map((v, i) => Math.min(1, v + T.lamps * [0.3, 0.12, 0][i])));
+      shown = true;
+    };
+    return {
+      ...{ materials, build, animate },
+      timeOfDay: homeTime,
+      sunArea: { center: [0, 0.8, -2.4], radius: 6 },
+      shades: 60,
+    };
+  });
+
+/* `unlockLevel` is a training level, as with the walls. */
+const HOME_SCENES = Object.fromEntries(
+  [
+    ["bedroom", "BEDROOM", 0, createBedroom],
+    ["hills", "GREEN HILLS", 4, createHills],
+    ["beach", "BEACH", 8, createBeach],
+  ].map(([key, label, unlockLevel, create]) => [key, { key, label, unlockLevel, create, grid: [HOME_VIEW.width, HOME_VIEW.height] }])
+);
 
 const BIGGEST_HUNG_PX = 58;
 /* Hangs a set on the pegboard: in rows, at their sizes next to each other,
@@ -14425,16 +15231,14 @@ function SlotPicker({ data, slot, onPick }) {
   );
 }
 
-/* The climber in their den, with their name, title, gear and wardrobe. */
-function ClimberCard({ data, persist, cups, title, onTitle, chest, onChest }) {
-  const { name } = data.profile;
-  const [open, setOpen] = useState(null); // "name", "look", a gear slot, or nothing
-  const [draftName, setDraftName] = useState(name || "CLIMBER");
-  const toggle = (what) => setOpen(open === what ? null : what);
-
-  // What the climber is up to. The scene reads this every frame.
+/* What a scene needs to show the user's climber: who they are, what they
+   wear, their cups, the training tool on the wall and the chests waiting.
+   `act(mood)` makes them do something. */
+function useClimber(data, { cups, chest, toolSize }) {
+  // The scene reads this every frame.
   const stage = useRef({ mood: null, at: 0 });
   const act = (mood) => (stage.current = { mood, at: performance.now() });
+  const tapClimber = () => act({ flex: "cheer", cheer: "wave" }[stage.current.mood] || "flex");
 
   const look = climberLook(data.profile);
   const worn = Object.fromEntries(GEAR_SLOTS.map(({ key }) => [key, wornItem(data, key)]));
@@ -14447,8 +15251,33 @@ function ClimberCard({ data, persist, cups, title, onTitle, chest, onChest }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [worn.shoes, worn.chalk, worn.harness, pictures]);
-  const toolPicture = useMemo(() => fitPicture(worn.trainingTool?.image, [74, 52]), [worn.trainingTool, pictures]); // eslint-disable-line react-hooks/exhaustive-deps
+  const toolPicture = useMemo(() => fitPicture(worn.trainingTool?.image, toolSize), [worn.trainingTool, pictures]); // eslint-disable-line react-hooks/exhaustive-deps
   const chestPicture = useMemo(() => fitPicture(chest?.tier.image, [40, 36]), [chest?.tier, pictures]); // eslint-disable-line react-hooks/exhaustive-deps
+  const show = {
+    name: data.profile.name || "CLIMBER",
+    look,
+    gear,
+    cups: cups.map((rarity) => hexColor(RARITY[rarity].color)),
+    tool: toolPicture,
+    chest: chest && chestPicture && { picture: chestPicture, count: chest.count, color: hexColor(chest.tier.color) },
+    get mood() {
+      return stage.current.mood;
+    },
+    get since() {
+      return (performance.now() - stage.current.at) / 1000;
+    },
+  };
+  return { look, worn, show, act, tapClimber };
+}
+
+/* The climber in their den, with their name, title, gear and wardrobe. */
+function ClimberCard({ data, persist, cups, title, onTitle, chest, onChest }) {
+  const { name } = data.profile;
+  const [open, setOpen] = useState(null); // "name", "look", a gear slot, or nothing
+  const [draftName, setDraftName] = useState(name || "CLIMBER");
+  const toggle = (what) => setOpen(open === what ? null : what);
+
+  const { look, worn, show, act, tapClimber } = useClimber(data, { cups, chest, toolSize: [74, 52] });
 
   // The scene takes a moment to build, so the page gets to appear before it.
   const [ready, setReady] = useState(false);
@@ -14478,22 +15307,6 @@ function ClimberCard({ data, persist, cups, title, onTitle, chest, onChest }) {
     act(item ? (slot === "trainingTool" ? "flex" : "cheer") : "admire");
   };
   const changeLook = (parts) => persist((prev) => ({ ...prev, profile: { ...prev.profile, look: { ...climberLook(prev.profile), ...parts } } }));
-  const tapClimber = () => act(stage.current.mood === "flex" ? "cheer" : stage.current.mood === "cheer" ? "wave" : "flex");
-
-  const show = {
-    name: name || "CLIMBER",
-    look,
-    gear,
-    cups: cups.map((rarity) => hexColor(RARITY[rarity].color)),
-    tool: toolPicture,
-    chest: chest && chestPicture && { picture: chestPicture, count: chest.count, color: hexColor(chest.tier.color) },
-    get mood() {
-      return stage.current.mood;
-    },
-    get since() {
-      return (performance.now() - stage.current.at) / 1000;
-    },
-  };
 
   const [standX, standY] = denPixel(DEN.climber);
   const [chestX, chestY] = denPixel(DEN.chest);
@@ -14643,6 +15456,186 @@ function ClimberCard({ data, persist, cups, title, onTitle, chest, onChest }) {
 }
 const NO_HOLDS = [];
 
+/* ----------------------------- MAIN MENU ---------------------------- */
+/* The first screen: the climber somewhere nice, and the way to every page. */
+
+/* Small pictures for the buttons. "w" is light, "a" the button's own color,
+   "d" a dark detail. */
+const MENU_ICONS = {
+  wall: ["............", ".wwwwwwwwww.", ".w..a.....w.", ".w.aa..aa.w.", ".w.....aa.w.", ".w..a.....w.", ".w.aaa..a.w.", ".w..a...a.w.", ".w.....aa.w.", ".wwwwwwwwww.", "..w......w..", "..w......w.."],
+  shop: ["............", ".aaaaaaaaaa.", ".awaawaawaa.", ".awaawaawaa.", "..w......w..", "..w.aa...w..", "..w.aa.wwww.", "..w....waaw.", "..w....waaw.", "..w....wwww.", ".wwwwwwwwww.", "............"],
+  timer: ["....wwww....", ".....ww.....", "...wwwwww...", "..w......w..", ".w...a....w.", ".w...a....w.", ".w...a....w.", ".w...aaa..w.", ".w........w.", "..w......w..", "...wwwwww...", "............"],
+  stats: ["............", ".wwwwwwwwww.", "..wwwwwwww..", ".w.wwwwww.w.", ".w.waaaaw.w.", "..wwaaaaww..", "...waaaaw...", "....wwww....", ".....ww.....", ".....ww.....", "...wwwwww...", "............"],
+  charts: ["............", ".w..........", ".w.......aa.", ".w.......aa.", ".w....aa.aa.", ".w....aa.aa.", ".w.aa.aa.aa.", ".w.aa.aa.aa.", ".w.aa.aa.aa.", ".w..........", ".wwwwwwwwww.", "............"],
+  log: ["............", "..wwwwwwww..", "..waaaaaaw..", "..wwwwwwww..", "..w......w..", "..w.wwww.w..", "..w......w..", "..w.www..w..", "..w......w..", "..w.wwww.w..", "..wwwwwwww..", "............"],
+};
+const MenuIcon = ({ name, color, size = 30 }) => (
+  <svg width={size} height={size} viewBox="0 0 12 12" shapeRendering="crispEdges" aria-hidden="true" style={{ display: "block" }}>
+    {MENU_ICONS[name].flatMap((row, y) =>
+      [...row].map((ch, x) => ch !== "." && <rect key={`${x},${y}`} x={x} y={y} width="1.02" height="1.02" fill={ch === "a" ? color : C.bone} />)
+    )}
+  </svg>
+);
+
+const HOME_ORDER = Object.keys(HOME_SCENES);
+const MENU_GLASS = "rgba(12,10,28,0.8)"; // the scene stays faintly visible behind
+const menuPanel = { background: MENU_GLASS, border: `2px solid ${C.panelHi}`, boxSizing: "border-box" };
+
+/* A number on a button's corner: something is waiting there. */
+const Badge = ({ children, color = C.green }) => (
+  <span style={{ ...pixelFont(8, C.bgDeep), position: "absolute", top: -6, right: -4, padding: "4px 4px 3px 5px", background: color }}>{children}</span>
+);
+const MenuButton = ({ name, label, color, badge, onClick }) => (
+  <button
+    className="cq-btn"
+    onClick={onClick}
+    style={{
+      ...menuPanel,
+      position: "relative",
+      display: "flex",
+      flexDirection: "column",
+      alignItems: "center",
+      gap: 7,
+      padding: "9px 2px",
+      borderBottom: `4px solid ${color}`,
+      cursor: "pointer",
+    }}
+  >
+    <MenuIcon name={name} color={color} />
+    <span style={pixelFont(9, C.bone)}>{label}</span>
+    {!!badge && <Badge>{badge}</Badge>}
+  </button>
+);
+
+function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) {
+  const isUnlocked = (key) => trainingLevel >= HOME_SCENES[key].unlockLevel;
+  const own = data.homeScene in HOME_SCENES && isUnlocked(data.homeScene) ? data.homeScene : HOME_ORDER[0];
+  // A locked scene being looked at. It isn't saved.
+  const [preview, setPreview] = useState(null);
+  const key = preview || own;
+  const scene = HOME_SCENES[key];
+  const step = (by) => {
+    const next = HOME_ORDER[(HOME_ORDER.indexOf(key) + by + HOME_ORDER.length) % HOME_ORDER.length];
+    setPreview(isUnlocked(next) ? null : next);
+    if (isUnlocked(next)) persist((prev) => ({ ...prev, homeScene: next }));
+  };
+
+  const chests = chestsWaiting(data, bw);
+  const quests = questsThisWeek(data, bw);
+  const nextQuest = quests.all.find((q) => !quests.done.includes(q));
+  const placed = new Set((data.wallHolds || []).map((w) => w.lootItemId));
+  const holdsWaiting = (data.loot || []).filter((i) => i.slot === "wall" && i.image && !placed.has(i.id)).length;
+  const cups = TITLES.filter((t) => t.check(data, bw)).sort((a, b) => RARITY_ORDER.indexOf(b.rarity) - RARITY_ORDER.indexOf(a.rarity));
+  const { show, look, tapClimber } = useClimber(data, { cups: cups.map((t) => t.rarity), chest: chests.best, toolSize: [60, 38] });
+  const title = data.profile.equippedTitleId && cups.find((t) => t.id === data.profile.equippedTitleId);
+
+  // The menu shows at once; the scene takes a moment to build.
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setReady(true), 50);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const { width, height } = HOME_VIEW;
+  const [feetX, feetY] = HOME_FEET;
+  const [chestX, chestY] = homePixel(HOME_CHEST);
+  const arrow = (by, label) => (
+    <button
+      onClick={() => step(by)}
+      aria-label={label}
+      style={{ ...menuPanel, ...pixelFont(12, C.bone), width: 40, height: 40, padding: 0, cursor: "pointer" }}
+    >
+      {by < 0 ? "◀" : "▶"}
+    </button>
+  );
+  return (
+    <div style={{ position: "fixed", inset: 0, background: C.bgDeep, overflow: "hidden" }}>
+      <div style={{ position: "relative", height: "100%", maxWidth: 520, margin: "0 auto", overflow: "hidden" }}>
+        {/* Fills the screen, and stands on its bottom edge: the menu covers
+            the ground, and what's cut off on short screens is sky. */}
+        <div style={{ position: "absolute", left: "50%", bottom: 0, transform: "translateX(-50%)", minWidth: "100%", minHeight: "100%", height: "auto", aspectRatio: `${width} / ${height}` }}>
+          {ready && (
+            <>
+              <LivingWall key={key} def={scene} renders={NO_HOLDS} show={show} />
+              <SceneSpot grid={scene.grid} label="Your climber" box={[feetX - 48, feetY - 190, feetX + 50, feetY + 4]} onTap={tapClimber} />
+              {chests.best && (
+                <SceneSpot grid={scene.grid} label={`${chests.best.count} chests to open`} box={[chestX - 24, chestY - 48, chestX + 26, chestY + 6]} onTap={() => onGo("profile")} />
+              )}
+            </>
+          )}
+        </div>
+        <div style={{ position: "absolute", inset: 0, pointerEvents: "none", background: "linear-gradient(rgba(12,10,28,0.55), rgba(12,10,28,0) 24%, rgba(12,10,28,0) 62%, rgba(12,10,28,0.6))" }} />
+
+        {/* ---- who you are ---- */}
+        <div style={{ position: "absolute", top: 0, left: 0, right: 0, padding: "max(12px, env(safe-area-inset-top)) 12px 0" }}>
+          <div style={{ display: "flex", gap: 8, alignItems: "stretch" }}>
+            <button
+              onClick={() => onGo("profile")}
+              style={{ ...menuPanel, flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 10, padding: "5px 10px 5px 6px", cursor: "pointer", textAlign: "left", position: "relative" }}
+            >
+              <span style={{ width: 38, flexShrink: 0, background: "#4a4480", border: `2px solid ${C.cyan}`, padding: "2px 2px 0" }}>
+                <HeadPicture look={look} />
+              </span>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <span style={{ ...pixelFont(10, C.bone), display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{data.profile.name || "CLIMBER"}</span>
+                <span style={{ display: "flex", alignItems: "center", gap: 8, margin: "7px 0 0" }}>
+                  <span style={pixelFont(8, C.magenta)}>LV {trainingLevel}</span>
+                  <span style={{ flex: 1, height: 7, background: C.bgDeep, border: `1px solid ${C.panelHi}` }}>
+                    <span style={{ display: "block", height: "100%", width: `${trainingPct * 100}%`, background: C.magenta }} />
+                  </span>
+                </span>
+                {title && <span style={{ ...textFont(15, RARITY[title.rarity].color), display: "block", marginTop: 3, lineHeight: 1 }}>{title.name}</span>}
+              </span>
+            </button>
+            <span style={{ ...menuPanel, ...pixelFont(10, C.gold), display: "flex", alignItems: "center", gap: 6, padding: "0 10px" }}>
+              <CoinIcon /> {data.coins ?? 50}
+            </span>
+            <button onClick={() => onGo("items")} title="Settings" aria-label="Settings" style={{ ...menuPanel, ...pixelFont(14, C.boneDim), width: 40, padding: 0, cursor: "pointer" }}>
+              ⚙
+            </button>
+          </div>
+          <h1 className="cq-logo" style={{ ...pixelFont(24, C.bone), textAlign: "center", margin: "22px 0 0", textShadow: `3px 3px 0 ${C.magenta}, 6px 6px 0 ${C.bgDeep}`, pointerEvents: "none" }}>CRIMP QUEST</h1>
+        </div>
+
+        {/* ---- where to ---- */}
+        <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, padding: "0 12px max(14px, env(safe-area-inset-bottom))", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 10 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", pointerEvents: "none" }}>
+            <span style={{ pointerEvents: "auto" }}>{arrow(-1, "Previous scene")}</span>
+            <span style={{ ...(preview ? { ...menuPanel, padding: "8px 10px" } : {}), ...pixelFont(8, C.gold) }}>
+              {preview && `${scene.label} · LEVEL ${scene.unlockLevel}`}
+            </span>
+            <span style={{ pointerEvents: "auto" }}>{arrow(1, "Next scene")}</span>
+          </div>
+          {err && <div style={{ ...menuPanel, ...textFont(17, C.red), borderColor: C.red, padding: 10 }}>{err}</div>}
+          {nextQuest && (
+            <button onClick={() => onGo("profile")} style={{ ...menuPanel, display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", cursor: "pointer", textAlign: "left" }}>
+              <span style={{ ...pixelFont(8, C.green), whiteSpace: "nowrap" }}>
+                QUEST {quests.done.length}/{quests.all.length}
+              </span>
+              <span style={{ ...textFont(17, C.bone), flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1 }}>{nextQuest.text}</span>
+              <span style={pixelFont(8, C.gold)}>+{nextQuest.xp}</span>
+            </button>
+          )}
+          <button
+            className="cq-btn"
+            onClick={() => onGo("log")}
+            style={{ ...pixelFont(14, C.bgDeep), padding: "17px 8px 15px", background: C.magenta, border: "none", borderTop: "4px solid #ff86ae", borderBottom: "4px solid #a81f51", cursor: "pointer" }}
+          >
+            LOG A SESSION
+          </button>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 7 }}>
+            <MenuButton name="wall" label="WALL" color={C.cyan} badge={holdsWaiting} onClick={() => onGo("wall")} />
+            <MenuButton name="shop" label="SHOP" color={C.gold} onClick={() => onGo("shop")} />
+            <MenuButton name="timer" label="TIMER" color={C.magenta} onClick={() => onGo("timer")} />
+            <MenuButton name="stats" label="STATS" color={C.gold} onClick={() => onGo("stats")} />
+            <MenuButton name="charts" label="CHART" color={C.green} onClick={() => onGo("charts")} />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /* --------------------------- PROFILE ------------------------------- */
 const CHEST_NOTES = {
   daily: "First session of the day. Never legendary.",
@@ -14683,6 +15676,27 @@ const Fold = ({ title, note, color, open, onToggle, children }) => (
   </Panel>
 );
 
+/* Chests earned but not opened: per tier, in all, and the best one. */
+const chestsWaiting = (data, bw) => {
+  const earned = {
+    daily: new Set((data.sessions || []).map((s) => s.date)).size,
+    standard: trainingLevelFromXP(trainingXPBreakdown(data, bw).total) - 1 + fullyCompletedQuestWeeks(data, bw),
+    rankup: totalRankUpEvents(data, bw),
+    holdbox: (data.loginDates || []).length,
+  };
+  const byTier = Object.fromEntries(Object.keys(earned).map((key) => [key, Math.max(0, earned[key] - data.openedChests[key])]));
+  const count = Object.values(byTier).reduce((a, b) => a + b);
+  const bestTier = ["rankup", "standard", "holdbox", "daily"].find((key) => byTier[key] > 0);
+  return { byTier, bestTier, best: bestTier ? { tier: CHEST_TIERS[bestTier], count } : null };
+};
+/* This week's quests, and which of them are done. */
+const questsThisWeek = (data, bw) => {
+  const week = weekKeyOf(today());
+  const record = (data.quests || []).find((r) => r.weekKey === week);
+  const all = (record?.questIds || []).map((id) => QUEST_POOL.find((q) => q.id === id)).filter(Boolean);
+  return { all, done: all.filter((q) => q.check(data, bw, week)) };
+};
+
 function ProfileTab({ data, bw, persist }) {
   const earnedSet = new Set(TITLES.filter((t) => t.check(data, bw)).map((t) => t.id));
   const equipped =
@@ -14690,26 +15704,9 @@ function ProfileTab({ data, bw, persist }) {
       ? TITLES.find((t) => t.id === data.profile.equippedTitleId)
       : null;
   const xpBreakdown = trainingXPBreakdown(data, bw);
-  const trainingLevel = trainingLevelFromXP(xpBreakdown.total);
   const lootItems = data.loot || [];
 
-  const daysActive = new Set((data.sessions || []).map((s) => s.date)).size;
-  const questBonusWeeks = fullyCompletedQuestWeeks(data, bw);
-  const rankUpEvents = totalRankUpEvents(data, bw);
-
-  const earnedByTier = {
-    daily: daysActive,
-    standard: trainingLevel - 1 + questBonusWeeks,
-    rankup: rankUpEvents,
-    holdbox: (data.loginDates || []).length,
-  };
-  const openedByTier = data.openedChests;
-  const unopenedByTier = {
-    daily: Math.max(0, earnedByTier.daily - openedByTier.daily),
-    standard: Math.max(0, earnedByTier.standard - openedByTier.standard),
-    rankup: Math.max(0, earnedByTier.rankup - openedByTier.rankup),
-    holdbox: Math.max(0, earnedByTier.holdbox - openedByTier.holdbox),
-  };
+  const { byTier: unopenedByTier, bestTier, best: bestChest } = chestsWaiting(data, bw);
 
   const [revealItem, setRevealItem] = useState(null);
   const openChest = (tierKey) => {
@@ -14809,11 +15806,7 @@ function ProfileTab({ data, bw, persist }) {
   const currentWeek = weekKeyOf(today());
   const questRecords = data.quests || [];
 
-  const thisWeekRecord = questRecords.find((r) => r.weekKey === currentWeek);
-  const thisWeekQuests = thisWeekRecord
-    ? thisWeekRecord.questIds.map((id) => QUEST_POOL.find((q) => q.id === id)).filter(Boolean)
-    : [];
-  const completedThisWeek = thisWeekQuests.filter((q) => q.check(data, bw, currentWeek));
+  const { all: thisWeekQuests, done: completedThisWeek } = questsThisWeek(data, bw);
 
   const pastWeeks = questRecords
     .filter((r) => r.weekKey !== currentWeek)
@@ -14825,9 +15818,6 @@ function ProfileTab({ data, bw, persist }) {
       return { weekKey: r.weekKey, done, total: defs.length };
     });
 
-  const unopened = Object.values(unopenedByTier).reduce((a, b) => a + b);
-  // The best chest waiting: the one shown in the den, and picked to begin with.
-  const bestTier = ["rankup", "standard", "holdbox", "daily"].find((key) => unopenedByTier[key] > 0);
   const [chestPick, setChestPick] = useState(null);
   const chestKey = chestPick || bestTier || "daily";
   const chestTier = CHEST_TIERS[chestKey];
@@ -14857,7 +15847,7 @@ function ProfileTab({ data, bw, persist }) {
         cups={earnedTitles.map((t) => t.rarity)}
         title={equipped}
         onTitle={showTitles}
-        chest={bestTier ? { tier: CHEST_TIERS[bestTier], count: unopened } : null}
+        chest={bestChest}
         onChest={() => {
           setChestPick(bestTier);
           goTo(chestsRef);
