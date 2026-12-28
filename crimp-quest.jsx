@@ -346,6 +346,40 @@ const holdMeters = (item) => {
   return ((HOLD_MODELS[item.itemId]?.cm || flat) / 100) * HOLD_LARGER_THAN_LIFE;
 };
 
+/* A PNG's width and height, read from the start of its data URL. */
+const PNG_URL = "data:image/png;base64,";
+const pngSize = (url) => {
+  if (!url?.startsWith(PNG_URL)) return null;
+  const head = atob(url.slice(PNG_URL.length, PNG_URL.length + 32));
+  return [16, 20].map((at) => [0, 1, 2, 3].reduce((n, i) => n * 256 + head.charCodeAt(at + i), 0));
+};
+/* How big a hold really is: its width and height in cm, and what that's
+   called. Null for anything that isn't a hold. Works for loot, catalog items
+   and shop listings alike. */
+const HOLD_SIZES = [
+  [10, "XS"],
+  [20, "S"],
+  [35, "M"],
+  [55, "L"],
+  [Infinity, "XL"],
+];
+const holdSize = (item) => {
+  if (!item?.image || !(item.slot || "wall").startsWith("wall")) return null;
+  const [w, h] = pngSize(item.image) || [item.w || 1, item.h || 1];
+  const itemId = item.itemId || item.holdId || item.id;
+  const isPrefab = item.isPrefab || item.slot === "wallPrefab";
+  const flat = (holdMeters({ isPrefab, w: item.w }) * 100) / (isPrefab ? 1 : HOLD_LARGER_THAN_LIFE);
+  const long = HOLD_MODELS[itemId]?.long || flat * Math.max(1, h / w);
+  const k = long / Math.max(w, h);
+  return { wide: w * k, tall: h * k, long, label: HOLD_SIZES.find(([upTo]) => long <= upTo)[1] };
+};
+/* How much of its place a hold's picture fills. True to scale, the smallest
+   would be specks, so the differences are softened: a hold of a quarter of
+   the length is drawn half as big. */
+const FULL_PICTURE_CM = 72;
+const pictureShare = ({ long }) => Math.min(1, Math.sqrt(long / FULL_PICTURE_CM));
+const sizeText = ({ label, long }) => `${label} · ${Math.round(long)} cm`;
+
 /* Four independent chest tiers, each earned a different way:
    - DAILY: earned by logging your first session of a calendar day.
      Can't drop legendary — this is the low-stakes, frequent chest.
@@ -914,8 +948,10 @@ const HOLD_SHAPES = {
   },
 };
 
-/* Every 3D hold by its catalog id. Filled in by modelledSet below. */
+/* Every 3D hold by its catalog id. Filled in by modelledSet below. `cm` is
+   how wide one is, `long` its longest side. */
 const HOLD_MODELS = {};
+const longSide = ({ cm, mesh }) => cm * Math.max(1, mesh.height / mesh.width);
 
 const drawToDataUrl = (w, h, paint) => {
   const canvas = document.createElement("canvas");
@@ -939,6 +975,9 @@ const modelledSet = ({ id, name, rarity, ramp, gloss, light, shapes }) => {
       ramp,
       gloss,
       cm,
+      get long() {
+        return longSide(this);
+      },
       height: HOLD_SHAPES[shape],
       get mesh() {
         return (mesh = mesh || meshFromHeight(HOLD_SHAPES[shape]));
@@ -1811,11 +1850,15 @@ for (const [setId, set] of Object.entries(SCULPTED_SETS)) {
     for (const key of ["outline", "peaks", "faces", "bolts", "logo", "shine"]) hold[key] = numbers(texts[key]);
     hold.ridge = smoothLine(numbers(texts.ridge));
     hold.dish = numbers(texts.dish)[0];
-    const width = Math.max(...hold.outline.map((p) => p[0])) - Math.min(...hold.outline.map((p) => p[0]));
+    const [width, tall] = [0, 1].map((axis) => {
+      const along = hold.outline.map((p) => p[axis]);
+      return Math.max(...along) - Math.min(...along);
+    });
     let mesh = null;
     HOLD_MODELS[`${setId}_${texts.number || i + 1}`] = {
       ...paint,
       cm: width * set.cmPerPixel,
+      long: Math.max(width, tall) * set.cmPerPixel,
       get mesh() {
         return (mesh =
           mesh || finishMesh(hold.peaks.length ? facetedMesh(hold) : sculptedMesh(hold), paintedDots(hold, paint)));
@@ -1828,6 +1871,9 @@ for (const [setId, set] of Object.entries(SCULPTED_SETS)) {
     HOLD_MODELS[`${setId}_${number}`] = {
       ...paint,
       cm: other.cm * size,
+      get long() {
+        return longSide(this);
+      },
       get mesh() {
         if (mesh) return mesh;
         const { points, dots } = other.mesh;
@@ -3628,6 +3674,7 @@ for (const [rarity, shapes] of Object.entries(GYM_HOLDS)) {
     let mesh = null;
     HOLD_MODELS[id] = {
       colored: true,
+      long: size,
       gloss: 0.15,
       slick: !!slick,
       // The colors it comes in: a macro only has its maker's own.
@@ -4793,9 +4840,13 @@ const migrateNames = (data) => ({
 });
 
 /* Walls used to open at lower levels. One that already had holds on it then
-   stays open, or they'd be stuck there. Worked out once per save. */
-const migrateOpenWalls = (data) =>
-  data.openWalls ? data : { ...data, openWalls: [...new Set(data.wallHolds.map((w) => w.wallId || "backyard"))] };
+   stays open, or they'd be stuck there. */
+const migrateOpenWalls = (data) => {
+  const open = data.openWalls || data.wallHolds.map((w) => w.wallId).filter(Boolean);
+  // Holds from before there was a choice of walls are in the basement.
+  const oldest = data.wallHolds.some((w) => !w.wallId) ? ["basement"] : [];
+  return { ...data, openWalls: [...new Set([...open, ...oldest])] };
+};
 
 const isValidSave = (d) => !!d && typeof d === "object" && !!d.profile && Array.isArray(d.entries);
 
@@ -16995,6 +17046,7 @@ function WallEditor({ data, persist, def, onClose }) {
 
   const wall = view && wallSize(view.zoom);
   const selected = placed.find((p) => p.hold.id === selectedId);
+  const armed = tray.find((i) => i.id === armedId);
   const hint =
     msg ||
     (drag
@@ -17003,8 +17055,8 @@ function WallEditor({ data, persist, def, onClose }) {
           ? "Let go to take it off the wall."
           : "Drag it up onto the wall."
         : "Green fits. Red gets nudged to the nearest gap."
-      : armedId
-      ? "Tap the wall to place it."
+      : armed
+      ? `${armed.name || "Hold"}, ${sizeText(holdSize(armed))}. Tap the wall to place it.`
       : selected
       ? selected.item.name || "Hold selected."
       : "Drag holds up from the tray. Pinch to zoom.");
@@ -17116,11 +17168,15 @@ function WallEditor({ data, persist, def, onClose }) {
               data-tray-id={item.id}
               title={item.name}
               style={{
+                position: "relative",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
                 width: 60,
                 height: 60,
                 flexShrink: 0,
                 boxSizing: "border-box",
-                padding: 6,
+                padding: 4,
                 // Sideways swipes scroll the tray; upward ones reach us as a drag.
                 touchAction: "pan-x",
                 cursor: "grab",
@@ -17129,18 +17185,7 @@ function WallEditor({ data, persist, def, onClose }) {
                 opacity: drag?.item.id === item.id ? 0.35 : 1,
               }}
             >
-              <img
-                src={item.image}
-                alt={item.name || item.rarity}
-                draggable={false}
-                style={{
-                  width: "100%",
-                  height: "100%",
-                  objectFit: "contain",
-                  imageRendering: "pixelated",
-                  pointerEvents: "none",
-                }}
-              />
+              <TilePicture item={item} />
             </div>
           ))}
         </div>
@@ -17400,8 +17445,10 @@ const fitPicture = (src, [w, h]) => {
   return { w: sw, h: sh, data };
 };
 
-/* A single hold's picture, sized to fit its place in the counter. */
-const goodsPicture = (listing, [w, h]) => {
+/* A single hold's picture, sized for its place in the counter: small ones
+   leave room around them. */
+const goodsPicture = (listing, room) => {
+  const [w, h] = room.map((side) => side * pictureShare(holdSize(listing)));
   const model = holdModel({ itemId: listing.holdId, color: listing.color });
   if (model) return modelPicture(model, w, h);
   return fitPicture(listing.image, [w, h]);
@@ -17559,7 +17606,8 @@ function ShopTab({ data, persist }) {
         }
       : listing && {
           name: listing.name,
-          note: RARITY[listing.rarity].label,
+          note: `${RARITY[listing.rarity].label} · ${sizeText(holdSize(listing))}`,
+          hold: listing,
           rarity: listing.rarity,
           sold: isSold(listing.id),
           price: RARITY_BUY_PRICE[listing.rarity],
@@ -17605,8 +17653,9 @@ function ShopTab({ data, persist }) {
 
         {offer ? (
           <>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, marginBottom: 8 }}>
-              <span style={{ fontFamily: "'VT323', monospace", fontSize: 22, lineHeight: 1, color: C.bone }}>{offer.name}</span>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 8 }}>
+              {offer.hold && <BesideHand item={offer.hold} width={72} height={40} />}
+              <span style={{ fontFamily: "'VT323', monospace", fontSize: 22, lineHeight: 1, color: C.bone, flex: 1 }}>{offer.name}</span>
               <span
                 style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 8, whiteSpace: "nowrap", color: RARITY[offer.rarity].color }}
               >
@@ -17646,6 +17695,65 @@ function ShopTab({ data, persist }) {
    entirely client-side via FileReader, merged into the effective catalog
    by getEffectiveCatalog(). */
 
+/* What goes in an item's tile. Holds are drawn bigger or smaller by their
+   real size, which is also in the corner. The tile must be `relative`. */
+function TilePicture({ item }) {
+  const size = holdSize(item);
+  const share = `${size ? pictureShare(size) * 100 : 100}%`;
+  return (
+    <>
+      <img
+        src={item.image}
+        alt={item.name || item.rarity}
+        draggable={false}
+        style={{ width: share, height: share, objectFit: "contain", imageRendering: "pixelated", pointerEvents: "none" }}
+      />
+      {size && (
+        <span style={{ ...pixelFont(6, C.bone), position: "absolute", left: 0, bottom: 0, padding: "2px 1px 1px 2px", background: C.panelHi, pointerEvents: "none" }}>
+          {size.label}
+        </span>
+      )}
+    </>
+  );
+}
+
+/* A hold beside a hand, both to scale. */
+const HAND = [
+  "......##......",
+  "...##.##.##...",
+  "...##.##.##...",
+  "...##.##.##...",
+  "...##.##.##.##",
+  "...##.##.##.##",
+  "...##.##.##.##",
+  "...##.##.##.##",
+  "...##.##.##.##",
+  "...###########",
+  "#..###########",
+  "##.###########",
+  "##############",
+  ".#############",
+  "..############",
+  "...##########.",
+  "....########..",
+  ".....#######..",
+  ".....#######..",
+]; // one pixel is a centimetre
+const [HAND_WIDE, HAND_TALL] = [HAND[0].length, HAND.length];
+function BesideHand({ item, width, height }) {
+  const size = holdSize(item);
+  const gap = 8;
+  const k = Math.min((width - gap) / (size.wide + HAND_WIDE), height / Math.max(size.tall, HAND_TALL));
+  return (
+    <div role="img" aria-label={`${item.name || "Hold"} next to a hand: ${sizeText(size)}`} style={{ display: "flex", alignItems: "flex-end", justifyContent: "center", gap, width, height }}>
+      <img src={item.image} alt="" style={{ width: size.wide * k, height: size.tall * k, imageRendering: "pixelated" }} />
+      <svg width={HAND_WIDE * k} height={HAND_TALL * k} viewBox={`0 0 ${HAND_WIDE} ${HAND_TALL}`} shapeRendering="crispEdges" style={{ flexShrink: 0 }}>
+        <path d={HAND.map((row, y) => [...row].map((ch, x) => (ch === "#" ? `M${x} ${y}h1v1h-1z` : "")).join("")).join("")} fill={C.boneDim} />
+      </svg>
+    </div>
+  );
+}
+
 /* Runs things one at a time, so the page can respond in between. */
 const waitingTurns = [];
 const nextTurn = () => {
@@ -17679,13 +17787,7 @@ function ItemPicture({ item }) {
   }, []);
   return (
     <span ref={ref} style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center" }}>
-      {seen && (
-        <img
-          src={item.image}
-          alt={item.name}
-          style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain", imageRendering: "pixelated" }}
-        />
-      )}
+      {seen && <TilePicture item={item} />}
     </span>
   );
 }
@@ -17975,6 +18077,7 @@ function ItemsPage({ data, persist }) {
                     onClick={() => setSelectedKey(isSelected ? null : key)}
                     title={item.name}
                     style={{
+                      position: "relative",
                       width: 48,
                       height: 48,
                       border: `2px solid ${isSelected ? C.cyan : RARITY[item.rarity].color}`,
@@ -18021,6 +18124,7 @@ function ItemsPage({ data, persist }) {
                   <div style={{ fontFamily: "'VT323', monospace", fontSize: 14, color: RARITY[item.rarity].color }}>
                     {slotLabel(item.slot)} · {RARITY[item.rarity].label} · {item.source}
                     {item.setName ? ` · ${item.setName}` : ""}
+                    {holdSize(item) ? ` · ${sizeText(holdSize(item))}` : ""}
                   </div>
                   {item.source === "custom" && (
                     <div style={{ display: "flex", gap: 10, marginTop: 6 }}>
@@ -18409,6 +18513,7 @@ function LootReveal({ item, chest, fused, isNew, left, onNext, onClose }) {
   };
   const rarity = RARITY[item.rarity];
   const { color } = rarity;
+  const size = holdSize(item);
   const slotLabel = item.isPrefab
     ? "WALL PREFAB"
     : { scene: "NEW MENU SCENE", wall: "WALL HOLD" }[item.slot] || GEAR_SLOTS.find((s) => s.key === item.slot)?.label || (item.slot || "").toUpperCase();
@@ -18439,6 +18544,7 @@ function LootReveal({ item, chest, fused, isNew, left, onNext, onClose }) {
             <div style={{ display: "inline-flex", gap: 8 }}>
               <span style={{ ...pixelFont(10, C.bgDeep), padding: "7px 9px 5px 10px", background: color }}>{rarity.label}</span>
               {isNew && <span style={{ ...pixelFont(10, C.bgDeep), padding: "7px 9px 5px 10px", background: C.green }}>NEW</span>}
+              {size && <span style={{ ...pixelFont(10, C.bone), padding: "7px 9px 5px 10px", background: C.panelHi }}>{sizeText(size)}</span>}
             </div>
             <div style={{ ...pixelFont(15, C.bone), lineHeight: 1.4, marginTop: 14, textShadow: `3px 3px 0 ${C.bgDeep}` }}>{item.name || `${slotLabel} TOKEN`}</div>
             <div style={{ ...textFont(19, C.bone), marginTop: 4, textShadow: `2px 2px 0 ${C.bgDeep}` }}>{slotLabel}</div>
@@ -20335,11 +20441,7 @@ function ProfileTab({ data, bw, persist }) {
                     }}
                   >
                     {item.image ? (
-                      <img
-                        src={item.image}
-                        alt={item.name}
-                        style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain", imageRendering: "pixelated" }}
-                      />
+                      <TilePicture item={item} />
                     ) : (
                       <span style={pixelFont(14, C.boneDim)}>?</span>
                     )}
@@ -20372,7 +20474,7 @@ function ProfileTab({ data, bw, persist }) {
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 12 }}>
             <div
               style={{
-                width: 76,
+                width: holdSize(selected) ? 112 : 76,
                 height: 76,
                 flexShrink: 0,
                 boxSizing: "border-box",
@@ -20381,19 +20483,26 @@ function ProfileTab({ data, bw, persist }) {
                 border: `2px solid ${RARITY[selected.rarity].color}`,
               }}
             >
-              {selected.image && (
-                <img
-                  src={selected.image}
-                  alt={selected.name}
-                  style={{ width: "100%", height: "100%", objectFit: "contain", imageRendering: "pixelated" }}
-                />
+              {holdSize(selected) ? (
+                <BesideHand item={selected} width={98} height={62} />
+              ) : (
+                selected.image && (
+                  <img
+                    src={selected.image}
+                    alt={selected.name}
+                    style={{ width: "100%", height: "100%", objectFit: "contain", imageRendering: "pixelated" }}
+                  />
+                )
               )}
             </div>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ ...textFont(20, C.bone), lineHeight: 1 }}>
                 {selected.name || `${selectedSlot?.label || selected.slot.toUpperCase()} TOKEN`}
               </div>
-              <div style={{ ...pixelFont(8, RARITY[selected.rarity].color), margin: "6px 0 8px" }}>{RARITY[selected.rarity].label}</div>
+              <div style={{ ...pixelFont(8, RARITY[selected.rarity].color), margin: "6px 0 8px" }}>
+                {RARITY[selected.rarity].label}
+                {holdSize(selected) && <span style={{ color: C.bone }}> · {sizeText(holdSize(selected))}</span>}
+              </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                 {selectedSlot && (
                   <Btn small color={isWorn ? C.panelHi : C.cyan} onClick={() => wearItem(selected.slot, isWorn ? NOTHING : selected.id)}>
