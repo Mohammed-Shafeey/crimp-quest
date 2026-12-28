@@ -596,7 +596,7 @@ const GEAR_CATALOG = {
       gearItem("wild_climb_pantera_v2", "Wild Climb Pantera V2")
     ],
     legendary: [
-      gearItem("drago", "La Sportiva Drago"),
+      gearItem("drago", "Scarpa Drago"),
       gearItem("scarpa_drago_lv", "Scarpa Drago LV")
     ],
     rare: [
@@ -607,7 +607,7 @@ const GEAR_CATALOG = {
     ],
     epic: [
       gearItem("boreal_mutant", "Boreal Mutant"),
-      gearItem("la_sportiva_instinct_vsr", "La Sportiva Instinct VSR")
+      gearItem("la_sportiva_instinct_vsr", "Scarpa Instinct VSR")
     ]
   },
   harness: {
@@ -4484,8 +4484,13 @@ const redrawGear = (data) => ({
   loot: data.loot.map((i) => isBuiltInGear(i) ? { ...i, image: gearPicture(i.itemId) } : i),
   has3dGear: true
 });
+const RENAMED = { "La Sportiva Drago": "Scarpa Drago", "La Sportiva Instinct VSR": "Scarpa Instinct VSR" };
+const migrateNames = (data) => ({
+  ...data,
+  loot: data.loot.map((i) => i.slot === "shoes" && i.itemId && RENAMED[i.name] ? { ...i, name: RENAMED[i.name] } : i)
+});
 const isValidSave = (d) => !!d && typeof d === "object" && !!d.profile && Array.isArray(d.entries);
-const migrateSave = (data) => [migrateStarterLootTier, migrateOpenedChests, migrateRetiredHolds, migrateSetPictures].reduce(
+const migrateSave = (data) => [migrateStarterLootTier, migrateOpenedChests, migrateRetiredHolds, migrateSetPictures, migrateNames].reduce(
   // In this order: opened chests may be counted from holds that go next.
   (save, migrate) => migrate(save),
   { ...data, sessions: data.sessions || [] }
@@ -9963,6 +9968,7 @@ const bareFoot = (s, skin) => [
   }
 ];
 const CHALK = "#fbf8f2";
+const darker = (hex, k) => `#${hexColor(hex).map((v) => Math.round(v * k * 255).toString(16).padStart(2, "0")).join("")}`;
 const label = (x, y, cy, w, h) => Math.abs(x) < w && Math.abs(y - cy) < h;
 const BAG_HALF = 0.082;
 const FUR_BUMPS = (x, y, z) => Math.sin(x * 95 + Math.sin(y * 40) * 1.5) * Math.sin(y * 70 + z * 50);
@@ -9988,7 +9994,7 @@ const ANIMAL_BAGS = {
         blend: 0.012,
         parts: [[solid(shag.c, 0.115, (x, y, z) => (shag.d(x, y, z) - 6e-3 * FUR_BUMPS(x, y, z)) * 0.8), look], ...arm(-1), ...arm(1)]
       },
-      { parts: [[egg([0, 0.1, -0.01], [0.055, 0.02, 0.05]), CHALK]] }
+      { parts: [[egg([0, 0.1, -0.01], [0.055, 0.02, 0.05]), darker("#5a2e17", 0.5)]] }
     ];
   },
   moritz_chalk_bag: () => {
@@ -10008,7 +10014,7 @@ const ANIMAL_BAGS = {
       return (d - (y < 0.06 ? 5e-3 * FUR_BUMPS(x, y, z) : 0)) * 0.8;
     });
     const ear = (s) => [bone([s * 0.09, 5e-3, 0], [s * 0.13, -0.06, 0.015], 0.02, 0.028), orange];
-    return [{ blend: 0.01, parts: [[body, paint], ear(-1), ear(1)] }, { parts: [[egg([0, 0.085, 0], [0.066, 0.026, 0.066]), CHALK]] }];
+    return [{ blend: 0.01, parts: [[body, paint], ear(-1), ear(1)] }, { parts: [[egg([0, 0.085, 0], [0.066, 0.026, 0.066]), darker(orange, 0.5)]] }];
   }
 };
 const bagShape = ({ main, rim, patch }) => {
@@ -10018,19 +10024,29 @@ const bagShape = ({ main, rim, patch }) => {
     return (Math.hypot(Math.max(u, 0), Math.max(w, 0)) + Math.min(Math.max(u, w), 0) - 0.018) * 0.9;
   });
   const paint = (x, y, z) => y > BAG_HALF - 0.022 ? rim : z > -0.03 && label(x, y, -0.01, 0.026, 0.02) ? patch : main;
-  return [{ parts: [[body, paint]] }, { parts: [[egg([0, BAG_HALF, 0], [0.062, 0.026, 0.058]), CHALK]] }];
+  return [{ parts: [[body, paint]] }, { parts: [[egg([0, BAG_HALF, 0], [0.062, 0.026, 0.058]), darker(rim, 0.5)]] }];
 };
 const wornBag = (id) => {
   const k = 0.8;
-  const kx = id === "shark_chalk_bag" ? -k : k;
+  const shark = id === "shark_chalk_bag";
+  const kx = shark ? -k : k;
+  const [cos, sin, cosY, sinY] = (shark ? [0.4, 0.75] : [0, 0]).flatMap((a) => [Math.cos(a), Math.sin(a)]);
+  const toBag = (x, y, z) => {
+    const out = x * cosY + z * sinY;
+    return [(out * cos + y * sin) / kx, (y * cos - out * sin) / k, (z * cosY - x * sinY) / k];
+  };
+  const toHip = ([x, y, z]) => {
+    const out = x * kx * cos - y * k * sin;
+    return [out * cosY - z * k * sinY, x * kx * sin + y * k * cos, z * k * cosY + out * sinY];
+  };
   const { groups, marks = [] } = ITEM_MODELS[id]();
   const patches = marks.filter(([, print]) => Array.isArray(print) && print.length > 3).map(([at, print, colors]) => ({ at, w: print[0].length * 16e-4, h: print.length * 16e-4, color: Object.values(colors)[0] }));
   const patchAt = (x, y, z) => patches.find(({ at, w, h }) => z > at[2] - 0.04 && label(x - at[0], y, at[1], w, h))?.color;
   return groups.map(({ blend, parts }) => ({
     blend: blend && blend * k,
     parts: parts.map(([s, color]) => [
-      solid([s.c[0] * kx, s.c[1] * k, s.c[2] * k], s.r * k, (x, y, z) => s.d(x / kx, y / k, z / k) * k),
-      (x, y, z) => patchAt(x / kx, y / k, z / k) || (typeof color === "function" ? color(x / kx, y / k, z / k) : color)
+      solid(toHip(s.c), s.r * k, (x, y, z) => s.d(...toBag(x, y, z)) * k),
+      (x, y, z) => patchAt(...toBag(x, y, z)) || (typeof color === "function" ? color(...toBag(x, y, z)) : color)
     ])
   }));
 };
@@ -10235,14 +10251,14 @@ const bagStrap = (points, r, color, flat = 2.6) => {
   const reach = Math.max(...line.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1])));
   return { parts: [[solid([...c, z0], reach + r / 50, (x, y, z) => overlap(away(x, y) - r / 100, Math.abs(z - z0) - r / 100 / flat)), color]] };
 };
-const bagMouth = (w, deep, rim, y = BAG_TALL, fleece = "#d9d3e2") => {
+const bagMouth = (w, deep, rim, y = BAG_TALL) => {
   const ring2 = (R, r, at) => solid(bagPoint([0, at, 0]), (R + r) / 100, (x, Y, z) => {
     const k = Math.sqrt(x * x + (z / deep) ** 2) - R / 100;
     return (Math.sqrt(k * k + (Y - (at - BAG_TALL / 2) / 100) ** 2) - r / 100) * 0.8;
   });
   return [
-    { parts: [[ring2(w - 0.4, 0.75, y), rim]] },
-    { blend: 0.01, parts: [[ring2(w - 1.7, 0.8, y - 0.3), fleece], [egg(bagPoint([0, y - 0.6, 0]), [(w - 2) / 100, 0.016, (w - 2) * deep / 100]), CHALK]] }
+    { parts: [[ring2(w - 0.4, 0.85, y + 0.2), rim]] },
+    { parts: [[solid(bagPoint([0, y, 0]), w / 100, (x, Y, z) => overlap(Math.sqrt(x * x + (z / deep) ** 2) - (w - 0.5) / 100, Math.abs(Y - (y - 0.2 - BAG_TALL / 2) / 100) - 4e-3) * 0.8), darker(rim, 0.5)]] }
   ];
 };
 const bagPulledShut = (w, deep, color, high = 3.4) => {
@@ -10817,8 +10833,9 @@ const ITEM_MODELS = {
             ["#b52418", 0, "0,0.8 28,0.8", 0.17, 0.8]
           ]
         }),
-        bagPulledShut(8.8, 0.8, "#33313f", 1.8),
-        bagStrap("-2.6,24,2 2,28.6,2 5.4,28.8,2 8,24,2", 0.75, GREY),
+        ...bagMouth(9.2, 0.8, "#33313f"),
+        // the hanging loop, sewn to the side of the rim
+        bagCord("4.4,21.6,-6.4 4.4,25.6,-6.2 5.6,28.6,-5.6 7.8,28.4,-4 9.3,25.4,-1.8 9.4,21.6,-1.2", 0.68, "#33313f"),
         bagCord("7.6,19,5.4 10.8,17.6,3.4 11.8,12,3 12.8,6,3 12.8,2,3", 0.5, "#ff8a2c"),
         bagBall([12.8, 1.6, 3], [0.8, 1.3, 0.8], "#c93a18")
       ],
@@ -10859,12 +10876,24 @@ const ITEM_MODELS = {
           ["#c08a5a", 0.2, "0,5.8 28,6.6", 0.17, 0.8],
           ["#e0982a", 0.4, "-1,14 -1,22 29,22 29,14"],
           ["#ffd27a", 0.4, "0,14.8 28,14.8", 0.17, 0.8],
+          [INK, 0.5, "-1,21.6 -1,26 29,26 29,21.6"],
           ["#e9c493", 0.5, "7.6,1.6 7.6,5.2 13.6,5.2 13.6,1.6"]
         ]
       }),
-      // the brim, and the crown of the hat on top
-      { parts: [[solid(bagPoint([0, 22.2, 0]), 0.1, (x, y, z) => overlap(Math.sqrt(x * x + (z / 0.85) ** 2) - 0.09, Math.abs(y - 0.102) - 0.01) * 0.8 - 2e-3), GREY]] },
-      { parts: [[solid(bagPoint([0, 26, 0]), 0.08, (x, y, z) => overlap(Math.sqrt(x * x + (z / 0.85) ** 2) - 0.056, Math.abs(y - 0.135) - 0.026) * 0.8 - 4e-3), cloth("#eaa233", "#f5b94e", 0.2)]] },
+      ...bagMouth(8.4, 0.85, INK),
+      // a flat tab of cloth, sewn to the back of the rim
+      {
+        parts: [
+          [
+            solid(bagPoint([-0.6, 26, -6.4]), 0.085, (x, y, z) => {
+              const [a, b] = [Math.abs(x + 6e-3) - 0.05, Math.abs(y - (26.2 - BAG_TALL / 2) / 100) - 0.034];
+              const flat = Math.hypot(Math.max(a, 0), Math.max(b, 0)) + Math.min(Math.max(a, b), 0) - 8e-3;
+              return overlap(flat, Math.abs(z + 0.064 - 4e-3 * Math.sin(x * 40)) - 5e-3) * 0.8;
+            }),
+            (x, y) => Math.abs(y - (29 - BAG_TALL / 2) / 100) < 22e-4 ? "#ffd27a" : cloth("#eaa233", "#f5b94e", 0.2)(x, y, 0)
+          ]
+        ]
+      },
       bagCord("1.4,18.4,8.4 1.6,14.4,8.2 1.4,10.4,8 -0.4,6.4,8", 0.42, INK),
       bagBall([1.4, 18.6, 8], [1.5, 1.4, 1], GREY),
       bagBall([1.7, 14, 8], [1.5, 1.4, 1], "#4d4b5c"),
@@ -10964,17 +10993,29 @@ const ITEM_MODELS = {
   shark_chalk_bag: () => {
     const [skin, back, belly, gum] = ["#8f95aa", "#747a92", "#f3f2f6", "#e0566c"];
     const at = (x, y, z) => [x / 100, y / 100, z / 100];
+    const jaws = egg(at(-13.2, -0.6, 0), at(8.6, 5, 6.2), 0.12);
+    const head = egg(at(-3.6, 0.4, 0), at(10.4, 7.6, 7.4));
+    const tailEnd = bone(at(2, 0.6, 0), at(13, 1.6, 0), 0.055, 0.016);
+    const body = solid(at(1, 0.6, 0), 0.17, (x, y, z) => {
+      const [a, b] = [head.d(x, y, z), tailEnd.d(x, y, z)];
+      const t = clamp(0.5 + 0.5 * (b - a) / 0.03);
+      return Math.max(b + (a - b) * t - 0.03 * t * (1 - t), -jaws.d(x, y, z)) * 0.9;
+    });
     const paint = (X, Y, Z) => {
-      const [x, y, z] = [X * 100, Y * 100, Z * 100];
-      const lip = -1.6 + 0.045 * (z * z) * 0.6 + Math.max(0, x + 11) * 0.16;
-      if (x < -3.6 && y < lip && y > lip - 2.9) {
-        const tooth = Math.abs((Math.atan2(z, -x - 1) * 7 + 90) / 1.7 % 1 - 0.5) * 2;
-        return y > lip - 1.5 * tooth || y < lip - 2.9 + 1.3 * (1 - tooth) ? "#ffffff" : gum;
-      }
-      if (x > 0.2 && x < 4 && Math.abs(y - 0.4) < 2.4 && (x + 90) % 1.5 < 0.5) return "#5b6078";
-      if (y < -2.4 + Math.max(0, x) * 0.12) return belly;
+      const [x, y] = [X * 100, Y * 100];
+      const lip = jaws.d(X, Y, Z);
+      if (lip < 4e-3) return lip < -2e-3 || x > -9 ? darker(gum, 0.45) : gum;
+      if (lip < 0.011) return "#d9dbe6";
+      if (x > 0.6 && x < 4.4 && Math.abs(y - 0.4) < 2.4 && (x + 90) % 1.5 < 0.5) return "#5b6078";
+      if (y < -2.8 + Math.max(0, x) * 0.12) return belly;
       return y > 4.6 - Math.max(0, x) * 0.2 ? back : skin;
     };
+    const teeth = Array.from({ length: 11 }, (_, i) => {
+      const a = (i + 0.25) / 11 * 2 * Math.PI;
+      const [y, z] = [Math.sin(a), Math.cos(a)];
+      const x = -10.1 + 1.1 * Math.abs(z) + (y < 0 ? 0.7 : 0);
+      return [bone(at(x + 0.3, -0.9 + y * 4.5, z * 5.6), at(x - 0.3, -0.9 + y * 3.5, z * 4.5), 85e-4, 3e-3), "#ffffff"];
+    });
     const fin = (points, thick, z, tilt = 0) => {
       const line = numbers(points).map((p) => p.map((v) => v / 100));
       const c = [0, 1].map((k) => line.reduce((sum, p) => sum + p[k], 0) / line.length);
@@ -10983,15 +11024,11 @@ const ITEM_MODELS = {
       return solid([...c, z / 100], r + 0.01, (x, y, Z) => overlap(flat(x, y) - 4e-3, Math.abs(Z - z / 100 - (c[1] - y) * tilt) - thick / 100) * 0.8);
     };
     return {
-      view: { turn: 0.5, nod: -0.2 },
+      view: { turn: 0.86, nod: -0.4, roll: 0.62 },
       groups: [
-        {
-          blend: 0.03,
-          parts: [
-            [egg(at(-3.4, 0.6, 0), at(9.4, 7, 6.8)), paint],
-            [bone(at(2, 0.6, 0), at(13, 1.6, 0), 0.055, 0.016), paint]
-          ]
-        },
+        { parts: [[body, paint]] },
+        { parts: [[egg(at(-5.6, -3.4, 0), at(2.4, 2.2, 3.6)), CHALK]] },
+        { parts: teeth },
         { parts: [[fin("-3,5.6 1.4,12.4 3.6,12.6 3.2,5", 0.7, 0), back]] },
         { parts: [[fin("12,1.4 16.6,10.6 19,11 16,2 18.6,-4 16.4,-4.6", 0.6, 0), back]] },
         { parts: [[fin("-2,-3 3.4,-8.6 5.6,-8.4 3.4,-2.4", 0.6, 5.6, 0.7), back]] },
@@ -11021,7 +11058,7 @@ const ITEM_MODELS = {
       view: { turn: -0.12, nod: -0.24 },
       groups: [
         { parts: [[solid([0, 0, 0], 0.18, hide), fur]] },
-        ...placeGroups(bagMouth(9.2, 0.85, orange, BAG_TALL, "#ffb183"), [0, -0.012, 0]),
+        ...placeGroups(bagMouth(9.2, 0.85, orange), [0, -0.012, 0]),
         ear(-1),
         ear(1),
         ...[-1, 1].map((s) => ({ parts: [[egg(at(s * 5, 0.8, 9.6), at(3.5, 3.6, 1.8)), "#ffffff"]] }))
@@ -11888,88 +11925,123 @@ const hinged = (shape, [hx, hy, hz], angle, along = "x") => {
   const c = along === "x" ? [shape.c[0], hy + (cy - hy) * cos - (cz - hz) * sin, hz + (cz - hz) * cos + (cy - hy) * sin] : [hx + (shape.c[0] - hx) * cos + (cy - hy) * sin, hy + (cy - hy) * cos - (shape.c[0] - hx) * sin, cz];
   return { shape: solid(c, shape.r, (x, y, z) => shape.d(...inside(x, y, z))), inside };
 };
-const CHEST = { half: 0.31, deep: 0.21, tall: 0.27, lid: 0.165 };
+const CHEST = { half: 0.27, deep: 0.225, tall: 0.25, lid: 0.205 };
 const CHEST_STYLES = {
-  daily: { wood: ["#8a5230", "#7a4628"], seam: "#4a2a1c", metal: "#b9c6d8", rivet: "#eef4fb", dark: "#74839c", clip: "#3a8fe0" },
-  standard: { wood: ["#5b3524", "#4d2c1f"], seam: "#2c1814", metal: "#f2b51f", rivet: "#fff0a0", dark: "#b0720f", clip: "#e5343a", studs: true },
-  rankup: { wood: ["#7a3fc0", "#6a33ab"], seam: "#3d1b6e", metal: "#e08a2c", rivet: "#ffe08a", dark: "#94501a", clip: "#ff4d8d", gems: true }
+  daily: { panel: ["#9a5a30", "#83482a", "#b06c3c"], seam: "#4a2618", metal: "#9db4cc", shine: "#f4faff", inlay: "#647c9a", lock: "#d5e2f0" },
+  standard: { panel: ["#5a2f1c", "#48241a", "#6c3b22"], seam: "#28130f", metal: "#f0ae16", shine: "#fff3a6", inlay: "#b5720c", lock: "#ffd23f" },
+  rankup: { panel: ["#5a1fbe", "#451399", "#7230dc"], cloth: true, metal: "#b86c1a", shine: "#ffcb62", inlay: "#64330f", lock: "#f7ae2a" }
 };
-const chestShape = (style, open, inner) => {
-  const { wood: wood2, seam, metal, rivet, dark, clip, studs, gems } = style;
+const boxDistance = (x, y, z, w, h, d, r) => {
+  const [a, b, e] = [Math.abs(x) - w + r, Math.abs(y) - h + r, Math.abs(z) - d + r];
+  const [i, j, k] = [Math.max(a, 0), Math.max(b, 0), Math.max(e, 0)];
+  return Math.sqrt(i * i + j * j + k * k) + Math.min(Math.max(a, b, e), 0) - r;
+};
+const chestShape = ({ panel, seam, cloth: cloth2, metal, shine, inlay, lock }, open, inner) => {
   const { half, deep, tall, lid } = CHEST;
-  const bands = (x, along) => {
-    const edge = half - Math.abs(x);
-    const band = Math.abs(Math.abs(x) - 0.125);
-    if (edge < 0.045 || band < 0.022) {
-      const rivets = (along + 9) / 0.068 % 1 - 0.5;
-      const off = edge < 0.045 ? edge - 0.022 : band;
-      return Math.hypot(rivets * 0.068, off) < 0.011 ? rivet : metal;
-    }
-    return null;
-  };
-  const planks = (x, along, width) => {
-    const plank = (along + 9) / width;
-    if (plank % 1 < 0.13) return seam;
-    return noise(x * 9 + Math.floor(plank) * 5, along * 40) > 0.55 ? wood2[1] : wood2[0];
-  };
-  const base = roundBox([0, tall / 2, 0], [half, tall / 2, deep], 0.014);
-  const hollow2 = roundBox([0, tall / 2 + 0.06, 0], [half - 0.035, tall / 2 + 0.03, deep - 0.035], 0.01);
-  const box2 = solid(base.c, base.r, (x, y, z) => Math.max(base.d(x, y, z), -hollow2.d(x, y, z)));
-  const boxPaint = (x, y, z) => {
-    if (hollow2.d(x, y, z) < 6e-3) return inner;
-    if (y > tall - 0.045 || y < 0.04) return Math.abs(y - (y < 0.04 ? 0.04 : tall - 0.045)) < 6e-3 ? dark : metal;
-    if (Math.abs(x) > half - 4e-3) return Math.abs(z) > deep - 0.04 ? metal : planks(z, y, 0.066);
-    return bands(x, y) || planks(x, y, 0.066);
-  };
-  const barrel = (x, y, z, k) => (Math.hypot(z / (deep - k), (y - tall) / (lid - k)) - 1) * (lid - k);
-  const shut = solid(
-    [0, tall + lid / 2, 0],
-    half + 0.12,
-    (x, y, z) => Math.max(Math.max(barrel(x, y, z, 0), -barrel(x, y, z, 0.03), Math.abs(x) - half, tall + 4e-3 - y), Math.min(0, Math.abs(x) - half + 0.03)) * 0.85
-  );
-  const ends = solid([0, tall + lid / 2, 0], half + 0.12, (x, y, z) => Math.max(barrel(x, y, z, 0), half - 0.03 - Math.abs(x), Math.abs(x) - half, tall + 4e-3 - y) * 0.85);
-  const hinge = [0, tall, -deep];
-  const angle = -open * 1.75;
-  const top = hinged(shut, hinge, angle);
-  const sides = hinged(ends, hinge, angle);
-  const lidPaint = (px, py, pz) => {
-    const [x, y, z] = top.inside(px, py, pz);
-    if (barrel(x, y, z, 0.03) < 0.012 && Math.abs(x) < half - 0.028) return inner;
-    if (y < tall + 0.036) return y > tall + 0.03 ? dark : metal;
-    if (Math.abs(x) > half - 4e-3) return barrel(x, y, z, 0) > -0.032 ? metal : planks(z, y, 0.06);
-    const round = Math.atan2(z / deep, (y - tall) / lid) * 0.19;
-    return bands(x, round) || planks(x, round, 0.075);
-  };
-  const groups = [
-    { parts: [[box2, boxPaint]] },
-    { parts: [[top.shape, lidPaint], [sides.shape, lidPaint]] }
-  ];
-  const plate = roundBox([0, tall - 0.035, deep + 8e-3], [0.042, 0.048, 0.012], 8e-3);
-  groups.push({ parts: [[plate, (x, y) => Math.hypot(x, y - tall + 0.03) < 0.011 ? "#1b1730" : metal]] });
-  if (open < 0.05) {
-    const c = [0, tall - 0.075, deep + 0.034];
-    const ring2 = solid(c, 0.08, (x, y, z) => {
-      const [u, v] = [x - c[0], y - c[1]];
-      const oval = Math.hypot(u, Math.max(0, Math.abs(v) - 0.026)) - 0.03;
-      return Math.hypot(oval, z - c[2]) - 95e-4;
+  const SINK = 0.014;
+  const BAR = 0.034;
+  const strap = (x) => Math.abs(x) < 0.013;
+  const bulk = (from, to, d) => {
+    const [mid, tallest] = [(from + to) / 2, (to - from) / 2 + 0.02];
+    return solid([0, mid, 0], Math.hypot(half + 0.03, tallest, deep + 0.03), (x, y, z) => {
+      const far = boxDistance(x, y - mid, z, half + 0.03, tallest, deep + 0.03, 0);
+      return far > 0.03 ? far : d(x, y, z);
     });
-    groups.push({ parts: [[ring2, (x, y) => x > 0.015 && Math.abs(y - c[1]) < 0.024 ? "#f4f6fb" : clip]] });
-  }
-  for (const s of [-1, 1]) for (const e of [-1, 1]) groups.push({ parts: [[egg([s * (half - 0.03), 4e-3, e * (deep - 0.03)], [0.036, 0.026, 0.036]), studs || gems ? metal : dark]] });
-  const onLid = (at, r, color) => {
-    const piece = hinged(egg(at, r), hinge, angle);
-    groups.push({ parts: [[piece.shape, color]] });
   };
-  if (studs) onLid([0, tall + 0.075, deep * 0.93], [0.03, 0.03, 0.014], "#e5343a");
-  if (gems) {
-    onLid([0, tall + 0.08, deep * 0.93], [0.036, 0.044, 0.018], "#ff4d9a");
-    for (const s of [-1, 1]) {
-      onLid([s * 0.218, tall + 0.1, deep * 0.84], [0.022, 0.022, 0.014], "#3de0e0");
-      onLid([s * 0.125, tall + lid, 0], [0.026, 0.03, 0.026], "#ffc53d");
-      groups.push({ parts: [[egg([s * 0.218, 0.13, deep + 4e-3], [0.024, 0.03, 0.012]), "#ff4d9a"]] });
+  const covering = (u, v) => {
+    if (cloth2) {
+      const thread = noise(u * 60 + 7, v * 17);
+      const sheen = noise(u * 9 + 3, v * 5 + 1);
+      return thread + sheen * 0.7 > 1.02 ? panel[2] : thread + sheen * 0.5 < 0.55 ? panel[1] : panel[0];
     }
-  }
-  return groups;
+    const plank = (v + 9) / 0.062;
+    if (plank % 1 < 0.14) return seam;
+    const grain = noise(u * 11 + Math.floor(plank) * 5, v * 75);
+    return grain > 0.63 ? panel[2] : grain < 0.36 ? panel[1] : panel[0];
+  };
+  const swell2 = (across, along) => cloth2 ? 0.02 * Math.sqrt(Math.max(0, Math.sin(Math.PI * clamp(across)) * Math.sin(Math.PI * clamp(along)))) + 3e-3 * Math.sin(across * 21 + 2 * Math.sin(along * 5)) : 0;
+  const hollow2 = (x, y, z) => boxDistance(x, y - tall / 2 - 0.07, z, half - 0.045, tall / 2 + 0.035, deep - 0.045, 0.01);
+  const sides = bulk(0, tall, (x, y, z) => {
+    const ax = Math.abs(x);
+    const puff = z > ax * 0.8 ? swell2((ax - 0.04) / (half - 0.07), y / tall) : swell2((z + deep) / (2 * deep), y / tall);
+    return Math.max(boxDistance(x, y - tall / 2 + 0.012, z, half - SINK, tall / 2 - 0.014, deep - SINK, 8e-3) - puff, -hollow2(x, y, z)) * 0.85;
+  });
+  const sidePaint = (x, y, z) => hollow2(x, y, z) < 6e-3 ? inner : Math.abs(x) > half - SINK - 4e-3 && Math.abs(z) < deep - SINK - 2e-3 ? covering(z, y) : covering(x, y);
+  const bars = bulk(0, tall, (x, y, z) => {
+    const [ax, az] = [Math.abs(x), Math.abs(z)];
+    const rail = (at, h) => Math.min(boxDistance(x, y - at, az - deep + 6e-3, half, h, 0.027, 0.013), boxDistance(ax - half + 6e-3, y - at, z, 0.027, h, deep, 0.013));
+    const d = Math.min(
+      boxDistance(ax - half + 0.012, y - tall / 2, az - deep + 0.012, BAR + 4e-3, tall / 2 - 4e-3, BAR + 4e-3, 0.015),
+      boxDistance(ax - half + 0.012, y - 0.036, az - deep + 0.012, BAR + 0.018, 0.04, BAR + 0.018, 0.018),
+      boxDistance(x, y - tall / 2, az - deep + 4e-3, BAR + 6e-3, tall / 2 - 4e-3, 0.026, 0.012),
+      rail(0.036, 0.028),
+      rail(tall - 0.031, 0.027)
+    );
+    return Math.max(d, -hollow2(x, y, z)) * 0.9;
+  });
+  const barPaint = (x, y, z) => {
+    if (hollow2(x, y, z) < 6e-3) return inner;
+    if (strap(x) && y < tall - 0.06 && y > 0.066) return inlay;
+    if (z > deep + 0.01) {
+      const post = Math.abs(Math.abs(x) - half + 2e-3) < 9e-3 && y > 0.09 && y < tall - 0.075;
+      const rail = Math.abs(y - tall + 0.022) < 7e-3 && (x + 9) / 0.27 % 1 < 0.55;
+      const foot = Math.abs(y - 0.056) < 8e-3 && Math.abs(Math.abs(x) - half + 0.012) < 0.024;
+      if (post || rail || foot) return shine;
+    }
+    return metal;
+  };
+  const barrel = (y, z, k) => {
+    const [a, b] = [deep + k, lid + k];
+    return (Math.sqrt((z / a) ** 2 + ((y - tall) / b) ** 2) - 1) * Math.min(a, b);
+  };
+  const cover = bulk(tall, tall + lid + 0.02, (x, y, z) => {
+    const ax = Math.abs(x);
+    const round = Math.atan2(y - tall, z) / Math.PI;
+    const skin = Math.max(barrel(y, z, -SINK - 2e-3) - swell2((ax - 0.04) / (half - 0.07), round), -barrel(y, z, -0.05), ax - half + 0.02);
+    const end = Math.max(barrel(y, z, -SINK - 0.01), ax - half + SINK - (cloth2 ? 0.016 * Math.max(0, -barrel(y, z, -0.04) * 9) : 0), half - 0.05 - ax);
+    return Math.max(Math.min(skin, end), tall + 0.032 - y) * 0.8;
+  });
+  const coverPaint = (x, y, z) => {
+    const ax = Math.abs(x);
+    if (barrel(y, z, -0.05) < 7e-3 && ax < half - 0.045) return inner;
+    if (ax > half - SINK - 6e-3) return covering(z, y);
+    return covering(x, Math.atan2(z, y - tall) * 0.2);
+  };
+  const hoops = bulk(tall, tall + lid + 0.02, (x, y, z) => {
+    const ax = Math.abs(x);
+    const hoop2 = (at, w) => {
+      const [a, b] = [Math.max(barrel(y, z, 0.022), -barrel(y, z, -0.034)) + 0.012, Math.abs(ax - at) - w + 0.012];
+      return Math.sqrt(Math.max(a, 0) ** 2 + Math.max(b, 0) ** 2) + Math.min(Math.max(a, b), 0) - 0.012;
+    };
+    const rail = Math.min(boxDistance(x, y - tall - 0.034, Math.abs(z) - deep + 6e-3, half, 0.028, 0.027, 0.013), boxDistance(ax - half + 6e-3, y - tall - 0.034, z, 0.027, 0.028, deep, 0.013));
+    const corner = boxDistance(ax - half + 0.012, y - tall - 0.036, Math.abs(z) - deep + 0.012, BAR + 8e-3, 0.032, BAR + 8e-3, 0.016);
+    return Math.max(Math.min(hoop2(half - 0.012, BAR + 4e-3), hoop2(0, BAR + 6e-3), rail, corner), tall + 6e-3 - y) * 0.8;
+  });
+  const hoopPaint = (x, y, z) => {
+    if (y < tall + 0.066) return z > deep + 0.01 && Math.abs(y - tall - 0.046) < 6e-3 && (x + 9.1) / 0.27 % 1 < 0.4 ? shine : metal;
+    if (strap(x)) return barrel(y, z, -0.034) < 4e-3 ? inner : inlay;
+    const round = Math.atan2(z / deep, (y - tall) / lid);
+    if (barrel(y, z, 0.022) < -0.012) return metal;
+    return round > 0.42 && round < 0.78 || round > 0.9 && round < 0.98 ? shine : metal;
+  };
+  const plateAt = [0, tall + 2e-3, deep + 0.044];
+  const plate = solid(plateAt, 0.12, (x, y, z) => boxDistance(x, y - plateAt[1], z - plateAt[2], 0.056, 0.072, 0.02, 0.016));
+  const platePaint = (x, y) => {
+    const v = y - plateAt[1];
+    if (Math.hypot(x, v - 4e-3) < 0.017 || Math.abs(x) < 85e-4 && v < 4e-3 && v > -0.04) return "#1b1220";
+    return v > 0.05 || x < -0.04 && v > -0.03 ? shine : lock;
+  };
+  const swing = (shape, paint) => {
+    const turned = hinged(shape, [0, tall, -deep], -open * 1.75);
+    return { parts: [[turned.shape, (x, y, z) => paint(...turned.inside(x, y, z))]] };
+  };
+  return [
+    { parts: [[sides, sidePaint]] },
+    { parts: [[bars, barPaint]] },
+    swing(cover, coverPaint),
+    swing(hoops, hoopPaint),
+    swing(plate, platePaint)
+  ];
 };
 const HOLD_BOX = { half: 0.27, deep: 0.21, tall: 0.27 };
 const holdBoxShape = (open, inner) => {
@@ -12019,10 +12091,11 @@ const holdBoxShape = (open, inner) => {
     });
   return groups;
 };
-const CHEST_LOOK = { turn: -0.55, nod: -0.42, light: [-0.5, 0.75, 0.62] };
+const CHEST_LOOK = { turn: -0.62, nod: -0.42, light: [-0.5, 0.75, 0.62], vivid: true, ledge: 0.012 };
+const BOX_LOOK = { turn: -0.55, nod: -0.42, light: [-0.5, 0.75, 0.62] };
 const drawChestModel = (key, { w, h, scale, open = 0, glow = "#2a1a2e" }) => {
   const groups = key === "holdbox" ? holdBoxShape(open, glow) : chestShape(CHEST_STYLES[key], open, glow);
-  return drawFigure(groups, { w, h, scale, origin: [w / 2, h - Math.round(0.14 * scale)], ...CHEST_LOOK });
+  return drawFigure(groups, { w, h, scale, origin: [w / 2, h - Math.round(0.16 * scale)], ...key === "holdbox" ? BOX_LOOK : CHEST_LOOK });
 };
 const chestPictures = {};
 const chestPicture = (key) => {
@@ -15094,7 +15167,7 @@ const chestFrames = {};
 const nextChestFrame = (key) => {
   const frames = chestFrames[key] = chestFrames[key] || [];
   if (frames.length < LID_STEPS.length)
-    frames.push(drawChestModel(key, { w: 92, h: 98, scale: REVEAL_CHEST_PX, open: LID_STEPS[frames.length], glow: "#fff0b8" }));
+    frames.push(drawChestModel(key, { w: 92, h: 114, scale: REVEAL_CHEST_PX, open: LID_STEPS[frames.length], glow: "#fff0b8" }));
   return frames;
 };
 function RevealStage({ item, chest, fused, open, onReady }) {
