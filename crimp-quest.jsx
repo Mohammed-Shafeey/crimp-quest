@@ -426,10 +426,10 @@ const CHEST_TIERS = {
    How each one looks is in LIVING_WALLS. */
 const WALL_DEFS = {
   backyard: { key: "backyard", label: "BACKYARD", unlockLevel: 0 },
-  basement: { key: "basement", label: "BASEMENT", unlockLevel: 5 },
-  beachside: { key: "beachside", label: "BEACHSIDE", unlockLevel: 10 },
-  mountaintop: { key: "mountaintop", label: "MOUNTAIN TOP", unlockLevel: 15 },
-  space: { key: "space", label: "SPACE", unlockLevel: 20 },
+  basement: { key: "basement", label: "BASEMENT", unlockLevel: 8 },
+  beachside: { key: "beachside", label: "BEACHSIDE", unlockLevel: 16 },
+  mountaintop: { key: "mountaintop", label: "MOUNTAIN TOP", unlockLevel: 23 },
+  space: { key: "space", label: "SPACE", unlockLevel: 30 },
 };
 const WALL_ORDER = ["backyard", "basement", "beachside", "mountaintop", "space"];
 
@@ -3861,7 +3861,20 @@ const HOLD_SET_ORDER = ["ocean_slopers", "cherry_breakers", "soft_venom", "honey
 /* Given away once: takes over the shop's set slot, free, until claimed. */
 const GIFT_SET = "blood_orange";
 const giftPending = (data) => !(data.claimedGifts || []).includes(GIFT_SET);
-
+/* The gift can be handed back, for no coins. This is what goes: one of each
+   hold, as the same set can be bought later on too. */
+const giftedHolds = (data) =>
+  giftPending(data)
+    ? []
+    : HOLD_SETS[GIFT_SET].holds.map((hold) => data.loot.find((i) => i.tier === "shop" && i.itemId === hold.id)).filter(Boolean);
+const returnGift = (data) => {
+  const gone = new Set(giftedHolds(data).map((i) => i.id));
+  return {
+    ...data,
+    loot: data.loot.filter((i) => !gone.has(i.id)),
+    wallHolds: (data.wallHolds || []).filter((w) => !gone.has(w.lootItemId)),
+  };
+};
 
 /* Merges the built-in GEAR_CATALOG with anything the user has added
    themselves via the in-app item manager (data.customItems). Custom
@@ -4779,11 +4792,16 @@ const migrateNames = (data) => ({
   loot: data.loot.map((i) => (i.slot === "shoes" && i.itemId && RENAMED[i.name] ? { ...i, name: RENAMED[i.name] } : i)),
 });
 
+/* Walls used to open at lower levels. One that already had holds on it then
+   stays open, or they'd be stuck there. Worked out once per save. */
+const migrateOpenWalls = (data) =>
+  data.openWalls ? data : { ...data, openWalls: [...new Set(data.wallHolds.map((w) => w.wallId || "backyard"))] };
+
 const isValidSave = (d) => !!d && typeof d === "object" && !!d.profile && Array.isArray(d.entries);
 
 /* Everything a stored or imported save goes through before use. */
 const migrateSave = (data) =>
-  [migrateStarterLootTier, migrateOpenedChests, migrateRetiredHolds, migrateSetPictures, migrateNames].reduce(
+  [migrateStarterLootTier, migrateOpenedChests, migrateRetiredHolds, migrateSetPictures, migrateNames, migrateOpenWalls].reduce(
     // In this order: opened chests may be counted from holds that go next.
     (save, migrate) => migrate(save),
     { ...data, sessions: data.sessions || [] }
@@ -17157,7 +17175,7 @@ function WallTab({ data, persist, trainingLevel }) {
   // A locked wall being looked at. It can't be edited, and isn't saved.
   const [preview, setPreview] = useState(null);
 
-  const isUnlocked = (key) => trainingLevel >= WALL_DEFS[key].unlockLevel;
+  const isUnlocked = (key) => trainingLevel >= WALL_DEFS[key].unlockLevel || (data.openWalls || []).includes(key);
   const ownWall = data.activeWall in WALL_DEFS && isUnlocked(data.activeWall) ? data.activeWall : "backyard";
   const locked = !!preview && !isUnlocked(preview);
   const activeWall = locked ? preview : ownWall;
@@ -20105,6 +20123,19 @@ function ProfileTab({ data, bw, persist }) {
     setInvSelectedId(null);
   };
 
+  // The free set from Billy can go back to him, all of it at once.
+  const gift = giftedHolds(data);
+  const [returning, setReturning] = useState(null); // the hold it was asked about
+  const giveBack = () => {
+    if (returning !== selected.id) {
+      setReturning(selected.id);
+      return;
+    }
+    persist(returnGift);
+    playJingle(SELL_JINGLE);
+    setInvSelectedId(null);
+  };
+
   const [mergeMode, setMergeMode] = useState(false);
   const [mergeSelected, setMergeSelected] = useState([]);
   const toggleMergeMode = () => {
@@ -20376,6 +20407,16 @@ function ProfileTab({ data, bw, persist }) {
               {(isWorn || isPlaced) && (
                 <div style={{ ...textFont(15, C.boneDim), marginTop: 6 }}>
                   {isWorn ? "In use, so it can't be sold." : "Remove from the wall first to sell."}
+                </div>
+              )}
+              {gift.includes(selected) && (
+                <div style={{ marginTop: 10 }}>
+                  <Btn small color={returning === selected.id ? C.red : C.cyan} onClick={giveBack}>
+                    {returning === selected.id ? `Really give back all ${gift.length}?` : "Give the set back"}
+                  </Btn>
+                  <div style={{ ...textFont(15, C.boneDim), lineHeight: 1.1, marginTop: 6 }}>
+                    A gift from Billy. All {gift.length} go back to him, also from your walls, for no coins.
+                  </div>
                 </div>
               )}
             </div>
