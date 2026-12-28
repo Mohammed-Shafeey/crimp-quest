@@ -638,6 +638,32 @@ const holdMeters = (item) => {
   const flat = Math.max(HOLD_MIN_CM, Math.min(HOLD_MAX_CM, (item.w || 14.5) * CM_PER_SPRITE_PX));
   return (HOLD_MODELS[item.itemId]?.cm || flat) / 100 * HOLD_LARGER_THAN_LIFE;
 };
+const PNG_URL = "data:image/png;base64,";
+const pngSize = (url) => {
+  if (!url?.startsWith(PNG_URL)) return null;
+  const head = atob(url.slice(PNG_URL.length, PNG_URL.length + 32));
+  return [16, 20].map((at) => [0, 1, 2, 3].reduce((n, i) => n * 256 + head.charCodeAt(at + i), 0));
+};
+const HOLD_SIZES = [
+  [10, "XS"],
+  [20, "S"],
+  [35, "M"],
+  [55, "L"],
+  [Infinity, "XL"]
+];
+const holdSize = (item) => {
+  if (!item?.image || !(item.slot || "wall").startsWith("wall")) return null;
+  const [w, h] = pngSize(item.image) || [item.w || 1, item.h || 1];
+  const itemId = item.itemId || item.holdId || item.id;
+  const isPrefab = item.isPrefab || item.slot === "wallPrefab";
+  const flat = holdMeters({ isPrefab, w: item.w }) * 100 / (isPrefab ? 1 : HOLD_LARGER_THAN_LIFE);
+  const long = HOLD_MODELS[itemId]?.long || flat * Math.max(1, h / w);
+  const k = long / Math.max(w, h);
+  return { wide: w * k, tall: h * k, long, label: HOLD_SIZES.find(([upTo]) => long <= upTo)[1] };
+};
+const FULL_PICTURE_CM = 72;
+const pictureShare = ({ long }) => Math.min(1, Math.sqrt(long / FULL_PICTURE_CM));
+const sizeText = ({ label: label2, long }) => `${label2} \xB7 ${Math.round(long)} cm`;
 const CHEST_TIERS = {
   daily: {
     key: "daily",
@@ -1133,6 +1159,7 @@ const HOLD_SHAPES = {
   }
 };
 const HOLD_MODELS = {};
+const longSide = ({ cm, mesh }) => cm * Math.max(1, mesh.height / mesh.width);
 const drawToDataUrl = (w, h, paint) => {
   const canvas = document.createElement("canvas");
   canvas.width = w;
@@ -1150,6 +1177,9 @@ const modelledSet = ({ id, name, rarity, ramp, gloss, light, shapes }) => {
       ramp,
       gloss,
       cm,
+      get long() {
+        return longSide(this);
+      },
       height: HOLD_SHAPES[shape],
       get mesh() {
         return mesh = mesh || meshFromHeight(HOLD_SHAPES[shape]);
@@ -1940,11 +1970,15 @@ for (const [setId, set] of Object.entries(SCULPTED_SETS)) {
     for (const key of ["outline", "peaks", "faces", "bolts", "logo", "shine"]) hold[key] = numbers(texts[key]);
     hold.ridge = smoothLine(numbers(texts.ridge));
     hold.dish = numbers(texts.dish)[0];
-    const width = Math.max(...hold.outline.map((p) => p[0])) - Math.min(...hold.outline.map((p) => p[0]));
+    const [width, tall] = [0, 1].map((axis) => {
+      const along = hold.outline.map((p) => p[axis]);
+      return Math.max(...along) - Math.min(...along);
+    });
     let mesh = null;
     HOLD_MODELS[`${setId}_${texts.number || i + 1}`] = {
       ...paint,
       cm: width * set.cmPerPixel,
+      long: Math.max(width, tall) * set.cmPerPixel,
       get mesh() {
         return mesh = mesh || finishMesh(hold.peaks.length ? facetedMesh(hold) : sculptedMesh(hold), paintedDots(hold, paint));
       }
@@ -1956,6 +1990,9 @@ for (const [setId, set] of Object.entries(SCULPTED_SETS)) {
     HOLD_MODELS[`${setId}_${number}`] = {
       ...paint,
       cm: other.cm * size,
+      get long() {
+        return longSide(this);
+      },
       get mesh() {
         if (mesh) return mesh;
         const { points, dots } = other.mesh;
@@ -3709,6 +3746,7 @@ for (const [rarity, shapes] of Object.entries(GYM_HOLDS)) {
     let mesh = null;
     HOLD_MODELS[id] = {
       colored: true,
+      long: size,
       gloss: 0.15,
       slick: !!slick,
       // The colors it comes in: a macro only has its maker's own.
@@ -4730,7 +4768,11 @@ const migrateNames = (data) => ({
   ...data,
   loot: data.loot.map((i) => i.slot === "shoes" && i.itemId && RENAMED[i.name] ? { ...i, name: RENAMED[i.name] } : i)
 });
-const migrateOpenWalls = (data) => data.openWalls ? data : { ...data, openWalls: [...new Set(data.wallHolds.map((w) => w.wallId || "backyard"))] };
+const migrateOpenWalls = (data) => {
+  const open = data.openWalls || data.wallHolds.map((w) => w.wallId).filter(Boolean);
+  const oldest = data.wallHolds.some((w) => !w.wallId) ? ["basement"] : [];
+  return { ...data, openWalls: [.../* @__PURE__ */ new Set([...open, ...oldest])] };
+};
 const isValidSave = (d) => !!d && typeof d === "object" && !!d.profile && Array.isArray(d.entries);
 const migrateSave = (data) => [migrateStarterLootTier, migrateOpenedChests, migrateRetiredHolds, migrateSetPictures, migrateNames, migrateOpenWalls].reduce(
   // In this order: opened chests may be counted from holds that go next.
@@ -15895,7 +15937,8 @@ function WallEditor({ data, persist, def, onClose }) {
   }
   const wall = view && wallSize(view.zoom);
   const selected = placed.find((p) => p.hold.id === selectedId);
-  const hint = msg || (drag ? drag.overTray ? drag.holdId ? "Let go to take it off the wall." : "Drag it up onto the wall." : "Green fits. Red gets nudged to the nearest gap." : armedId ? "Tap the wall to place it." : selected ? selected.item.name || "Hold selected." : "Drag holds up from the tray. Pinch to zoom.");
+  const armed = tray.find((i) => i.id === armedId);
+  const hint = msg || (drag ? drag.overTray ? drag.holdId ? "Let go to take it off the wall." : "Drag it up onto the wall." : "Green fits. Red gets nudged to the nearest gap." : armed ? `${armed.name || "Hold"}, ${sizeText(holdSize(armed))}. Tap the wall to place it.` : selected ? selected.item.name || "Hold selected." : "Drag holds up from the tray. Pinch to zoom.");
   const text = { fontFamily: "'VT323', monospace", color: C.boneDim };
   const stepZoom = (f) => setView((v) => v && zoomAt(v, v.zoom * f, size.w / 2, size.h / 2));
   const rootRef = useRef(null);
@@ -15963,11 +16006,15 @@ function WallEditor({ data, persist, def, onClose }) {
             "data-tray-id": item.id,
             title: item.name,
             style: {
+              position: "relative",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
               width: 60,
               height: 60,
               flexShrink: 0,
               boxSizing: "border-box",
-              padding: 6,
+              padding: 4,
               // Sideways swipes scroll the tray; upward ones reach us as a drag.
               touchAction: "pan-x",
               cursor: "grab",
@@ -15976,21 +16023,7 @@ function WallEditor({ data, persist, def, onClose }) {
               opacity: drag?.item.id === item.id ? 0.35 : 1
             }
           },
-          /* @__PURE__ */ React.createElement(
-            "img",
-            {
-              src: item.image,
-              alt: item.name || item.rarity,
-              draggable: false,
-              style: {
-                width: "100%",
-                height: "100%",
-                objectFit: "contain",
-                imageRendering: "pixelated",
-                pointerEvents: "none"
-              }
-            }
-          )
+          /* @__PURE__ */ React.createElement(TilePicture, { item })
         ))
       )
     ),
@@ -16199,7 +16232,8 @@ const fitPicture = (src, [w, h]) => {
   }
   return { w: sw, h: sh, data };
 };
-const goodsPicture = (listing, [w, h]) => {
+const goodsPicture = (listing, room) => {
+  const [w, h] = room.map((side) => side * pictureShare(holdSize(listing)));
   const model = holdModel({ itemId: listing.holdId, color: listing.color });
   if (model) return modelPicture(model, w, h);
   return fitPicture(listing.image, [w, h]);
@@ -16340,7 +16374,8 @@ function ShopTab({ data, persist }) {
     buy: buySet
   } : listing && {
     name: listing.name,
-    note: RARITY[listing.rarity].label,
+    note: `${RARITY[listing.rarity].label} \xB7 ${sizeText(holdSize(listing))}`,
+    hold: listing,
     rarity: listing.rarity,
     sold: isSold(listing.id),
     price: RARITY_BUY_PRICE[listing.rarity],
@@ -16382,7 +16417,7 @@ function ShopTab({ data, persist }) {
       }))
     },
     /* @__PURE__ */ React.createElement(BillySpeech, { text: speech?.text || "", at: speech?.at || 0, onTap: chat }),
-    offer ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, marginBottom: 8 } }, /* @__PURE__ */ React.createElement("span", { style: { fontFamily: "'VT323', monospace", fontSize: 22, lineHeight: 1, color: C.bone } }, offer.name), /* @__PURE__ */ React.createElement(
+    offer ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 8 } }, offer.hold && /* @__PURE__ */ React.createElement(BesideHand, { item: offer.hold, width: 72, height: 40 }), /* @__PURE__ */ React.createElement("span", { style: { fontFamily: "'VT323', monospace", fontSize: 22, lineHeight: 1, color: C.bone, flex: 1 } }, offer.name), /* @__PURE__ */ React.createElement(
       "span",
       {
         style: { fontFamily: "'Press Start 2P', monospace", fontSize: 8, whiteSpace: "nowrap", color: RARITY[offer.rarity].color }
@@ -16399,6 +16434,47 @@ function ShopTab({ data, persist }) {
       offer.sold ? "Sold \u2014 back tomorrow" : picked === "set" && isGift ? "Free gift: take the set" : /* @__PURE__ */ React.createElement(React.Fragment, null, picked === "set" ? "Buy full set" : "Buy", " \u2014 ", /* @__PURE__ */ React.createElement(CoinIcon, null), " ", offer.price)
     )) : /* @__PURE__ */ React.createElement("div", { style: { fontFamily: "'VT323', monospace", fontSize: 18, color: C.boneDim } }, "Tap a hold in the counter to see what it costs.")
   );
+}
+function TilePicture({ item }) {
+  const size = holdSize(item);
+  const share = `${size ? pictureShare(size) * 100 : 100}%`;
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
+    "img",
+    {
+      src: item.image,
+      alt: item.name || item.rarity,
+      draggable: false,
+      style: { width: share, height: share, objectFit: "contain", imageRendering: "pixelated", pointerEvents: "none" }
+    }
+  ), size && /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(6, C.bone), position: "absolute", left: 0, bottom: 0, padding: "2px 1px 1px 2px", background: C.panelHi, pointerEvents: "none" } }, size.label));
+}
+const HAND = [
+  "......##......",
+  "...##.##.##...",
+  "...##.##.##...",
+  "...##.##.##...",
+  "...##.##.##.##",
+  "...##.##.##.##",
+  "...##.##.##.##",
+  "...##.##.##.##",
+  "...##.##.##.##",
+  "...###########",
+  "#..###########",
+  "##.###########",
+  "##############",
+  ".#############",
+  "..############",
+  "...##########.",
+  "....########..",
+  ".....#######..",
+  ".....#######.."
+];
+const [HAND_WIDE, HAND_TALL] = [HAND[0].length, HAND.length];
+function BesideHand({ item, width, height }) {
+  const size = holdSize(item);
+  const gap = 8;
+  const k = Math.min((width - gap) / (size.wide + HAND_WIDE), height / Math.max(size.tall, HAND_TALL));
+  return /* @__PURE__ */ React.createElement("div", { role: "img", "aria-label": `${item.name || "Hold"} next to a hand: ${sizeText(size)}`, style: { display: "flex", alignItems: "flex-end", justifyContent: "center", gap, width, height } }, /* @__PURE__ */ React.createElement("img", { src: item.image, alt: "", style: { width: size.wide * k, height: size.tall * k, imageRendering: "pixelated" } }), /* @__PURE__ */ React.createElement("svg", { width: HAND_WIDE * k, height: HAND_TALL * k, viewBox: `0 0 ${HAND_WIDE} ${HAND_TALL}`, shapeRendering: "crispEdges", style: { flexShrink: 0 } }, /* @__PURE__ */ React.createElement("path", { d: HAND.map((row, y) => [...row].map((ch, x) => ch === "#" ? `M${x} ${y}h1v1h-1z` : "").join("")).join(""), fill: C.boneDim })));
 }
 const waitingTurns = [];
 const nextTurn = () => {
@@ -16427,14 +16503,7 @@ function ItemPicture({ item }) {
       observer.disconnect();
     };
   }, []);
-  return /* @__PURE__ */ React.createElement("span", { ref, style: { width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center" } }, seen && /* @__PURE__ */ React.createElement(
-    "img",
-    {
-      src: item.image,
-      alt: item.name,
-      style: { maxWidth: "100%", maxHeight: "100%", objectFit: "contain", imageRendering: "pixelated" }
-    }
-  ));
+  return /* @__PURE__ */ React.createElement("span", { ref, style: { width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center" } }, seen && /* @__PURE__ */ React.createElement(TilePicture, { item }));
 }
 function ItemsPage({ data, persist }) {
   const [name, setName] = useState("");
@@ -16610,6 +16679,7 @@ function ItemsPage({ data, persist }) {
         onClick: () => setSelectedKey(isSelected ? null : key),
         title: item.name,
         style: {
+          position: "relative",
           width: 48,
           height: 48,
           border: `2px solid ${isSelected ? C.cyan : RARITY[item.rarity].color}`,
@@ -16646,7 +16716,7 @@ function ItemsPage({ data, persist }) {
           style: { width: 56, height: 56, objectFit: "contain", imageRendering: "pixelated", flexShrink: 0 }
         }
       ),
-      /* @__PURE__ */ React.createElement("div", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: "'VT323', monospace", fontSize: 19, color: C.bone } }, item.name || "(unnamed)"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: "'VT323', monospace", fontSize: 14, color: RARITY[item.rarity].color } }, slotLabel(item.slot), " \xB7 ", RARITY[item.rarity].label, " \xB7 ", item.source, item.setName ? ` \xB7 ${item.setName}` : ""), item.source === "custom" && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 10, marginTop: 6 } }, /* @__PURE__ */ React.createElement(
+      /* @__PURE__ */ React.createElement("div", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: "'VT323', monospace", fontSize: 19, color: C.bone } }, item.name || "(unnamed)"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: "'VT323', monospace", fontSize: 14, color: RARITY[item.rarity].color } }, slotLabel(item.slot), " \xB7 ", RARITY[item.rarity].label, " \xB7 ", item.source, item.setName ? ` \xB7 ${item.setName}` : "", holdSize(item) ? ` \xB7 ${sizeText(holdSize(item))}` : ""), item.source === "custom" && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 10, marginTop: 6 } }, /* @__PURE__ */ React.createElement(
         "button",
         {
           onClick: () => startEdit(item),
@@ -16943,6 +17013,7 @@ function LootReveal({ item, chest, fused, isNew, left, onNext, onClose }) {
   };
   const rarity = RARITY[item.rarity];
   const { color } = rarity;
+  const size = holdSize(item);
   const slotLabel = item.isPrefab ? "WALL PREFAB" : { scene: "NEW MENU SCENE", wall: "WALL HOLD" }[item.slot] || GEAR_SLOTS.find((s) => s.key === item.slot)?.label || (item.slot || "").toUpperCase();
   return /* @__PURE__ */ React.createElement(
     "div",
@@ -16961,7 +17032,7 @@ function LootReveal({ item, chest, fused, isNew, left, onNext, onClose }) {
         className: "cq-loot",
         style: { width: "min(200px, 30vh)", height: "min(200px, 30vh)", objectFit: "contain", imageRendering: "pixelated", filter: `drop-shadow(0 0 18px ${color})` }
       }
-    ) : /* @__PURE__ */ React.createElement("div", { className: "cq-loot", style: { width: 120, height: 120, background: C.panelHi, border: `4px solid ${color}` } })), /* @__PURE__ */ React.createElement("div", { className: "cq-loot-text", style: { position: "absolute", left: 16, right: 16, top: `calc(${REVEAL_ITEM_AT * 100}% + min(122px, 18vh))`, textAlign: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { display: "inline-flex", gap: 8 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.bgDeep), padding: "7px 9px 5px 10px", background: color } }, rarity.label), isNew && /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.bgDeep), padding: "7px 9px 5px 10px", background: C.green } }, "NEW")), /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(15, C.bone), lineHeight: 1.4, marginTop: 14, textShadow: `3px 3px 0 ${C.bgDeep}` } }, item.name || `${slotLabel} TOKEN`), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(19, C.bone), marginTop: 4, textShadow: `2px 2px 0 ${C.bgDeep}` } }, slotLabel))),
+    ) : /* @__PURE__ */ React.createElement("div", { className: "cq-loot", style: { width: 120, height: 120, background: C.panelHi, border: `4px solid ${color}` } })), /* @__PURE__ */ React.createElement("div", { className: "cq-loot-text", style: { position: "absolute", left: 16, right: 16, top: `calc(${REVEAL_ITEM_AT * 100}% + min(122px, 18vh))`, textAlign: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { display: "inline-flex", gap: 8 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.bgDeep), padding: "7px 9px 5px 10px", background: color } }, rarity.label), isNew && /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.bgDeep), padding: "7px 9px 5px 10px", background: C.green } }, "NEW"), size && /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.bone), padding: "7px 9px 5px 10px", background: C.panelHi } }, sizeText(size))), /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(15, C.bone), lineHeight: 1.4, marginTop: 14, textShadow: `3px 3px 0 ${C.bgDeep}` } }, item.name || `${slotLabel} TOKEN`), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(19, C.bone), marginTop: 4, textShadow: `2px 2px 0 ${C.bgDeep}` } }, slotLabel))),
     /* @__PURE__ */ React.createElement("div", { style: { position: "absolute", left: 16, right: 16, bottom: "max(18px, env(safe-area-inset-bottom))", textAlign: "center" } }, shown && left > 0 && /* @__PURE__ */ React.createElement("div", { onClick: (e) => e.stopPropagation(), style: { maxWidth: 360, margin: "0 auto 12px" } }, /* @__PURE__ */ React.createElement(Btn, { onClick: onNext, color, full: true }, "Open next (", left, " left)")), /* @__PURE__ */ React.createElement("span", { style: textFont(17, C.boneDim) }, shown ? "Tap anywhere to continue" : "Tap to skip"))
   );
 }
@@ -18226,21 +18297,14 @@ function ProfileTab({ data, bw, persist }) {
             opacity: mergeMode && !picked && mergeSelected.length >= 5 ? 0.4 : 1
           }
         },
-        item.image ? /* @__PURE__ */ React.createElement(
-          "img",
-          {
-            src: item.image,
-            alt: item.name,
-            style: { maxWidth: "100%", maxHeight: "100%", objectFit: "contain", imageRendering: "pixelated" }
-          }
-        ) : /* @__PURE__ */ React.createElement("span", { style: pixelFont(14, C.boneDim) }, "?"),
+        item.image ? /* @__PURE__ */ React.createElement(TilePicture, { item }) : /* @__PURE__ */ React.createElement("span", { style: pixelFont(14, C.boneDim) }, "?"),
         isWorn2 && /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(6, C.bgDeep), position: "absolute", top: 0, right: 0, padding: 2, background: C.cyan } }, "ON")
       );
     }))), mergeMode && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 12 } }, /* @__PURE__ */ React.createElement("div", { style: { ...textFont(16, C.boneDim), lineHeight: 1.1, marginBottom: 8 } }, "Pick 5 items of the same rarity to fuse into 1 random item of the next rarity up. Wall holds only fuse with other wall holds. Legendary items can't be merged."), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, mergeError ? C.red : C.bone), marginBottom: 8 } }, mergeSelected.length, "/5 selected", mergeError ? ` \u2014 ${mergeError}` : ""), /* @__PURE__ */ React.createElement(Btn, { onClick: doMerge, color: C.green, disabled: !canMerge, full: true }, "Merge")), !mergeMode && selected && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 12, marginTop: 12 } }, /* @__PURE__ */ React.createElement(
       "div",
       {
         style: {
-          width: 76,
+          width: holdSize(selected) ? 112 : 76,
           height: 76,
           flexShrink: 0,
           boxSizing: "border-box",
@@ -18249,7 +18313,7 @@ function ProfileTab({ data, bw, persist }) {
           border: `2px solid ${RARITY[selected.rarity].color}`
         }
       },
-      selected.image && /* @__PURE__ */ React.createElement(
+      holdSize(selected) ? /* @__PURE__ */ React.createElement(BesideHand, { item: selected, width: 98, height: 62 }) : selected.image && /* @__PURE__ */ React.createElement(
         "img",
         {
           src: selected.image,
@@ -18257,7 +18321,7 @@ function ProfileTab({ data, bw, persist }) {
           style: { width: "100%", height: "100%", objectFit: "contain", imageRendering: "pixelated" }
         }
       )
-    ), /* @__PURE__ */ React.createElement("div", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("div", { style: { ...textFont(20, C.bone), lineHeight: 1 } }, selected.name || `${selectedSlot?.label || selected.slot.toUpperCase()} TOKEN`), /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, RARITY[selected.rarity].color), margin: "6px 0 8px" } }, RARITY[selected.rarity].label), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 } }, selectedSlot && /* @__PURE__ */ React.createElement(Btn, { small: true, color: isWorn ? C.panelHi : C.cyan, onClick: () => wearItem(selected.slot, isWorn ? NOTHING : selected.id) }, selected.slot === "trainingTool" ? isWorn ? "Take down" : "Hang up" : isWorn ? "Take off" : "Wear"), /* @__PURE__ */ React.createElement(Btn, { small: true, color: C.gold, onClick: () => sellItem(selected), disabled: isWorn || isPlaced }, "Sell \u2014 ", /* @__PURE__ */ React.createElement(CoinIcon, { size: 11 }), " ", RARITY_SELL_PRICE[selected.rarity])), (isWorn || isPlaced) && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(15, C.boneDim), marginTop: 6 } }, isWorn ? "In use, so it can't be sold." : "Remove from the wall first to sell."), gift.includes(selected) && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 10 } }, /* @__PURE__ */ React.createElement(Btn, { small: true, color: returning === selected.id ? C.red : C.cyan, onClick: giveBack }, returning === selected.id ? `Really give back all ${gift.length}?` : "Give the set back"), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(15, C.boneDim), lineHeight: 1.1, marginTop: 6 } }, "A gift from Billy. All ", gift.length, " go back to him, also from your walls, for no coins."))))),
+    ), /* @__PURE__ */ React.createElement("div", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("div", { style: { ...textFont(20, C.bone), lineHeight: 1 } }, selected.name || `${selectedSlot?.label || selected.slot.toUpperCase()} TOKEN`), /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, RARITY[selected.rarity].color), margin: "6px 0 8px" } }, RARITY[selected.rarity].label, holdSize(selected) && /* @__PURE__ */ React.createElement("span", { style: { color: C.bone } }, " \xB7 ", sizeText(holdSize(selected)))), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 } }, selectedSlot && /* @__PURE__ */ React.createElement(Btn, { small: true, color: isWorn ? C.panelHi : C.cyan, onClick: () => wearItem(selected.slot, isWorn ? NOTHING : selected.id) }, selected.slot === "trainingTool" ? isWorn ? "Take down" : "Hang up" : isWorn ? "Take off" : "Wear"), /* @__PURE__ */ React.createElement(Btn, { small: true, color: C.gold, onClick: () => sellItem(selected), disabled: isWorn || isPlaced }, "Sell \u2014 ", /* @__PURE__ */ React.createElement(CoinIcon, { size: 11 }), " ", RARITY_SELL_PRICE[selected.rarity])), (isWorn || isPlaced) && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(15, C.boneDim), marginTop: 6 } }, isWorn ? "In use, so it can't be sold." : "Remove from the wall first to sell."), gift.includes(selected) && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 10 } }, /* @__PURE__ */ React.createElement(Btn, { small: true, color: returning === selected.id ? C.red : C.cyan, onClick: giveBack }, returning === selected.id ? `Really give back all ${gift.length}?` : "Give the set back"), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(15, C.boneDim), lineHeight: 1.1, marginTop: 6 } }, "A gift from Billy. All ", gift.length, " go back to him, also from your walls, for no coins."))))),
     /* @__PURE__ */ React.createElement("div", { ref: titlesRef }, /* @__PURE__ */ React.createElement(
       Fold,
       {
