@@ -6733,7 +6733,6 @@ const createSpace = () =>
       strut: () => P.strut,
       dark: () => P.dark,
       lens: () => P.lens,
-      unseen: () => P.dark,
       ...Object.fromEntries(
         ["cyan", "cyanTip", "cyanDark", "pink", "pinkTip", "pinkDark"].map((name) => [name, () => P[name]])
       ),
@@ -6767,22 +6766,41 @@ const createSpace = () =>
       phase: i * 1.7,
     }));
 
-    /* Crystal spires and drifting rocks just out of view. They are only ever
-       seen as the shadows they throw across the board. */
-    const SPIRES = [
-      [-3.9, 2.5, 3.1, 0.34, 0.5],
-      [-4.5, 3.5, 4.0, 0.3, -0.35],
-      [-3.7, 3.9, 2.3, 0.24, 0.3],
-      [3.8, 2.7, 3.5, 0.36, -0.5],
-      [4.4, 3.8, 2.7, 0.26, 0.3],
-    ];
-    const ROCKS = [
-      [-1.9, 4.5, 3.9, 0.5],
-      [-0.4, 4.9, 4.2, 0.27],
-      [-2.9, 4.7, 3.1, 0.24],
-      [1.9, 4.4, 3.6, 0.42],
-      [3.0, 4.1, 3.2, 0.24],
-    ];
+    /* Tall crystals on both sides of the deck. The star shines through them,
+       so they throw tinted shadows across the board.
+       [foot x, z, height, half width, lean, color] */
+    const SPEARS = [
+      [-2.98, 1.12, 1.95, 0.2, 0.1, "cyan"],
+      [-3.2, 0.85, 1.4, 0.15, -0.12, "cyan"],
+      [-2.76, 1.3, 1.0, 0.11, 0.16, "cyan"],
+      [-3.22, 1.4, 0.8, 0.12, -0.14, "cyan"],
+      [3.0, 1.12, 1.85, 0.2, -0.12, "pink"],
+      [3.22, 0.85, 1.35, 0.15, 0.1, "pink"],
+      [2.78, 1.32, 0.95, 0.11, -0.16, "pink"],
+      [3.2, 1.42, 0.75, 0.12, 0.14, "pink"],
+    ].map(([x, z, tall, wide, lean, mat]) => {
+      const y = groundAt(x, z) - 0.05;
+      return { foot: [x, y, z], tip: [x + lean, y + tall, z], wide, mat };
+    });
+    const TINTS = { cyan: [0.08, 0.5, 0.62], pink: [0.62, 0.14, 0.5] };
+    /* How much of the star's light reaches `p` through a crystal: closest
+       pass between the light's path and the crystal's middle line. */
+    const throughCrystal = (p, d) => {
+      for (const { foot, tip, wide, mat } of SPEARS) {
+        const e = sub(tip, foot);
+        const w = sub(p, foot);
+        const [b, c] = [dot(d, e), dot(e, e)];
+        const [g, h] = [dot(d, w), dot(e, w)];
+        const m = c - b * b;
+        const along = (b * h - c * g) / m;
+        const up = (h - b * g) / m;
+        if (along < 0.1 || up < 0 || up > 1) continue;
+        const gap = Math.hypot(...[0, 1, 2].map((i) => w[i] + d[i] * along - e[i] * up));
+        const reach = wide * 0.8 * Math.min(1, (1 - up) / 0.3);
+        if (gap < reach) return [TINTS[mat], gap < reach * 0.45 ? 1 : 0.6];
+      }
+      return null;
+    };
     /* Colored glow that fades across the board and its holds: the crystals at
        its feet, and light thrown back by the planet. [place, color] */
     const GLOWS = [
@@ -6810,6 +6828,23 @@ const createSpace = () =>
       on: (T) => T.lamps,
     }));
 
+    /* One crystal: a lit left side, a dark right side and a bright point. */
+    const shard = (foot, tip, wide, mat) => {
+      const waist = mix3(foot, tip, 0.7);
+      const at = (p, dx, dz) => [p[0] + dx, p[1], p[2] + dz];
+      const [left, mid, right] = [
+        [-wide, 0],
+        [wide * 0.1, wide],
+        [wide, 0],
+      ];
+      const side = ([a, b], own, top) => {
+        part();
+        quad(at(foot, ...a), at(foot, ...b), at(waist, ...b), at(waist, ...a), own, { glow: own });
+        tri(at(waist, ...a), at(waist, ...b), tip, top, { glow: top === mat ? mat : own });
+      };
+      side([left, mid], mat, `${mat}Tip`);
+      side([mid, right], `${mat}Dark`, mat);
+    };
     const build = () => {
       // Rows and columns widen with distance, so facets stay a few pixels big.
       part();
@@ -6834,66 +6869,9 @@ const createSpace = () =>
           foot[1] = groundAt(foot[0], foot[2]) - 0.05;
           const tall = c.size * (i ? 0.45 + 0.5 * hash(i, c.phase) : 1.15);
           const tip = [foot[0] + Math.cos(a) * r * 1.1, foot[1] + tall, foot[2] + Math.sin(a) * r * 0.5];
-          const waist = mix3(foot, tip, 0.7);
-          // a lit left side, a dark right side and a bright point
-          const wide = c.size * (i ? 0.1 : 0.13);
-          const at = (p, dx, dz) => [p[0] + dx, p[1], p[2] + dz];
-          part();
-          quad(
-            at(foot, -wide, 0),
-            at(foot, wide * 0.1, wide),
-            at(waist, wide * 0.1, wide),
-            at(waist, -wide, 0),
-            c.mat,
-            { glow: c.mat }
-          );
-          tri(at(waist, -wide, 0), at(waist, wide * 0.1, wide), tip, `${c.mat}Tip`, { glow: c.mat });
-          part();
-          quad(
-            at(foot, wide * 0.1, wide),
-            at(foot, wide, 0),
-            at(waist, wide, 0),
-            at(waist, wide * 0.1, wide),
-            `${c.mat}Dark`,
-            { glow: `${c.mat}Dark` }
-          );
-          tri(at(waist, wide * 0.1, wide), at(waist, wide, 0), tip, c.mat, { glow: c.mat });
+          shard(foot, tip, c.size * (i ? 0.1 : 0.13), c.mat);
         }
-      for (const [x, z, tall, wide, tilt] of SPIRES) {
-        const at = (dx, dz, y) => [x + dx + tilt * (y / tall), y, z + dz];
-        const tip = at(0, 0, tall);
-        for (const [a, b] of [
-          [
-            [-wide, 0],
-            [0, wide],
-          ],
-          [
-            [0, wide],
-            [wide, 0],
-          ],
-          [
-            [wide, 0],
-            [0, -wide],
-          ],
-          [
-            [0, -wide],
-            [-wide, 0],
-          ],
-        ]) {
-          part();
-          quad(at(...a, 0), at(...b, 0), at(...b, tall * 0.7), at(...a, tall * 0.7), "unseen");
-          tri(at(...a, tall * 0.7), at(...b, tall * 0.7), tip, "unseen");
-        }
-      }
-      for (const [x, y, z, size] of ROCKS) {
-        const rim = Array.from({ length: 7 }, (_, i) => {
-          const a = (i / 7) * TAU;
-          const d = size * (0.7 + 0.5 * hash(i, x));
-          return [x + Math.cos(a) * d, y + Math.sin(a) * d * 0.8, z - Math.sin(a) * d * 0.5];
-        });
-        part();
-        rim.forEach((p, i) => tri([x, y, z], p, rim[(i + 1) % 7], "unseen"));
-      }
+      for (const c of SPEARS) shard(c.foot, c.tip, c.wide, c.mat);
       // landing deck
       box(-HALF, HALF, DECK_Y - 0.03, DECK_Y, 0, DECK_Z, "deck");
       box(-HALF, HALF, DECK_Y - 0.13, DECK_Y - 0.03, 0, DECK_Z - 0.01, "edge");
@@ -7548,7 +7526,7 @@ const createSpace = () =>
     /* ---- wormholes ---- */
     const HOLES = [
       { x: 23, y: 53, r: 17 },
-      { x: 290, y: 76, r: 15 },
+      { x: 289, y: 55, r: 15 },
     ].map((h) => ({
       ...h,
       s: nearestOnTrack(h.x, h.y),
@@ -7981,12 +7959,15 @@ const createSpace = () =>
       timeOfDay,
       animate,
       lamps: LAMPS,
-      lampSkips: ["unseen", "strut", "edge", "lens", "deck", "cap"],
+      lampSkips: ["strut", "edge", "lens", "deck", "cap"],
       sunArea: { center: [0, 1.2, -1], radius: 7.5 },
       bounce: 0.1,
       extraLight: (p, n, T, out) => {
         const off = p[2] * cos - (p[1] - BOARD.y) * sin;
         if (off < -0.05 || off > 0.4 || p[1] < BOARD.y || Math.abs(p[0]) > 2.48) return;
+        const facing = dot(n, T.dir);
+        const tint = facing > 0 && throughCrystal(p, T.dir);
+        if (tint) for (let i = 0; i < 3; i++) out[i] += tint[0][i] * T.col[i] * facing * tint[1] * 1.3;
         for (const [at, c] of GLOWS) {
           const a = at[0] - p[0];
           const b = at[1] - p[1];
