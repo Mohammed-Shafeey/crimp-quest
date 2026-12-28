@@ -503,13 +503,16 @@ const RARITY = {
 const RARITY_SELL_PRICE = { common: 5, rare: 25, epic: 125, legendary: 750 };
 const RARITY_BUY_PRICE = { common: 10, rare: 35, epic: 150, legendary: 1e3 };
 const LOOT_SLOTS = ["shoes", "chalk", "harness", "trainingTool", "wall"];
-const HOLD_PX_TO_WALL_PCT = 0.31;
-const HOLD_MIN_PCT = 3;
-const HOLD_MAX_PCT = 8;
-const holdDisplayPct = (item, wallScale = 1) => {
-  if (!item.w) return 4.5 * wallScale;
-  const pct = item.w * HOLD_PX_TO_WALL_PCT * wallScale;
-  return Math.max(HOLD_MIN_PCT * wallScale, Math.min(HOLD_MAX_PCT * wallScale, pct));
+const HOLD_LARGER_THAN_LIFE = 1.5;
+const CM_PER_SPRITE_PX = 1.1;
+const HOLD_MIN_CM = 8;
+const HOLD_MAX_CM = 32;
+const PREFAB_CM = 170;
+const MIN_HOLD_PX = 4;
+const holdMeters = (item) => {
+  if (item.isPrefab) return PREFAB_CM / 100;
+  const flat = Math.max(HOLD_MIN_CM, Math.min(HOLD_MAX_CM, (item.w || 14.5) * CM_PER_SPRITE_PX));
+  return (HOLD_MODELS[item.itemId]?.cm || flat) / 100 * HOLD_LARGER_THAN_LIFE;
 };
 const CHEST_TIERS = {
   daily: {
@@ -570,7 +573,7 @@ const WALL_DEFS = {
     label: "BACKYARD",
     image: BACKYARD_WALL_BG,
     aspect: "1024 / 559",
-    holdScale: 1.18,
+    meters: 2.44,
     unlockLevel: 0,
     grid: [240, 131],
     face: { top: 0.06, bottom: 0.885, topX: [0.258, 0.752], bottomX: [0.29, 0.7] },
@@ -581,7 +584,7 @@ const WALL_DEFS = {
     label: "BASEMENT",
     image: WALL_BG,
     aspect: "256 / 136",
-    holdScale: 1,
+    meters: 4.88,
     unlockLevel: 5,
     grid: [256, 136],
     face: { top: 0.1, bottom: 0.925, topX: [0.168, 0.836], bottomX: [0.218, 0.783] },
@@ -592,7 +595,7 @@ const WALL_DEFS = {
     label: "BEACHSIDE",
     image: BEACHSIDE_WALL_BG,
     aspect: "1024 / 559",
-    holdScale: 0.85,
+    meters: 4.88,
     unlockLevel: 10,
     grid: [380, 207],
     face: { top: 0.105, bottom: 0.86, topX: [0.126, 0.878], bottomX: [0.189, 0.817] },
@@ -603,7 +606,7 @@ const WALL_DEFS = {
     label: "MOUNTAIN TOP",
     image: MOUNTAINTOP_WALL_BG,
     aspect: "256 / 136",
-    holdScale: 1,
+    meters: 4.88,
     unlockLevel: 15,
     grid: [256, 136],
     face: { top: 0.12, bottom: 0.775, topX: [0.147, 0.875], bottomX: [0.22, 0.8] },
@@ -614,13 +617,20 @@ const WALL_DEFS = {
     label: "SPACE",
     image: SPACE_WALL_BG,
     aspect: "212 / 120",
-    holdScale: 1,
+    meters: 4.88,
     unlockLevel: 20,
     grid: [212, 120],
     face: { top: 0.12, bottom: 0.75, topX: [0.127, 0.895], bottomX: [0.197, 0.82] },
     light: { dir: [0.7, 0.4, 0.6], ambient: 0.12, tint: [0.96, 0.95, 1.1] }
   }
 };
+const LIVING_BACKYARD = {
+  ...WALL_DEFS.backyard,
+  living: true,
+  aspect: "240 / 131",
+  face: { top: 0.086, bottom: 0.856, topX: [0.256, 0.744], bottomX: [0.296, 0.704] }
+};
+const wallDefFor = (data, key) => key === "backyard" && !data.classicBackyard ? LIVING_BACKYARD : WALL_DEFS[key];
 const WALL_ORDER = ["backyard", "basement", "beachside", "mountaintop", "space"];
 const GEAR_CATALOG = {
   // Rare whole-piece "boulder" prefabs — unlike individual holds (which
@@ -979,6 +989,7 @@ const GEAR_CATALOG = {
     ]
   }
 };
+const THIN_HOLD_PX = 6;
 const MODEL_SAMPLES = 4;
 const WALL_TILT = 0.38;
 const SIDE_PARALLAX = 0.45;
@@ -989,10 +1000,10 @@ const normalize = ([x, y, z]) => {
   return [x / l, y / l, z / l];
 };
 const MESH_CELLS = 52;
-const meshFromHeight = (height) => {
-  const side = MESH_CELLS + 1;
+const meshFromHeight = (height, cells = MESH_CELLS) => {
+  const side = cells + 1;
   const z = new Float32Array(side * side);
-  const at = (i) => -1.1 + 2.2 * i / MESH_CELLS;
+  const at = (i) => -1.1 + 2.2 * i / cells;
   let minX = 9, maxX = -9, minY = 9, maxY = -9;
   for (let j = 0; j < side; j++) {
     for (let i = 0; i < side; i++) {
@@ -1013,8 +1024,8 @@ const meshFromHeight = (height) => {
     }
   }
   const triangles = [];
-  for (let j = 0; j < MESH_CELLS; j++) {
-    for (let i = 0; i < MESH_CELLS; i++) {
+  for (let j = 0; j < cells; j++) {
+    for (let i = 0; i < cells; i++) {
       const a = j * side + i;
       const b = a + 1;
       const c = a + side;
@@ -1170,10 +1181,16 @@ const renderModel = (model, { cx, cy, k, rot = 0, slope = 0, side = 0, light = D
     }
   }
   const solid = (x, y) => x >= 0 && y >= 0 && x < w && y < h && shade[y * w + x] >= 0;
+  const thin = Math.min(model.mesh.width, model.mesh.height) * k < THIN_HOLD_PX;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       if (!solid(x, y)) continue;
       let color = shade[y * w + x];
+      if (thin) {
+        color = solid(x, y + 1) ? Math.max(3, color) : 1;
+        data.set([...ramp[color], 255], (y * w + x) * 4);
+        continue;
+      }
       const lit = !solid(x, y - 1) || !solid(x + (lx < 0 ? -1 : 1), y);
       if (!solid(x, y + 1) || !solid(x + (lx < 0 ? 1 : -1), y)) color = 0;
       else if (lit) color = Math.min(color, 1);
@@ -1302,12 +1319,14 @@ const drawToDataUrl = (w, h, paint) => {
 };
 const ICON_SIZE = 40;
 const modelledSet = ({ id, name, rarity, ramp, gloss, light, shapes }) => {
-  const holds = shapes.map(([shape, size], i) => {
+  const holds = shapes.map(([shape, size, cm], i) => {
     const holdId = `${id}_${i + 1}`;
     let mesh = null;
     const model = {
       ramp,
       gloss,
+      cm,
+      height: HOLD_SHAPES[shape],
       get mesh() {
         return mesh = mesh || meshFromHeight(HOLD_SHAPES[shape]);
       }
@@ -1327,7 +1346,7 @@ const modelledSet = ({ id, name, rarity, ramp, gloss, light, shapes }) => {
       id: holdId,
       name: `${name} #${i + 1}`,
       w: size,
-      // on-wall size, on the same scale as a flat sprite's pixel width
+      // same scale as a flat sprite's pixel width
       h: size,
       get image() {
         return draw().image;
@@ -1373,18 +1392,18 @@ const BLOOD_ORANGE = modelledSet({
     [255, 164, 72],
     [255, 222, 160]
   ],
-  // [shape, size]
+  // [shape, size next to flat sprites, real width in cm]
   shapes: [
-    ["sloper", 26],
-    ["jug", 25],
-    ["bucket", 19],
-    ["crimp", 24],
-    ["pinch", 10],
-    ["pocket", 20],
-    ["wedge", 25],
-    ["crescent", 23],
-    ["twin", 26],
-    ["chip", 11]
+    ["sloper", 26, 38],
+    ["jug", 25, 20],
+    ["bucket", 19, 16],
+    ["crimp", 24, 16],
+    ["pinch", 10, 9],
+    ["pocket", 20, 20],
+    ["wedge", 25, 30],
+    ["crescent", 23, 22],
+    ["twin", 26, 28],
+    ["chip", 11, 7]
   ]
 });
 const HOLD_SETS = {
@@ -2902,7 +2921,6 @@ function GearRack({ name, lootItems, equippedItems }) {
   ));
 }
 const WALL_LEAN = 0.94;
-const PREFAB_WALL_PCT = 32;
 const OUTLINE_BELOW = 0.65;
 const SAMPLES = 4;
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -2923,12 +2941,15 @@ const wallPerspective = (def, x, y) => {
     scale: (right - left) / (midRight - midLeft)
   };
 };
+const holdPixelWidth = (item, def, scale) => {
+  const [left, right] = faceEdgesAt(def, (def.face.top + def.face.bottom) / 2);
+  return Math.max(MIN_HOLD_PX, holdMeters(item) / def.meters * (right - left) * def.grid[0]) * scale;
+};
 const renderHold = (sprite, item, def, x, y, rot = 0) => {
   if (HOLD_MODELS[item.itemId]) return renderModelledHold(item, def, x, y, rot);
   const [gw, gh] = def.grid;
   const { slope, scale } = wallPerspective(def, x, y);
-  const pct = item.isPrefab ? PREFAB_WALL_PCT : holdDisplayPct(item, def.holdScale);
-  const k = pct / 100 * gw * scale / sprite.w;
+  const k = holdPixelWidth(item, def, scale) / sprite.w;
   const ky = k * WALL_LEAN;
   const cx = Math.round(x * gw);
   const cy = Math.round(y * gh);
@@ -2989,14 +3010,20 @@ const renderModelledHold = (item, def, x, y, rot) => {
   const [gw, gh] = def.grid;
   const cx = Math.round(x * gw);
   const cy = Math.round(y * gh);
-  const key = [item.itemId, def.key, cx, cy, rot].join();
+  const key = [item.itemId, def.key, def.living, cx, cy, rot].join();
   const known = modelCache.get(key);
   if (known) return known;
   const model = HOLD_MODELS[item.itemId];
+  if (modelCache.size >= MODEL_CACHE_SIZE) modelCache.clear();
+  if (def.living) {
+    const render2 = getYard().renderModelHold(model, item.itemId, holdMeters(item), cx, cy, rot);
+    modelCache.set(key, render2);
+    return render2;
+  }
   const { slope, scale } = wallPerspective(def, cx / gw, cy / gh);
   const [left, right] = faceEdgesAt(def, cy / gh);
   const across = Math.max(0, Math.min(1, (cx / gw - left) / (right - left)));
-  const width = holdDisplayPct(item, def.holdScale) / 100 * gw * scale;
+  const width = holdPixelWidth(item, def, scale);
   const render = renderModel(model, {
     cx,
     cy,
@@ -3006,7 +3033,6 @@ const renderModelledHold = (item, def, x, y, rot) => {
     side: (across - 0.5) * SIDE_PARALLAX,
     light: def.light
   });
-  if (modelCache.size >= MODEL_CACHE_SIZE) modelCache.clear();
   modelCache.set(key, render);
   return render;
 };
@@ -3189,13 +3215,805 @@ const usePlacedHolds = (data, def) => {
     [data.wallHolds, data.loot, def, version]
   );
 };
-function WallView({ def, renders, outline }) {
+function WallView({ def, ...props }) {
+  return def.living ? /* @__PURE__ */ React.createElement(LivingWall, { def, ...props }) : /* @__PURE__ */ React.createElement(PictureWall, { def, ...props });
+}
+function PictureWall({ def, renders, outline }) {
   const canvasRef = useRef(null);
   useEffect(() => {
     paintHolds(canvasRef.current.getContext("2d"), renders, outline);
   });
   const fill = { position: "absolute", inset: 0, width: "100%", height: "100%", imageRendering: "pixelated" };
   return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("img", { src: def.image, alt: "", draggable: false, style: fill }), /* @__PURE__ */ React.createElement("canvas", { ref: canvasRef, width: def.grid[0], height: def.grid[1], style: fill }));
+}
+let yard = null;
+const getYard = () => yard = yard || createYard();
+const createYard = () => {
+  const W = 240, H = 131, SS = 2, SW = W * SS, SH = H * SS;
+  const CAM = { y: 1.5, z: 6.9, f: 277, horizon: 66 };
+  const LEAN = 26 * Math.PI / 180, BOARD = { w: 2.44, len: 2.55, y: 0.35 };
+  const upB = [0, Math.cos(LEAN), Math.sin(LEAN)], nB = [0, -Math.sin(LEAN), Math.cos(LEAN)];
+  const onBoard = (u, v, o = 0) => [u, BOARD.y + upB[1] * v + nB[1] * o, upB[2] * v + nB[2] * o];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const mix = (a, b, t) => a + (b - a) * t;
+  const mix3 = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
+  const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+  const hash = (x, y = 0, z = 0) => {
+    const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453;
+    return s - Math.floor(s);
+  };
+  const noise = (x, y) => {
+    const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, s = (t) => t * t * (3 - 2 * t);
+    return mix(mix(hash(i, j), hash(i + 1, j), s(u)), mix(hash(i, j + 1), hash(i + 1, j + 1), s(u)), s(v));
+  };
+  const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+  let seed2 = 7;
+  const rnd = () => (seed2 = seed2 * 16807 % 2147483647) / 2147483647;
+  const P = Object.fromEntries(
+    Object.entries({
+      grassA: "#7fa045",
+      grassB: "#67893b",
+      grassC: "#94b355",
+      soil: "#5a4032",
+      fenceA: "#8b7a66",
+      fenceB: "#7c6c5a",
+      gap: "#3f362d",
+      siding: "#ddd4c1",
+      sidingLine: "#b9af9c",
+      brick: "#b57f69",
+      brickLine: "#9a6a57",
+      roof: "#77706a",
+      roofB: "#69625d",
+      trim: "#efeae0",
+      glass: "#6f8ea6",
+      plyA: "#d9ab70",
+      plyB: "#cb9a61",
+      plyC: "#dfb47c",
+      seam: "#96683f",
+      timber: "#cf9c6c",
+      matA: "#2f6fc4",
+      matB: "#3a7dd4",
+      black: "#33323b",
+      paveA: "#b99e8a",
+      paveB: "#a98d79",
+      bark: "#4a392e",
+      metal: "#4a4a55",
+      lens: "#fff2c4",
+      post: "#6b5644"
+    }).map(([k, v]) => [k, hex(v)])
+  );
+  const M = {
+    ground: (x, y, z) => {
+      if (z < -3.35 - 0.25 * noise(x * 1.4, 2)) return P.soil;
+      if (x < -1.95 - 0.55 * (z + 2.2) - 0.5 && z > -2.7)
+        return Math.floor(z * 4) % 2 && hash(Math.floor(x * 3 + Math.floor(z * 4) / 2)) > 0.1 ? P.paveA : P.paveB;
+      const n = noise(x * 1.3, z * 2.6) * 0.7 + noise(x * 5, z * 9) * 0.3;
+      return n > 0.62 ? P.grassC : n > 0.4 ? P.grassA : P.grassB;
+    },
+    fence: (x, y) => {
+      const c = x / 0.17, k = c - Math.floor(c);
+      return k < 0.16 ? P.gap : y > 1.68 ? P.fenceB : hash(Math.floor(c)) > 0.5 ? P.fenceA : P.fenceB;
+    },
+    siding: (x, y) => y < 2.7 ? y / 0.16 % 1 < 0.25 ? P.brickLine : P.brick : y / 0.24 % 1 < 0.28 ? P.sidingLine : P.siding,
+    roof: (x, y, z) => y / 0.3 % 1 < 0.35 ? P.roofB : P.roof,
+    trim: () => P.trim,
+    glass: () => P.glass,
+    timber: () => P.timber,
+    bark: (x, y, z) => mix3(P.bark, P.post, noise(x * 14, y * 4) * 0.5),
+    metal: () => P.metal,
+    lens: () => P.lens,
+    post: () => P.post,
+    black: () => P.black,
+    mat: (x, y, z) => y < 0.13 || Math.abs(x) > 1.12 - Math.max(0, 0.14 - Math.min(z + 0.55, 1.9 - z)) * 1.2 ? P.black : Math.abs(x) < 0.02 ? P.black : noise(x * 1.5 + 4, z * 2) > 0.5 ? P.matA : P.matB,
+    ply: (x, y, z) => {
+      const v = y < BOARD.y ? y - BOARD.y : (y - BOARD.y) / upB[1];
+      const row = Math.floor(v / 0.9), col = x > 0 ? 1 : 0;
+      if (Math.abs(x) < 0.013 || v > 0.1 && v - row * 0.9 < 0.024 || v < 0 && v > -0.024) return P.seam;
+      const g = noise(x * 1.7 + row * 9 + col * 5, v * 7 + col * 3);
+      return g > 0.72 ? P.plyB : g < 0.3 ? P.plyC : hash(row, col) > 0.55 ? P.plyC : P.plyA;
+    }
+  };
+  const MATS = Object.keys(M);
+  const buildScene = () => {
+    const tris = [];
+    let id = 0;
+    const tri = (a, b, c, mat, o = {}) => {
+      let n = normalize(cross(sub(b, a), sub(c, a)));
+      if (dot(n, sub([0, CAM.y, CAM.z], a)) < 0) n = n.map((v) => -v);
+      tris.push({ a, b, c, n, mat, id: o.id ?? id, glow: o.glow || 0 });
+    };
+    const quad = (a, b, c, d, mat, o) => {
+      tri(a, b, c, mat, o);
+      tri(a, c, d, mat, o);
+    };
+    const box = (x0, x1, y0, y1, z0, z1, mat, o) => {
+      id++;
+      quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], mat, o);
+      quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], mat, o);
+      quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], mat, o);
+      quad([x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0], mat, o);
+      quad([x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], mat, o);
+    };
+    const beam = (p, q, r, mat, r2 = r) => {
+      id++;
+      const d = normalize(sub(q, p)), s = normalize(cross(d, Math.abs(d[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0])), t = cross(d, s);
+      const at = (c, k, i) => {
+        const e = [
+          [1, 1],
+          [1, -1],
+          [-1, -1],
+          [-1, 1]
+        ][i % 4];
+        return c.map((v, j) => v + k * (s[j] * e[0] + t[j] * e[1]));
+      };
+      for (let i = 0; i < 4; i++) quad(at(p, r, i), at(p, r, i + 1), at(q, r2, i + 1), at(q, r2, i), mat);
+    };
+    id++;
+    quad([-16, 0, 1.4], [16, 0, 1.4], [16, 0, -24], [-16, 0, -24], "ground");
+    box(-11, 11, 0, 1.8, -4.55, -4.5, "fence");
+    for (let x = -9.6; x < 10; x += 2.4) box(x, x + 0.13, 0, 1.92, -4.5, -4.42, "post");
+    const window3 = (x0, x1, y0, y1, z, glow) => {
+      box(x0 - 0.12, x1 + 0.12, y0 - 0.12, y1 + 0.12, z, z + 0.04, "trim");
+      box(x0, x1, y0, y1, z + 0.04, z + 0.07, "glass", { glow });
+    };
+    box(-14, -5.2, 0, 5.4, -16, -6.2, "siding");
+    id++;
+    quad([-4.8, 5.3, -5.8], [-4.8, 5.3, -16.4], [-9.6, 8.6, -16.4], [-9.6, 8.6, -5.8], "roof");
+    id++;
+    quad([-4.8, 5.3, -5.8], [-4.8, 5.3, -16.4], [-4.8, 5.05, -16.4], [-4.8, 5.05, -5.8], "trim");
+    for (const [z, y, g] of [
+      [-8.6, 3.4, 1],
+      [-12.6, 3.4, 0],
+      [-8.6, 0.9, 0],
+      [-12.6, 0.9, 2]
+    ]) {
+      box(-5.2, -5.16, y - 0.12, y + 1.42, z - 0.67, z + 0.67, "trim");
+      box(-5.16, -5.12, y, y + 1.3, z - 0.55, z + 0.55, "glass", { glow: g });
+    }
+    box(-6.6, 5.6, 0, 5.2, -26, -19, "siding");
+    id++;
+    quad([-7.1, 5, -18.5], [6.1, 5, -18.5], [5, 7.6, -22.5], [-6, 7.6, -22.5], "roof");
+    id++;
+    quad([-7, 2.9, -17.6], [6, 2.9, -17.6], [5.8, 3.7, -19], [-6.8, 3.7, -19], "roof");
+    for (const x of [-6.1, 5]) box(x, x + 0.3, 0, 2.9, -18, -17.8, "post");
+    window3(-5.4, -4.2, 3.9, 5, -19, 1);
+    window3(-5.3, -4.4, 0.9, 2.4, -19, 2);
+    window3(4, 4.8, 0.9, 2.4, -19, 1);
+    const h = BOARD.w / 2;
+    box(-h, h, 0.05, BOARD.y, -0.04, 0, "ply");
+    id++;
+    quad(onBoard(-h, 0), onBoard(h, 0), onBoard(h, BOARD.len), onBoard(-h, BOARD.len), "ply");
+    const boardId = id;
+    const cap = [onBoard(-h - 0.03, BOARD.len, 0.02), onBoard(h + 0.03, BOARD.len, 0.02)];
+    id++;
+    quad(cap[0], cap[1], [cap[1][0], cap[1][1] + 0.1, cap[1][2]], [cap[0][0], cap[0][1] + 0.1, cap[0][2]], "timber");
+    for (const s of [-1, 1]) {
+      id++;
+      quad(
+        onBoard(s * h, 0),
+        onBoard(s * h, BOARD.len),
+        onBoard(s * h, BOARD.len, -0.09),
+        onBoard(s * h, 0, -0.09),
+        "timber"
+      );
+      const X = s * (h + 0.05);
+      beam([X + s * 0.17, 0, 0.62], [X, 1.32, 0.36], 0.035, "timber");
+      beam([X + s * 0.17, 0.04, 0.62], [X, 0.04, -0.6], 0.035, "timber");
+      beam([X, 0, -0.5], [X, 2.2, 0.75], 0.04, "timber");
+    }
+    box(-1.25, 1.25, 0, 0.14, -0.55 + 0.6, 1.35, "mat");
+    const limbs = [
+      [[4.6, 0, -3.1], [4.3, 2.2, -3], 0.2, 0.15],
+      [[4.3, 2.2, -3], [3.6, 3.7, -2.8], 0.14, 0.09],
+      [[3.6, 3.7, -2.8], [2.4, 4.3, -2.5], 0.09, 0.05],
+      [[4.3, 2.2, -3], [5.1, 4, -2.8], 0.12, 0.08],
+      [[4.05, 2.8, -2.95], [3, 2.9, -2.6], 0.06, 0.03]
+    ];
+    limbs.forEach(([p, q, r, r2]) => beam(p, q, r, "bark", r2));
+    for (const L of LAMPS) {
+      const [x, , z] = L.p, s = Math.sign(x);
+      box(x - 0.03, x + 0.03, 0, 0.3, z - 0.03, z + 0.03, "metal");
+      beam([x - 0.13 * 1, 0.02, z], [x + 0.13, 0.02, z], 0.02, "metal");
+      beam([x - s * 0.02, 0.36, z + 0.03], [x + s * 0.05, 0.31, z + 0.1], 0.115, "metal");
+      beam([x - s * 0.025, 0.365, z + 0.02], [x - s * 0.045, 0.38, z], 0.095, "lens", 0.095);
+    }
+    for (const s of [-1, 1]) beam([s * 4.35, 0, -4.35], [s * 4.35, 2.75, -4.35], 0.045, "post");
+    return { tris, boardId };
+  };
+  const LAMPS = [{ p: [-2.05, 0.4, 0.95] }, { p: [2.05, 0.4, 0.95] }];
+  const LEAVES = [];
+  const GREENS = ["#2f5a2c", "#3c6f31", "#4f8a3a", "#6da548", "#27492a"].map(hex);
+  const clump = (cx, cy, cz, rx, ry, rz, n, size, sway, tones) => {
+    for (let i = 0; i < n; i++) {
+      const a = rnd() * 6.283, b = Math.acos(2 * rnd() - 1), r = Math.pow(rnd(), 0.4);
+      const d = [Math.sin(b) * Math.cos(a), Math.cos(b), Math.sin(b) * Math.sin(a)];
+      LEAVES.push({
+        p: [cx + d[0] * rx * r, Math.max(0.04, cy + d[1] * ry * r), cz + d[2] * rz * r],
+        n: normalize([d[0] + rnd() - 0.5, d[1] + 0.5, d[2] + 0.5]),
+        s: size * (0.6 + rnd() * 0.8),
+        a: rnd() * 6.283,
+        sway,
+        c: GREENS[tones[Math.floor(rnd() * tones.length)]]
+      });
+    }
+  };
+  [
+    [4.6, 4.3, -3, 1.5, 1, 1.1, 420],
+    [3, 4.4, -2.6, 1.2, 0.7, 0.9, 330],
+    [5.3, 3.1, -2.7, 0.9, 0.9, 0.8, 230],
+    [3.1, 3.15, -2.6, 0.75, 0.45, 0.6, 170],
+    [3.9, 3.7, -2.4, 0.9, 0.6, 0.7, 190]
+  ].forEach((c) => clump(...c, 0.13, 1, [0, 1, 1, 2, 4]));
+  [
+    [-4.3, 0.55, -3.3, 0.85, 0.65, 0.5, 260, [1, 2, 3]],
+    [-2.7, 0.5, -3.7, 0.65, 0.6, 0.4, 170, [0, 1, 4]],
+    [-3.4, 0.3, -2.9, 0.5, 0.35, 0.3, 100, [2, 3]],
+    [2.8, 0.4, -3.6, 0.7, 0.45, 0.4, 170, [1, 2, 0]],
+    [4, 0.35, -3.2, 0.5, 0.4, 0.35, 120, [2, 3]],
+    [4.9, 0.45, -3.4, 0.7, 0.5, 0.4, 150, [0, 1, 2]]
+  ].forEach(([x, y, z, a, b, c, n, t]) => clump(x, y, z, a, b, c, n, 0.1, 0.35, t));
+  [
+    [6.2, 2.7, -9, 1.6, 1.5, 1, 260],
+    [8, 3, -8, 1.8, 2, 1, 240]
+  ].forEach((c) => clump(...c, 0.24, 0.5, [2, 3, 3]));
+  const project = (p) => {
+    const k = CAM.f / (CAM.z - p[2]);
+    return [W / 2 + p[0] * k, CAM.horizon - (p[1] - CAM.y) * k, 1 / (CAM.z - p[2])];
+  };
+  const S3 = (p) => {
+    const q = project(p);
+    return [q[0] * SS, q[1] * SS, q[2]];
+  };
+  let scene, gTri, gInv, gAlb, baseDepth, pick;
+  const setup = () => {
+    scene = buildScene();
+    gTri = new Int32Array(SW * SH).fill(-1);
+    gInv = new Float32Array(SW * SH);
+    gAlb = new Float32Array(SW * SH * 3);
+    scene.tris.forEach((t, i) => {
+      rasterize(...S3(t.a), ...S3(t.b), ...S3(t.c), SW, SH, (k, z) => {
+        if (z > gInv[k]) {
+          gInv[k] = z;
+          gTri[k] = i;
+        }
+      });
+    });
+    baseDepth = new Float32Array(W * H);
+    pick = new Array(W * H).fill(null);
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        const seen = [];
+        for (let j = 0; j < SS; j++)
+          for (let i = 0; i < SS; i++) {
+            const sx = x * SS + i, sy = y * SS + j, k = sy * SW + sx;
+            if (gTri[k] < 0) continue;
+            const t = scene.tris[gTri[k]], p = worldAt(sx, sy, gInv[k]);
+            gAlb.set(M[t.mat](...p), k * 3);
+            seen.push({ k, p, t });
+          }
+        if (seen.length * 2 < SS * SS) continue;
+        let best = 0, most = 0;
+        for (const q of seen) {
+          const c = seen.filter((v) => v.t.id === q.t.id).length;
+          if (c > most) {
+            most = c;
+            best = q.t.id;
+          }
+        }
+        const o = y * W + x;
+        pick[o] = seen.filter((q) => q.t.id === best);
+        baseDepth[o] = Math.max(...pick[o].map((q) => gInv[q.k]));
+      }
+    LAMPS.forEach((L) => {
+      L.base = lampMap(L);
+      L.map = L.base.slice();
+    });
+  };
+  const worldAt = (x, y, inv) => {
+    const d = 1 / inv;
+    return [((x + 0.5) / SS - W / 2) * d / CAM.f, CAM.y - ((y + 0.5) / SS - CAM.horizon) * d / CAM.f, CAM.z - d];
+  };
+  const basis = (d) => {
+    const s = normalize(cross([0, 1, 0], d));
+    return [s, cross(d, s), d];
+  };
+  const leafQuad = (l, off = [0, 0, 0]) => {
+    const s = normalize(cross(l.n, [Math.cos(l.a), 0.3, Math.sin(l.a)])), t = cross(l.n, s), r = l.s / 2, p = [l.p[0] + off[0], l.p[1] + off[1], l.p[2] + off[2]];
+    return [
+      [1, 0.2],
+      [-0.2, 1],
+      [-1, -0.2],
+      [0.2, -1]
+    ].map(([i, j]) => [
+      p[0] + r * (s[0] * i + t[0] * j),
+      p[1] + r * (s[1] * i + t[1] * j),
+      p[2] + r * (s[2] * i + t[2] * j)
+    ]);
+  };
+  const SM = 640, SUN_R = 8.5, sunMap = { base: new Float32Array(SM * SM), z: new Float32Array(SM * SM), b: null };
+  const drawSunMap = (dir) => {
+    sunMap.base.fill(-1e9);
+    const b = sunMap.b = basis(dir);
+    const at = sunMap.at = (p) => {
+      const q = [p[0], p[1] - 1.5, p[2] + 2];
+      return [(dot(q, b[0]) / SUN_R + 1) * SM / 2, (dot(q, b[1]) / SUN_R + 1) * SM / 2, dot(q, b[2])];
+    };
+    const put = (p, q, r) => rasterize(...at(p), ...at(q), ...at(r), SM, SM, (k, z) => {
+      if (z > sunMap.base[k]) sunMap.base[k] = z;
+    });
+    scene.tris.forEach((t) => put(t.a, t.b, t.c));
+    LEAVES.forEach((l) => {
+      const q = leafQuad(l);
+      put(q[0], q[1], q[2]);
+      put(q[0], q[2], q[3]);
+    });
+  };
+  const inSun = (p, n) => {
+    const b = sunMap.b, q = [p[0] + n[0] * 0.03, p[1] - 1.5 + n[1] * 0.03, p[2] + 2 + n[2] * 0.03];
+    const x = Math.floor((dot(q, b[0]) / SUN_R + 1) * SM / 2), y = Math.floor((dot(q, b[1]) / SUN_R + 1) * SM / 2);
+    if (x < 0 || y < 0 || x >= SM || y >= SM) return 1;
+    return sunMap.z[y * SM + x] > dot(q, b[2]) + 0.035 ? 0 : 1;
+  };
+  const LM = 384, LF = LM * 0.42;
+  const lampMap = (L) => {
+    const z = new Float32Array(LM * LM), b = L.b = basis(normalize(sub(L.p, [-L.p[0] * 0.12, 1.75, 0.45])));
+    const at = (p) => {
+      const q = sub(p, L.p), d = -dot(q, b[2]);
+      return d < 0.25 ? null : [LM / 2 + dot(q, b[0]) / d * LF, LM / 2 + dot(q, b[1]) / d * LF, 1 / d];
+    };
+    L.at = at;
+    scene.tris.forEach((t) => {
+      if (t.mat === "metal" || t.mat === "lens" || t.mat === "timber") return;
+      const p = at(t.a), q = at(t.b), r = at(t.c);
+      if (p && q && r)
+        rasterize(...p, ...q, ...r, LM, LM, (k, v) => {
+          if (v > z[k]) z[k] = v;
+        });
+    });
+    return z;
+  };
+  const fromLamp = (L, p, n) => {
+    const d = sub(L.p, p), r = Math.hypot(...d), facing = (n[0] * d[0] + n[1] * d[1] + n[2] * d[2]) / r;
+    if (facing <= 0) return 0;
+    const q = L.at([p[0] + n[0] * 0.02, p[1] + n[1] * 0.02, p[2] + n[2] * 0.02]);
+    if (!q) return 0;
+    const cone = 1 - smoothstep(0.62, 1.15, Math.hypot(q[0] - LM / 2, q[1] - LM / 2) / LF);
+    if (cone <= 0) return 0;
+    const x = Math.floor(q[0]), y = Math.floor(q[1]);
+    if (x >= 0 && y >= 0 && x < LM && y < LM && 1 / L.map[y * LM + x] < 1 / q[2] - 0.03) return 0;
+    return cone * Math.pow(facing, 0.7) * 1.75 / (1 + 0.16 * r * r);
+  };
+  const DAY = [
+    [0, "#0a1030", "#1d2856", [0.17, 0.21, 0.38]],
+    [4.8, "#0c1336", "#26305f", [0.18, 0.22, 0.39]],
+    [5.7, "#33417f", "#d9826a", [0.36, 0.34, 0.47]],
+    [6.5, "#6a8fcb", "#ffc46b", [0.55, 0.47, 0.45]],
+    [7.8, "#74afe6", "#ffe7ae", [0.62, 0.58, 0.54]],
+    [9.5, "#62a9e8", "#cfe9f5", [0.64, 0.67, 0.7]],
+    [15.5, "#62a9e8", "#d3e9f2", [0.64, 0.67, 0.7]],
+    [17, "#6f9fd8", "#ffd591", [0.6, 0.55, 0.5]],
+    [18, "#5b5fa3", "#ff8a4c", [0.46, 0.37, 0.42]],
+    [18.9, "#2a2a63", "#a7526f", [0.28, 0.25, 0.4]],
+    [20, "#0d1438", "#28305f", [0.18, 0.22, 0.39]],
+    [24, "#0a1030", "#1d2856", [0.17, 0.21, 0.38]]
+  ].map(([t, a, b, c]) => ({ t, top: hex(a), low: hex(b), amb: c }));
+  const RISE = 6, SET = 18.2;
+  const timeOfDay = (h) => {
+    let i = 0;
+    while (DAY[i + 1].t < h) i++;
+    const a = DAY[i], b = DAY[i + 1], t = (h - a.t) / (b.t - a.t);
+    const up = (h - RISE) / (SET - RISE), day = up > 0 && up < 1, m = day ? up : (h - SET + 24) % 24 / (24 - SET + RISE);
+    const ang = Math.PI * clamp(m, 0.04, 0.96), el = Math.sin(ang);
+    const dir = normalize([-Math.cos(ang) * 1.05, 0.12 + el * 0.95, 0.62]);
+    const edge = clamp(Math.min(m, 1 - m) / 0.06);
+    const col = day ? mix3([1, 0.5, 0.22], [0.72, 0.68, 0.58], smoothstep(0.05, 0.6, el)).map((v) => v * edge) : [0.1, 0.13, 0.22].map((v) => v * edge);
+    const lamps = h < 12 ? 1 - smoothstep(5.6, 6.3, h) : smoothstep(17.8, 18.5, h);
+    return {
+      h,
+      top: mix3(a.top, b.top, t),
+      low: mix3(a.low, b.low, t),
+      amb: mix3(a.amb, b.amb, t),
+      dir,
+      col,
+      lamps,
+      day,
+      m,
+      night: h < 12 ? 1 - smoothstep(4.8, 6, h) : smoothstep(18.4, 20, h)
+    };
+  };
+  const LAMP_COL = [1, 0.86, 0.6];
+  const lit = (p, n, T) => {
+    const k = 0.78 + 0.22 * n[1], b = 0.42 * (0.55 - 0.45 * n[1]) * (T.day ? 1 : 0.3);
+    const out = [T.amb[0] * k + T.col[0] * b, T.amb[1] * k + T.col[1] * b, T.amb[2] * k + T.col[2] * b * 0.85];
+    const s = dot(n, T.dir);
+    if (s > 0 && inSun(p, n)) for (let i = 0; i < 3; i++) out[i] += T.col[i] * s;
+    if (T.lamps > 0) {
+      let v = 0;
+      for (const L of LAMPS) v += fromLamp(L, p, n);
+      for (let i = 0; i < 3; i++) out[i] += LAMP_COL[i] * v * T.lamps;
+      let g = 0;
+      for (const b2 of STRING_GLOW) {
+        const d = sub(b2, p), r2 = dot(d, d);
+        g += 0.24 * (0.4 + 0.6 * Math.max(0, dot(n, d) / Math.sqrt(r2))) / (0.35 + r2);
+      }
+      out[0] += g * T.lamps;
+      out[1] += g * 0.66 * T.lamps;
+      out[2] += g * 0.28 * T.lamps;
+    }
+    return out;
+  };
+  const STEPS = 9;
+  const step = (l) => {
+    const m = Math.max(l[0], l[1], l[2], 1e-4), q = Math.max(1, Math.round(Math.sqrt(m) * STEPS)) / STEPS, k = q * q / m;
+    return [l[0] * k, l[1] * k, l[2] * k];
+  };
+  const strand = (a, b, n, sag) => Array.from({ length: n }, (_, i) => {
+    const t = (i + 0.5) / n, p = mix3(a, b, t);
+    p[1] -= sag * 4 * t * (1 - t);
+    return p;
+  });
+  const STRANDS = [-1, 1].map((s) => [[s * 1.27, 2.7, 1.13], [s * 4.35, 2.72, -4.35], 11, 0.4]);
+  const BULBS = STRANDS.flatMap((s) => strand(...s));
+  const WIRES = STRANDS.flatMap(([a, b, n, sag]) => strand(a, b, 90, sag));
+  const STRING_GLOW = BULBS.filter((_, i) => i % 3 === 1);
+  const HOLD_CELLS = 26;
+  const sceneMeshes = {};
+  const boardHit = (sx, sy, out) => {
+    const d = [(sx / SS - W / 2) / CAM.f, -(sy / SS - CAM.horizon) / CAM.f, -1], eye = [0, CAM.y, CAM.z];
+    const k = dot(sub(onBoard(0, 0, out), eye), nB) / dot(d, nB);
+    return [d[0] * k, eye[1] + d[1] * k, eye[2] - k];
+  };
+  const renderModelHold = (model, id, metres, cx, cy, rot) => {
+    const mesh = sceneMeshes[id] = sceneMeshes[id] || meshFromHeight(model.height, HOLD_CELLS), k = metres / mesh.width;
+    const c = boardHit((cx + 0.5) * SS, (cy + 0.5) * SS, 0), cos = Math.cos(rot * Math.PI / 180), sin = Math.sin(rot * Math.PI / 180);
+    const n = mesh.points.length / 3, world = [], flat = [], used = new Uint8Array(n);
+    mesh.triangles.forEach((i) => used[i] = 1);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < n; i++) {
+      if (!used[i]) continue;
+      const mx = mesh.points[i * 3] * k, my = mesh.points[i * 3 + 1] * k, mz = mesh.points[i * 3 + 2] * k + 2e-3;
+      const u = mx * cos + my * sin, v = my * cos - mx * sin;
+      world[i] = [c[0] + u, c[1] + upB[1] * v + nB[1] * mz, c[2] + upB[2] * v + nB[2] * mz];
+      const q = flat[i] = S3(world[i]);
+      x0 = Math.min(x0, q[0]);
+      x1 = Math.max(x1, q[0]);
+      y0 = Math.min(y0, q[1]);
+      y1 = Math.max(y1, q[1]);
+    }
+    const left = Math.floor(x0 / SS), top = Math.floor(y0 / SS), w = Math.ceil(x1 / SS) - left, h = Math.ceil(y1 / SS) - top, sw = w * SS, sh = h * SS;
+    const inv = new Float32Array(sw * sh), face = new Int32Array(sw * sh).fill(-1), normals = [], tris = [];
+    for (let t = 0; t < mesh.triangles.length; t += 3) {
+      const [a, b, d] = [mesh.triangles[t], mesh.triangles[t + 1], mesh.triangles[t + 2]], A = world[a], B = world[b], C3 = world[d];
+      let m = normalize(cross(sub(B, A), sub(C3, A)));
+      if (dot(m, nB) < 0) m = m.map((v) => -v);
+      const f = normals.push(m) - 1;
+      tris.push([A, B, C3]);
+      const at = (q) => [q[0] - left * SS, q[1] - top * SS, q[2]];
+      rasterize(...at(flat[a]), ...at(flat[b]), ...at(flat[d]), sw, sh, (o, z) => {
+        if (z > inv[o]) {
+          inv[o] = z;
+          face[o] = f;
+        }
+      });
+    }
+    const data = new Uint8ClampedArray(w * h * 4), samples = new Array(w * h), color = model.ramp[4];
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const list = [];
+        for (let j = 0; j < SS; j++)
+          for (let i = 0; i < SS; i++) {
+            const o = (y * SS + j) * sw + x * SS + i;
+            if (face[o] >= 0)
+              list.push({ p: worldAt(left * SS + x * SS + i, top * SS + y * SS + j, inv[o]), n: normals[face[o]] });
+          }
+        if (list.length * 2 < SS * SS) continue;
+        data.set([...color, 255], (y * w + x) * 4);
+        samples[y * w + x] = list;
+      }
+    const cut = trimRender({ left, top, w, h, data, shadow: null });
+    const kept = Array.from(
+      { length: cut.w * cut.h },
+      (_, i) => samples[(Math.floor(i / cut.w) + cut.top - top) * w + i % cut.w + cut.left - left]
+    );
+    return {
+      left: cut.left,
+      top: cut.top,
+      w: cut.w,
+      h: cut.h,
+      data: cut.data,
+      samples: kept,
+      tris,
+      modelled: true,
+      thin: Math.min(mesh.width, mesh.height) * k * CAM.f / (CAM.z - c[2]) < THIN_HOLD_PX
+    };
+  };
+  const placeFlat = (r) => {
+    if (r.samples) return r;
+    r.samples = new Array(r.w * r.h);
+    r.tris = [];
+    const out = r.w > 40 ? 0.12 : 0.045;
+    for (let y = 0; y < r.h; y++)
+      for (let x = 0; x < r.w; x++) {
+        if (!r.data[(y * r.w + x) * 4 + 3]) continue;
+        const X = (r.left + x) * SS, Y = (r.top + y) * SS;
+        r.samples[y * r.w + x] = [{ p: boardHit(X + SS / 2, Y + SS / 2, out), n: nB }];
+        const a = boardHit(X, Y, out), b = boardHit(X + SS, Y, out), c = boardHit(X + SS, Y + SS, out), d = boardHit(X, Y + SS, out);
+        r.tris.push([a, b, c], [a, c, d]);
+      }
+    return r;
+  };
+  const holdPixels = (r, T, each) => {
+    const has = (x, y) => x >= 0 && y >= 0 && x < r.w && y < r.h && r.samples[y * r.w + x];
+    for (let y = 0; y < r.h; y++)
+      for (let x = 0; x < r.w; x++) {
+        const list = r.samples[y * r.w + x], X = r.left + x, Y = r.top + y, o = (y * r.w + x) * 4;
+        if (!list || X < 0 || Y < 0 || X >= W || Y >= H) continue;
+        const L = [0, 0, 0];
+        for (const q of list) {
+          const l = lit(q.p, q.n, T);
+          for (let i = 0; i < 3; i++) L[i] += l[i] / list.length;
+        }
+        let edge = 1;
+        if (r.modelled && !(has(x, y + 1) && has(x, y - 1) && has(x + 1, y) && has(x - 1, y)))
+          edge = has(x, y + 1) ? r.thin ? 1 : 0.68 : r.thin ? 0.6 : 0.42;
+        each(
+          Y * W + X,
+          step(L).map((v, i) => v * edge * r.data[o + i] / 255),
+          list[0].p
+        );
+      }
+  };
+  const still = new Float32Array(W * H * 3), lowDepth = new Float32Array(W * H);
+  const HOLES = [];
+  for (let v = 0.09; v < BOARD.len; v += 0.127)
+    for (let u = -1.14; u < 1.2; u += 0.127) {
+      const q = project(onBoard(u, v));
+      HOLES.push(Math.floor(q[1]) * W + Math.floor(q[0]));
+    }
+  const lightStill = (T, holds, boardOnly) => {
+    if (!boardOnly) drawSunMap(T.dir);
+    sunMap.z.set(sunMap.base);
+    LAMPS.forEach((L) => L.map.set(L.base));
+    const keep = (map) => (k, z) => {
+      if (z > map[k]) map[k] = z;
+    };
+    const onSun = keep(sunMap.z), onLamp = LAMPS.map((L) => keep(L.map));
+    holds.forEach(
+      (r) => placeFlat(r).tris.forEach(([a, b, c]) => {
+        rasterize(...sunMap.at(a), ...sunMap.at(b), ...sunMap.at(c), SM, SM, onSun);
+        LAMPS.forEach((L, i) => {
+          const p = L.at(a), q = L.at(b), s = L.at(c);
+          if (p && q && s) rasterize(...p, ...q, ...s, LM, LM, onLamp[i]);
+        });
+      })
+    );
+    const evening = T.h > 23 || T.h < 5 ? 0 : T.night;
+    lowDepth.set(baseDepth);
+    for (let o = 0; o < W * H; o++) {
+      if (!pick[o] || boardOnly && pick[o][0].t.mat !== "ply") continue;
+      const L = [0, 0, 0], A = [0, 0, 0], n = pick[o].length, { glow, mat } = pick[o][0].t;
+      for (const { k, p, t } of pick[o]) {
+        const l = lit(p, t.n, T);
+        for (let i = 0; i < 3; i++) {
+          L[i] += l[i] / n;
+          A[i] += gAlb[k * 3 + i] / n;
+        }
+      }
+      let c = step(L).map((v, i) => v * A[i]);
+      if (glow) c = mix3(c, [1, 0.78, 0.4], 0.92 * (glow === 1 ? evening : T.night * 0.85));
+      if (mat === "lens") c = mix3(c, [1, 0.97, 0.82], T.lamps);
+      still.set(c, o * 3);
+    }
+    for (const o of HOLES)
+      if (pick[o] && pick[o][0].t.id === scene.boardId) for (let i = 0; i < 3; i++) still[o * 3 + i] *= 0.3;
+    holds.forEach(
+      (r) => holdPixels(r, T, (o, c, p) => {
+        still.set(c, o * 3);
+        lowDepth[o] = Math.max(lowDepth[o], 1 / (CAM.z - p[2]));
+      })
+    );
+    if (!boardOnly)
+      LEAVES.forEach((l) => {
+        l.lit = step(lit(l.p, l.n, T)).map((v, i) => v * l.c[i]);
+      });
+  };
+  const frame = new Float32Array(W * H * 3), depth = new Float32Array(W * H);
+  const FALL = Array.from({ length: 16 }, (_, i) => ({
+    s: hash(i, 3),
+    x: 2.2 + hash(i) * 3.2,
+    z: -3.4 + hash(i, 1) * 3.6,
+    c: i % 4 ? i % 3 ? hex("#8fae45") : hex("#c9a23a") : hex("#5f8a3a")
+  }));
+  const drawFrame = (T, t, wind) => {
+    const dot1 = (p, c, a = 1) => {
+      const q = project(p), x = Math.floor(q[0]), y = Math.floor(q[1]), o = y * W + x;
+      if (x < 0 || y < 0 || x >= W || y >= H || q[2] < depth[o]) return;
+      for (let i = 0; i < 3; i++) frame[o * 3 + i] = mix(frame[o * 3 + i], c[i], a);
+    };
+    frame.set(still);
+    depth.set(lowDepth);
+    const drift = t * 0.35 * (0.4 + wind), sunX = 120 - Math.cos(Math.PI * T.m) * 150, sunY = 72 - Math.sin(Math.PI * T.m) * 66;
+    const cloudLit = mix3(T.low, [1, 1, 1], 0.55 * (1 - T.night)), cloudDim = mix3(T.top, T.low, 0.55);
+    for (let y = 0; y < 90; y++)
+      for (let x = 0; x < W; x++) {
+        const o = y * W + x;
+        if (pick[o]) continue;
+        let c = mix3(T.top, T.low, Math.round(Math.pow(clamp(y / 62), 1.2) * 12) / 12);
+        const r = Math.hypot(x - sunX, y - sunY);
+        if (T.day) {
+          if (r < 26) c = mix3(c, [1, 0.9, 0.62], r < 14 ? 0.4 : 0.2);
+          if (r < 6) c = [1, 0.97, 0.8];
+        } else {
+          if (T.night > 0.3 && hash(x, y) > 0.985)
+            c = mix3(c, [1, 1, 1], T.night * (0.45 + 0.4 * Math.sin(t * 2 + x * 7 + y)));
+          if (r < 5.5) c = Math.hypot(x - sunX + 2.4, y - sunY - 1) < 4.6 ? c : [0.95, 0.95, 0.85];
+        }
+        const n = noise((x + drift) * 0.035, y * 0.11) * 0.65 + noise((x + drift) * 0.1, y * 0.26 + 9) * 0.35;
+        if (n > 0.6) c = mix3(c, n > 0.68 ? cloudLit : cloudDim, 0.8 - 0.55 * T.night);
+        frame.set(c, o * 3);
+      }
+    for (const w of WIRES)
+      dot1(
+        w,
+        P.gap.map((v) => v * T.amb[0]),
+        0.7
+      );
+    const gust = wind * (0.55 + 0.45 * Math.sin(t * 0.6) * Math.sin(t * 0.23 + 1));
+    for (const l of LEAVES) {
+      const k = l.sway * gust, ph = t * 2.1 - l.p[0] * 0.9 + l.p[1] * 0.4, off = [k * (0.1 * Math.sin(ph) + 0.035 * Math.sin(t * 6 + l.a * 3)), k * 0.035 * Math.sin(ph * 1.7 + l.a), 0];
+      const q = leafQuad(l, off).map(project), put = (o, z) => {
+        if (z > depth[o]) {
+          depth[o] = z;
+          frame[o * 3] = l.lit[0];
+          frame[o * 3 + 1] = l.lit[1];
+          frame[o * 3 + 2] = l.lit[2];
+        }
+      };
+      rasterize(...q[0], ...q[1], ...q[2], W, H, put);
+      rasterize(...q[0], ...q[2], ...q[3], W, H, put);
+    }
+    if (wind > 0)
+      for (const f of FALL) {
+        const life = 13, a = (t * (0.7 + 0.5 * wind) + f.s * life * 3) % life, y = Math.max(0.02, 3.5 - a * 0.42), air = y > 0.02 ? a : 3.48 / 0.42;
+        const p = [f.x - air * 0.32 * wind + 0.18 * Math.sin(air * 2.2 + f.s * 9), y, f.z + 0.12 * Math.cos(air * 1.7)];
+        const c = f.c.map((v, i) => v * Math.min(1.1, T.amb[i] * 1.2 + T.col[i] * 0.4 + T.lamps * 0.25));
+        dot1(p, c);
+        if (Math.sin(air * 5 + f.s * 6) > 0) dot1([p[0] + 0.03, p[1] + 0.01, p[2]], c);
+      }
+    if (T.day)
+      for (let i = 0; i < 3; i++) {
+        const x = (t * 9 + i * 7) % 420 - 60, y = 16 + i * 3 + Math.sin(t + i) * 2, up = Math.sin(t * 9 + i) > 0 ? 1 : 0;
+        for (const [dx, dy] of [
+          [0, 0],
+          [-1, -up],
+          [1, -up]
+        ]) {
+          const X = Math.floor(x + dx), Y = Math.floor(y + dy);
+          if (X >= 0 && X < W && !pick[Y * W + X] && depth[Y * W + X] === 0)
+            frame.set([0.2, 0.2, 0.28], (Y * W + X) * 3);
+        }
+      }
+    if (T.lamps > 0) {
+      const glow = (p, r, c, a) => {
+        const q = project(p);
+        for (let y = Math.floor(q[1] - r); y <= q[1] + r; y++)
+          for (let x = Math.floor(q[0] - r); x <= q[0] + r; x++) {
+            if (x < 0 || y < 0 || x >= W || y >= H) continue;
+            const d = Math.hypot(x + 0.5 - q[0], y + 0.5 - q[1]) / r;
+            if (d < 1) {
+              const k = a * Math.ceil((1 - d) * 3) / 3;
+              for (let i = 0; i < 3; i++) frame[(y * W + x) * 3 + i] += c[i] * k;
+            }
+          }
+      };
+      BULBS.forEach((b, i) => {
+        const p = [b[0] + 0.03 * wind * Math.sin(t * 1.6 + i), b[1] - 0.05, b[2]];
+        dot1(p, [1, 0.9, 0.6], T.lamps);
+        if (project(p)[2] >= depth[Math.floor(project(p)[1]) * W + Math.floor(project(p)[0])])
+          glow(p, 4, [1, 0.6, 0.22], 0.2 * T.lamps);
+      });
+      LAMPS.forEach((L, k) => {
+        glow([L.p[0], 0.38, L.p[2]], 9, [1, 0.85, 0.55], 0.3 * T.lamps);
+        for (let i = 0; i < 3; i++) {
+          const a = t * (2.2 + i * 0.7) + i * 2 + k;
+          dot1(
+            [L.p[0] - Math.sign(L.p[0]) * 0.15 + 0.24 * Math.sin(a), 0.62 + 0.18 * Math.cos(a * 1.3), L.p[2]],
+            [1, 0.96, 0.8],
+            T.lamps * 0.9
+          );
+        }
+      });
+    } else for (const b of BULBS) dot1([b[0], b[1] - 0.05, b[2]], [0.85, 0.82, 0.72]);
+  };
+  const present = (T, floating, outlined, out) => {
+    const byte = (v) => Math.round(clamp(v) * 42) / 42 * 255;
+    for (let i = 0; i < W * H; i++) {
+      out[i * 4] = byte(frame[i * 3]);
+      out[i * 4 + 1] = byte(frame[i * 3 + 1]);
+      out[i * 4 + 2] = byte(frame[i * 3 + 2]);
+      out[i * 4 + 3] = 255;
+    }
+    outlined.forEach(([r, color]) => {
+      const put = (x, y) => {
+        if (x >= 0 && y >= 0 && x < W && y < H && !isSolid(r, x, y)) out.set(color, (y * W + x) * 4);
+      };
+      eachSolid(r, (x, y) => {
+        put(x + 1, y);
+        put(x - 1, y);
+        put(x, y + 1);
+        put(x, y - 1);
+      });
+    });
+    if (floating) holdPixels(placeFlat(floating), T, (o, c) => out.set(c.map(byte), o * 4));
+  };
+  setup();
+  return { width: W, height: H, timeOfDay, lightStill, drawFrame, present, renderModelHold };
+};
+const YARD_FRAME_MS = 83;
+const RELIGHT_HOURS = 0.04;
+const localHour = () => {
+  const now = /* @__PURE__ */ new Date();
+  return now.getHours() + now.getMinutes() / 60;
+};
+function LivingWall({ def, renders, outline = {}, floating }) {
+  const canvasRef = useRef(null);
+  const state = useRef({ holds: null, time: null, latest: null });
+  state.current.latest = { renders, outline, floating };
+  const refresh = (animate) => {
+    const s = state.current;
+    const { renders: renders2, outline: outline2, floating: floating2 } = s.latest;
+    const scene = getYard();
+    const holds = renders2.filter((r) => r !== floating2);
+    const hour = localHour();
+    const relight = !s.time || Math.abs(hour - s.time.h) > RELIGHT_HOURS;
+    const moved = !s.holds || holds.length !== s.holds.length || holds.some((r, i) => r !== s.holds[i]);
+    if (relight) s.time = scene.timeOfDay(hour);
+    if (relight || moved) {
+      scene.lightStill(s.time, holds, !relight);
+      s.holds = holds;
+    }
+    if (relight || moved || animate) {
+      const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      scene.drawFrame(s.time, calm ? 30 : 30 + performance.now() / 1e3, calm ? 0 : 0.6);
+    }
+    const ctx = canvasRef.current.getContext("2d");
+    s.image = s.image || ctx.createImageData(scene.width, scene.height);
+    const outlined = renders2.map((r, i) => [r, outline2[i] && [...outline2[i], 255]]).filter(([, color]) => color);
+    scene.present(s.time, floating2, outlined, s.image.data);
+    ctx.putImageData(s.image, 0, 0);
+  };
+  useEffect(() => {
+    if (state.current.holds) refresh(false);
+  });
+  useEffect(() => {
+    let visible = true;
+    let next = 0;
+    let handle = requestAnimationFrame(function tick(ms) {
+      handle = requestAnimationFrame(tick);
+      if (!visible || ms < next) return;
+      const start = performance.now();
+      refresh(true);
+      next = ms + Math.max(YARD_FRAME_MS, (performance.now() - start) * 3);
+    });
+    const observer = new IntersectionObserver(([entry]) => visible = entry.isIntersecting);
+    observer.observe(canvasRef.current);
+    return () => {
+      cancelAnimationFrame(handle);
+      observer.disconnect();
+    };
+  }, []);
+  return /* @__PURE__ */ React.createElement(
+    "canvas",
+    {
+      ref: canvasRef,
+      "data-living-wall": "",
+      width: def.grid[0],
+      height: def.grid[1],
+      style: { position: "absolute", inset: 0, width: "100%", height: "100%", imageRendering: "pixelated" }
+    }
+  );
 }
 const OUTLINE = { selected: [255, 197, 61], fits: [92, 224, 138], blocked: [229, 72, 77] };
 const MAX_ZOOM = 8;
@@ -3527,7 +4345,7 @@ function WallEditor({ data, persist, def, onClose }) {
           cursor: armedId ? "crosshair" : drag ? "grabbing" : "grab"
         }
       },
-      view && /* @__PURE__ */ React.createElement("div", { "data-wall-stage": "", style: { position: "absolute", left: view.x, top: view.y, width: wall.w, height: wall.h } }, /* @__PURE__ */ React.createElement(WallView, { def, renders, outline }))
+      view && /* @__PURE__ */ React.createElement("div", { "data-wall-stage": "", style: { position: "absolute", left: view.x, top: view.y, width: wall.w, height: wall.h } }, /* @__PURE__ */ React.createElement(WallView, { key: String(def.living), def, renders, outline, floating: dragSprite && renders[renders.length - 1] }))
     ), /* @__PURE__ */ React.createElement("div", { style: { position: "absolute", right: 10, bottom: 10, display: "flex", gap: 6 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => stepZoom(1 / 1.5), color: C.cyan, small: true }, "-"), /* @__PURE__ */ React.createElement(Btn, { onClick: () => stepZoom(1.5), color: C.cyan, small: true }, "+"), /* @__PURE__ */ React.createElement(Btn, { onClick: () => size && setView(faceView()), color: C.cyan, small: true }, "Fit"))),
     /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 6, padding: "8px 10px", minHeight: 50, boxSizing: "border-box" } }, /* @__PURE__ */ React.createElement("span", { style: { ...text, flex: 1, fontSize: 17, lineHeight: 1.1, color: msg ? C.gold : C.boneDim } }, hint), selected && !drag && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Btn, { onClick: () => rotateSelected(-ROTATE_STEP), color: C.gold, small: true }, "\u21BA Turn"), /* @__PURE__ */ React.createElement(Btn, { onClick: () => rotateSelected(ROTATE_STEP), color: C.gold, small: true }, "Turn \u21BB"), /* @__PURE__ */ React.createElement(Btn, { onClick: () => removeHold(selected.hold.id), color: C.red, small: true }, "Remove"))),
     /* @__PURE__ */ React.createElement(
@@ -3610,7 +4428,7 @@ function WallTab({ data, persist, trainingLevel }) {
   const [msg, setMsg] = useState("");
   const unlockedWalls = WALL_ORDER.filter((k) => trainingLevel >= WALL_DEFS[k].unlockLevel);
   const activeWall = unlockedWalls.includes(data.activeWall) ? data.activeWall : "backyard";
-  const wallDef = WALL_DEFS[activeWall];
+  const wallDef = wallDefFor(data, activeWall);
   const placed = usePlacedHolds(data, wallDef);
   const renders = placed.map((p) => p.render);
   const placedIds = new Set((data.wallHolds || []).map((w) => w.lootItemId));
@@ -3677,8 +4495,17 @@ function WallTab({ data, persist, trainingLevel }) {
         marginBottom: 12
       }
     },
-    /* @__PURE__ */ React.createElement(WallView, { def: wallDef, renders })
-  ), /* @__PURE__ */ React.createElement(Btn, { onClick: () => setEditing(true), color: C.cyan, full: true }, "Edit wall"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: "'VT323', monospace", fontSize: 16, color: msg ? C.gold : C.boneDim, marginTop: 10 } }, msg || (waiting ? `${waiting} hold${waiting === 1 ? "" : "s"} waiting to go up.` : "No holds waiting. Open chests or visit the shop for more."))), editing && /* @__PURE__ */ React.createElement(WallEditor, { data, persist, def: wallDef, onClose: () => setEditing(false) }));
+    !editing && /* @__PURE__ */ React.createElement(WallView, { def: wallDef, renders })
+  ), /* @__PURE__ */ React.createElement(Btn, { onClick: () => setEditing(true), color: C.cyan, full: true }, "Edit wall"), activeWall === "backyard" && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 8 } }, /* @__PURE__ */ React.createElement(
+    Btn,
+    {
+      onClick: () => persist((prev) => ({ ...prev, classicBackyard: !prev.classicBackyard })),
+      color: C.gold,
+      small: true,
+      full: true
+    },
+    wallDef.living ? "Show original art" : "Show living backyard"
+  )), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: "'VT323', monospace", fontSize: 16, color: msg ? C.gold : C.boneDim, marginTop: 10 } }, msg || (waiting ? `${waiting} hold${waiting === 1 ? "" : "s"} waiting to go up.` : "No holds waiting. Open chests or visit the shop for more."))), editing && /* @__PURE__ */ React.createElement(WallEditor, { data, persist, def: wallDef, onClose: () => setEditing(false) }));
 }
 function ShopTab({ data, persist }) {
   const coins = data.coins ?? 50;
