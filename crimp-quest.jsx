@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
   LineChart,
   Line,
@@ -198,12 +198,6 @@ const RARITY_BUY_PRICE = { common: 10, rare: 35, epic: 150, legendary: 1000 };
 
 const LOOT_SLOTS = ["shoes", "chalk", "harness", "trainingTool", "wall"];
 
-// Minimum distance (as a fraction of wall width/height) between two placed
-// holds' centers. Simple distance check, not true bounding-box collision —
-// good enough to stop holds landing directly on top of each other without
-// needing per-hold pixel masks.
-const MIN_HOLD_DISTANCE = 0.05;
-
 // Regular holds render proportional to their real native pixel width, not
 // a flat fixed size — otherwise a hold that was extracted bigger (which is
 // exactly why it landed in a higher rarity tier) ends up squashed to the
@@ -304,13 +298,42 @@ const SPACE_WALL_BG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAANQAAAB4CAY
 /* All three spray walls a user can fill independently — holds placed
    on one stay put when switching to another (wallHolds entries carry
    their own wallId). holdScale nudges hold display size per wall so
-   holds read proportionally right against each wall's real size. */
+   holds read proportionally right against each wall's real size.
+   `grid` is the art's own resolution in its visible pixels (the JPEGs are
+   enlarged pixel art, so it's smaller than the file). `face` outlines the
+   climbable area as 0-1 fractions: its left/right edges at the top and
+   bottom, which is what gives each wall its perspective. */
 const WALL_DEFS = {
-  backyard: { key: "backyard", label: "BACKYARD", image: BACKYARD_WALL_BG, aspect: "1024 / 559", holdScale: 1.18, unlockLevel: 0 },
-  basement: { key: "basement", label: "BASEMENT", image: WALL_BG, aspect: "256 / 136", holdScale: 1, unlockLevel: 5 },
-  beachside: { key: "beachside", label: "BEACHSIDE", image: BEACHSIDE_WALL_BG, aspect: "1024 / 559", holdScale: 0.85, unlockLevel: 10 },
-  mountaintop: { key: "mountaintop", label: "MOUNTAIN TOP", image: MOUNTAINTOP_WALL_BG, aspect: "256 / 136", holdScale: 1, unlockLevel: 15 },
-  space: { key: "space", label: "SPACE", image: SPACE_WALL_BG, aspect: "212 / 120", holdScale: 1, unlockLevel: 20 },
+  backyard: {
+    key: "backyard", label: "BACKYARD", image: BACKYARD_WALL_BG, aspect: "1024 / 559",
+    holdScale: 1.18, unlockLevel: 0,
+    grid: [240, 131],
+    face: { top: 0.06, bottom: 0.885, topX: [0.258, 0.752], bottomX: [0.29, 0.7] },
+  },
+  basement: {
+    key: "basement", label: "BASEMENT", image: WALL_BG, aspect: "256 / 136",
+    holdScale: 1, unlockLevel: 5,
+    grid: [256, 136],
+    face: { top: 0.1, bottom: 0.925, topX: [0.168, 0.836], bottomX: [0.218, 0.783] },
+  },
+  beachside: {
+    key: "beachside", label: "BEACHSIDE", image: BEACHSIDE_WALL_BG, aspect: "1024 / 559",
+    holdScale: 0.85, unlockLevel: 10,
+    grid: [380, 207],
+    face: { top: 0.105, bottom: 0.86, topX: [0.126, 0.878], bottomX: [0.189, 0.817] },
+  },
+  mountaintop: {
+    key: "mountaintop", label: "MOUNTAIN TOP", image: MOUNTAINTOP_WALL_BG, aspect: "256 / 136",
+    holdScale: 1, unlockLevel: 15,
+    grid: [256, 136],
+    face: { top: 0.12, bottom: 0.775, topX: [0.147, 0.875], bottomX: [0.22, 0.8] },
+  },
+  space: {
+    key: "space", label: "SPACE", image: SPACE_WALL_BG, aspect: "212 / 120",
+    holdScale: 1, unlockLevel: 20,
+    grid: [212, 120],
+    face: { top: 0.12, bottom: 0.75, topX: [0.127, 0.895], bottomX: [0.197, 0.82] },
+  },
 };
 const WALL_ORDER = ["backyard", "basement", "beachside", "mountaintop", "space"];
 
@@ -2451,23 +2474,859 @@ function GearRack({ name, lootItems, equippedItems }) {
   );
 }
 
-/* ---------------------------- WALL TAB ------------------------------ */
-/* Holds are unlocked the same way gear is (via LOOT, slot="wall"), but
-   placement is manual — pick an unplaced hold, tap where it goes. A
-   real photo of the actual physical wall, converted to pixel art, is
-   the background. Collision is a simple minimum-distance check between
-   hold centers, not true per-pixel overlap — good enough to stop holds
-   landing directly on top of each other without needing per-hold masks. */
+/* ------------------------- WALL RENDERING --------------------------- */
+/* Placed holds are drawn onto a canvas that has the same pixel grid as the
+   wall art, instead of being laid over it as separate images. That keeps
+   the pixels the same size, and lets each hold be skewed and scaled to the
+   wall's perspective without producing rotated or smeared pixels. The
+   original sprites are never modified. */
 
+// How much shorter a hold looks because the wall leans toward the viewer.
+const WALL_LEAN = 0.94;
+const PREFAB_WALL_PCT = 32;
+const OUTLINE_BELOW = 0.65; // shrink factor under which outlines are redrawn
+const SAMPLES = 4; // per axis, per output pixel
+
+const lerp = (a, b, t) => a + (b - a) * t;
+
+/* Left/right edge of the climbable face at height y (all 0-1 fractions). */
+const faceEdgesAt = (def, y) => {
+  const { top, bottom, topX, bottomX } = def.face;
+  const t = (y - top) / (bottom - top);
+  return [lerp(topX[0], bottomX[0], t), lerp(topX[1], bottomX[1], t)];
+};
+
+/* What the wall's perspective does to a hold at (x, y): `slope` is how far
+   "straight up the wall" drifts sideways per pixel of height, `scale` is
+   its size relative to the middle of the wall. */
+const wallPerspective = (def, x, y) => {
+  const { top, bottom, topX, bottomX } = def.face;
+  const [gw, gh] = def.grid;
+  const [left, right] = faceEdgesAt(def, y);
+  const [midLeft, midRight] = faceEdgesAt(def, (top + bottom) / 2);
+  const u = Math.max(0, Math.min(1, (x - left) / (right - left)));
+  const drift = lerp(bottomX[0] - topX[0], bottomX[1] - topX[1], u) * gw;
+  return {
+    slope: drift / ((bottom - top) * gh),
+    scale: (right - left) / (midRight - midLeft),
+  };
+};
+
+/* Resamples a sprite onto the wall's pixel grid. Returns its bounding box
+   in grid pixels and its RGBA data. `rot` is degrees clockwise; it turns
+   the hold on the wall, before the wall's own perspective is applied. Colors
+   are snapped back to the sprite's own palette so nothing turns muddy. */
+const renderHold = (sprite, item, def, x, y, rot = 0) => {
+  const [gw, gh] = def.grid;
+  const { slope, scale } = wallPerspective(def, x, y);
+  const pct = item.isPrefab ? PREFAB_WALL_PCT : holdDisplayPct(item, def.holdScale);
+  const k = ((pct / 100) * gw * scale) / sprite.w;
+  const ky = k * WALL_LEAN;
+  const cx = Math.round(x * gw);
+  const cy = Math.round(y * gh);
+  const cos = Math.cos((rot * Math.PI) / 180);
+  const sin = Math.sin((rot * Math.PI) / 180);
+  const halfH = ((Math.abs(sprite.w * sin) + Math.abs(sprite.h * cos)) * ky) / 2;
+  const halfW = ((Math.abs(sprite.w * cos) + Math.abs(sprite.h * sin)) * k) / 2 + Math.abs(slope) * halfH;
+  const left = Math.floor(cx - halfW);
+  const top = Math.floor(cy - halfH);
+  const w = Math.ceil(cx + halfW) - left;
+  const h = Math.ceil(cy + halfH) - top;
+  const data = new Uint8ClampedArray(w * h * 4);
+  const darkest = new Array(w * h);
+  for (let gy = 0; gy < h; gy++) {
+    for (let gx = 0; gx < w; gx++) {
+      let r = 0, g = 0, b = 0, hits = 0;
+      let dark = null;
+      for (let j = 0; j < SAMPLES; j++) {
+        const dy = top + gy + (j + 0.5) / SAMPLES - cy;
+        const v = dy / ky;
+        for (let i = 0; i < SAMPLES; i++) {
+          const dx = left + gx + (i + 0.5) / SAMPLES - cx - slope * dy;
+          const u = dx / k;
+          const sx = Math.floor(u * cos + v * sin + sprite.w / 2);
+          const sy = Math.floor(v * cos - u * sin + sprite.h / 2);
+          if (sx < 0 || sx >= sprite.w || sy < 0 || sy >= sprite.h) continue;
+          const o = (sy * sprite.w + sx) * 4;
+          if (sprite.data[o + 3] < 128) continue;
+          r += sprite.data[o];
+          g += sprite.data[o + 1];
+          b += sprite.data[o + 2];
+          hits++;
+          if (dark === null || luma(sprite.data, o) < luma(sprite.data, dark)) dark = o;
+        }
+      }
+      if (hits * 2 < SAMPLES * SAMPLES) continue;
+      const color = nearestColor(sprite, r / hits, g / hits, b / hits);
+      data.set([color[0], color[1], color[2], 255], (gy * w + gx) * 4);
+      darkest[gy * w + gx] = dark;
+    }
+  }
+  // Thin outlines average away when a big sprite shrinks a lot, leaving
+  // patchy edges. Redraw them: each edge pixel takes its darkest sample.
+  if (k < OUTLINE_BELOW) {
+    const solid = (x, y) => x >= 0 && y >= 0 && x < w && y < h && darkest[y * w + x] != null;
+    for (let gy = 0; gy < h; gy++) {
+      for (let gx = 0; gx < w; gx++) {
+        if (!solid(gx, gy)) continue;
+        if (solid(gx - 1, gy) && solid(gx + 1, gy) && solid(gx, gy - 1) && solid(gx, gy + 1)) continue;
+        const o = darkest[gy * w + gx];
+        data.set(sprite.data.subarray(o, o + 3), (gy * w + gx) * 4);
+      }
+    }
+  }
+  return { left, top, w, h, data };
+};
+
+const luma = (d, o) => d[o] * 0.3 + d[o + 1] * 0.59 + d[o + 2] * 0.11;
+
+const nearestColor = (sprite, r, g, b) => {
+  const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+  const known = sprite.matches.get(key);
+  if (known) return known;
+  let best = sprite.palette[0];
+  let bestD = Infinity;
+  for (const c of sprite.palette) {
+    const d = (c[0] - r) ** 2 + (c[1] - g) ** 2 + (c[2] - b) ** 2;
+    if (d < bestD) {
+      bestD = d;
+      best = c;
+    }
+  }
+  sprite.matches.set(key, best);
+  return best;
+};
+
+const isSolid = (r, gx, gy) => {
+  const x = gx - r.left;
+  const y = gy - r.top;
+  return x >= 0 && y >= 0 && x < r.w && y < r.h && r.data[(y * r.w + x) * 4 + 3] > 0;
+};
+const eachSolid = (r, fn) => {
+  for (let y = 0; y < r.h; y++)
+    for (let x = 0; x < r.w; x++) if (r.data[(y * r.w + x) * 4 + 3]) fn(r.left + x, r.top + y);
+};
+
+/* Paints rendered holds in order, each with a one-pixel shadow underneath
+   so it sits on the wall. `outline` maps an index to an [r, g, b] highlight.
+   Composed in one buffer: a canvas call per pixel is too slow to drag with. */
+const SHADOW_ALPHA = 97;
+const paintHolds = (ctx, renders, outline = {}) => {
+  const { width, height } = ctx.canvas;
+  const image = ctx.createImageData(width, height);
+  const out = image.data;
+  const put = (x, y, r, g, b) => {
+    if (x < 0 || y < 0 || x >= width || y >= height) return;
+    const o = (y * width + x) * 4;
+    out[o] = r;
+    out[o + 1] = g;
+    out[o + 2] = b;
+    out[o + 3] = 255;
+  };
+  const shade = (x, y) => {
+    if (x < 0 || y < 0 || x >= width || y >= height) return;
+    const o = (y * width + x) * 4;
+    if (out[o + 3] === 255) {
+      for (let c = 0; c < 3; c++) out[o + c] *= 1 - SHADOW_ALPHA / 255;
+    } else {
+      out[o + 3] = SHADOW_ALPHA;
+    }
+  };
+  renders.forEach((r, i) => {
+    eachSolid(r, (x, y) => {
+      if (!isSolid(r, x, y + 1)) shade(x, y + 1);
+    });
+    if (outline[i]) {
+      eachSolid(r, (x, y) => {
+        put(x + 1, y, ...outline[i]);
+        put(x - 1, y, ...outline[i]);
+        put(x, y + 1, ...outline[i]);
+        put(x, y - 1, ...outline[i]);
+      });
+    }
+    eachSolid(r, (x, y) => {
+      const o = ((y - r.top) * r.w + (x - r.left)) * 4;
+      put(x, y, r.data[o], r.data[o + 1], r.data[o + 2]);
+    });
+  });
+  ctx.putImageData(image, 0, 0);
+};
+
+/* Keeps a hold of this size fully on the climbable face. */
+const clampToFace = (def, r, x, y) => {
+  const [gw, gh] = def.grid;
+  const { top, bottom } = def.face;
+  const halfW = r.w / 2 / gw;
+  const halfH = r.h / 2 / gh;
+  const cy = Math.max(top + halfH, Math.min(bottom - halfH, y));
+  const [left, right] = faceEdgesAt(def, cy);
+  const cx = Math.max(left + halfW, Math.min(right - halfW, x));
+  return [cx, cy];
+};
+
+/* Marks every wall pixel already covered by one of these holds. */
+const buildOccupancy = (def, renders) => {
+  const [gw, gh] = def.grid;
+  const taken = new Uint8Array(gw * gh);
+  renders.forEach((r) =>
+    eachSolid(r, (x, y) => {
+      if (x >= 0 && y >= 0 && x < gw && y < gh) taken[y * gw + x] = 1;
+    })
+  );
+  return taken;
+};
+
+const overlapsTaken = (def, taken, r) => {
+  const [gw, gh] = def.grid;
+  for (let y = 0; y < r.h; y++) {
+    for (let x = 0; x < r.w; x++) {
+      const gx = r.left + x;
+      const gy = r.top + y;
+      if (gx < 0 || gy < 0 || gx >= gw || gy >= gh) continue;
+      if (r.data[(y * r.w + x) * 4 + 3] && taken[gy * gw + gx]) return true;
+    }
+  }
+  return false;
+};
+
+/* Nearest spot to (x, y) where the hold's actual shape touches nothing
+   else, or null if there isn't one close by. */
+const NUDGE_RADIUS = 24; // wall pixels
+const findFreeSpot = (def, sprite, item, taken, x, y, rot) => {
+  const [gw, gh] = def.grid;
+  const size = renderHold(sprite, item, def, x, y, rot);
+  for (let radius = 0; radius <= NUDGE_RADIUS; radius++) {
+    const steps = radius ? Math.max(8, radius * 4) : 1;
+    for (let i = 0; i < steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      const px = x + (Math.cos(a) * radius) / gw;
+      const py = y + (Math.sin(a) * radius) / gh;
+      const [cx, cy] = clampToFace(def, size, px, py);
+      const r = renderHold(sprite, item, def, cx, cy, rot);
+      if (!overlapsTaken(def, taken, r)) return { x: cx, y: cy };
+    }
+  }
+  return null;
+};
+
+/* Decoded sprites by image source, shared by every wall view. */
+const spriteCache = new Map();
+const loadSprite = (src) => {
+  if (!spriteCache.has(src)) {
+    const entry = { sprite: null, ready: null };
+    entry.ready = new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const colors = new Map();
+        for (let o = 0; o < data.length; o += 4) {
+          if (data[o + 3] < 128) continue;
+          // Uploaded photos can have thousands of colors; group near-identical ones.
+          const key = ((data[o] >> 3) << 10) | ((data[o + 1] >> 3) << 5) | (data[o + 2] >> 3);
+          if (!colors.has(key)) colors.set(key, [data[o], data[o + 1], data[o + 2]]);
+        }
+        if (colors.size) {
+          entry.sprite = { w: canvas.width, h: canvas.height, data, palette: [...colors.values()], matches: new Map() };
+        }
+        resolve();
+      };
+      img.onerror = () => resolve();
+      img.src = src;
+    });
+    spriteCache.set(src, entry);
+  }
+  return spriteCache.get(src);
+};
+
+const useSprites = (sources) => {
+  const [version, setVersion] = useState(0);
+  const missing = sources.filter((s) => !spriteCache.get(s)?.sprite);
+  const key = missing.length ? missing.map((s) => s.length + s.slice(-24)).join() : "";
+  useEffect(() => {
+    if (!missing.length) return;
+    let live = true;
+    Promise.all(missing.map((s) => loadSprite(s).ready)).then(() => live && setVersion((v) => v + 1));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return version;
+};
+
+/* The active wall's holds, rendered and in paint order (prefabs behind). */
+const usePlacedHolds = (data, def) => {
+  const lootItems = data.loot || [];
+  const allWallHolds = data.wallHolds || [];
+  // Older saves predate multiple walls — those holds implicitly belong to
+  // the one wall that existed back then.
+  const placed = allWallHolds
+    .filter((w) => (w.wallId || "basement") === def.key)
+    .map((hold) => ({ hold, item: lootItems.find((i) => i.id === hold.lootItemId) }))
+    .filter((p) => p.item && p.item.image)
+    .sort((a, b) => (b.item.isPrefab ? 1 : 0) - (a.item.isPrefab ? 1 : 0));
+  const version = useSprites(placed.map((p) => p.item.image));
+  return useMemo(
+    () =>
+      placed
+        .map((p) => ({ ...p, sprite: spriteCache.get(p.item.image)?.sprite }))
+        .filter((p) => p.sprite)
+        .map((p) => ({ ...p, render: renderHold(p.sprite, p.item, def, p.hold.x, p.hold.y, p.hold.rot) })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data.wallHolds, data.loot, def, version]
+  );
+};
+
+/* Wall art plus holds, stretched to fill its parent. */
+function WallView({ def, renders, outline }) {
+  const canvasRef = useRef(null);
+  useEffect(() => {
+    paintHolds(canvasRef.current.getContext("2d"), renders, outline);
+  });
+  const fill = { position: "absolute", inset: 0, width: "100%", height: "100%", imageRendering: "pixelated" };
+  return (
+    <>
+      <img src={def.image} alt="" draggable={false} style={fill} />
+      <canvas ref={canvasRef} width={def.grid[0]} height={def.grid[1]} style={fill} />
+    </>
+  );
+}
+
+/* ---------------------------- WALL EDITOR --------------------------- */
+/* Full-screen, so dragging and pinching never fight with page scrolling.
+   One finger on a hold drags it, one finger on empty wall pans, two
+   fingers zoom. Holds are dragged in from the tray and back out to it. */
+const OUTLINE = { selected: [255, 197, 61], fits: [92, 224, 138], blocked: [229, 72, 77] };
+const MAX_ZOOM = 8;
+const TAP_SLOP = 7; // px a finger may wander and still count as a tap
+const GRAB_RADIUS = 16; // px around a hold that still picks it up
+const ROTATE_STEP = 15; // degrees
+const FINGER_LIFT = 44; // px a dragged hold floats above the finger so it stays visible
+
+function WallEditor({ data, persist, def, onClose }) {
+  const placed = usePlacedHolds(data, def);
+  const lootItems = data.loot || [];
+  const placedIds = new Set((data.wallHolds || []).map((w) => w.lootItemId));
+  const tray = lootItems
+    .filter((i) => i.slot === "wall" && i.image && !placedIds.has(i.id))
+    .sort((a, b) => (b.isPrefab ? 1 : 0) - (a.isPrefab ? 1 : 0));
+  useSprites(tray.map((i) => i.image));
+
+  const viewportRef = useRef(null);
+  const trayRef = useRef(null);
+  const [size, setSize] = useState(null); // viewport size in px
+  const [view, setView] = useState(null); // { zoom, x, y } — x/y is the wall's top-left corner in the viewport
+  const [selectedId, setSelectedId] = useState(null); // a placed hold
+  const [armedId, setArmedId] = useState(null); // a tray item waiting for a tap on the wall
+  const [drag, setDrag] = useState(null);
+  const [msg, setMsg] = useState("");
+  const [undoStack, setUndoStack] = useState([]);
+  const pointers = useRef(new Map());
+  const gesture = useRef(null);
+  // Where the selected hold was last put down. Turning it nudges from here
+  // each time, so repeated turns in a tight gap don't make it creep away.
+  const anchor = useRef(null);
+
+  const [gw, gh] = def.grid;
+  const baseW = size ? Math.min(size.w, (size.h * gw) / gh) : 0;
+  const wallSize = (zoom) => ({ w: baseW * zoom, h: (baseW * zoom * gh) / gw });
+
+  const clampView = (v) => {
+    const zoom = Math.max(1, Math.min(MAX_ZOOM, v.zoom));
+    const wall = wallSize(zoom);
+    const fit = (pos, wallLen, viewLen) =>
+      wallLen <= viewLen ? (viewLen - wallLen) / 2 : Math.max(viewLen - wallLen, Math.min(0, pos));
+    return { zoom, x: fit(v.x, wall.w, size.w), y: fit(v.y, wall.h, size.h) };
+  };
+  const zoomAt = (v, zoom, px, py) => {
+    const z = Math.max(1, Math.min(MAX_ZOOM, zoom));
+    const f = z / v.zoom;
+    return clampView({ zoom: z, x: px - (px - v.x) * f, y: py - (py - v.y) * f });
+  };
+  /* Frames the climbable part of the wall rather than the whole picture. */
+  const faceView = () => {
+    const { top, bottom, topX, bottomX } = def.face;
+    const left = Math.min(topX[0], bottomX[0]);
+    const right = Math.max(topX[1], bottomX[1]);
+    const one = wallSize(1);
+    const zoom = Math.min(size.w / ((right - left) * one.w * 1.05), size.h / ((bottom - top) * one.h * 1.05));
+    const wall = wallSize(Math.max(1, zoom));
+    return clampView({
+      zoom,
+      x: size.w / 2 - ((left + right) / 2) * wall.w,
+      y: size.h / 2 - ((top + bottom) / 2) * wall.h,
+    });
+  };
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    const measure = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      observer.disconnect();
+      document.body.style.overflow = overflow;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (size && size.w && size.h) setView(faceView());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [size && size.w, size && size.h]);
+
+  /* React attaches wheel listeners as passive, which can't stop the page
+     from zooming on trackpad pinch, so this one is attached by hand. */
+  useEffect(() => {
+    const el = viewportRef.current;
+    const onWheel = (e) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      setView((v) => v && zoomAt(v, v.zoom * Math.exp(-e.deltaY * 0.002), e.clientX - rect.left, e.clientY - rect.top));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  });
+
+  /* -------- changes to the wall -------- */
+  const commit = (update) => {
+    setUndoStack((s) => [...s, data.wallHolds || []]);
+    persist((prev) => ({ ...prev, wallHolds: update(prev.wallHolds || []) }));
+  };
+  const undo = () => {
+    if (!undoStack.length) return;
+    const last = undoStack[undoStack.length - 1];
+    setUndoStack((s) => s.slice(0, -1));
+    persist((prev) => ({ ...prev, wallHolds: last }));
+    setSelectedId(null);
+    setMsg("Undone.");
+  };
+  const removeHold = (id) => {
+    commit((holds) => holds.filter((w) => w.id !== id));
+    setSelectedId(null);
+    setMsg("Taken off the wall. It's back in the tray.");
+  };
+
+  /* Nearest free spot for a hold, ignoring the one being moved itself. */
+  const spotFor = (item, holdId, x, y, rot) => {
+    const sprite = spriteCache.get(item.image)?.sprite;
+    if (!sprite) return null;
+    const others = placed.filter((p) => p.hold.id !== holdId).map((p) => p.render);
+    // Prefabs are whole boulders meant to be set deliberately, so they may
+    // go anywhere, including over other holds.
+    const taken = item.isPrefab ? new Uint8Array(gw * gh) : buildOccupancy(def, others);
+    return findFreeSpot(def, sprite, item, taken, x, y, rot);
+  };
+
+  /* Drops a hold as close to (x, y) as its shape allows. `holdId` is set
+     when moving one that's already up. */
+  const dropHold = (item, holdId, x, y, rot) => {
+    const spot = spotFor(item, holdId, x, y, rot);
+    if (!spot) {
+      setMsg("No room there. Try a clearer spot.");
+      return;
+    }
+    if (holdId) {
+      commit((holds) => holds.map((w) => (w.id === holdId ? { ...w, ...spot } : w)));
+      setSelectedId(holdId);
+    } else {
+      const id = uid();
+      commit((holds) => [...holds, { id, lootItemId: item.id, ...spot, wallId: def.key }]);
+      setSelectedId(id);
+      setArmedId(null);
+    }
+    setMsg("");
+  };
+
+  const rotateSelected = (delta) => {
+    const { hold, item } = selected;
+    if (anchor.current?.id !== hold.id || anchor.current.nudgedX !== hold.x || anchor.current.nudgedY !== hold.y) {
+      anchor.current = { id: hold.id, x: hold.x, y: hold.y };
+    }
+    const rot = ((hold.rot || 0) + delta + 360) % 360;
+    const spot = spotFor(item, hold.id, anchor.current.x, anchor.current.y, rot);
+    if (!spot) {
+      setMsg("No room to turn it here.");
+      return;
+    }
+    anchor.current.nudgedX = spot.x;
+    anchor.current.nudgedY = spot.y;
+    commit((holds) => holds.map((w) => (w.id === hold.id ? { ...w, ...spot, rot } : w)));
+    setMsg("");
+  };
+
+  /* -------- gestures -------- */
+  const toWall = (clientX, clientY, v = view) => {
+    const rect = viewportRef.current.getBoundingClientRect();
+    const wall = wallSize(v.zoom);
+    return [(clientX - rect.left - v.x) / wall.w, (clientY - rect.top - v.y) / wall.h];
+  };
+
+  const holdAt = (clientX, clientY) => {
+    const [x, y] = toWall(clientX, clientY);
+    const px = wallSize(view.zoom).w / gw; // screen px per wall pixel
+    let best = null;
+    let bestD = GRAB_RADIUS / px;
+    // Topmost first, so ties go to what's visible.
+    [...placed].reverse().forEach((p) => {
+      let d = Infinity;
+      eachSolid(p.render, (gx, gy) => {
+        d = Math.min(d, Math.hypot(gx + 0.5 - x * gw, gy + 0.5 - y * gh));
+      });
+      if (d < 0.8) d = 0;
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    });
+    return best;
+  };
+
+  const insideTray = (clientY) => clientY >= trayRef.current.getBoundingClientRect().top;
+
+  const onPointerDown = (e) => {
+    if (!view || e.button > 0) return;
+    const trayId = e.target.closest("[data-tray-id]")?.dataset.trayId;
+    const onWall = viewportRef.current.contains(e.target);
+    if (!trayId && !onWall) return;
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointers.current.size === 2 && gesture.current?.type !== "tray") {
+      // A second finger always means zoom; whatever the first was doing is dropped.
+      setDrag(null);
+      gesture.current = { type: "pinch" };
+      return;
+    }
+    if (pointers.current.size > 1) return;
+
+    const start = { x: e.clientX, y: e.clientY, touch: e.pointerType !== "mouse", pointerId: e.pointerId };
+    if (trayId) {
+      gesture.current = { type: "tray", ...start, item: tray.find((i) => i.id === trayId) };
+    } else {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const hit = holdAt(e.clientX, e.clientY);
+      const [x, y] = toWall(e.clientX, e.clientY);
+      gesture.current = hit
+        ? { type: "hold", ...start, item: hit.item, hold: hit.hold, grabX: hit.hold.x - x, grabY: hit.hold.y - y }
+        : { type: "pan", ...start, view };
+    }
+  };
+
+  const onPointerMove = (e) => {
+    const before = pointers.current.get(e.pointerId);
+    const g = gesture.current;
+    if (!before || !g) return;
+    const now = { x: e.clientX, y: e.clientY };
+
+    if (g.type === "pinch") {
+      const ids = [...pointers.current.keys()];
+      const other = pointers.current.get(ids.find((id) => id !== e.pointerId));
+      if (other) {
+        const rect = viewportRef.current.getBoundingClientRect();
+        const mid = (p) => [(p.x + other.x) / 2 - rect.left, (p.y + other.y) / 2 - rect.top];
+        const gap = (p) => Math.max(1, Math.hypot(p.x - other.x, p.y - other.y));
+        const [ax, ay] = mid(before);
+        const [bx, by] = mid(now);
+        setView((v) => zoomAt({ ...v, x: v.x + bx - ax, y: v.y + by - ay }, (v.zoom * gap(now)) / gap(before), bx, by));
+      }
+      pointers.current.set(e.pointerId, now);
+      return;
+    }
+    pointers.current.set(e.pointerId, now);
+    if (e.pointerId !== g.pointerId) return;
+
+    const dx = now.x - g.x;
+    const dy = now.y - g.y;
+    const dist = Math.hypot(dx, dy);
+    if (!g.moved) {
+      if (dist < TAP_SLOP) return;
+      g.moved = true;
+      if (g.type === "tray") {
+        rootRef.current.setPointerCapture(e.pointerId);
+      }
+      if (g.type !== "pan") {
+        setArmedId(null);
+        setSelectedId(null);
+        setMsg("");
+      }
+    }
+    if (g.type === "pan") {
+      setView(clampView({ ...g.view, x: g.view.x + dx, y: g.view.y + dy }));
+      return;
+    }
+    // Eased in with distance so the hold doesn't jump when first grabbed.
+    const lift = g.touch ? Math.min(FINGER_LIFT, dist) : 0;
+    const [wx, wy] = toWall(now.x, now.y - lift);
+    g.drag = {
+      item: g.item,
+      holdId: g.hold?.id,
+      rot: g.hold?.rot,
+      x: wx + (g.grabX || 0),
+      y: wy + (g.grabY || 0),
+      clientX: now.x,
+      clientY: now.y - lift,
+      overTray: insideTray(now.y),
+    };
+    setDrag(g.drag);
+  };
+
+  const onPointerUp = (e) => {
+    if (!pointers.current.delete(e.pointerId)) return;
+    const g = gesture.current;
+    if (!g) return;
+    if (g.type === "pinch") {
+      // Wait for both fingers to lift so the leftover one can't grab a hold.
+      if (!pointers.current.size) gesture.current = null;
+      return;
+    }
+    if (e.pointerId !== g.pointerId) return;
+    gesture.current = null;
+    setDrag(null);
+
+    if (g.moved) {
+      // Read from the gesture, not state: the last move may not have rendered yet.
+      const drop = g.drag;
+      if (!drop) return;
+      if (drop.overTray) {
+        if (drop.holdId) removeHold(drop.holdId);
+        return;
+      }
+      dropHold(drop.item, drop.holdId, drop.x, drop.y, drop.rot);
+      return;
+    }
+    // Taps
+    if (g.type === "tray") {
+      setSelectedId(null);
+      setArmedId((id) => (id === g.item.id ? null : g.item.id));
+      setMsg("");
+    } else if (armedId) {
+      const item = tray.find((i) => i.id === armedId);
+      if (item) dropHold(item, null, ...toWall(g.x, g.y));
+    } else {
+      setSelectedId(g.type === "hold" && g.hold.id !== selectedId ? g.hold.id : null);
+      setMsg("");
+    }
+  };
+
+  const onPointerCancel = (e) => {
+    pointers.current.delete(e.pointerId);
+    if (gesture.current?.type !== "pinch" || !pointers.current.size) gesture.current = null;
+    setDrag(null);
+  };
+
+  /* -------- what to paint -------- */
+  const dragging = drag && !drag.overTray ? drag : null;
+  const shown = placed.filter((p) => !drag || p.hold.id !== drag.holdId);
+  const renders = shown.map((p) => p.render);
+  const outline = {};
+  const selectedIndex = shown.findIndex((p) => p.hold.id === selectedId);
+  if (selectedIndex >= 0) outline[selectedIndex] = OUTLINE.selected;
+  const dragSprite = dragging && spriteCache.get(dragging.item.image)?.sprite;
+  if (dragSprite) {
+    const rough = renderHold(dragSprite, dragging.item, def, dragging.x, dragging.y, dragging.rot);
+    const [x, y] = clampToFace(def, rough, dragging.x, dragging.y);
+    const r = renderHold(dragSprite, dragging.item, def, x, y, dragging.rot);
+    const blocked = !dragging.item.isPrefab && overlapsTaken(def, buildOccupancy(def, renders), r);
+    outline[renders.length] = blocked ? OUTLINE.blocked : OUTLINE.fits;
+    renders.push(r);
+  }
+
+  const wall = view && wallSize(view.zoom);
+  const selected = placed.find((p) => p.hold.id === selectedId);
+  const hint =
+    msg ||
+    (drag
+      ? drag.overTray
+        ? drag.holdId
+          ? "Let go to take it off the wall."
+          : "Drag it up onto the wall."
+        : "Green fits. Red gets nudged to the nearest gap."
+      : armedId
+      ? "Tap the wall to place it."
+      : selected
+      ? selected.item.name || "Hold selected."
+      : "Drag holds up from the tray. Pinch to zoom.");
+
+  const text = { fontFamily: "'VT323', monospace", color: C.boneDim };
+  const stepZoom = (f) => setView((v) => v && zoomAt(v, v.zoom * f, size.w / 2, size.h / 2));
+
+  const rootRef = useRef(null);
+  return (
+    <div
+      ref={rootRef}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
+      onContextMenu={(e) => e.preventDefault()}
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 60,
+        background: C.bg,
+        display: "flex",
+        flexDirection: "column",
+        paddingTop: "env(safe-area-inset-top)",
+        paddingBottom: "env(safe-area-inset-bottom)",
+        userSelect: "none",
+        WebkitUserSelect: "none",
+        WebkitTouchCallout: "none",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 10 }}>
+        <span style={{ flex: 1, fontFamily: "'Press Start 2P', monospace", fontSize: 10, color: C.cyan }}>
+          {def.label}
+        </span>
+        <Btn onClick={undo} color={C.gold} small disabled={!undoStack.length}>
+          Undo
+        </Btn>
+        <Btn onClick={onClose} color={C.green} small>
+          Done
+        </Btn>
+      </div>
+
+      <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
+      <div
+        ref={viewportRef}
+        style={{
+          position: "absolute",
+          inset: 0,
+          overflow: "hidden",
+          touchAction: "none",
+          background: C.bgDeep,
+          cursor: armedId ? "crosshair" : drag ? "grabbing" : "grab",
+        }}
+      >
+        {view && (
+          <div data-wall-stage="" style={{ position: "absolute", left: view.x, top: view.y, width: wall.w, height: wall.h }}>
+            <WallView def={def} renders={renders} outline={outline} />
+          </div>
+        )}
+      </div>
+        <div style={{ position: "absolute", right: 10, bottom: 10, display: "flex", gap: 6 }}>
+          <Btn onClick={() => stepZoom(1 / 1.5)} color={C.cyan} small>
+            -
+          </Btn>
+          <Btn onClick={() => stepZoom(1.5)} color={C.cyan} small>
+            +
+          </Btn>
+          <Btn onClick={() => size && setView(faceView())} color={C.cyan} small>
+            Fit
+          </Btn>
+        </div>
+      </div>
+
+      <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px", minHeight: 50, boxSizing: "border-box" }}>
+        <span style={{ ...text, flex: 1, fontSize: 17, lineHeight: 1.1, color: msg ? C.gold : C.boneDim }}>{hint}</span>
+        {selected && !drag && (
+          <>
+            <Btn onClick={() => rotateSelected(-ROTATE_STEP)} color={C.gold} small>
+              ↺ Turn
+            </Btn>
+            <Btn onClick={() => rotateSelected(ROTATE_STEP)} color={C.gold} small>
+              Turn ↻
+            </Btn>
+            <Btn onClick={() => removeHold(selected.hold.id)} color={C.red} small>
+              Remove
+            </Btn>
+          </>
+        )}
+      </div>
+
+      <div
+        ref={trayRef}
+        style={{
+          height: 104,
+          flexShrink: 0,
+          background: C.panel,
+          borderTop: `3px solid ${drag?.overTray && drag.holdId ? C.red : C.panelHi}`,
+        }}
+      >
+        <div style={{ ...text, fontSize: 15, padding: "6px 10px 4px" }}>
+          {tray.length ? `NOT ON A WALL: ${tray.length}` : "Every hold you own is on a wall. Chests and the shop have more."}
+        </div>
+        <div
+          style={{ display: "flex", gap: 8, overflowX: "auto", padding: "0 10px 10px", touchAction: "pan-x" }}
+        >
+          {tray.map((item) => (
+            <div
+              key={item.id}
+              data-tray-id={item.id}
+              title={item.name}
+              style={{
+                width: 60,
+                height: 60,
+                flexShrink: 0,
+                boxSizing: "border-box",
+                padding: 6,
+                // Sideways swipes scroll the tray; upward ones reach us as a drag.
+                touchAction: "pan-x",
+                cursor: "grab",
+                background: C.bgDeep,
+                border: `2px solid ${armedId === item.id ? C.bone : RARITY[item.rarity].color}`,
+                opacity: drag?.item.id === item.id ? 0.35 : 1,
+              }}
+            >
+              <img
+                src={item.image}
+                alt={item.name || item.rarity}
+                draggable={false}
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  objectFit: "contain",
+                  imageRendering: "pixelated",
+                  pointerEvents: "none",
+                }}
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {drag?.overTray && (
+        <img
+          src={drag.item.image}
+          alt=""
+          style={{
+            position: "fixed",
+            left: drag.clientX,
+            top: drag.clientY,
+            width: 48,
+            height: 48,
+            objectFit: "contain",
+            transform: "translate(-50%, -50%)",
+            imageRendering: "pixelated",
+            pointerEvents: "none",
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/* ---------------------------- WALL TAB ------------------------------ */
+/* Shows the active wall and opens the editor. Holds are unlocked the same
+   way gear is (via LOOT, slot="wall") but placed by hand. */
 function WallTab({ data, persist, trainingLevel }) {
-  const [selected, setSelected] = useState(null);
-  const [editMode, setEditMode] = useState(false);
-  const [movingId, setMovingId] = useState(null);
+  const [editing, setEditing] = useState(false);
   const [msg, setMsg] = useState("");
 
   const unlockedWalls = WALL_ORDER.filter((k) => trainingLevel >= WALL_DEFS[k].unlockLevel);
   const activeWall = unlockedWalls.includes(data.activeWall) ? data.activeWall : "backyard";
   const wallDef = WALL_DEFS[activeWall];
+  const placed = usePlacedHolds(data, wallDef);
+  const renders = placed.map((p) => p.render);
+
+  const placedIds = new Set((data.wallHolds || []).map((w) => w.lootItemId));
+  const waiting = (data.loot || []).filter((i) => i.slot === "wall" && i.image && !placedIds.has(i.id)).length;
 
   const switchWall = (key) => {
     const def = WALL_DEFS[key];
@@ -2476,109 +3335,12 @@ function WallTab({ data, persist, trainingLevel }) {
       return;
     }
     persist((prev) => ({ ...prev, activeWall: key }));
-    setSelected(null);
-    setMovingId(null);
-    setEditMode(false);
     setMsg("");
-  };
-
-  const allWallHolds = data.wallHolds || [];
-  // Older saves predate multiple walls — those holds implicitly belong to
-  // the one wall that existed back then.
-  const wallHolds = allWallHolds.filter((w) => (w.wallId || "basement") === activeWall);
-  const lootItems = data.loot || [];
-  const placedIds = new Set(allWallHolds.map((w) => w.lootItemId));
-  const wallSlotItems = lootItems.filter((i) => i.slot === "wall" && i.image && !placedIds.has(i.id));
-  const unplacedHolds = wallSlotItems.filter((i) => !i.isPrefab);
-  const unplacedPrefabs = wallSlotItems.filter((i) => i.isPrefab);
-
-  const movingItem = movingId
-    ? (() => {
-        const w = wallHolds.find((wh) => wh.id === movingId);
-        return w ? lootItems.find((i) => i.id === w.lootItemId) : null;
-      })()
-    : null;
-  const movingIsPrefab = !!movingItem?.isPrefab;
-
-  const toggleEditMode = () => {
-    setEditMode((v) => !v);
-    setSelected(null);
-    setMovingId(null);
-    setMsg("");
-  };
-
-  const selectForMove = (holdId) => {
-    setMovingId((cur) => (cur === holdId ? null : holdId));
-    setMsg(movingId === holdId ? "" : "Tap a new spot on the wall to move it there.");
-  };
-
-  const removeMoving = () => {
-    if (!movingId) return;
-    persist((prev) => ({
-      ...prev,
-      wallHolds: (prev.wallHolds || []).filter((w) => w.id !== movingId),
-    }));
-    setMovingId(null);
-    setMsg("Removed — back in your inventory below.");
-  };
-
-  const handleWallClick = (e) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (!rect.width || !rect.height) return; // not laid out yet — ignore
-    const x = (e.clientX - rect.left) / rect.width;
-    const y = (e.clientY - rect.top) / rect.height;
-
-    if (editMode) {
-      if (!movingId) {
-        setMsg("Tap one of your placed holds first, then tap where it should go.");
-        return;
-      }
-      // Boulder prefabs skip the distance check — they're a big single
-      // piece, meant to be placed deliberately, not auto-spaced like holds.
-      const tooClose = !movingIsPrefab && wallHolds.some((w) => {
-        if (w.id === movingId) return false; // don't collide with its own old spot
-        const dx = w.x - x;
-        const dy = w.y - y;
-        return Math.sqrt(dx * dx + dy * dy) < MIN_HOLD_DISTANCE;
-      });
-      if (tooClose) {
-        setMsg("Too close to another hold — try a different spot.");
-        return;
-      }
-      persist((prev) => ({
-        ...prev,
-        wallHolds: (prev.wallHolds || []).map((w) => (w.id === movingId ? { ...w, x, y } : w)),
-      }));
-      setMovingId(null);
-      setMsg("Moved.");
-      return;
-    }
-
-    if (!selected) {
-      setMsg("Pick a hold below first, then tap the wall.");
-      return;
-    }
-    const selectedIsPrefab = unplacedPrefabs.some((i) => i.id === selected);
-    const tooClose = !selectedIsPrefab && wallHolds.some((w) => {
-      const dx = w.x - x;
-      const dy = w.y - y;
-      return Math.sqrt(dx * dx + dy * dy) < MIN_HOLD_DISTANCE;
-    });
-    if (tooClose) {
-      setMsg("Too close to another hold — try a different spot.");
-      return;
-    }
-    persist((prev) => ({
-      ...prev,
-      wallHolds: [...(prev.wallHolds || []), { id: uid(), lootItemId: selected, x, y, wallId: activeWall }],
-    }));
-    setSelected(null);
-    setMsg("Placed.");
   };
 
   return (
     <div>
-      <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
         {WALL_ORDER.map((key) => {
           const def = WALL_DEFS[key];
           const unlocked = trainingLevel >= def.unlockLevel;
@@ -2615,211 +3377,45 @@ function WallTab({ data, persist, trainingLevel }) {
             display: "flex",
             justifyContent: "space-between",
             alignItems: "baseline",
-            marginBottom: 4,
+            marginBottom: 10,
           }}
         >
           <span style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 10, color: C.cyan }}>
             {wallDef.label} SPRAY WALL
           </span>
           <span style={{ fontFamily: "'VT323', monospace", fontSize: 15, color: C.boneDim }}>
-            {wallHolds.length} placed
+            {placed.length} placed
           </span>
         </div>
 
-        <div style={{ margin: "8px 0" }}>
-          <Btn onClick={toggleEditMode} color={editMode ? C.gold : C.panelHi} small>
-            {editMode ? "Done editing" : "Edit mode — move or remove holds"}
-          </Btn>
-        </div>
-
-        <div style={{ fontFamily: "'VT323', monospace", fontSize: 14, color: C.boneDim, marginBottom: 10 }}>
-          {editMode
-            ? movingId
-              ? "Tap a new spot on the wall to move it there, or remove it below."
-              : "Tap one of your placed holds to pick it up."
-            : selected
-            ? "Tap anywhere on the wall to place it."
-            : "Pick a hold below, then tap the wall to place it."}
-        </div>
-
         <div
-          onClick={handleWallClick}
+          onClick={() => setEditing(true)}
           style={{
             position: "relative",
             width: "100%",
             aspectRatio: wallDef.aspect,
-            backgroundImage: `url(${wallDef.image})`,
-            backgroundSize: "100% 100%",
-            imageRendering: "pixelated",
-            cursor: editMode || selected ? "crosshair" : "default",
-            border: `2px solid ${editMode ? C.gold : selected ? C.cyan : C.panelHi}`,
+            border: `2px solid ${C.panelHi}`,
+            boxSizing: "border-box",
+            cursor: "pointer",
+            marginBottom: 12,
           }}
         >
-          {wallHolds.map((w) => {
-            const item = lootItems.find((i) => i.id === w.lootItemId);
-            if (!item) return null;
-            const isMoving = w.id === movingId;
-            const widthPct = item.isPrefab ? "32%" : `${holdDisplayPct(item, wallDef.holdScale)}%`;
-            return (
-              <img
-                key={w.id}
-                src={item.image}
-                alt=""
-                onClick={
-                  editMode
-                    ? (e) => {
-                        e.stopPropagation();
-                        selectForMove(w.id);
-                      }
-                    : undefined
-                }
-                style={{
-                  position: "absolute",
-                  left: `${w.x * 100}%`,
-                  top: `${w.y * 100}%`,
-                  transform: `translate(-50%, -50%) scale(${isMoving ? 1.1 : 1})`,
-                  width: widthPct,
-                  height: "auto",
-                  imageRendering: "pixelated",
-                  pointerEvents: editMode ? "auto" : "none",
-                  cursor: editMode ? "pointer" : "default",
-                  filter: isMoving ? `drop-shadow(0 0 4px ${C.gold})` : "none",
-                  zIndex: item.isPrefab ? 1 : 2,
-                }}
-              />
-            );
-          })}
+          <WallView def={wallDef} renders={renders} />
         </div>
 
-        {editMode && movingId && (
-          <div style={{ marginTop: 8 }}>
-            <Btn onClick={removeMoving} color={C.red} small>
-              Remove from wall
-            </Btn>
-          </div>
-        )}
+        <Btn onClick={() => setEditing(true)} color={C.cyan} full>
+          Edit wall
+        </Btn>
 
-        {msg && (
-          <div style={{ fontFamily: "'VT323', monospace", fontSize: 15, color: C.gold, marginTop: 8 }}>
-            {msg}
-          </div>
-        )}
+        <div style={{ fontFamily: "'VT323', monospace", fontSize: 16, color: msg ? C.gold : C.boneDim, marginTop: 10 }}>
+          {msg ||
+            (waiting
+              ? `${waiting} hold${waiting === 1 ? "" : "s"} waiting to go up.`
+              : "No holds waiting. Open chests or visit the shop for more.")}
+        </div>
       </Panel>
 
-      {editMode ? (
-        <Panel style={{ padding: 14 }}>
-          <div style={{ fontFamily: "'VT323', monospace", fontSize: 16, color: C.boneDim }}>
-            Editing layout — tap a placed hold above to pick it up, then tap a new spot. Tap "Done
-            editing" when you're happy with it.
-          </div>
-        </Panel>
-      ) : (
-        <>
-          {unplacedPrefabs.length > 0 && (
-            <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.gold}>
-              <div
-                style={{
-                  fontFamily: "'Press Start 2P', monospace",
-                  fontSize: 9,
-                  color: C.gold,
-                  marginBottom: 10,
-                }}
-              >
-                BOULDER PREFABS — {unplacedPrefabs.length}
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                {unplacedPrefabs.map((item) => (
-                  <button
-                    key={item.id}
-                    onClick={() => {
-                      setSelected(item.id);
-                      setMsg("Tap the wall to place it — pick a good empty spot.");
-                    }}
-                    style={{
-                      width: 84,
-                      height: 84,
-                      border: `2px solid ${selected === item.id ? C.cyan : C.gold}`,
-                      background: C.bgDeep,
-                      padding: 4,
-                      cursor: "pointer",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <img
-                      src={item.image}
-                      alt={item.name}
-                      style={{
-                        width: "100%",
-                        height: "100%",
-                        objectFit: "contain",
-                        imageRendering: "pixelated",
-                      }}
-                    />
-                  </button>
-                ))}
-              </div>
-              <div style={{ fontFamily: "'VT323', monospace", fontSize: 13, color: C.boneDim, marginTop: 8 }}>
-                A whole pre-arranged boulder, placed as one piece. No spacing check — pick the spot
-                yourself.
-              </div>
-            </Panel>
-          )}
-
-          <Panel style={{ padding: 14 }}>
-          <div
-            style={{
-              fontFamily: "'Press Start 2P', monospace",
-              fontSize: 9,
-              color: C.boneDim,
-              marginBottom: 10,
-            }}
-          >
-            UNPLACED HOLDS — {unplacedHolds.length}
-          </div>
-          {unplacedHolds.length === 0 ? (
-            <div style={{ fontFamily: "'VT323', monospace", fontSize: 16, color: C.boneDim }}>
-              None waiting. Open chests to unlock more — holds are a possible drop from any chest now.
-            </div>
-          ) : (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-              {unplacedHolds.map((item) => (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    setSelected(item.id);
-                    setMsg("Tap the wall to place it.");
-                  }}
-                  style={{
-                    width: 44,
-                    height: 44,
-                    border: `2px solid ${selected === item.id ? C.cyan : RARITY[item.rarity].color}`,
-                    background: C.bgDeep,
-                    padding: 4,
-                    cursor: "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <img
-                    src={item.image}
-                    alt={item.name || item.rarity}
-                    style={{
-                      width: "100%",
-                      height: "100%",
-                      objectFit: "contain",
-                      imageRendering: "pixelated",
-                    }}
-                  />
-                </button>
-              ))}
-            </div>
-          )}
-          </Panel>
-        </>
-      )}
+      {editing && <WallEditor data={data} persist={persist} def={wallDef} onClose={() => setEditing(false)} />}
     </div>
   );
 }
