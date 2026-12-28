@@ -1989,7 +1989,6 @@ const arc = (x, y, radius, from, to, r) => {
   const b = (Math.max(from, Math.min(to, a)) * Math.PI) / 180;
   return Math.hypot(x - radius * Math.cos(b), y - radius * Math.sin(b)) - r;
 };
-const joined = (r, ...d) => d.reduce((a, b) => smoothMin(a, b, r));
 /* Rises `high` from the outline over a rounded edge `r` wide. */
 const swell = (d, high, r) => (d >= 0 ? 0 : (high * rounded(d, r)) / r);
 /* 1 inside an oval, 0 outside, with a soft rim. */
@@ -2004,8 +2003,59 @@ const spun = (x, y, degrees) => {
 const bowl = (x, y, lip, end, deep) =>
   1 - deep * smoothstep(lip, lip + 0.13, y) * (1 - smoothstep(end - 0.12, end + 0.06, Math.abs(x)));
 
-/* id: [name, size in cm along its longer side, height above the wall, bolt].
-   Shapes cover -1..1 with y up. `bolt` is the hole's place, or null. */
+/* A smooth stone: a curved outline through a few points, puffed up like a
+   cushion. `power` below 0.5 flattens the top, above 0.5 makes it peak. */
+const PUFF_CELLS = 56;
+const puffed = (corners) => {
+  // Runs past the start on both ends, so the curve closes without a corner.
+  const line = smoothLine([corners.at(-1), ...corners, corners[0], corners[1]]).slice(4, 4 + corners.length * 4);
+  const side = PUFF_CELLS + 1;
+  const step = 2.2 / PUFF_CELLS;
+  const inside = new Uint8Array(side * side);
+  for (let j = 1; j < side - 1; j++) {
+    for (let i = 1; i < side - 1; i++)
+      inside[j * side + i] = insideOutline(line, -1.1 + i * step, -1.1 + j * step) ? 1 : 0;
+  }
+  // Settles into the shape a stretched skin takes under even pressure.
+  const u = new Float32Array(side * side);
+  for (let pass = 0; pass < 130; pass++) {
+    for (let i = side; i < u.length - side; i++) {
+      if (inside[i]) u[i] += 1.85 * ((u[i - 1] + u[i + 1] + u[i - side] + u[i + side] + 1) / 4 - u[i]);
+    }
+  }
+  const top = Math.max(...u);
+  return (x, y) => {
+    if (!insideOutline(line, x, y)) return 0;
+    const a = (x + 1.1) / step;
+    const b = (y + 1.1) / step;
+    const i = Math.max(0, Math.min(side - 2, Math.floor(a)));
+    const j = Math.max(0, Math.min(side - 2, Math.floor(b)));
+    const n = j * side + i;
+    const value = lerp(lerp(u[n], u[n + 1], a - i), lerp(u[n + side], u[n + side + 1], a - i), b - j) / top;
+    return Math.max(0.004, value);
+  };
+};
+/* `carve(h, x, y)` shapes the stone further: lips, scoops, leaning faces. */
+const stone = (corners, high, power = 0.5, carve = (h) => h) => {
+  let puff = null;
+  return (x, y) => {
+    puff = puff || puffed(corners);
+    const p = puff(x, y);
+    return p ? Math.max(0.03, carve(high * Math.pow(p, power), x, y)) : 0;
+  };
+};
+/* A soft thumb-pressed hollow, turned by `degrees`. */
+const scoop = (x, y, cx, cy, a, b, degrees = 0) => {
+  const [u, v] = spun(x - cx, y - cy, degrees);
+  const t = Math.hypot(u / a, v / b);
+  return t < 1 ? (1 - t * t) ** 1.5 : 0;
+};
+/* Falls away past a line: 0 before it, 1 once `width` beyond. */
+const past = (v, line, width) => smoothstep(line, line + width, v);
+
+/* id: [name, size in cm along its longer side, height above the wall, bolt, slick].
+   Shapes cover -1..1 with y up. `bolt` is the hole's place, or null.
+   `slick` says where a dual-texture hold is glossy instead of grippy. */
 const GYM_HOLDS = {
   common: {
     // Foot chips
@@ -2040,33 +2090,6 @@ const GYM_HOLDS = {
     ],
     bar_chip: ["Bar Chip", 9, (x, y) => swell(capsule(x, y, -0.62, 0, 0.62, 0, 0.36), 0.42, 0.34)],
     half_moon_chip: ["Half Moon Chip", 9, (x, y) => swell(Math.max(disc(x, y - 0.35, 0.98), y - 0.35), 0.5, 0.3)],
-    teardrop_chip: [
-      "Teardrop Chip",
-      8,
-      (x, y) => swell(joined(0.35, disc(x, y + 0.38, 0.58), capsule(x, y, 0, -0.3, 0, 0.85, 0.12)), 0.6, 0.45),
-    ],
-    fin_chip: [
-      "Shark Fin Chip",
-      8,
-      (x, y) =>
-        poly(
-          x,
-          y,
-          [
-            [-0.85, -0.75],
-            [0.85, -0.75],
-            [0.5, 0.85],
-          ],
-          0.08
-        ) < 0
-          ? Math.max(0.06, 0.8 - 1.5 * Math.abs(x - 0.32 * y - 0.12) - 0.12 * y)
-          : 0,
-    ],
-    button_chip: [
-      "Button Chip",
-      7,
-      (x, y) => Math.max(swell(disc(x, y, 1), 0.2, 0.12), swell(disc(x, y, 0.62), 0.72, 0.5)),
-    ],
     // Crimps and edges
     flat_edge: ["Flat Edge", 13, (x, y) => (box(x, y, 1, 0.34, 0.08) < 0 ? slope(y, -0.34, 0.26, 0.12, 0.44) : 0)],
     thumb_edge: [
@@ -2090,14 +2113,6 @@ const GYM_HOLDS = {
       13,
       (x, y) => swell(box(x, y, 1, 0.42, 0.22), 0.5, 0.16) * bowl(x, y, 0.06, 0.84, 0.72),
     ],
-    sawtooth_edge: [
-      "Sawtooth Edge",
-      15,
-      (x, y) => {
-        const teeth = 0.3 * Math.abs(((x * 2 + 10.5) % 1) - 0.5) * 2;
-        return Math.abs(x) < 0.98 && y > -0.32 && y < 0.08 + teeth ? slope(y, -0.32, 0.3, 0.14, 0.5) : 0;
-      },
-    ],
     smile_crimp: [
       "Smile Crimp",
       14,
@@ -2105,26 +2120,6 @@ const GYM_HOLDS = {
         const d = arc(x, y - 0.75, 0.98, 205, 335, 0.23);
         return d < 0 ? Math.min(swell(d, 0.55, 0.12), slope(Math.hypot(x, y - 0.75), 1.21, 0.8, 0.12, 0.5)) : 0;
       },
-    ],
-    bowtie_crimp: [
-      "Bowtie Crimp",
-      14,
-      (x, y) => {
-        const w = 0.12 + 0.36 * Math.abs(x);
-        return Math.abs(x) < 0.98 && Math.abs(y) < w
-          ? Math.min((w - Math.abs(y)) * 2.4 + 0.06, 0.16 + 0.34 * Math.abs(x))
-          : 0;
-      },
-    ],
-    stair_edge: [
-      "Double Edge",
-      13,
-      (x, y) =>
-        box(x, y, 0.9, 0.62, 0.08) < 0
-          ? y > 0.02
-            ? slope(y, 0.02, 0.55, 0.12, 0.38)
-            : slope(y, -0.62, -0.02, 0.18, 0.62)
-          : 0,
     ],
     split_crimp: [
       "Split Crimp",
@@ -2153,14 +2148,6 @@ const GYM_HOLDS = {
         return Math.abs(x) < 0.98 && Math.abs(v) < 0.3 ? slope(v, -0.3, 0.26, 0.1, 0.52) : 0;
       },
     ],
-    taper_edge: [
-      "Tapered Edge",
-      17,
-      (x, y) => {
-        const w = slope(x, -1, 1, 0.36, 0.1);
-        return Math.abs(x) < 0.98 && Math.abs(y) < w ? slope(y, -w, w * 0.75, 0.1, 0.12 + w) : 0;
-      },
-    ],
     // Small jugs
     mini_jug: [
       "Mini Jug",
@@ -2182,114 +2169,17 @@ const GYM_HOLDS = {
         swell(arc(x, y + 0.55, 0.72, 25, 155, 0.36), 0.66, 0.26) *
         (1 - 0.72 * smoothstep(0.02, 0.12, Math.hypot(x, y + 0.55) - 0.76) * (1 - smoothstep(0.42, 0.62, Math.abs(x)))),
     ],
-    heart_jug: [
-      "Heart Jug",
-      14,
-      (x, y) =>
-        swell(
-          joined(
-            0.2,
-            disc(Math.abs(x) - 0.44, y - 0.3, 0.46),
-            poly(
-              x,
-              y,
-              [
-                [-0.74, 0.02],
-                [0.74, 0.02],
-                [0, -0.86],
-              ],
-              0.08
-            )
-          ),
-          0.66,
-          0.26
-        ) *
-        (1 - 0.8 * smoothstep(0.03, -0.08, capsule(x, y, -0.42, 0.2, 0.42, 0.2, 0.19))),
-    ],
-    triangle_jug: [
-      "Triangle Jug",
-      14,
-      (x, y) =>
-        swell(
-          poly(
-            x,
-            y,
-            [
-              [-0.78, 0.55],
-              [0.78, 0.55],
-              [0, -0.72],
-            ],
-            0.18
-          ),
-          0.72,
-          0.26
-        ) * bowl(x, y, 0.2, 0.62, 0.78),
-    ],
-    shell_jug: [
-      "Shell Jug",
-      14,
-      (x, y) => {
-        const v = y + 0.75;
-        const a = Math.atan2(x, v);
-        const r = Math.hypot(x, v);
-        const d = Math.max(r - 1.55 - 0.05 * Math.cos(a * 11), Math.abs(a) - 0.72);
-        return (
-          swell(d, 0.62, 0.3) *
-          (0.86 + 0.14 * Math.cos(a * 11)) *
-          (1 - 0.6 * smoothstep(1.05, 1.18, r) * (1 - smoothstep(0.5, 0.66, Math.abs(a))))
-        );
-      },
-    ],
-    pull_handle: [
-      "Pull Handle",
-      15,
-      (x, y) => {
-        const grip = swell(capsule(x, y, -0.68, -0.05, 0.68, -0.05, 0.2), 0.72, 0.2);
-        const feet = swell(box(Math.abs(x) - 0.76, y, 0.24, 0.42, 0.12), 0.72, 0.18);
-        return Math.max(grip, feet, swell(box(x, y, 0.9, 0.36, 0.1), 0.1, 0.06));
-      },
-    ],
     // Small pinches
     blade_pinch: [
       "Blade Pinch",
       13,
       (x, y) => (ellipse(x, y, 0.36, 1) < 0 ? Math.max(0.1, 0.78 * Math.sqrt(1 - y * y * 0.9) - 2.1 * Math.abs(x)) : 0),
     ],
-    hourglass_pinch: [
-      "Hourglass Pinch",
-      13,
-      (x, y) => {
-        const d = Math.max(Math.abs(x) - 0.2 - 0.36 * y * y, Math.abs(y) - 0.98);
-        return swell(d, 0.6, 0.16);
-      },
-    ],
     block_pinch: [
       "Block Pinch",
       12,
       (x, y) =>
         box(x, y, 0.5, 0.96, 0.06) < 0 ? Math.min(0.62, (0.52 - Math.abs(x)) * 3.4, (1 - Math.abs(y)) * 3) : 0,
-    ],
-    barrel_pinch: [
-      "Barrel Pinch",
-      13,
-      (x, y) =>
-        Math.abs(y) < 0.92 && Math.abs(x) < 0.42
-          ? 0.78 * Math.sqrt(1 - (x / 0.42) ** 2) * (Math.abs(Math.abs(y) - 0.55) < 0.07 ? 0.82 : 1)
-          : 0,
-    ],
-    diamond_pinch: [
-      "Diamond Pinch",
-      13,
-      (x, y) =>
-        Math.max(0, 0.75 * (1 - Math.abs(x) / 0.6 - Math.abs(y) / 1)) + (Math.abs(x) / 0.6 + Math.abs(y) < 1 ? 0.1 : 0),
-    ],
-    arrow_pinch: [
-      "Arrow Pinch",
-      13,
-      (x, y) => {
-        const w = slope(y, -0.95, 0.95, 0.62, 0.16);
-        return Math.abs(y) < 0.95 && Math.abs(x) < w ? Math.min(0.62, (w - Math.abs(x)) * 2.6 + 0.08) : 0;
-      },
     ],
     // Small pockets
     mono: [
@@ -2302,47 +2192,6 @@ const GYM_HOLDS = {
       "Two Finger Pocket",
       13,
       (x, y) => swell(ellipse(x, y, 1, 0.78), 0.62, 0.38) * (1 - 0.92 * hollow(x, y - 0.06, 0.46, 0.24, 0.25)),
-      null,
-    ],
-    three_finger: [
-      "Three Finger Pocket",
-      16,
-      (x, y) =>
-        swell(
-          poly(
-            x,
-            y,
-            [
-              [-0.72, -0.4],
-              [0.72, -0.4],
-              [0, 0.62],
-            ],
-            0.28
-          ),
-          0.6,
-          0.3
-        ) *
-        (1 - 0.9 * smoothstep(0.03, -0.06, capsule(x, y, -0.36, -0.16, 0.36, -0.16, 0.18))),
-      null,
-    ],
-    twin_mono: [
-      "Twin Mono",
-      14,
-      (x, y) =>
-        swell(joined(0.3, disc(x + 0.46, y, 0.52), disc(x - 0.46, y, 0.52)), 0.55, 0.32) *
-        (1 - 0.92 * hollow(Math.abs(x) - 0.46, y - 0.04, 0.23, 0.23, 0.25)),
-    ],
-    keyhole: [
-      "Keyhole Pocket",
-      14,
-      (x, y) =>
-        swell(joined(0.3, disc(x, y - 0.3, 0.64), box(x, y + 0.5, 0.42, 0.46, 0.2)), 0.58, 0.26) *
-        (1 -
-          0.92 *
-            Math.max(
-              hollow(x, y - 0.3, 0.3, 0.3, 0.2),
-              smoothstep(0.03, -0.05, capsule(x, y, 0, 0.2, 0, -0.55, 0.13))
-            )),
       null,
     ],
     // Knobs
@@ -2368,91 +2217,370 @@ const GYM_HOLDS = {
         );
       },
     ],
-    cube_corner: [
-      "Cube Corner",
-      12,
-      (x, y) =>
-        Math.max(
-          0,
-          Math.min(0.62, 0.62 - 0.95 * y + 0.24, 0.62 + 0.24 + 0.82 * x + 0.48 * y, 0.62 + 0.24 - 0.82 * x + 0.48 * y) -
-            0.02 -
-            0.42 * Math.max(-y, 0.866 * x + 0.5 * y, -0.866 * x + 0.5 * y)
-        ),
+    // Smooth, modern shapes
+    bean_chip: [
+      "Bean Chip",
+      9,
+      stone(
+        [
+          [-0.95, -0.1],
+          [-0.6, 0.5],
+          [0.1, 0.38],
+          [0.7, 0.5],
+          [0.95, 0],
+          [0.5, -0.5],
+          [-0.4, -0.55],
+        ],
+        0.5
+      ),
+    ],
+    slick_chip: [
+      "Slick Chip",
+      8,
+      stone(
+        [
+          [-0.9, 0.1],
+          [-0.3, 0.85],
+          [0.6, 0.7],
+          [0.92, -0.1],
+          [0.3, -0.8],
+          [-0.6, -0.65],
+        ],
+        0.55,
+        0.4
+      ),
+      null,
+      (x, y) => y > 0.1 + 0.4 * x,
+    ],
+    soft_edge: [
+      "Soft Edge",
+      15,
+      stone(
+        [
+          [-1, -0.05],
+          [-0.6, 0.27],
+          [0.2, 0.32],
+          [0.9, 0.2],
+          [0.98, -0.1],
+          [0.3, -0.34],
+          [-0.6, -0.3],
+        ],
+        0.5,
+        0.42,
+        (h, x, y) => h * (1 - 0.72 * past(y, 0.05 + 0.05 * x, 0.2))
+      ),
+    ],
+    lip_crimp: [
+      "Lip Crimp",
+      14,
+      stone(
+        [
+          [-0.98, 0.3],
+          [-0.4, 0.42],
+          [0.4, 0.42],
+          [0.98, 0.3],
+          [0.6, -0.3],
+          [0, -0.5],
+          [-0.6, -0.3],
+        ],
+        0.5,
+        0.5,
+        (h, x, y) => h * (1 - 0.8 * past(y, 0.02 + 0.2 * x * x, 0.18))
+      ),
+    ],
+    ear_jug: [
+      "Ear Jug",
+      15,
+      stone(
+        [
+          [-0.9, 0.2],
+          [-0.45, 0.72],
+          [0.3, 0.75],
+          [0.9, 0.35],
+          [0.75, -0.3],
+          [0.1, -0.7],
+          [-0.65, -0.45],
+        ],
+        0.72,
+        0.42,
+        (h, x, y) => h * (1 - 0.95 * scoop(x, y, 0.05, 0.34, 0.8, 0.46, -8))
+      ),
+    ],
+    drop_jug: [
+      "Drop Jug",
+      16,
+      stone(
+        [
+          [-0.55, 0.55],
+          [0, 0.85],
+          [0.55, 0.55],
+          [0.5, 0],
+          [0.12, -0.9],
+          [-0.12, -0.9],
+          [-0.5, 0],
+        ],
+        0.68,
+        0.45,
+        (h, x, y) => h * (1 - 0.95 * scoop(x, y, 0, 0.42, 0.52, 0.42))
+      ),
+    ],
+    comma_pinch: [
+      "Comma Pinch",
+      15,
+      stone(
+        [
+          [-0.5, 0.45],
+          [-0.05, 0.92],
+          [0.5, 0.65],
+          [0.5, 0.05],
+          [0.2, -0.5],
+          [-0.3, -0.92],
+          [-0.45, -0.7],
+          [-0.2, -0.3],
+          [-0.32, 0.05],
+        ],
+        0.6,
+        0.5
+      ),
+    ],
+    leaf_pinch: [
+      "Leaf Pinch",
+      16,
+      stone(
+        [
+          [-0.1, 0.98],
+          [0.32, 0.45],
+          [0.38, -0.15],
+          [0.08, -0.95],
+          [-0.3, -0.45],
+          [-0.36, 0.2],
+        ],
+        0.62,
+        0.8
+      ),
+    ],
+    soft_mono: [
+      "Soft Pocket",
+      13,
+      stone(
+        [
+          [-0.85, 0.15],
+          [-0.35, 0.75],
+          [0.45, 0.7],
+          [0.9, 0.1],
+          [0.5, -0.6],
+          [-0.4, -0.68],
+        ],
+        0.62,
+        0.42,
+        (h, x, y) => h * (1 - 1.05 * scoop(x, y, 0.02, 0.14, 0.5, 0.36, 12))
+      ),
       null,
     ],
-    clover: [
-      "Clover Knob",
-      12,
-      (x, y) =>
-        swell(
-          joined(
-            0.12,
-            ...[90, 210, 330].map((a) => {
-              const [u, v] = spun(x, y, a);
-              return disc(u - 0.46, v, 0.46);
-            })
-          ),
-          0.62,
-          0.42
-        ),
-      [0, 0],
+    river_stone: [
+      "River Stone",
+      13,
+      stone(
+        [
+          [-0.95, -0.2],
+          [-0.5, 0.35],
+          [0.2, 0.7],
+          [0.8, 0.6],
+          [0.92, 0],
+          [0.5, -0.5],
+          [-0.3, -0.62],
+        ],
+        0.58,
+        0.5
+      ),
+    ],
+    nub: [
+      "Nub",
+      11,
+      stone(
+        [
+          [-0.8, 0],
+          [-0.4, 0.72],
+          [0.4, 0.78],
+          [0.82, 0.1],
+          [0.4, -0.75],
+          [-0.45, -0.7],
+        ],
+        0.8,
+        0.85,
+        (h, x, y) => h * (1 + 0.25 * y)
+      ),
+      null,
+    ],
+    slick_crimp: [
+      "Slick Crimp",
+      15,
+      stone(
+        [
+          [-0.98, 0],
+          [-0.5, 0.36],
+          [0.5, 0.36],
+          [0.98, 0],
+          [0.5, -0.46],
+          [-0.5, -0.46],
+        ],
+        0.5,
+        0.4,
+        (h, x, y) => h * (1 - 0.7 * past(y, 0.08, 0.16))
+      ),
+      [0.15, -0.2],
+      (x, y) => x < -0.3 + 0.5 * y,
+    ],
+    drip_chip: [
+      "Drip Chip",
+      8,
+      stone(
+        [
+          [-0.12, 0.92],
+          [0.2, 0.9],
+          [0.42, 0.2],
+          [0.6, -0.4],
+          [0.2, -0.9],
+          [-0.4, -0.85],
+          [-0.6, -0.35],
+          [-0.32, 0.25],
+        ],
+        0.55
+      ),
+    ],
+    dimple_chip: [
+      "Dimple Chip",
+      8,
+      stone(
+        [
+          [-0.88, 0],
+          [-0.55, 0.7],
+          [0.25, 0.85],
+          [0.88, 0.25],
+          [0.65, -0.6],
+          [-0.2, -0.85],
+        ],
+        0.5,
+        0.35,
+        (h, x, y) => h * (1 - 0.7 * scoop(x, y, 0, 0.08, 0.62, 0.55))
+      ),
+    ],
+    swoop_edge: [
+      "Swoop Edge",
+      17,
+      stone(
+        [
+          [-0.98, 0.18],
+          [-0.5, 0.36],
+          [0.2, 0.18],
+          [0.95, 0.12],
+          [0.95, -0.06],
+          [0.2, -0.2],
+          [-0.5, -0.34],
+          [-0.96, -0.2],
+        ],
+        0.42,
+        0.42,
+        (h, x, y) => h * (1 - 0.7 * past(y, 0.05, 0.16))
+      ),
+    ],
+    corner_chip: [
+      "Soft Corner Chip",
+      9,
+      stone(
+        [
+          [-0.9, -0.55],
+          [-0.75, -0.1],
+          [-0.2, 0.75],
+          [0.2, 0.75],
+          [0.75, -0.1],
+          [0.9, -0.55],
+          [0.4, -0.72],
+          [-0.4, -0.72],
+        ],
+        0.6,
+        0.45
+      ),
+    ],
+    shield_jug: [
+      "Shield Jug",
+      15,
+      stone(
+        [
+          [-0.85, 0.5],
+          [0, 0.68],
+          [0.85, 0.5],
+          [0.6, -0.2],
+          [0.12, -0.75],
+          [-0.12, -0.75],
+          [-0.6, -0.2],
+        ],
+        0.68,
+        0.42,
+        (h, x, y) => h * (1 - 0.95 * scoop(x, y, 0, 0.34, 0.72, 0.4))
+      ),
+    ],
+    kidney_pinch: [
+      "Kidney Pinch",
+      14,
+      stone(
+        [
+          [0.1, 0.95],
+          [0.5, 0.6],
+          [0.32, 0.05],
+          [0.5, -0.5],
+          [0.05, -0.95],
+          [-0.42, -0.6],
+          [-0.52, 0],
+          [-0.4, 0.65],
+        ],
+        0.58
+      ),
+    ],
+    thumb_pinch: [
+      "Thumb Pinch",
+      14,
+      stone(
+        [
+          [-0.2, 0.92],
+          [0.22, 0.95],
+          [0.38, 0.4],
+          [0.55, -0.3],
+          [0.4, -0.88],
+          [-0.4, -0.9],
+          [-0.5, -0.35],
+          [-0.3, 0.35],
+        ],
+        0.6,
+        0.42
+      ),
+    ],
+    three_pocket: [
+      "Three Finger Pocket",
+      17,
+      stone(
+        [
+          [-0.95, 0.15],
+          [-0.5, 0.58],
+          [0.4, 0.55],
+          [0.95, 0.2],
+          [0.7, -0.42],
+          [-0.1, -0.6],
+          [-0.75, -0.4],
+        ],
+        0.56,
+        0.4,
+        (h, x, y) => h * (1 - 1.05 * scoop(x, y, 0, 0.12, 0.66, 0.34))
+      ),
+      null,
     ],
   },
   rare: {
-    // Big jugs
     wide_jug: [
       "Wide Jug",
       26,
       (x, y) => swell(box(x, y, 1, 0.52, 0.42), 0.6, 0.3) * bowl(x, y, 0.02 + 0.12 * x * x, 0.8, 0.82),
     ],
-    bucket: [
-      "Bucket",
-      20,
-      (x, y) =>
-        swell(
-          poly(
-            x,
-            y,
-            [
-              [-0.72, 0.62],
-              [0.72, 0.62],
-              [0.42, -0.7],
-              [-0.42, -0.7],
-            ],
-            0.22
-          ),
-          0.82,
-          0.32
-        ) *
-        (1 - 0.85 * hollow(x, y - 0.38, 0.68, 0.34)),
-    ],
-    flake_jug: [
-      "Flake",
-      24,
-      (x, y) => {
-        const d = poly(x, y, [
-          [-0.95, 0.1],
-          [-0.5, 0.55],
-          [0.35, 0.72],
-          [0.95, 0.3],
-          [0.6, -0.45],
-          [-0.35, -0.75],
-        ]);
-        if (d >= 0) return 0;
-        const top = 0.22 + 0.2 * x;
-        return y > top ? 0.12 + 0.1 * (y - top) : Math.min(-d * 2.4 + 0.08, slope(y - top, -0.95, 0, 0.18, 0.78));
-      },
-    ],
-    double_jug: [
-      "Double Jug",
-      27,
-      (x, y) =>
-        swell(joined(0.25, ellipse(x + 0.5, y + 0.12, 0.52, 0.5), ellipse(x - 0.5, y - 0.12, 0.52, 0.5)), 0.62, 0.28) *
-        (1 - 0.8 * Math.max(hollow(x + 0.5, y - 0.04, 0.34, 0.22), hollow(x - 0.5, y - 0.28, 0.34, 0.22))),
-      [0, 0],
-    ],
-    ring_jug: ["Ring", 22, (x, y) => swell(Math.abs(Math.hypot(x, y) - 0.7) - 0.27, 0.55, 0.27), [0, -0.7]],
-    // Slopers
     pick_sloper: [
       "Guitar Pick Sloper",
       27,
@@ -2480,330 +2608,641 @@ const GYM_HOLDS = {
         return d < 0 ? Math.min(swell(d, 0.5, 0.46), 0.42 - 0.34 * y) : 0;
       },
     ],
-    bun: [
-      "Bun",
-      25,
-      (x, y) => {
-        const t = Math.hypot(x, y / 0.82);
-        return t < 1 ? 0.62 * Math.sqrt(1 - t * t) * (1 - 0.3 * Math.exp(-((y - 0.16 * x) ** 2) / 0.006)) : 0;
-      },
-    ],
-    cut_sloper: [
-      "Cut Sloper",
-      27,
-      (x, y) => {
-        const [u, v] = spun(x, y, -20);
-        return Math.max(u, v) < 0.04 || Math.min(u, v) < 0.04 ? 0.6 * Math.pow(Math.max(0, 1 - x * x - y * y), 0.4) : 0;
-      },
-      [-0.3, -0.3],
-    ],
-    saddle: ["Saddle", 28, (x, y) => swell(box(x, y, 1, 0.62, 0.4), 0.34, 0.26) * (0.75 + 1.1 * x * x)],
-    peanut: [
-      "Peanut",
+    // Jugs
+    crescent_jug: [
+      "Crescent Jug",
       28,
-      (x, y) => {
-        const a = [x + 0.48, y + 0.1];
-        const b = [x - 0.46, y - 0.12];
-        return Math.max(
-          0.62 * Math.sqrt(Math.max(0, 1 - (a[0] ** 2 + a[1] ** 2) / 0.28)),
-          0.58 * Math.sqrt(Math.max(0, 1 - (b[0] ** 2 + b[1] ** 2) / 0.29)),
-          swell(capsule(x, y, -0.4, -0.08, 0.4, 0.1, 0.3), 0.36, 0.3)
-        );
-      },
-      [0, 0],
+      stone(
+        [
+          [-0.98, 0.35],
+          [-0.55, 0.5],
+          [0, 0.42],
+          [0.55, 0.5],
+          [0.98, 0.35],
+          [0.7, -0.25],
+          [0, -0.55],
+          [-0.7, -0.25],
+        ],
+        0.5,
+        0.4,
+        (h, x, y) => h * (1 - 0.9 * scoop(x, y, 0, 0.32, 0.86, 0.42))
+      ),
+      [0, -0.2],
+    ],
+    wave_jug: [
+      "Wave Jug",
+      30,
+      stone(
+        [
+          [-0.98, 0],
+          [-0.6, 0.45],
+          [0, 0.35],
+          [0.5, 0.52],
+          [0.98, 0.35],
+          [0.8, -0.15],
+          [0.2, -0.3],
+          [-0.4, -0.52],
+        ],
+        0.46,
+        0.42,
+        (h, x, y) => h * (1 - 0.8 * past(y, 0.06 + 0.13 * Math.sin(x * 3.4), 0.2))
+      ),
+      [0, -0.12],
+    ],
+    cradle_jug: [
+      "Cradle Jug",
+      23,
+      stone(
+        [
+          [-0.92, 0.4],
+          [-0.45, 0.72],
+          [0.45, 0.72],
+          [0.92, 0.4],
+          [0.7, -0.35],
+          [0, -0.75],
+          [-0.7, -0.35],
+        ],
+        0.72,
+        0.36,
+        (h, x, y) => h * (1 - 1.0 * scoop(x, y, 0, 0.32, 0.84, 0.5))
+      ),
+      [0, -0.3],
+    ],
+    side_pull: [
+      "Side Pull",
+      25,
+      stone(
+        [
+          [0.35, 0.95],
+          [0.6, 0.4],
+          [0.5, -0.3],
+          [0.1, -0.95],
+          [-0.4, -0.6],
+          [-0.55, 0.1],
+          [-0.2, 0.75],
+        ],
+        0.55,
+        0.42,
+        (h, x, y) => h * (1 - 0.82 * past(x, 0.1 + 0.18 * y - 0.12 * y * y, 0.2))
+      ),
+      [-0.15, 0],
+    ],
+    // Slopers
+    kidney_sloper: [
+      "Kidney Sloper",
+      30,
+      stone(
+        [
+          [-0.98, -0.1],
+          [-0.65, 0.5],
+          [0, 0.58],
+          [0.7, 0.45],
+          [0.98, -0.15],
+          [0.6, -0.5],
+          [0, -0.25],
+          [-0.6, -0.5],
+        ],
+        0.48,
+        0.5
+      ),
+    ],
+    river_sloper: [
+      "Pebble Sloper",
+      29,
+      stone(
+        [
+          [-0.7, 0.35],
+          [-0.2, 0.85],
+          [0.5, 0.75],
+          [0.8, 0.15],
+          [0.7, -0.55],
+          [0.05, -0.85],
+          [-0.65, -0.5],
+        ],
+        0.5,
+        0.5,
+        (h, x, y) => h * (1 + 0.3 * y - 0.2 * x)
+      ),
+    ],
+    dune: [
+      "Dune",
+      32,
+      stone(
+        [
+          [-1, -0.25],
+          [-0.5, 0.3],
+          [0.1, 0.55],
+          [0.75, 0.4],
+          [1, -0.1],
+          [0.5, -0.45],
+          [-0.4, -0.5],
+        ],
+        0.55,
+        0.55,
+        (h, x, y) => h * (1 - 0.6 * past(y, 0.02 + 0.3 * x - 0.25 * x * x, 0.28))
+      ),
+    ],
+    sandstone: [
+      "Sandstone Sloper",
+      30,
+      stone(
+        [
+          [-0.95, -0.2],
+          [-0.75, 0.45],
+          [0, 0.72],
+          [0.8, 0.5],
+          [0.95, -0.1],
+          [0.5, -0.65],
+          [-0.45, -0.62],
+        ],
+        0.5,
+        0.42,
+        (h, x, y) => h * (1 + 0.1 * Math.sin((y + 0.12 * Math.sin(x * 2.4)) * 11))
+      ),
+    ],
+    dish: [
+      "Dish",
+      27,
+      stone(
+        [
+          [-0.9, 0.1],
+          [-0.4, 0.8],
+          [0.45, 0.8],
+          [0.92, 0.1],
+          [0.5, -0.72],
+          [-0.45, -0.75],
+        ],
+        0.46,
+        0.3,
+        (h, x, y) => h * (1 - 0.72 * scoop(x, y, 0, 0.05, 0.85, 0.72))
+      ),
+    ],
+    slick_dome: [
+      "Slick Sloper",
+      30,
+      stone(
+        [
+          [-0.95, 0],
+          [-0.55, 0.7],
+          [0.3, 0.8],
+          [0.92, 0.3],
+          [0.8, -0.45],
+          [0.1, -0.82],
+          [-0.7, -0.6],
+        ],
+        0.5,
+        0.45
+      ),
+      [0.1, -0.35],
+      (x, y) => y > 0.05 + 0.4 * Math.sin(x * 2.2),
     ],
     // Pinches
-    ribbed_pinch: [
-      "Ribbed Pinch",
-      22,
-      (x, y) => swell(box(x, y, 0.5, 0.98, 0.3), 0.66, 0.36) * (0.86 + 0.14 * Math.cos(y * 15.5)),
+    teardrop_pinch: [
+      "Teardrop Pinch",
+      26,
+      stone(
+        [
+          [0, 0.98],
+          [0.28, 0.4],
+          [0.5, -0.3],
+          [0.3, -0.85],
+          [-0.3, -0.85],
+          [-0.5, -0.3],
+          [-0.28, 0.4],
+        ],
+        0.6,
+        0.55
+      ),
     ],
-    tufa: [
-      "Tufa Pinch",
-      28,
-      (x, y) => {
-        const c = 0.1 * Math.sin(y * 4);
-        const w = 0.3 + 0.1 * Math.sin(y * 7 + 1);
-        return Math.abs(y) < 0.98 && Math.abs(x - c) < w
-          ? 0.66 * Math.sqrt(1 - ((x - c) / w) ** 2) * (1 - 0.35 * y * y)
-          : 0;
-      },
+    curl_pinch: [
+      "Curl Pinch",
+      27,
+      stone(
+        [
+          [0.5, 0.85],
+          [0.62, 0.5],
+          [0.2, 0.2],
+          [0.22, -0.3],
+          [0.6, -0.62],
+          [0.4, -0.95],
+          [-0.2, -0.8],
+          [-0.5, -0.2],
+          [-0.45, 0.45],
+          [0, 0.88],
+        ],
+        0.52,
+        0.55
+      ),
     ],
-    spine: [
-      "Spine Pinch",
-      24,
-      (x, y) => {
-        const d = poly(x, y, [
-          [-0.5, -0.9],
-          [0.3, -0.95],
-          [0.55, 0.1],
-          [0.1, 0.98],
-          [-0.42, 0.5],
-        ]);
-        return d < 0 ? Math.min(-d * 3 + 0.05, 0.78 - 1.5 * Math.abs(x + 0.12 - 0.22 * y)) : 0;
-      },
+    swan_pinch: [
+      "Swan Pinch",
+      30,
+      stone(
+        [
+          [-0.35, 0.95],
+          [0.1, 0.75],
+          [0.12, 0.25],
+          [0.42, -0.2],
+          [0.4, -0.8],
+          [0, -0.95],
+          [-0.12, -0.45],
+          [-0.4, 0],
+          [-0.5, 0.5],
+        ],
+        0.5,
+        0.55
+      ),
     ],
-    bone: [
-      "Bone Pinch",
-      24,
-      (x, y) =>
-        swell(
-          joined(0.22, capsule(x, y, 0, -0.62, 0, 0.62, 0.22), disc(Math.abs(x) - 0.24, Math.abs(y) - 0.72, 0.27)),
-          0.55,
-          0.26
-        ),
+    waist_pinch: [
+      "Waist Pinch",
+      25,
+      stone(
+        [
+          [-0.5, 0.85],
+          [0.5, 0.92],
+          [0.55, 0.5],
+          [0.25, 0],
+          [0.5, -0.55],
+          [0.4, -0.92],
+          [-0.45, -0.88],
+          [-0.55, -0.45],
+          [-0.27, 0.05],
+          [-0.6, 0.45],
+        ],
+        0.52,
+        0.45
+      ),
+    ],
+    smooth_tufa: [
+      "Smooth Tufa",
+      34,
+      stone(
+        [
+          [0.05, 1],
+          [0.25, 0.55],
+          [0.15, 0.05],
+          [0.3, -0.45],
+          [0.1, -0.98],
+          [-0.15, -0.6],
+          [-0.12, -0.1],
+          [-0.28, 0.4],
+          [-0.12, 0.85],
+        ],
+        0.42,
+        0.55
+      ),
+    ],
+    // Edges and rails
+    boomerang: [
+      "Boomerang",
+      33,
+      stone(
+        [
+          [-1, -0.3],
+          [-0.55, 0.25],
+          [0, 0.48],
+          [0.55, 0.25],
+          [1, -0.3],
+          [0.7, -0.38],
+          [0, -0.02],
+          [-0.7, -0.38],
+        ],
+        0.42,
+        0.5
+      ),
+    ],
+    flow_rail: [
+      "Flow Rail",
+      38,
+      stone(
+        [
+          [-1, 0.12],
+          [-0.5, 0.3],
+          [0, 0.12],
+          [0.5, 0],
+          [1, 0.12],
+          [0.9, -0.12],
+          [0.4, -0.3],
+          [-0.1, -0.2],
+          [-0.6, -0.04],
+        ],
+        0.3,
+        0.45
+      ),
+    ],
+    long_lip: [
+      "Long Lip",
+      36,
+      stone(
+        [
+          [-1, 0.1],
+          [-0.4, 0.26],
+          [0.5, 0.3],
+          [1, 0.12],
+          [0.7, -0.22],
+          [0, -0.34],
+          [-0.75, -0.2],
+        ],
+        0.36,
+        0.4,
+        (h, x, y) => h * (1 - 0.78 * past(y, 0.03 + 0.06 * x, 0.15))
+      ),
     ],
     // Pockets
-    cheese: [
-      "Swiss Cheese",
-      25,
-      (x, y) => {
-        const d = poly(
-          x,
-          y,
-          [
-            [-0.9, -0.55],
-            [0.85, -0.7],
-            [0.72, 0.62],
-            [-0.55, 0.75],
-          ],
-          0.1
-        );
-        const holes = [
-          [-0.42, 0.28, 0.24],
-          [0.36, 0.3, 0.2],
-          [-0.35, -0.32, 0.17],
-          [0.3, -0.28, 0.27],
-        ];
-        return (
-          swell(d, 0.56, 0.2) * (1 - 0.88 * Math.max(...holes.map(([a, b, r]) => hollow(x - a, y - b, r, r, 0.2))))
-        );
-      },
-      null,
+    soft_slot: [
+      "Soft Slot",
+      27,
+      stone(
+        [
+          [-0.98, 0],
+          [-0.6, 0.52],
+          [0.25, 0.58],
+          [0.92, 0.25],
+          [0.8, -0.35],
+          [0, -0.58],
+          [-0.7, -0.45],
+        ],
+        0.52,
+        0.4,
+        (h, x, y) => h * (1 - 1.0 * scoop(x, y, -0.02, 0.1, 0.68, 0.3, 6))
+      ),
+      [0, -0.32],
     ],
-    three_pocket: [
-      "Bowling Ball",
-      21,
-      (x, y) => {
-        const t = Math.hypot(x, y);
-        const holes = [
-          [-0.24, 0.3],
-          [0.24, 0.3],
-          [0, -0.2],
-        ];
-        return t < 0.98
-          ? 0.8 *
-              Math.sqrt(1 - (t / 0.98) ** 2) *
-              (1 - 0.75 * Math.max(...holes.map(([a, b]) => hollow(x - a, y - b, 0.18, 0.18, 0.25))))
-          : 0;
-      },
-      null,
+    slick_pocket: [
+      "Slick Pocket",
+      24,
+      stone(
+        [
+          [-0.85, 0.1],
+          [-0.45, 0.78],
+          [0.4, 0.82],
+          [0.88, 0.2],
+          [0.6, -0.62],
+          [-0.3, -0.8],
+        ],
+        0.56,
+        0.4,
+        (h, x, y) => h * (1 - 1.0 * scoop(x, y, 0.02, 0.22, 0.56, 0.38, -8))
+      ),
+      [0, -0.4],
+      (x, y) => Math.hypot((x - 0.02) / 0.62, (y - 0.24) / 0.46) > 1,
     ],
-    letterbox: [
-      "Letterbox",
-      28,
-      (x, y) => {
-        const d = poly(x, y, [
-          [-1, -0.55],
-          [1, -0.55],
-          [0.62, 0.55],
-          [-0.62, 0.55],
-        ]);
-        return d < 0
-          ? Math.min(-d * 2.4 + 0.06, 0.52) * (1 - 0.88 * smoothstep(0.02, -0.05, box(x, y + 0.04, 0.48, 0.17, 0.05)))
-          : 0;
-      },
-      null,
-    ],
-    // Horns
-    horn: [
-      "Horn",
-      20,
-      (x, y) => {
-        const t = Math.hypot(x, y + 0.2) / (0.78 + 0.12 * y);
-        const c = Math.hypot(x, y - 0.42);
-        return Math.max(
-          t < 1 ? 0.34 * Math.sqrt(1 - t * t) : 0,
-          1.05 - 1.75 * c > 0 && y > -0.9 ? Math.min(0.95, 1.05 - 1.75 * c) : 0
-        );
-      },
-      [0, -0.45],
-    ],
-    twin_horn: [
-      "Bull Horns",
-      25,
-      (x, y) => {
-        const c = Math.hypot(Math.abs(x) - 0.62, y - 0.4);
-        return Math.max(swell(arc(x, y - 0.5, 0.75, 195, 345, 0.27), 0.42, 0.26), Math.min(0.85, 0.95 - 2.5 * c));
-      },
-      [0, -0.25],
-    ],
-    hook: [
-      "Hook",
-      23,
-      (x, y) =>
-        swell(
-          joined(0.15, arc(x + 0.08, y - 0.22, 0.52, -200, 20, 0.24), capsule(x, y, 0.44, 0.2, 0.44, 0.75, 0.22)),
-          0.6,
-          0.24
-        ),
-      [-0.08, -0.3],
-    ],
-    // Rails
-    notched_rail: [
-      "Notched Rail",
-      36,
-      (x, y) => {
-        const d = box(x, y, 1, 0.23, 0.06);
-        return d < 0 ? (Math.abs(Math.abs(x) - 0.36) < 0.12 && y > -0.08 ? 0.1 : slope(y, -0.23, 0.15, 0.12, 0.38)) : 0;
-      },
-    ],
-    beaded_rail: [
-      "Beaded Rail",
-      36,
-      (x, y) => {
-        const a = x - Math.max(-2, Math.min(2, Math.round(x / 0.4))) * 0.4;
-        const ball = 0.34 * Math.sqrt(Math.max(0, 1 - (a * a + y * y) / 0.047));
-        return Math.max(ball, Math.abs(x) < 0.85 && Math.abs(y) < 0.1 ? 0.14 : 0);
-      },
-      null,
-    ],
-    s_rail: [
-      "Snake Rail",
-      34,
-      (x, y) => swell(Math.max(Math.abs(y - 0.3 * Math.sin(x * 3.3)) * 0.75 - 0.15, Math.abs(x) - 0.98), 0.32, 0.14),
-      [0, 0],
+    droplet: [
+      "Droplet Jug",
+      26,
+      stone(
+        [
+          [-0.95, -0.3],
+          [-0.5, 0.1],
+          [0.1, 0.55],
+          [0.7, 0.52],
+          [0.95, 0],
+          [0.65, -0.5],
+          [0, -0.58],
+        ],
+        0.56,
+        0.45,
+        (h, x, y) => h * (1 - 0.95 * scoop(x, y, 0.42, 0.18, 0.6, 0.38, 14))
+      ),
+      [0.2, -0.35],
     ],
   },
   epic: {
-    split_dome: [
-      "Split Dome",
-      58,
-      (x, y) => {
-        const [u, v] = spun(x, y, 32);
-        const side = v > 0 ? 0.13 : -0.13;
-        const t = Math.hypot(u - side, v) / 0.86;
-        return t < 1 ? 0.52 * Math.sqrt(1 - t ** 2.6) * (Math.abs(v) < 0.045 ? 0.45 : 1) : 0;
-      },
-      null,
+    moon_macro: [
+      "Giant Crescent",
+      56,
+      stone(
+        [
+          [-0.92, 0.55],
+          [-0.6, 0.3],
+          [0, 0.12],
+          [0.6, 0.3],
+          [0.92, 0.55],
+          [0.98, 0.2],
+          [0.65, -0.35],
+          [0, -0.62],
+          [-0.65, -0.35],
+          [-0.98, 0.2],
+        ],
+        0.44,
+        0.45
+      ),
+      [0, -0.25],
     ],
-    ripple: [
-      "Ripple Volume",
-      62,
-      (x, y) => {
-        const d = box(x, y, 1, 0.66, 0.16);
-        return d < 0 ? Math.min(-d * 4 + 0.05, 0.3 + 0.13 * Math.sin((y + 0.25 * x) * 11)) : 0;
-      },
-      null,
-    ],
-    pyramid: [
-      "Pyramid Volume",
-      60,
-      (x, y) =>
-        Math.max(0, Math.min((y + 0.72) * 0.78, 0.55 - 0.48 * y - 0.83 * x * 0.62, 0.55 - 0.48 * y + 0.83 * x * 1.05)),
-      [0.22, -0.2],
-    ],
-    long_prism: [
-      "Roof Volume",
-      72,
-      (x, y) => Math.max(0, Math.min((y + 0.34) * 1.15, (0.34 - y) * 0.95, (1 - x) * 0.75, (1 + x) * 1.6)),
-      [0, 0.1],
-    ],
-    hex_volume: [
-      "Hex Volume",
+    giant_dish: [
+      "Giant Dish",
       54,
-      (x, y) => {
-        const h = Math.max(Math.abs(y) / 0.866, Math.abs(x) + Math.abs(y) * 0.577);
-        return h < 1 ? Math.min(0.42, (1 - h) * 1.1) : 0;
-      },
+      stone(
+        [
+          [-0.95, 0.25],
+          [-0.35, 0.78],
+          [0.45, 0.72],
+          [0.92, 0.1],
+          [0.55, -0.65],
+          [-0.2, -0.7],
+          [-0.8, -0.35],
+        ],
+        0.44,
+        0.3,
+        (h, x, y) => h * (1 - 0.75 * scoop(x, y, 0.02, 0.06, 0.88, 0.66, -14))
+      ),
+      [0, -0.5],
     ],
-    half_pipe: ["Half Pipe", 60, (x, y) => (box(x, y, 1, 0.62, 0.05) < 0 ? 0.12 + 0.42 * (y / 0.62) ** 2 : 0), [0, 0]],
-    banana: [
-      "Banana",
+    manta: [
+      "Giant Shield",
+      52,
+      stone(
+        [
+          [-0.85, 0.45],
+          [-0.4, 0.62],
+          [0.4, 0.62],
+          [0.85, 0.45],
+          [0.8, 0],
+          [0.25, -0.68],
+          [-0.25, -0.68],
+          [-0.8, 0],
+        ],
+        0.44,
+        0.45,
+        (h, x, y) => h * (1 + 0.3 * y)
+      ),
+    ],
+    big_kidney: [
+      "Giant Kidney",
+      54,
+      stone(
+        [
+          [-0.75, 0.6],
+          [0, 0.78],
+          [0.72, 0.5],
+          [0.9, -0.15],
+          [0.55, -0.72],
+          [0.05, -0.45],
+          [-0.3, -0.12],
+          [-0.85, 0.05],
+        ],
+        0.46,
+        0.45
+      ),
+      [0.35, 0.05],
+    ],
+    long_tufa: [
+      "Giant Tufa",
       66,
-      (x, y) => {
-        const a = Math.atan2(y - 0.75, x);
-        const r = 0.27 * Math.sqrt(Math.max(0, Math.sin(Math.max(0, Math.min(Math.PI, (-a - 0.2) * 1.146)))));
-        return r ? swell(Math.abs(Math.hypot(x, y - 0.75) - 0.98) - r, 0.48 * (r / 0.27), r) : 0;
-      },
-      [0, -0.23],
+      stone(
+        [
+          [-0.05, 0.98],
+          [0.2, 0.75],
+          [0.12, 0.3],
+          [0.3, -0.1],
+          [0.32, -0.6],
+          [0.12, -0.96],
+          [-0.14, -0.7],
+          [-0.1, -0.2],
+          [-0.3, 0.2],
+          [-0.28, 0.75],
+        ],
+        0.42,
+        0.5
+      ),
+      [0.08, -0.1],
     ],
-    tufa_column: [
-      "Tufa Column",
-      70,
-      (x, y) => {
-        const lobe = (c, w, z) => {
-          const t = (x - c) / w;
-          return Math.abs(t) < 1 ? z * Math.sqrt(1 - t * t) : 0;
-        };
-        const end = Math.sqrt(Math.max(0, 1 - y ** 8));
-        return (
-          end *
-          Math.max(
-            lobe(0.09 * Math.sin(y * 3), 0.17, 0.5),
-            lobe(0.24 + 0.06 * Math.sin(y * 4 + 1), 0.13, 0.34),
-            lobe(-0.22 + 0.05 * Math.sin(y * 5), 0.14, 0.38)
-          )
-        );
-      },
-      [0, 0],
-    ],
-    crater: [
-      "Moon Crater",
-      56,
-      (x, y) => {
-        const t = Math.hypot(x, y);
-        const pits = [
-          [-0.3, 0.32, 0.3],
-          [0.4, 0.12, 0.22],
-          [-0.05, -0.42, 0.25],
-          [0.32, 0.6, 0.13],
-          [-0.62, -0.15, 0.14],
-        ];
-        return t < 1
-          ? 0.55 *
-              Math.sqrt(1 - t * t) *
-              (1 - 0.55 * Math.max(...pits.map(([a, b, r]) => hollow(x - a, y - b, r, r, 0.15))))
-          : 0;
-      },
-      null,
-    ],
-    triple_ball: [
-      "Triple Scoop",
-      56,
-      (x, y) => {
-        const ball = (a, b, r) => r * 1.15 * Math.sqrt(Math.max(0, 1 - ((x - a) ** 2 + (y - b) ** 2) / (r * r)));
-        return Math.max(ball(-0.45, -0.3, 0.52), ball(0.46, -0.36, 0.46), ball(0.04, 0.45, 0.5));
-      },
-      null,
-    ],
-    boulder: [
-      "Boulder",
+    wave_macro: [
+      "Giant Wave",
       60,
-      (x, y) =>
-        Math.max(
-          0,
-          Math.min(
-            0.5 + 0.12 * x,
-            (0.82 - y) * 0.9 + 0.1 * x,
-            (0.95 + x) * 0.8 + 0.15 * y,
-            (0.98 - x) * 1.1 - 0.35 * y,
-            (0.8 + y) * 0.75 - 0.18 * x,
-            0.72 - 0.42 * y - 0.35 * x
-          )
-        ),
-      [-0.1, -0.1],
+      stone(
+        [
+          [-0.98, 0.15],
+          [-0.6, 0.55],
+          [-0.1, 0.4],
+          [0.3, 0.05],
+          [0.7, 0.05],
+          [0.98, -0.15],
+          [0.75, -0.5],
+          [0.2, -0.52],
+          [-0.3, -0.15],
+          [-0.75, -0.12],
+        ],
+        0.44,
+        0.45
+      ),
+      [0.05, 0],
     ],
-    staircase: [
-      "Staircase",
-      64,
-      (x, y) => {
-        const v = y + 0.45 * x;
-        if (Math.abs(x) > 0.95 || Math.abs(y) > 0.72) return 0;
-        const step = Math.floor((x + 0.95) / 0.475);
-        return y < -0.72 + 0.36 * (step + 1) ? 0.18 + 0.1 * step : 0;
-      },
-      null,
+    dune_macro: [
+      "Giant Dune",
+      60,
+      stone(
+        [
+          [-1, 0],
+          [-0.6, 0.5],
+          [0.1, 0.65],
+          [0.8, 0.45],
+          [1, -0.05],
+          [0.5, -0.55],
+          [-0.4, -0.55],
+        ],
+        0.46,
+        0.5,
+        (h, x, y) => h * (1 - 0.62 * past(y, 0.05 + 0.22 * Math.sin(x * 2.6 + 0.4), 0.3))
+      ),
+      [0, -0.25],
+    ],
+    slick_moon: [
+      "Slick Crescent",
+      54,
+      stone(
+        [
+          [-0.55, 0.88],
+          [0.15, 0.85],
+          [0.75, 0.4],
+          [0.85, -0.3],
+          [0.5, -0.85],
+          [0.18, -0.75],
+          [0.25, -0.2],
+          [0, 0.25],
+          [-0.55, 0.45],
+        ],
+        0.46,
+        0.48
+      ),
+      [0.5, 0],
+      (x, y) => y > 0.1 + 0.6 * x,
+    ],
+    giant_teardrop: [
+      "Giant Teardrop",
+      58,
+      stone(
+        [
+          [-0.95, 0.3],
+          [-0.4, 0.42],
+          [0.4, 0.6],
+          [0.95, 0.15],
+          [0.75, -0.45],
+          [0.1, -0.5],
+          [-0.45, -0.05],
+          [-0.92, 0.08],
+        ],
+        0.46,
+        0.5
+      ),
+      [0.4, 0],
+    ],
+    giant_jug: [
+      "Giant Jug",
+      50,
+      stone(
+        [
+          [-0.95, 0.3],
+          [-0.5, 0.65],
+          [0.3, 0.7],
+          [0.95, 0.4],
+          [0.8, -0.2],
+          [0.15, -0.65],
+          [-0.65, -0.35],
+        ],
+        0.56,
+        0.38,
+        (h, x, y) => h * (1 - 1.0 * scoop(x, y, 0.02, 0.3, 0.88, 0.46, 4))
+      ),
+      [0.05, -0.3],
+    ],
+    slick_giant: [
+      "Slick Giant",
+      54,
+      stone(
+        [
+          [-0.92, 0.35],
+          [-0.4, 0.62],
+          [0.35, 0.5],
+          [0.92, 0.6],
+          [0.95, 0],
+          [0.5, -0.55],
+          [-0.3, -0.6],
+          [-0.9, -0.25],
+        ],
+        0.48,
+        0.45
+      ),
+      [0.1, 0.2],
+      (x, y) => y < -0.12 + 0.18 * Math.sin(x * 3),
+    ],
+    ridge_back: [
+      "Giant Fin",
+      58,
+      stone(
+        [
+          [-0.2, 0.98],
+          [0.3, 0.7],
+          [0.45, 0.1],
+          [0.3, -0.55],
+          [-0.25, -0.98],
+          [-0.4, -0.4],
+          [-0.5, 0.35],
+        ],
+        0.55,
+        0.75,
+        (h, x, y) => h * (1 - 0.35 * past(x, 0.12 - 0.35 * y * y, 0.25))
+      ),
     ],
   },
 };
@@ -2814,25 +3253,71 @@ for (const color of Object.values(HOLD_COLORS)) color.ramp = color.ramp.map(hexT
 const NO_COLOR = "grey"; // how a shape looks in lists of shapes, where it has no color yet
 const BOLT_COLOR = [20, 18, 24];
 const BOLT_FROM_CM = 12; // on smaller holds a bolt hole is just noise
-const gymMesh = (height, size, bolt, cells = size > 30 ? 40 : 26) => {
+/* Pulls the mesh's rim onto the true outline, so curves don't come out as
+   little steps along the grid. */
+const snapToOutline = ({ points, center }, height, cells) => {
+  const side = cells + 1;
+  const flat = Float32Array.from(points);
+  const at = (n) => [flat[n * 3] + center[0], flat[n * 3 + 1] + center[1]];
+  for (let n = 0; n < side * side; n++) {
+    if (flat[n * 3 + 2] > 0) continue;
+    const i = n % side;
+    const j = (n - i) / side;
+    let x = 0,
+      y = 0,
+      near = 0;
+    for (let b = Math.max(0, j - 1); b <= Math.min(cells, j + 1); b++) {
+      for (let a = Math.max(0, i - 1); a <= Math.min(cells, i + 1); a++) {
+        const m = b * side + a;
+        if (!(flat[m * 3 + 2] > 0)) continue;
+        const [px, py] = at(m);
+        x += px;
+        y += py;
+        near++;
+      }
+    }
+    if (!near) continue;
+    let out = at(n);
+    let inside = [x / near, y / near];
+    if (!(height(...inside) > 0)) continue;
+    for (let k = 0; k < 6; k++) {
+      const half = [(out[0] + inside[0]) / 2, (out[1] + inside[1]) / 2];
+      if (height(...half) > 0) inside = half;
+      else out = half;
+    }
+    points[n * 3] = out[0] - center[0];
+    points[n * 3 + 1] = out[1] - center[1];
+  }
+};
+const gymMesh = (height, size, bolt, slick, cells = size > 30 ? 40 : 26) => {
   const mesh = meshFromHeight(height, cells);
+  snapToOutline(mesh, height, cells);
+  if (slick) {
+    const { points: p, triangles: t, center } = mesh;
+    const middle = (i, axis) =>
+      (p[t[i] * 3 + axis] + p[t[i + 1] * 3 + axis] + p[t[i + 2] * 3 + axis]) / 3 + center[axis];
+    mesh.second = Uint8Array.from({ length: t.length / 3 }, (_, i) =>
+      slick(middle(i * 3, 0), middle(i * 3, 1)) ? 1 : 0
+    );
+  }
   if (!bolt || size < BOLT_FROM_CM) return mesh;
   const [x, y] = bolt;
   const [cx, cy] = mesh.center;
   return { ...mesh, dots: [[[x - cx, y - cy, height(x, y)], BOLT_COLOR]] };
 };
 for (const [rarity, shapes] of Object.entries(GYM_HOLDS)) {
-  GEAR_CATALOG.wall[rarity] = Object.entries(shapes).map(([key, [name, size, height, bolt = [0, 0]]]) => {
+  GEAR_CATALOG.wall[rarity] = Object.entries(shapes).map(([key, [name, size, height, bolt = [0, 0], slick]]) => {
     const id = `gym_${key}`;
     let mesh = null;
     HOLD_MODELS[id] = {
       colored: true,
       gloss: 0.15,
+      slick: !!slick,
       get mesh() {
-        return (mesh = mesh || gymMesh(height, size, bolt));
+        return (mesh = mesh || gymMesh(height, size, bolt, slick));
       },
       // Icons are drawn once and seen up close, so they get a finer mesh.
-      iconMesh: () => gymMesh(height, size, bolt, 56),
+      iconMesh: () => gymMesh(height, size, bolt, slick, 56),
       get cm() {
         return (size * this.mesh.width) / Math.max(this.mesh.width, this.mesh.height);
       },
@@ -2850,6 +3335,9 @@ for (const [rarity, shapes] of Object.entries(GYM_HOLDS)) {
   });
 }
 
+/* The glossy part of a dual-texture hold: a deeper shade with a hard shine. */
+const slickRamp = ([outline, a, b, c, , , shine]) => [outline, outline, a, a, b, c, shine];
+
 /* The model to draw for an item, in the item's own color if it has one. */
 const coloredModels = {};
 const holdModel = ({ itemId, color }) => {
@@ -2857,7 +3345,11 @@ const holdModel = ({ itemId, color }) => {
   if (!model || !model.colored) return model;
   const paint = HOLD_COLORS[color] ? color : NO_COLOR;
   const key = `${itemId} ${paint}`;
-  if (!coloredModels[key]) coloredModels[key] = Object.create(model, { ramp: { value: HOLD_COLORS[paint].ramp } });
+  if (!coloredModels[key]) {
+    const { ramp } = HOLD_COLORS[paint];
+    const second = model.slick ? { ramp: slickRamp(ramp) } : undefined;
+    coloredModels[key] = Object.create(model, { ramp: { value: ramp }, second: { value: second } });
+  }
   return coloredModels[key];
 };
 const holdIcons = {};
@@ -2868,7 +3360,7 @@ const holdIcon = (itemId, color) => {
     const mesh = model.iconMesh();
     const { width, height } = mesh;
     const icon = renderModel(
-      { ramp: model.ramp, gloss: model.gloss, mesh },
+      { ramp: model.ramp, second: model.second, gloss: model.gloss, mesh },
       { cx: 0, cy: 0, k: ICON_SIZE / Math.max(width, height) }
     );
     holdIcons[key] = drawToDataUrl(icon.w, icon.h, (ctx) => {
