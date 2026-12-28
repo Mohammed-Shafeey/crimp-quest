@@ -626,28 +626,6 @@ const WALL_DEFS = {
 };
 const WALL_ORDER = ["backyard", "basement", "beachside", "mountaintop", "space"];
 const GEAR_CATALOG = {
-  // Rare whole-piece "boulder" prefabs — unlike individual holds (which
-  // cap at epic), these are the one thing that still drops legendary on
-  // the wall slot. Placed as a single unit (not divided into holds) so
-  // the deliberate arrangement stays intact.
-  wallPrefabs: {
-    legendary: [
-      {
-        id: "red_boulder",
-        name: "Red Boulder",
-        w: 118,
-        h: 114,
-        image: "data:image/png;base64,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"
-      },
-      {
-        id: "yellow_v4",
-        name: "Yellow V4",
-        w: 120,
-        h: 179,
-        image: "data:image/png;base64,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"
-      }
-    ]
-  },
   shoes: {
     common: [
       {
@@ -894,7 +872,7 @@ const GEAR_CATALOG = {
     ]
   },
   // Filled in from GYM_HOLDS, further down.
-  wall: { common: [], rare: [], epic: [] }
+  wall: { common: [], rare: [], epic: [], legendary: [] }
 };
 const THIN_HOLD_PX = 6;
 const MODEL_SAMPLES = 4;
@@ -1112,14 +1090,43 @@ const renderModel = (model, { cx, cy, k, rot = 0, slope: slope2 = 0, side = 0, l
     }
   }
   const spot = [0, 0, 0];
-  const paintDot = ([px, py, pz], color) => {
+  const spotOf = ([px, py, pz]) => {
     project(px * cos + py * sin, py * cos - px * sin, pz, spot, 0);
-    const x = Math.floor(spot[0]) - left;
-    const y = Math.floor(spot[1]) - top;
-    if (solid(x, y)) data.set(color, (y * w + x) * 4);
+    return [spot[0], spot[1]];
   };
-  (model.mesh.dots || []).forEach(([point, color]) => paintDot(point, tinted(color)));
+  (model.mesh.dots || []).forEach(([point, color, stamp = ["#"], turn = null]) => {
+    const [px, py] = spotOf(point);
+    let angle = 0;
+    if (turn !== null) {
+      const [qx, qy] = spotOf(alongMark(point, turn));
+      angle = Math.atan2(py - qy, qx - px) * 180 / Math.PI;
+    }
+    for (const [a, b] of stampPixels(stamp, angle)) {
+      const x = Math.floor(px) - left + a;
+      const y = Math.floor(py) - top + b;
+      if (solid(x, y)) data.set(tinted(color), (y * w + x) * 4);
+    }
+  });
   return trimRender({ left: left + cx, top: top + cy, w, h, data, shadow });
+};
+const stampPixels = (rows, angle) => {
+  const quarters = Math.round(angle / 90);
+  const lean = Math.tan((angle - quarters * 90) * Math.PI / 180);
+  const pixels = [];
+  rows.forEach((row, j) => {
+    for (let i = 0; i < row.length; i++) {
+      if (row[i] !== "#") continue;
+      let a = i - Math.floor(row.length / 2);
+      let b = Math.floor(rows.length / 2) - j + Math.round(a * lean);
+      for (let q = 0; q < (quarters % 4 + 4) % 4; q++) [a, b] = [-b, a];
+      pixels.push([a, -b]);
+    }
+  });
+  return pixels;
+};
+const alongMark = ([x, y, z], turn) => {
+  const a = turn * Math.PI / 180;
+  return [x + 0.1 * Math.cos(a), y + 0.1 * Math.sin(a), z];
 };
 const trimRender = ({ left, top, w, h, data, shadow }) => {
   let x0 = w, y0 = h, x1 = -1, y1 = -1;
@@ -2175,6 +2182,11 @@ const scoop = (x, y, cx, cy, a, b, degrees = 0) => {
   return t < 1 ? (1 - t * t) ** 1.5 : 0;
 };
 const past = (v, line, width) => smoothstep(line, line + width, v);
+const flange = (h) => Math.max(0.045, (h - 0.3) * 1.6);
+const ring = (count, radius, cx, cy, turn) => Array.from({ length: count }, (_, i) => {
+  const a = (turn + i * 360 / count) * Math.PI / 180;
+  return [cx + radius * Math.cos(a), cy + radius * Math.sin(a)];
+});
 const GYM_HOLDS = {
   common: {
     // Foot chips
@@ -3356,12 +3368,414 @@ const GYM_HOLDS = {
         (h, x, y) => h * (1 - 0.35 * past(x, 0.12 - 0.35 * y * y, 0.25))
       )
     ]
+  },
+  // Real competition macros, after the makers' own photos. The last part of
+  // each is what makes it that product: where its screws sit, the maker's
+  // logo ([maker, x, y, turn in degrees if it is lettering]) and the colors it is sold in.
+  legendary: {
+    // Cheeta Taji 1: a tall dome with a huge dish pressed into it
+    taji: [
+      "Taji",
+      66,
+      stone(
+        [
+          [-0.98, -0.42],
+          [-0.84, 0.22],
+          [-0.46, 0.74],
+          [0, 0.9],
+          [0.46, 0.74],
+          [0.84, 0.22],
+          [0.98, -0.42],
+          [0.62, -0.8],
+          [0, -0.92],
+          [-0.62, -0.8]
+        ],
+        0.78,
+        0.5,
+        (h, x, y) => Math.min(h, 0.2 + 1.08 * (x * x + (y - 0.2) ** 2))
+      ),
+      null,
+      (x, y) => Math.hypot(x, y - 0.2) > 0.62,
+      {
+        screws: [
+          [-0.44, -0.72],
+          [0.44, -0.72],
+          [0.84, -0.36],
+          [-0.84, -0.36],
+          [0.62, 0.42],
+          [-0.62, 0.42]
+        ],
+        logo: ["cheeta", 0, -0.62, 0],
+        colors: ["blue", "black"]
+      }
+    ],
+    // Cheeta Taji Pinch 1: two wings joined by one sweeping ridge
+    taji_pinch: [
+      "Taji Pinch",
+      66,
+      stone(
+        [
+          [-0.98, -0.62],
+          [-0.62, -0.1],
+          [-0.36, 0.55],
+          [-0.08, 0.86],
+          [0.3, 0.72],
+          [0.95, 0.36],
+          [0.92, 0.16],
+          [0.38, 0],
+          [0.22, -0.3],
+          [0.5, -0.68],
+          [0.32, -0.88],
+          [-0.2, -0.92],
+          [-0.82, -0.84]
+        ],
+        0.78,
+        0.6,
+        (h, x, y) => h * (1 - 0.45 * past(x, 0.06 - 0.34 * y, 0.2))
+      ),
+      null,
+      (x, y) => x < 0.08 - 0.34 * y,
+      {
+        screws: [
+          [-0.16, -0.76],
+          [0.36, -0.72],
+          [0.8, 0.26],
+          [-0.84, -0.68],
+          [0.24, 0.02]
+        ],
+        logo: ["cheeta", -0.42, -0.6, 0],
+        colors: ["blue", "black", "yellow", "green", "purple"]
+      }
+    ],
+    // Cheeta Sky-Ball: a ball with one side sliced clean off
+    sky_ball: [
+      "Sky-Ball",
+      66,
+      (x, y) => {
+        const t = Math.hypot(x, y);
+        if (t >= 1) return 0;
+        return Math.max(0.05, Math.min(0.05 + 0.76 * (1 - t * t) ** 0.8, 0.42 - 0.1 * x - 0.5 * y));
+      },
+      null,
+      null,
+      {
+        screws: [
+          [-0.42, -0.8],
+          [0.42, -0.8],
+          [0.9, -0.1],
+          [-0.9, -0.1],
+          [0.55, 0.7],
+          [-0.55, 0.7],
+          [-0.02, 0.26],
+          [0.2, 0.06]
+        ],
+        logo: ["cheeta", 0, -0.7, 0],
+        colors: ["yellow"]
+      }
+    ],
+    // Cheeta Sky-Hole: a giant doughnut with a glossy outside
+    sky_hole: [
+      "Sky-Hole",
+      66,
+      (x, y) => {
+        const t = Math.hypot(x, y);
+        if (t >= 1 || t <= 0.33) return 0;
+        return Math.max(
+          0.03,
+          Math.min(0.06 + 0.46 * (1 - smoothstep(0.6, 1.02, t)), 0.52 * Math.sqrt(Math.min(1, (t - 0.33) / 0.24)))
+        );
+      },
+      null,
+      (x, y) => Math.hypot(x, y) > 0.72,
+      {
+        screws: [
+          [0.18, -0.88],
+          [0.88, -0.22],
+          [0.2, 0.87],
+          [-0.4, 0.8],
+          [-0.86, 0.26],
+          [-0.8, -0.4],
+          [-0.44, 0.16],
+          [0.44, 0.16]
+        ],
+        logo: ["cheeta", 0.56, 0.5, -45],
+        colors: ["blue"]
+      }
+    ],
+    // Cheeta Slide: a fat, curling claw
+    slide: [
+      "Slide",
+      58,
+      stone(
+        [
+          [-0.25, 0.92],
+          [0.4, 0.9],
+          [0.95, 0.6],
+          [0.88, 0.36],
+          [0.42, 0.34],
+          [0.08, 0.08],
+          [0.1, -0.3],
+          [0.42, -0.62],
+          [0.3, -0.92],
+          [-0.3, -0.82],
+          [-0.78, -0.25],
+          [-0.75, 0.45]
+        ],
+        0.62,
+        0.55
+      ),
+      [-0.3, 0.68],
+      (x, y) => Math.hypot(x - 0.55, y + 0.02) > 1.02,
+      {
+        screws: [
+          [0.76, 0.52],
+          [0.1, -0.74],
+          [-0.62, 0.32]
+        ],
+        logo: ["cheeta", -0.52, -0.24, -55],
+        colors: ["blue"]
+      }
+    ],
+    // Cheeta Odyssey 1: a wave that breaks over into a glossy face
+    odyssey: [
+      "Odyssey",
+      74,
+      stone(
+        [
+          [-1, 0.2],
+          [-0.86, 0.4],
+          [-0.52, 0.57],
+          [0.05, 0.58],
+          [0.34, 0.46],
+          [0.66, 0.14],
+          [1, -0.24],
+          [0.94, -0.38],
+          [0.47, -0.6],
+          [0.25, -0.44],
+          [-0.07, -0.04],
+          [-0.47, 0.09],
+          [-0.84, 0.12]
+        ],
+        0.5,
+        0.55,
+        (h, x, y) => h * (1 - 0.42 * past(x, 0.42 - 0.1 * y - 0.8 * Math.max(0, y - 0.1), 0.18))
+      ),
+      null,
+      (x, y) => x > 0.42 - 0.1 * y - 0.8 * Math.max(0, y - 0.1),
+      {
+        screws: [
+          [-0.86, 0.24],
+          [-0.2, 0.1],
+          [0.5, -0.46],
+          [0.84, -0.26],
+          [0.1, 0.48]
+        ],
+        logo: ["cheeta", 0.62, -0.06, -45],
+        colors: ["blue"]
+      }
+    ],
+    // Flathold U-Turn, Stack 3: a wide dish, a glossy collar and a crater
+    uturn: [
+      "U-Turn",
+      76,
+      (x, y) => {
+        const t = Math.hypot(x, y);
+        if (t >= 1) return 0;
+        const c = Math.hypot(x, y - 0.12);
+        const collar = 0.36 * (1 - smoothstep(0.38, 0.54, c));
+        return 0.04 + 0.16 * (1 - t ** 1.6) + collar - 0.5 * (1 - smoothstep(0.08, 0.31, c));
+      },
+      null,
+      (x, y) => {
+        const c = Math.hypot(x, y - 0.12);
+        return c > 0.38 && c < 0.56;
+      },
+      {
+        screws: [...ring(8, 0.34, 0, 0.12, 22), ...ring(6, 0.9, 0, 0, 0)],
+        logo: ["flathold", 0.46, -0.58],
+        colors: ["black", "blue"]
+      }
+    ],
+    // Flathold Golden Leaves: a broad leaf with a notch bitten out
+    golden_leaf: [
+      "Golden Leaf",
+      64,
+      stone(
+        [
+          [-0.88, 0.25],
+          [-0.5, 0.8],
+          [0.15, 0.92],
+          [0.72, 0.62],
+          [0.62, 0.28],
+          [0.3, 0.02],
+          [0.62, -0.25],
+          [0.68, -0.7],
+          [0.1, -0.94],
+          [-0.55, -0.74],
+          [-0.92, -0.25]
+        ],
+        0.6,
+        0.4,
+        (h, x, y) => flange(h * (1 - 0.8 * scoop(x, y, 0.2, 0.02, 0.72, 0.62, 15)))
+      ),
+      null,
+      null,
+      {
+        screws: [
+          [0.08, -0.84],
+          [0.56, -0.62],
+          [0.24, 0.02],
+          [0.6, 0.56],
+          [0.06, 0.82],
+          [-0.52, 0.66],
+          [-0.82, 0],
+          [-0.52, -0.64]
+        ],
+        logo: ["flathold", -0.5, -0.32],
+        colors: ["black", "blue", "red", "yellow", "green", "pink"]
+      }
+    ],
+    // Flathold Thunderbirds: a long, curved wing with a flat rim
+    thunderbird: [
+      "Thunderbird",
+      80,
+      stone(
+        [
+          [0.27, 1],
+          [0.79, 0.76],
+          [0.74, 0.58],
+          [0.33, 0.22],
+          [0, -0.29],
+          [-0.18, -0.8],
+          [-0.32, -0.98],
+          [-0.6, -0.98],
+          [-0.78, -0.8],
+          [-0.78, -0.33],
+          [-0.64, 0.19],
+          [-0.25, 0.71]
+        ],
+        0.55,
+        0.5,
+        (h, x, y) => flange(h * (1 - 0.5 * past(x, -0.42 + 0.3 * (y + 0.6) + 0.22 * (y + 0.6) ** 2, 0.16)))
+      ),
+      null,
+      null,
+      {
+        screws: [
+          [-0.03, 0.8],
+          [-0.52, 0.32],
+          [-0.72, -0.43],
+          [-0.56, -0.9],
+          [-0.2, -0.62],
+          [0.08, -0.08],
+          [0.42, 0.36],
+          [0.7, 0.7]
+        ],
+        logo: ["flathold", 0.32, 0.72],
+        colors: ["black", "blue", "red", "yellow", "green", "pink"]
+      }
+    ],
+    // Flathold Damage Control: a bent back that flares into two glossy feet
+    damage_control: [
+      "Damage Control",
+      70,
+      stone(
+        [
+          [-1, -0.7],
+          [-0.82, -0.1],
+          [-0.45, 0.4],
+          [0.1, 0.62],
+          [0.55, 0.6],
+          [0.98, 0.72],
+          [1, 0.3],
+          [0.88, -0.05],
+          [0.5, 0.05],
+          [0.1, 0.02],
+          [-0.18, -0.25],
+          [-0.15, -0.8],
+          [-0.6, -0.95]
+        ],
+        0.46,
+        0.4
+      ),
+      [-0.12, 0.28],
+      (x, y) => x > 0.56 || y < -0.28 + 0.2 * x,
+      {
+        screws: [
+          [0.86, 0.54],
+          [0.82, 0.12],
+          [-0.82, -0.62],
+          [-0.3, -0.74]
+        ],
+        logo: ["flathold", -0.56, -0.68],
+        colors: ["blue", "black", "red", "yellow", "purple", "pink", "orange", "green"]
+      }
+    ],
+    // 360 Holds Lens: a low dome with one deep, friendly pocket
+    lens: [
+      "360 Lens",
+      62,
+      (x, y) => {
+        const t = Math.hypot(x, y);
+        return t < 1 ? 0.52 * (1 - t ** 2.4) ** 0.75 * (1 - 0.97 * hollow(x + 0.18, y - 0.34, 0.38, 0.28, 0.2)) + 0.03 : 0;
+      },
+      [0.44, -0.5],
+      null,
+      {
+        screws: [
+          [0.38, 0.82],
+          [0.88, 0.06],
+          [0.14, -0.88],
+          [-0.82, -0.36],
+          [-0.68, 0.6]
+        ],
+        colors: ["orange"]
+      }
+    ],
+    // 360 Holds Asymmetrical Ball: its peak is pushed off to one side
+    asymmetrical_ball: [
+      "Asymmetrical Ball",
+      58,
+      (x, y) => {
+        const t = Math.hypot(x, y);
+        if (t >= 1) return 0;
+        const [px, py] = [0.3, 0.34];
+        const [dx, dy] = [x - px, y - py];
+        const r = Math.hypot(dx, dy) || 1e-6;
+        const along = (px * dx + py * dy) / r;
+        const rim = -along + Math.sqrt(along * along + 1 - px * px - py * py);
+        const s = r / rim;
+        return 0.06 + 0.66 * (1 - smoothstep(0.02, 1, s));
+      },
+      [0.3, 0.34],
+      null,
+      {
+        screws: [
+          [-0.84, 0.2],
+          [-0.18, -0.86],
+          [0.82, -0.28],
+          [-0.2, 0.84]
+        ],
+        colors: ["blue"]
+      }
+    ]
   }
 };
 const hexToRgb = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
 for (const color of Object.values(HOLD_COLORS)) color.ramp = color.ramp.map(hexToRgb);
 const NO_COLOR = "grey";
-const BOLT_COLOR = [20, 18, 24];
+const DARK_MARK = [20, 18, 24];
+const LOGO_WHITE = [250, 250, 252];
+const STEEL = [168, 174, 186];
+const markColor = (mark, paint) => {
+  if (mark === "logo") return paint === "yellow" ? DARK_MARK : LOGO_WHITE;
+  return paint === "black" ? STEEL : DARK_MARK;
+};
+const STAMPS = {
+  bolt: ["##", "##"],
+  cheeta: ["##.#.....#.", "#..##.##.##", "##.##.##.##"],
+  flathold: [".##.", "####", "#.##", ".##."]
+};
 const BOLT_FROM_CM = 12;
 const snapToOutline = ({ points, center }, height, cells) => {
   const side = cells + 1;
@@ -3395,7 +3809,7 @@ const snapToOutline = ({ points, center }, height, cells) => {
     points[n * 3 + 1] = out[1] - center[1];
   }
 };
-const gymMesh = (height, size, bolt, slick, cells = size > 30 ? 40 : 26) => {
+const gymMesh = ({ height, size, bolt, slick, details }, cells = size > 60 ? 52 : size > 30 ? 40 : 26) => {
   const mesh = meshFromHeight(height, cells);
   snapToOutline(mesh, height, cells);
   if (slick) {
@@ -3406,24 +3820,35 @@ const gymMesh = (height, size, bolt, slick, cells = size > 30 ? 40 : 26) => {
       (_, i) => slick(middle(i * 3, 0), middle(i * 3, 1)) ? 1 : 0
     );
   }
-  if (!bolt || size < BOLT_FROM_CM) return mesh;
-  const [x, y] = bolt;
   const [cx, cy] = mesh.center;
-  return { ...mesh, dots: [[[x - cx, y - cy, height(x, y)], BOLT_COLOR]] };
+  const at = (x, y) => [x - cx, y - cy, height(x, y)];
+  const dots = [];
+  if (details) {
+    if (bolt) dots.push([at(...bolt), "bolt", STAMPS.bolt]);
+    for (const screw of details.screws) dots.push([at(...screw), "screw"]);
+    if (details.logo) {
+      const [maker, x, y, turn] = details.logo;
+      dots.push([at(x, y), "logo", STAMPS[maker], turn]);
+    }
+  } else if (bolt && size >= BOLT_FROM_CM) dots.push([at(...bolt), "bolt"]);
+  return { ...mesh, dots };
 };
 for (const [rarity, shapes] of Object.entries(GYM_HOLDS)) {
-  GEAR_CATALOG.wall[rarity] = Object.entries(shapes).map(([key, [name, size, height, bolt = [0, 0], slick]]) => {
+  GEAR_CATALOG.wall[rarity] = Object.entries(shapes).map(([key, [name, size, height, bolt = [0, 0], slick, details]]) => {
     const id = `gym_${key}`;
+    const shape = { height, size, bolt, slick, details };
     let mesh = null;
     HOLD_MODELS[id] = {
       colored: true,
       gloss: 0.15,
       slick: !!slick,
+      // The colors it comes in: a macro only has its maker's own.
+      colors: details ? details.colors : Object.keys(HOLD_COLORS),
       get mesh() {
-        return mesh = mesh || gymMesh(height, size, bolt, slick);
+        return mesh = mesh || gymMesh(shape);
       },
       // Icons are drawn once and seen up close, so they get a finer mesh.
-      iconMesh: () => gymMesh(height, size, bolt, slick, 56),
+      iconMesh: () => gymMesh(shape, 56),
       get cm() {
         return size * this.mesh.width / Math.max(this.mesh.width, this.mesh.height);
       }
@@ -3435,12 +3860,16 @@ for (const [rarity, shapes] of Object.entries(GYM_HOLDS)) {
       w: px,
       h: px,
       get image() {
-        return holdIcon(id, NO_COLOR);
+        return holdIcon(id, details ? details.colors[0] : NO_COLOR);
       }
     };
   });
 }
 const slickRamp = ([outline, a, b, c, , , shine]) => [outline, outline, a, a, b, c, shine];
+const withMarks = (mesh, paint) => ({
+  ...mesh,
+  dots: mesh.dots.map(([point, mark, ...stamp]) => [point, markColor(mark, paint), ...stamp])
+});
 const coloredModels = {};
 const holdModel = ({ itemId, color }) => {
   const model = HOLD_MODELS[itemId];
@@ -3450,7 +3879,13 @@ const holdModel = ({ itemId, color }) => {
   if (!coloredModels[key]) {
     const { ramp } = HOLD_COLORS[paint];
     const second = model.slick ? { ramp: slickRamp(ramp) } : void 0;
-    coloredModels[key] = Object.create(model, { ramp: { value: ramp }, second: { value: second } });
+    let mesh = null;
+    coloredModels[key] = Object.create(model, {
+      ramp: { value: ramp },
+      second: { value: second },
+      mesh: { get: () => mesh = mesh || withMarks(model.mesh, paint) },
+      iconMesh: { value: () => withMarks(model.iconMesh(), paint) }
+    });
   }
   return coloredModels[key];
 };
@@ -3474,7 +3909,7 @@ const holdIcon = (itemId, color) => {
 const fromCatalog = (it, color) => {
   const { id: itemId, w, h } = it;
   if (!HOLD_MODELS[itemId]?.colored) return { itemId, name: it.name, image: it.image, w, h };
-  const colors = Object.keys(HOLD_COLORS);
+  const { colors } = HOLD_MODELS[itemId];
   const paint = color || colors[Math.floor(Math.random() * colors.length)];
   return { itemId, name: `${HOLD_COLORS[paint].name} ${it.name}`, color: paint, image: holdIcon(itemId, paint), w, h };
 };
@@ -3645,9 +4080,6 @@ const allBuiltInItems = () => {
       });
     });
   });
-  (GEAR_CATALOG.wallPrefabs?.legendary || []).forEach((it) => {
-    out.push({ ...it, slot: "wallPrefab", rarity: "legendary", source: "built-in" });
-  });
   HOLD_SET_ORDER.forEach((setId) => {
     const set = HOLD_SETS[setId];
     set.holds.forEach((it) => {
@@ -3664,13 +4096,17 @@ const getEffectiveCatalog = (data) => {
       effective[slot][r] = [...GEAR_CATALOG[slot]?.[r] || []];
     });
   });
-  effective.wallPrefabs = { legendary: [...GEAR_CATALOG.wallPrefabs?.legendary || []] };
+  effective.wallPrefabs = { legendary: [] };
   (data?.customItems || []).forEach((it) => {
     const bucket = it.slot === "wallPrefab" ? effective.wallPrefabs : effective[it.slot];
     if (!bucket || !bucket[it.rarity]) return;
     bucket[it.rarity].push({ id: it.id, name: it.name, image: it.image, w: it.w, h: it.h });
   });
   return effective;
+};
+const lootCandidates = (catalog, slot, rarity) => {
+  const prefabs = slot === "wall" && rarity === "legendary" ? catalog.wallPrefabs.legendary : [];
+  return { prefabs, candidates: [...catalog[slot]?.[rarity] || [], ...prefabs] };
 };
 const rollLoot = (tierKey = "standard", data) => {
   const catalog = getEffectiveCatalog(data);
@@ -3686,27 +4122,14 @@ const rollLoot = (tierKey = "standard", data) => {
     r -= w;
   }
   const slot = tierKey === "holdbox" ? "wall" : LOOT_SLOTS[Math.floor(Math.random() * LOOT_SLOTS.length)];
-  let isPrefab = false;
-  let effectiveRarity = rarity;
-  let candidates = null;
-  if (slot === "wall" && rarity === "legendary") {
-    const prefabs = catalog.wallPrefabs?.legendary;
-    if (prefabs && prefabs.length) {
-      isPrefab = true;
-      effectiveRarity = "legendary";
-      candidates = prefabs;
-    } else {
-      effectiveRarity = "epic";
-    }
-  }
-  if (!candidates) candidates = catalog[slot]?.[effectiveRarity];
-  const catalogItem = candidates && candidates.length ? candidates[Math.floor(Math.random() * candidates.length)] : null;
+  const { candidates, prefabs } = lootCandidates(catalog, slot, rarity);
+  const catalogItem = candidates.length ? candidates[Math.floor(Math.random() * candidates.length)] : null;
   return {
     id: uid(),
     tier: tierKey,
-    rarity: effectiveRarity,
+    rarity,
     slot,
-    isPrefab,
+    isPrefab: prefabs.includes(catalogItem),
     date: today(),
     ...catalogItem ? fromCatalog(catalogItem) : {}
   };
@@ -3719,26 +4142,14 @@ const rollMergeResult = (selected, data) => {
   const isHoldMerge = selected.every((i) => i.slot === "wall");
   const gearSlots = LOOT_SLOTS.filter((s) => s !== "wall");
   const slot = isHoldMerge ? "wall" : gearSlots[Math.floor(Math.random() * gearSlots.length)];
-  let isPrefab = false;
-  let effectiveRarity = nextRarity;
-  let candidates = null;
-  if (slot === "wall" && nextRarity === "legendary") {
-    const prefabs = catalog.wallPrefabs?.legendary;
-    if (prefabs && prefabs.length) {
-      isPrefab = true;
-      candidates = prefabs;
-    } else {
-      effectiveRarity = "epic";
-    }
-  }
-  if (!candidates) candidates = catalog[slot]?.[effectiveRarity];
-  const catalogItem = candidates && candidates.length ? candidates[Math.floor(Math.random() * candidates.length)] : null;
+  const { candidates, prefabs } = lootCandidates(catalog, slot, nextRarity);
+  const catalogItem = candidates.length ? candidates[Math.floor(Math.random() * candidates.length)] : null;
   return {
     id: uid(),
     tier: "merge",
-    rarity: effectiveRarity,
+    rarity: nextRarity,
     slot,
-    isPrefab,
+    isPrefab: prefabs.includes(catalogItem),
     date: today(),
     ...catalogItem ? fromCatalog(catalogItem) : {}
   };
@@ -3985,12 +4396,12 @@ const TITLES = [
   {
     id: "boulder_problem",
     name: "BOULDER PROBLEM",
-    desc: "Place a whole boulder prefab on the wall.",
+    desc: "Place a legendary hold on the wall.",
     rarity: "epic",
     check: (d) => {
       const wallHolds = d.wallHolds || [];
       const loot = d.loot || [];
-      return wallHolds.some((w) => loot.find((i) => i.id === w.lootItemId)?.isPrefab);
+      return wallHolds.some((w) => loot.find((i) => i.id === w.lootItemId)?.rarity === "legendary");
     }
   }
 ];
@@ -5671,14 +6082,22 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD }, describ
         samples[y * w + x] = list;
       }
     }
-    const paintDot = (point, color) => {
+    (mesh.dots || []).forEach(([point, color, stamp = ["#"], turn = null]) => {
       const q = projectSample(place(...point));
       const sx = Math.floor(q[0]) - left * SS;
       const sy = Math.floor(q[1]) - top * SS;
-      const o = Math.floor(sy / SS) * w + Math.floor(sx / SS);
-      if (samples[o] && q[2] > inv[sy * sw + sx] * 0.985) data.set(color, o * 4);
-    };
-    (mesh.dots || []).forEach(([point, color]) => paintDot(point, color));
+      if (!(q[2] > inv[sy * sw + sx] * 0.985)) return;
+      let angle = 0;
+      if (turn !== null) {
+        const next = projectSample(place(...alongMark(point, turn)));
+        angle = Math.atan2(q[1] - next[1], next[0] - q[0]) * 180 / Math.PI;
+      }
+      for (const [a, b] of stampPixels(stamp, angle)) {
+        const x = Math.floor(sx / SS) + a;
+        const y = Math.floor(sy / SS) + b;
+        if (x >= 0 && y >= 0 && x < w && y < h && samples[y * w + x]) data.set(color, (y * w + x) * 4);
+      }
+    });
     const cut = trimRender({ left, top, w, h, data, shadow: null });
     const kept = Array.from(
       { length: cut.w * cut.h },
@@ -10394,7 +10813,6 @@ function ItemsPage({ data, persist, onBack }) {
   ];
   const slotOptions = [...creatableSlotOptions, ["wallSet", "SET HOLD"]];
   const slotLabel = (key) => slotOptions.find((s) => s[0] === key)?.[1] || key.toUpperCase();
-  const rarityDisabled = (r) => slot === "wall" && r === "legendary";
   const handleFile = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -10411,7 +10829,7 @@ function ItemsPage({ data, persist, onBack }) {
     reader.onerror = () => setError("Couldn't read that file.");
     reader.readAsDataURL(file);
   };
-  const canSave = name.trim().length > 0 && preview && !rarityDisabled(rarity);
+  const canSave = name.trim().length > 0 && preview;
   const startEdit = (item) => {
     setEditingId(item.id);
     setName(item.name || "");
@@ -10466,12 +10884,11 @@ function ItemsPage({ data, persist, onBack }) {
     {
       key: r,
       small: true,
-      disabled: rarityDisabled(r),
       color: rarity === r ? RARITY[r].color : C.panelHi,
       onClick: () => setRarity(r)
     },
     RARITY[r].label
-  ))), slot === "wall" && /* @__PURE__ */ React.createElement("div", { style: { fontFamily: "'VT323', monospace", fontSize: 13, color: C.boneDim, marginTop: 4 } }, "Wall holds cap at epic \u2014 use WALL PREFAB for a legendary whole-piece drop instead.")), /* @__PURE__ */ React.createElement(Field, { label: "IMAGE \u2014 already-transparent PNG" }, /* @__PURE__ */ React.createElement(
+  )))), /* @__PURE__ */ React.createElement(Field, { label: "IMAGE \u2014 already-transparent PNG" }, /* @__PURE__ */ React.createElement(
     "input",
     {
       type: "file",
@@ -11232,7 +11649,7 @@ function ProfileTab({ data, bw, persist }) {
     },
     {
       tier: CHEST_TIERS.holdbox,
-      desc: "1 per day you open the app. Holds & prefabs only.",
+      desc: "1 per day you open the app. Holds only.",
       earned: earnedByTier.holdbox
     }
   ].map(({ tier, desc }) => /* @__PURE__ */ React.createElement("div", { key: tier.key, style: { marginBottom: 14, paddingBottom: 14, borderBottom: `1px solid ${C.panelHi}` } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4 } }, /* @__PURE__ */ React.createElement("span", { style: { display: "flex", alignItems: "center", gap: 8 } }, tier.image && /* @__PURE__ */ React.createElement(
