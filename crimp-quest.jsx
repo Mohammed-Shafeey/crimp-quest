@@ -5353,152 +5353,6 @@ function Shell({ children }) {
   );
 }
 
-/* -------------------------- PLAYER SPRITE -------------------------- */
-/* Placeholder pixel figure. Deliberately isolated and prop-driven so
-   the future cosmetics system can layer base/top/shoes/chalkbag on
-   top of this without touching anything else in the app. */
-
-const GEAR_SLOTS = [
-  { key: "shoes", label: "CLIMBING SHOES" },
-  { key: "chalk", label: "CHALK BAG" },
-  { key: "harness", label: "HARNESS" },
-  { key: "trainingTool", label: "TRAINING TOOL" },
-];
-
-function GearRack({ name, lootItems, equippedItems }) {
-  return (
-    <Panel style={{ padding: 16, marginBottom: 14 }}>
-      <div
-        style={{
-          fontFamily: "'Press Start 2P', monospace",
-          fontSize: 9,
-          color: C.boneDim,
-          marginBottom: 4,
-          textAlign: "center",
-        }}
-      >
-        GEAR RACK
-      </div>
-      <div
-        style={{
-          fontFamily: "'VT323', monospace",
-          fontSize: 18,
-          color: C.bone,
-          textAlign: "center",
-          marginBottom: 14,
-        }}
-      >
-        {name || "CLIMBER"}
-      </div>
-
-      {GEAR_SLOTS.map((slot) => {
-        const items = lootItems.filter((i) => i.slot === slot.key);
-        const rarityRank = (r) => ["common", "rare", "epic", "legendary"].indexOf(r);
-        const equippedId = equippedItems?.[slot.key];
-        const equippedItem = equippedId ? items.find((i) => i.id === equippedId && i.image) : null;
-        const featured =
-          equippedItem ||
-          items.filter((i) => i.image).sort((a, b) => rarityRank(b.rarity) - rarityRank(a.rarity))[0];
-        return (
-          <div
-            key={slot.key}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 12,
-              padding: "10px 0",
-              borderBottom: `1px solid ${C.panelHi}`,
-            }}
-          >
-            {/* real art (from GEAR_CATALOG matches) renders here once a slot
-                has at least one item with an image; otherwise falls back to
-                the count-only placeholder, still ready for future art. */}
-            {featured ? (
-              <div
-                style={{
-                  width: 84,
-                  height: 84,
-                  flexShrink: 0,
-                  border: `2px solid ${RARITY[featured.rarity].color}`,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  background: C.bgDeep,
-                }}
-              >
-                <img
-                  src={featured.image}
-                  alt={featured.name}
-                  style={{ width: 74, height: 74, objectFit: "contain", imageRendering: "pixelated" }}
-                />
-              </div>
-            ) : (
-              <div
-                style={{
-                  width: 84,
-                  height: 84,
-                  flexShrink: 0,
-                  border: `2px dashed ${C.panelHi}`,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  fontFamily: "'Press Start 2P', monospace",
-                  fontSize: 20,
-                  color: items.length ? C.gold : C.boneDim,
-                }}
-              >
-                {items.length || "—"}
-              </div>
-            )}
-            <div style={{ flex: 1 }}>
-              <div style={{ fontFamily: "'VT323', monospace", fontSize: 21, color: C.bone }}>
-                {slot.label}
-              </div>
-              {featured && (
-                <div style={{ fontFamily: "'VT323', monospace", fontSize: 15, color: RARITY[featured.rarity].color }}>
-                  {featured.name || `${slot.label} TOKEN`}
-                </div>
-              )}
-              {items.length === 0 ? (
-                <div style={{ fontFamily: "'VT323', monospace", fontSize: 16, color: C.boneDim }}>
-                  empty — unlock via LOOT
-                </div>
-              ) : (
-                <div style={{ display: "flex", gap: 5, marginTop: 6, flexWrap: "wrap" }}>
-                  {items.map((it) => (
-                    <span
-                      key={it.id}
-                      style={{
-                        width: 14,
-                        height: 14,
-                        background: RARITY[it.rarity].color,
-                        display: "inline-block",
-                      }}
-                      title={RARITY[it.rarity].label}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        );
-      })}
-
-      <div
-        style={{
-          fontFamily: "'VT323', monospace",
-          fontSize: 14,
-          color: C.boneDim,
-          marginTop: 12,
-        }}
-      >
-        Each dot is one unlocked item, colored by rarity. Real art slots in here once generated — the
-        structure's ready.
-      </div>
-    </Panel>
-  );
-}
-
 /* ------------------------- WALL RENDERING --------------------------- */
 /* Placed holds are drawn onto a canvas that has the same pixel grid as the
    wall art, instead of being laid over it as separate images. That keeps
@@ -10542,7 +10396,8 @@ const figureRamp = (hex) => {
 const FIGURE_LINE = [0.07, 0.05, 0.13];
 
 /* Draws groups of shapes at `scale` pixels per metre, with the point (0, 0, 0)
-   at pixel `origin`. `turn` and `nod` are the angles they're seen from.
+   at pixel `origin`. `turn` and `nod` are the angles they're seen from: below zero, `nod` shows
+   them from above, or a head looking down.
    `casters` are shapes that only throw shadow. Returns colors (0-1, one
    [r, g, b] or null per pixel) and `spot(point)`: the pixel a point on the
    surface lands on, or null if something is in front of it. */
@@ -10822,7 +10677,7 @@ const BILLY_MARKS = [
   },
 ];
 // Where he can look, as [turn, nod].
-const BILLY_LOOKS = { ahead: [0.2, 0.13], board: [0.72, 0.02], down: [0.42, 0.5], side: [-0.3, 0.13] };
+const BILLY_LOOKS = { ahead: [0.2, 0.13], board: [0.72, 0.02], down: [0.42, -0.35], side: [-0.3, 0.13] };
 const BILLY_TURN = 0.2;
 
 /* Billy at `scale` pixels per metre, on a w x h canvas with his waist at the
@@ -10879,6 +10734,643 @@ const createBilly = ({ w, h, scale, waist, light }) => {
   };
 };
 
+/* ------------------------------- GEAR ------------------------------- */
+/* Shoes, chalk bags and harnesses as 3D shapes. Each piece is built around
+   its own middle, then placed on whoever wears it. */
+
+/* A shape from its bounding sphere and distance function. */
+const solid = (c, r, d) => ({ c, r, d });
+/* Moves groups to `at`, turned around the upright axis. Colors that depend
+   on the point keep getting it in the piece's own coordinates. */
+const placeGroups = (groups, at, turn = 0) => {
+  const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+  const inside = (x, y, z) => {
+    const [dx, dz] = [x - at[0], z - at[2]];
+    return [dx * cos - dz * sin, y - at[1], dx * sin + dz * cos];
+  };
+  return groups.map(({ blend, parts }) => ({
+    blend,
+    parts: parts.map(([s, color]) => [
+      solid(
+        [at[0] + s.c[0] * cos + s.c[2] * sin, at[1] + s.c[1], at[2] - s.c[0] * sin + s.c[2] * cos],
+        s.r,
+        (x, y, z) => s.d(...inside(x, y, z))
+      ),
+      typeof color === "function" ? (x, y, z) => color(...inside(x, y, z)) : color,
+    ]),
+  }));
+};
+
+const RUBBER = "#24222c";
+/* upper, rand (the rubber around it), sole, heel, loop (the pull tab), patch
+   (side panel), and `tie`: how it closes, in color `strap`. */
+const SHOE_STYLES = {
+  rental: { upper: "#d3cad3", rand: "#efe6d8", heel: "#b9aebd", patch: "#39404f", tie: "velcro", strap: "#39404f", loop: "#efe6d8" },
+  bd_focus: { upper: "#cf4d43", rand: "#35323f", patch: "#a83a38", tie: "velcro", strap: "#ee7a6c", loop: "#cf4d43" },
+  la_sportiva_stick_kit: { upper: "#2f9a4e", rand: "#f0b429", heel: "#24803f", tie: "laces", strap: "#ffd95c", loop: "#2f9a4e" },
+  wild_climb_pantera_v2: { upper: "#2a9bea", rand: "#1d2130", patch: "#f3e27a", tie: "strap", strap: "#d23a3a", loop: "#d23a3a" },
+  drago: { upper: "#ffc830", rand: "#24212c", patch: "#24212c", tie: "strap", strap: "#dc3a2a", loop: "#2f6f78" },
+  scarpa_drago_lv: { upper: "#23222b", rand: "#17161e", heel: "#f2efe6", patch: "#f2efe6", tie: "strap", strap: "#f2efe6", loop: "#2fa39a" },
+  ocun_sigma: { upper: "#1e4766", rand: "#2c2b33", heel: "#ff7a1c", tie: "laces", strap: "#ff8f3a", loop: "#d42b46" },
+  la_sportiva_miura: { upper: "#3b3942", rand: "#24232b", patch: "#f0a531", tie: "velcro", strap: "#f0a531", loop: "#8d8a99" },
+  la_sportiva_tarantula: { upper: "#2467b4", rand: "#2b2b34", heel: "#2b2b34", tie: "velcro", strap: "#f08a2c", loop: "#f08a2c" },
+  scarpa_zenit: { upper: "#23788d", rand: "#16202c", heel: "#e6eef0", tie: "velcro", strap: "#163345", loop: "#39d0ea" },
+  boreal_mutant: { upper: "#c9dc2e", rand: "#3a3d3c", patch: "#3a3d3c", tie: "laces", strap: "#eaf58a", loop: "#c9dc2e" },
+  la_sportiva_instinct_vsr: { upper: "#1c2030", rand: "#12141c", heel: "#2f86e0", patch: "#2f86e0", tie: "strap", strap: "#69b4ff", loop: "#2f86e0" },
+};
+/* A shoe with its toes toward +z and the ground at y = 0: low and pointed in
+   front, arched underneath, with an opening for the foot. */
+const shoeShape = ({ upper, rand, sole, heel, patch, tie, strap, loop }) => {
+  // The ground, and the arch that lifts off it.
+  const under = (z) => 0.022 * Math.max(0, 1 - ((z - 0.045) / 0.075) ** 2);
+  const cut = (s) => solid(s.c, s.r, (x, y, z) => Math.max(s.d(x, y, z), (under(z) - y) * 0.9));
+  const paint = (x, y, z) => {
+    const up = y - under(z);
+    if (up < 0.012) return sole || rand;
+    if (up < 0.03 + 0.55 * Math.max(0, z - 0.14)) return rand;
+    if (z < -0.045 && y < 0.12) return heel || rand;
+    // Bands across the top slant back as they come down the sides.
+    const t = z + (0.1 - y) * 0.5;
+    if (tie === "velcro" && y > 0.05 && ((t > 0.035 && t < 0.064) || (t > 0.094 && t < 0.122))) return strap;
+    if (tie === "strap" && y > 0.05 && t > 0.04 && t < 0.09) return strap;
+    if (tie === "laces" && Math.abs(x) < 0.04 && z > 0.03 && z < 0.17 && y > 0.05) return ((z + 1) / 0.016) % 2 < 1.1 ? strap : rand;
+    if (patch && Math.abs(x) > 0.025 && z > 0.085 - (y - 0.05) * 1.4 && z < 0.17 - (y - 0.05) * 1.4) return patch;
+    return upper;
+  };
+  const collar = solid([0, 0.145, -0.02], 0.09, (x, y, z) => {
+    const r = Math.hypot(x / 0.05, (z + 0.02) / 0.066);
+    return Math.max((r - 1) * 0.05, Math.abs(y - 0.14 + z * 0.12) - 0.036) * 0.85;
+  });
+  const lining = (x, y, z) => (Math.hypot(x / 0.05, (z + 0.02) / 0.066) < 0.78 ? "#1b1826" : upper);
+  return [
+    {
+      blend: 0.03,
+      parts: [
+        [cut(egg([0, 0.076, -0.035], [0.062, 0.082, 0.072])), paint],
+        [cut(egg([0, 0.07, 0.055], [0.071, 0.068, 0.105])), paint],
+        [cut(egg([0, 0.038, 0.155], [0.07, 0.044, 0.1])), paint],
+        [collar, lining],
+      ],
+    },
+    { parts: [[bone([0, 0.155, -0.088], [0, 0.205, -0.105], 0.012), loop]] },
+  ];
+};
+
+/* A foot without one. `s` is 1 for the left foot, -1 for the right. */
+const bareFoot = (s, skin) => [
+  {
+    blend: 0.03,
+    parts: [
+      [bone([0, 0.17, -0.005], [0, 0.07, -0.02], 0.055, 0.06), skin],
+      [egg([0, 0.045, -0.04], [0.054, 0.045, 0.055]), skin],
+      [egg([0, 0.042, 0.06], [0.064, 0.042, 0.1]), skin],
+    ],
+  },
+  {
+    blend: 0.004,
+    parts: [-0.045, -0.018, 0.005, 0.026, 0.045].map((x, i) => [egg([x * s, 0.026, 0.158 - i * 0.012], [0.02 - i * 0.002, 0.021, 0.024]), skin]),
+  },
+];
+
+const CHALK = "#fbf8f2";
+/* main color, rim, and what's printed on it: `print(x, y, angle)` gets the
+   height over the bag's middle and the way it faces, 0 being the front. */
+const label = (x, y, cy, w, h) => Math.abs(x) < w && Math.abs(y - cy) < h;
+const zigzag = (x, y, colors) => colors[Math.floor((y + 9) / 0.014 + (((x + 9) / 0.022) % 2 < 1 ? 0.5 : 0)) % colors.length];
+const BAG_STYLES = {
+  temu_chalk_bag: { main: "#454356", rim: "#33313f", print: (x, y) => label(x, y, 0.02, 0.026, 0.012) && "#a6a3b4" },
+  black_diamond_mojo: {
+    main: "#8fc9b8",
+    rim: "#6da394",
+    print: (x, y) => (Math.abs(x) + Math.abs(y - 0.015) < 0.028 ? "#1f4f57" : y < -0.045 && "#7db5a5"),
+  },
+  mammut_basic_chalk_bag: { main: "#ffcc14", rim: "#2b2a33", print: (x, y) => Math.hypot(x, y + 0.03) < 0.022 && "#fff6cf" },
+  ocun_push: {
+    main: "#2167dd",
+    rim: "#171a24",
+    print: (x, y) => (label(x, y, 0.035, 0.014, 0.014) ? "#e5343a" : label(x, y, -0.02, 0.01, 0.032) && "#f2efe6"),
+  },
+  evolv_corduroy_chalk_bag: {
+    main: "#cb5a20",
+    rim: "#a84718",
+    print: (x, y, a) => (label(x, y, -0.02, 0.028, 0.02) ? "#f2e6cf" : ((a + 9) / 0.3) % 2 < 0.7 && "#b04b18"),
+  },
+  sierra_climbing_tube: {
+    main: "#dc2f24",
+    rim: "#1f1d26",
+    print: (x, y) =>
+      y > 0.012 ? zigzag(x, y, ["#f2e6cf", "#2f8f9e", "#f2e6cf", "#ff8a3c"]) : label(x, y, -0.035, 0.022, 0.022) && "#f7ddb0",
+  },
+  fancy_chalk_bag: {
+    main: "#6a4522",
+    rim: "#d0902a",
+    print: (x, y) => (Math.abs(x) < 0.01 && y > -0.03 ? "#1f1a1c" : y > 0.02 ? "#d0902a" : label(x, y, -0.055, 0.026, 0.012) && "#e6c79a"),
+  },
+  rugne_chalk_bucket: { bucket: true, main: "#dfb57c", rim: "#c79c62", print: (x, y) => label(x, y, -0.03, 0.026, 0.008) && "#3a2c22" },
+  rugne_prism_bucket: {
+    bucket: true,
+    main: "#8f9ad0",
+    rim: "#6f7ab4",
+    print: (x, y) => {
+      const [u, v] = [x + y * 0.7, y - x * 0.6];
+      return ["#ffd23c", "#ff5f86", "#f4f1ea", "#25b8d9", "#ff8a3c", "#8f9ad0"][
+        (Math.floor((u + 9) / 0.045) * 2 + Math.floor((v + 9) / 0.052) * 3) % 6
+      ];
+    },
+  },
+  sierra_chalk_bucket: {
+    bucket: true,
+    main: "#22212c",
+    rim: "#121118",
+    print: (x, y) => (y > 0.018 && y < 0.055 ? zigzag(x, y, ["#e0342a", "#ffc53d", "#e0342a"]) : label(x + 0.02, y, -0.03, 0.022, 0.026) && "#f2ddb8"),
+  },
+};
+const BAG_HALF = 0.082; // half its height
+const FUR_BUMPS = (x, y, z) => Math.sin(x * 95 + Math.sin(y * 40) * 1.5) * Math.sin(y * 70 + z * 50);
+const ANIMAL_BAGS = {
+  sloth_chalk_bag: () => {
+    const [fur, dark, face, claw] = ["#7d4724", "#4a2814", "#dcb27c", "#f2e0b8"];
+    const look = (x, y, z) => {
+      if (z < 0.03) return fur;
+      const eye = Math.hypot(Math.abs(x) - 0.03, (y - 0.032) * 1.2);
+      if (eye < 0.01) return "#fffaf0";
+      if (eye < 0.023) return dark;
+      if (Math.hypot(x, (y - 0.01) * 1.4) < 0.012) return "#2a1a18";
+      if (Math.abs(y + 0.012 - x * x * 9) < 0.005 && Math.abs(x) < 0.026) return "#2a1a18";
+      return Math.hypot(x, (y - 0.022) * 1.25) < 0.062 ? face : fur;
+    };
+    const shag = egg([0, 0, 0], [0.105, 0.098, 0.09]);
+    const arm = (s) => [
+      [bone([s * 0.085, 0.01, 0.01], [s * 0.11, -0.08, 0.05], 0.036, 0.03), fur],
+      [bone([s * 0.105, -0.092, 0.07], [s * 0.1, -0.11, 0.085], 0.014, 0.008), claw],
+    ];
+    return [
+      {
+        blend: 0.012,
+        parts: [[solid(shag.c, 0.115, (x, y, z) => (shag.d(x, y, z) - 0.006 * FUR_BUMPS(x, y, z)) * 0.8), look], ...arm(-1), ...arm(1)],
+      },
+      { parts: [[egg([0, 0.1, -0.01], [0.055, 0.02, 0.05]), CHALK]] },
+    ];
+  },
+  shark_chalk_bag: () => {
+    const [skin, belly, gum] = ["#8d8f9c", "#e9e9ee", "#d9566a"];
+    // A shark standing on its tail, mouth open for the chalk.
+    const paint = (x, y, z) => {
+      if (y > 0.068) return ((Math.atan2(x, z) + 9) / 0.42) % 1 < 0.6 ? "#ffffff" : gum;
+      if (Math.hypot(x + 0.035, y - 0.03, z - 0.062) < 0.022) return Math.hypot(x + 0.037, y - 0.03) < 0.011 ? "#23202c" : "#ffffff";
+      if (Math.abs(y + 0.01) < 0.03 && x > 0.02 && ((x + 9) / 0.018) % 2 < 0.8 && z > 0) return "#6a6c7a";
+      return x < -0.045 || (x < -0.01 && y < -0.02) ? belly : skin;
+    };
+    const fin = (a, b, ra, rb) => {
+      const s = bone(a, b, ra, rb);
+      return solid(s.c, s.r, (x, y, z) => Math.max(s.d(x, y, z), Math.abs(z - 0.01) - 0.014) * 0.9);
+    };
+    return [
+      {
+        blend: 0.02,
+        parts: [
+          [bone([0, 0.045, 0], [0.015, -0.085, 0], 0.076, 0.032), paint],
+          [fin([0.05, 0.0, 0.01], [0.12, -0.035, 0.01], 0.034, 0.008), skin],
+          [fin([0.015, -0.1, 0.01], [0.075, -0.15, 0.01], 0.024, 0.008), skin],
+          [fin([0.015, -0.1, 0.01], [-0.045, -0.145, 0.01], 0.024, 0.008), skin],
+        ],
+      },
+      { parts: [[egg([0, 0.112, 0], [0.05, 0.026, 0.05]), CHALK]] },
+    ];
+  },
+  moritz_chalk_bag: () => {
+    const [fluff, orange] = ["#28304a", "#ff8a4a"];
+    const paint = (x, y, z) => {
+      if (z > 0.02) {
+        const eye = Math.hypot(Math.abs(x) - 0.036, y - 0.012);
+        if (eye < 0.009) return "#23202c";
+        if (eye < 0.025) return "#ffffff";
+        if (Math.abs(y + 0.036 - x * x * 12) < 0.006 && Math.abs(x) < 0.026) return "#ffffff";
+      }
+      return y > 0.066 ? orange : fluff;
+    };
+    const body = solid([0, 0, 0], 0.14, (x, y, z) => {
+      const [u, w] = [Math.hypot(x, z) - 0.075, Math.abs(y) - 0.062];
+      const d = Math.hypot(Math.max(u, 0), Math.max(w, 0)) + Math.min(Math.max(u, w), 0) - 0.02;
+      return (d - (y < 0.06 ? 0.005 * FUR_BUMPS(x, y, z) : 0)) * 0.8;
+    });
+    const ear = (s) => [bone([s * 0.09, 0.005, 0], [s * 0.13, -0.06, 0.015], 0.02, 0.028), orange];
+    return [{ blend: 0.01, parts: [[body, paint], ear(-1), ear(1)] }, { parts: [[egg([0, 0.085, 0], [0.066, 0.026, 0.066]), CHALK]] }];
+  },
+};
+/* A chalk bag around its own middle, its front toward +z. */
+const bagShape = ({ main, rim, bucket, print }) => {
+  const wide = bucket ? 0.098 : 0.078;
+  const body = solid([0, 0, 0], 0.15, (x, y, z) => {
+    const taper = wide - (bucket ? 0.1 : 0.06) * (y < 0 ? -y * 0.4 : 0);
+    const [u, w] = [Math.hypot(x, z * (bucket ? 1.15 : 1)) - taper + 0.018, Math.abs(y) - BAG_HALF + 0.018];
+    return (Math.hypot(Math.max(u, 0), Math.max(w, 0)) + Math.min(Math.max(u, w), 0) - 0.018) * 0.9;
+  });
+  const paint = (x, y, z) => (y > BAG_HALF - 0.022 ? rim : (print && z > -0.03 && print(x, y, Math.atan2(x, z))) || main);
+  return [{ parts: [[body, paint]] }, { parts: [[egg([0, BAG_HALF, 0], [wide * 0.8, 0.026, wide * 0.75]), CHALK]] }];
+};
+
+/* belt and legs with their trim, `belay` the loop in front, `gear` the loops
+   at the sides. `wide` leg loops, `chest` for one with shoulder straps. */
+const HARNESS_STYLES = {
+  ct_wall: { belt: "#24407a", trim: "#f0b429", legs: "#24407a", legTrim: "#f0b429", belay: "#f0b429", gear: "#f0b429" },
+  bd_momentum: { belt: "#b5dcb4", trim: "#8fc0a0", legs: "#b5dcb4", legTrim: "#5b9a9a", belay: "#2f7f95", gear: "#2f7f95" },
+  igazu_epic: { belt: "#33343a", trim: "#c9dc3c", legs: "#ee6a30", legTrim: "#33343a", belay: "#c9dc3c", gear: "#c9dc3c", wide: true },
+  rental_harness: { belt: "#5a5876", trim: "#8f8da8", legs: "#5a5876", legTrim: "#403f58", belay: "#f2efe6", gear: "#8f8da8" },
+  via_ferrata_harness: { belt: "#2c2d38", trim: "#e0393f", legs: "#22a08c", legTrim: "#17705f", belay: "#2c2d38", gear: "#e0393f", wide: true },
+  petzl_astro_bod: { belt: "#43454f", trim: "#f08a1c", legs: "#43454f", legTrim: "#f08a1c", belay: "#f08a1c", gear: "#8d8a99", chest: true },
+};
+
+/* The three main colors of a picture, for gear the user drew: it's worn in
+   the colors it has. */
+const pictureColors = (sprite) => {
+  const count = new Map();
+  for (let o = 0; o < sprite.data.length; o += 4) {
+    if (sprite.data[o + 3] < 128) continue;
+    const key = [0, 1, 2].map((i) => sprite.data[o + i] >> 5).join();
+    const seen = count.get(key) || { n: 0, sum: [0, 0, 0] };
+    seen.n++;
+    for (let i = 0; i < 3; i++) seen.sum[i] += sprite.data[o + i];
+    count.set(key, seen);
+  }
+  const top = [...count.values()].sort((a, b) => b.n - a.n).slice(0, 3);
+  const colors = top.map(({ n, sum }) => "#" + sum.map((v) => Math.round(v / n).toString(16).padStart(2, "0")).join(""));
+  return [0, 1, 2].map((i) => colors[i] || colors[0] || "#8d8a99");
+};
+/* What to wear for an inventory item: { shoes, chalk, harness } styles. */
+const gearStyle = (item, sprite) => {
+  if (!item) return null;
+  const known = { shoes: SHOE_STYLES, chalk: { ...BAG_STYLES, ...ANIMAL_BAGS }, harness: HARNESS_STYLES }[item.slot]?.[item.itemId];
+  if (known) return known;
+  const [a, b, c] = sprite ? pictureColors(sprite) : ["#8d8a99", RUBBER, "#ede6d6"];
+  return {
+    shoes: { upper: a, rand: b, tie: "velcro", strap: c, loop: c },
+    chalk: { main: a, rim: b, print: (x, y) => label(x, y, -0.01, 0.026, 0.02) && c },
+    harness: { belt: a, trim: b, legs: a, legTrim: b, belay: c, gear: c },
+  }[item.slot];
+};
+
+/* ------------------------------ CLIMBER ----------------------------- */
+/* The user's own character, on the same figure engine as Billy. Body and
+   head are drawn apart, so the head can turn; face marks go on last. */
+const SKINS = ["#f6d3b3", "#edb991", "#d99f70", "#c98a5c", "#a96f47", "#8d5a3c", "#6f4635", "#573628"];
+const HAIR_COLORS = ["#2e2230", "#4a2f28", "#7a4a2c", "#c9632b", "#e0a840", "#f0dca0", "#c9c6d2", "#ff4d8d", "#8a5cd6", "#2fa39a"];
+const CLOTH_COLORS = ["#ff4d8d", "#e5484d", "#ff8a3c", "#ffc53d", "#5fae52", "#2fb5a8", "#3a8fe0", "#4d5f8f", "#7a4bc4", "#8d3f6a", "#a9805a", "#3a3850", "#8d8a99", "#f0e6d8"];
+const LOOK_CHOICES = {
+  skin: SKINS,
+  hair: ["short", "curly", "long", "bun", "buzz", "bald", "beanie", "hijab"],
+  hairColor: HAIR_COLORS,
+  coverColor: CLOTH_COLORS, // of the beanie or hijab
+  beard: ["none", "stache", "beard"],
+  top: ["tee", "tank", "long", "hoodie"],
+  topColor: CLOTH_COLORS,
+  bottom: ["pants", "shorts"],
+  bottomColor: CLOTH_COLORS,
+};
+const DEFAULT_LOOK = {
+  skin: SKINS[3],
+  hair: "short",
+  hairColor: HAIR_COLORS[0],
+  coverColor: "#2fb5a8",
+  beard: "none",
+  top: "tee",
+  topColor: "#ff4d8d",
+  bottom: "pants",
+  bottomColor: "#4d5f8f",
+};
+/* A saved look, with anything missing or unknown filled in. */
+const climberLook = (profile) =>
+  Object.fromEntries(
+    Object.entries(LOOK_CHOICES).map(([key, choices]) => {
+      const v = profile?.look?.[key];
+      return [key, choices.includes(v) ? v : DEFAULT_LOOK[key]];
+    })
+  );
+
+const HIP = 0.55;
+const SHOULDER = 0.97;
+const LIMB = 0.078;
+const BELLY = 0.178;
+const CLIMBER_HEAD = [0, 1.205, 0.02];
+const HEAD = 0.25; // head shapes are measured in this
+// For each arm (right, left): which way the upper and lower half point.
+const CLIMBER_ARMS = {
+  stand: [
+    [-0.45, -1, 0.05, -0.1, -1, 0.35],
+    [0.9, -0.75, 0, -0.55, -0.75, 0.6],
+  ],
+  wave: [
+    [-1, -0.05, 0.1, -0.3, 1, 0.2],
+    [0.9, -0.75, 0, -0.55, -0.75, 0.6],
+  ],
+  flex: [
+    [-1, -0.1, 0.1, 0.02, 1, 0.12],
+    [1, -0.1, 0.1, -0.02, 1, 0.12],
+  ],
+  cheer: [
+    [-0.7, 0.75, 0.1, -0.25, 1, 0.1],
+    [0.7, 0.75, 0.1, 0.25, 1, 0.1],
+  ],
+};
+const goAlong = (p, v, len) => {
+  const n = normalize(v);
+  return p.map((q, i) => q + n[i] * len);
+};
+
+const climberBody = (look, gear, pose) => {
+  const { skin, top, topColor, bottomColor, hair, coverColor } = look;
+  const shorts = look.bottom === "shorts";
+  const groups = [];
+  const legs = [-1, 1].map((s) => {
+    const hip = [s * 0.087, HIP, 0];
+    const ankle = [s * 0.145, 0.15, 0];
+    return { s, hip, ankle, knee: goAlong(mix3(hip, ankle, 0.5), [s, 0, 2.5], 0.032) };
+  });
+  legs.forEach(({ s, hip, ankle, knee }) => {
+    const cloth = (x, y) => (shorts && y < 0.31 ? skin : bottomColor);
+    groups.push({
+      blend: 0.02,
+      parts: [
+        [bone(hip, knee, LIMB * 1.32, LIMB * 1.12), cloth],
+        [bone(knee, [ankle[0], ankle[1] + 0.015, ankle[2]], LIMB * (shorts ? 0.86 : 1.12), LIMB * (shorts ? 0.7 : 0.98)), cloth],
+      ],
+    });
+    if (shorts) {
+      // an open hem
+      const at = mix3(hip, knee, 0.86);
+      groups.push({ parts: [[bone(at, goAlong(at, sub(knee, hip), 0.03), 0.098), bottomColor]] });
+    }
+    groups.push(...placeGroups(gear.shoes ? shoeShape(gear.shoes) : bareFoot(s, skin), [ankle[0], 0, -0.01], s * 0.42));
+    if (gear.harness) {
+      const c = mix3(hip, knee, 0.68);
+      const d = normalize(sub(knee, hip));
+      const half = gear.harness.wide ? 0.052 : 0.033;
+      const along = (x, y, z) => (x - c[0]) * d[0] + (y - c[1]) * d[1] + (z - c[2]) * d[2];
+      const loop = solid(c, 0.15, (x, y, z) => {
+        const t = along(x, y, z);
+        const r = Math.hypot(x - c[0] - d[0] * t, y - c[1] - d[1] * t, z - c[2] - d[2] * t);
+        return Math.max(Math.abs(t + 0.25 * (z - c[2])) - half, r - LIMB * 1.42) * 0.85;
+      });
+      const { legs: color, legTrim } = gear.harness;
+      groups.push({ parts: [[loop, (x, y, z) => (Math.abs(along(x, y, z) + 0.25 * (z - c[2])) > half - 0.012 ? legTrim : color)]] });
+    }
+  });
+
+  // torso
+  const flat = (s, k) => solid(s.c, s.r, (x, y, z) => s.d(x, y, z * k) / k);
+  // Shirts hang loose, unless there's a harness over them.
+  const hem = gear.harness ? HIP + 0.02 : HIP - 0.03;
+  const straps = gear.harness?.chest && gear.harness;
+  const strapAt = (x, y, z) => {
+    if (!straps || z < 0) return null;
+    const across = 0.045 + (y - 0.6) * 0.17;
+    if (Math.abs(Math.abs(x) - across) < 0.02) return y > 0.86 ? straps.trim : straps.belt;
+    return Math.abs(y - 0.79) < 0.014 && Math.abs(x) < across ? straps.belt : null;
+  };
+  const belly = (x, y, z) => strapAt(x, y, z) || (y < hem ? bottomColor : topColor);
+  const chest = (x, y, z) => {
+    const over = strapAt(x, y, z);
+    if (over) return over;
+    if (top === "tank" && (y > 0.945 || (y > 0.84 && Math.abs(x) > 0.105 + (0.945 - y) * 0.6))) return Math.abs(Math.abs(x) - 0.08) < 0.026 ? topColor : skin;
+    if (top === "tank" && z > 0 && y > 0.9 && Math.abs(x) < 0.05) return skin;
+    if (top === "hoodie" && z > 0.05 && y > 0.8 && Math.abs(Math.abs(x) - 0.035) < 0.011) return "#fffaf0";
+    return topColor;
+  };
+  groups.push({
+    blend: 0.09,
+    parts: [
+      [flat(bone([0, HIP + 0.035, 0], [0, HIP + 0.21, 0.012], BELLY, BELLY * 1.02), 1.15), belly],
+      [flat(bone([-0.084, 0.855, 0], [0.084, 0.855, 0], 0.128), 1.15), chest],
+    ],
+  });
+  groups.push({ parts: [[bone([-0.07, HIP - 0.005, 0], [0.07, HIP - 0.005, 0], gear.harness ? 0.142 : 0.15), belly]] });
+  if (top === "hoodie") {
+    const hood = bone([-0.075, 1.0, -0.07], [0.075, 1.0, -0.07], 0.07);
+    groups.push({ blend: 0.05, parts: [[hood, topColor], [bone([-0.1, 0.99, 0.0], [-0.03, 0.965, 0.1], 0.036), topColor], [bone([0.1, 0.99, 0.0], [0.03, 0.965, 0.1], 0.036), topColor]] });
+  }
+  groups.push({ parts: [[bone([0, 0.91, 0], [0, 1.09, 0.01], 0.067), hair === "hijab" ? coverColor : skin]] });
+
+  if (gear.harness) {
+    const { belt, trim, belay, gear: racks } = gear.harness;
+    const y0 = HIP + 0.05;
+    const R = 0.196;
+    const band = solid([0, y0, 0], 0.21, (x, y, z) => Math.max(Math.hypot(x, z * 1.1) - R, Math.abs(y - y0) - 0.042) * 0.85);
+    groups.push({ parts: [[band, (x, y) => (Math.abs(y - y0) > 0.027 ? trim : belt)]] });
+    groups.push({ parts: [[bone([0, y0 - 0.01, 0.178], [0, y0 - 0.14, 0.168], 0.019), belay], [bone([0.045, y0, 0.176], [0.066, y0, 0.172], 0.02), "#d8dbe6"]] });
+    for (const s of [-1, 1]) {
+      const c = [s * 0.19, y0 - 0.055, 0.03];
+      const loop = solid(c, 0.07, (x, y, z) => Math.hypot(Math.hypot(y - c[1], z - c[2]) - 0.045, x - c[0]) - 0.012);
+      groups.push({ parts: [[loop, racks]] });
+    }
+    if (straps) groups.push({ parts: [[egg([0, 0.79, 0.168], [0.024, 0.024, 0.016]), "#d8dbe6"]] });
+  }
+  if (gear.chalk) {
+    const shape = typeof gear.chalk === "function" ? gear.chalk() : bagShape(gear.chalk);
+    const at = [0.243, HIP - 0.085, -0.035];
+    groups.push(...placeGroups(shape, at, 0.5));
+    groups.push({ parts: [[bone([0.19, HIP + 0.05, -0.02], [0.225, HIP + 0.02, -0.03], 0.012), "#d8dbe6"]] });
+  }
+
+  CLIMBER_ARMS[pose].forEach((arm, i) => {
+    const s = i ? 1 : -1;
+    const shoulder = [s * 0.2, SHOULDER - 0.06, 0];
+    const elbow = goAlong(shoulder, arm.slice(0, 3), 0.215);
+    const wrist = goAlong(elbow, arm.slice(3), 0.21);
+    const hand = goAlong(wrist, arm.slice(3), 0.045);
+    const long = top === "long" || top === "hoodie";
+    const parts = [
+      [bone(shoulder, elbow, 0.076, 0.061), long ? topColor : skin],
+      [bone(elbow, wrist, 0.062, 0.053), long ? topColor : skin],
+    ];
+    if (top !== "tank") parts.push([bone(shoulder, mix3(shoulder, elbow, long ? 0.7 : 0.5), 0.083, long ? 0.076 : 0.088), topColor]);
+    groups.push({ blend: 0.02, parts });
+    const thumb = goAlong(hand, [-s * 0.75, 0, 0.45], 0.07);
+    groups.push({ blend: 0.018, parts: [[egg(hand, [0.064, 0.08, 0.06]), skin], [bone(hand, thumb, 0.029), skin]] });
+  });
+  return groups;
+};
+
+/* The head, around its own middle. */
+const climberHead = ({ skin, hair, hairColor, coverColor, beard }) => {
+  const at = (x, y, z) => [x * HEAD, y * HEAD, z * HEAD];
+  const ball = (c, r, turn) => egg(at(...c), at(...r), turn);
+  const stick = (a, b, ra, rb = ra) => bone(at(...a), at(...b), ra * HEAD, rb * HEAD);
+  /* What a ball of size `r` leaves above a slanted hairline at height `y0`. */
+  const cap = (r, y0, slant = 0.55, bump = 0) => {
+    const s = ball([0, 0.12, -0.05], [r, r, r]);
+    return solid(s.c, s.r + bump, (x, y, z) => {
+      const curls = bump ? bump * Math.sin(x * 62) * Math.sin(y * 62 + 1) * Math.sin(z * 62) : 0;
+      return Math.max(s.d(x, y, z) - curls, (y0 * HEAD - y + (z - 0.1 * HEAD) * slant) * 0.87) * (bump ? 0.7 : 0.95);
+    });
+  };
+  const groups = [
+    { blend: 0.035, parts: [[ball([0, 0.08, 0], [0.86, 0.86, 0.84]), skin], [ball([0, -0.42, 0.12], [0.6, 0.46, 0.6]), skin]] },
+    { parts: [[ball([0, -0.16, 0.87], [0.11, 0.1, 0.11]), skin]] },
+  ];
+  if (hair !== "hijab") for (const s of [-1, 1]) groups.push({ parts: [[ball([s * 0.88, -0.1, -0.05], [0.14, 0.22, 0.18]), skin]] });
+  const grown = (blend, ...shapes) => groups.push({ blend: blend * HEAD, parts: shapes.map((s) => [s, hairColor]) });
+  const sideburns = (y, r = 0.14) => [-1, 1].map((s) => stick([s * 0.82, 0.3, -0.05], [s * 0.86, y, 0.1], r, 0.05));
+  if (hair === "short")
+    grown(
+      0.1,
+      cap(0.98, 0.3),
+      stick([0, 0.9, 0.1], [-0.62, 0.72, 0.72], 0.32, 0.12),
+      stick([0.2, 0.92, 0.1], [-0.1, 0.66, 0.92], 0.3, 0.1),
+      stick([0.35, 0.86, 0.05], [0.42, 0.64, 0.82], 0.28, 0.1),
+      stick([0.5, 0.7, 0], [0.82, 0.4, 0.5], 0.26, 0.1),
+      stick([0, 0.95, -0.3], [0.35, 1.28, -0.3], 0.28, 0.06),
+      stick([-0.2, 0.95, -0.2], [-0.1, 1.26, -0.15], 0.26, 0.06),
+      ...sideburns(-0.12)
+    );
+  if (hair === "curly") {
+    grown(0.06, cap(1.16, 0.3, 0.5, 0.022), ...[-1, 1].map((s) => ball([s * 0.86, 0.18, -0.2], [0.3, 0.42, 0.42])));
+  }
+  if (hair === "long")
+    grown(
+      0.1,
+      cap(1, 0.36, 0.5),
+      stick([0.1, 0.92, 0.25], [-0.72, 0.42, 0.55], 0.26, 0.14),
+      stick([0.1, 0.92, 0.25], [0.76, 0.34, 0.55], 0.26, 0.14),
+      stick([0, 0.1, -0.4], [0, -0.85, -0.3], 0.72, 0.62),
+      ...[-1, 1].map((s) => stick([s * 0.8, 0.3, 0], [s * 0.74, -1.0, 0.15], 0.3, 0.2))
+    );
+  // The neck and chest hide what hangs behind them. No color: nothing is drawn.
+  if (hair === "long") groups.push({ parts: [[bone(at(0, -0.6, 0.05), at(0, -1.6, 0.1), 0.075, 0.12), null]] });
+  if (hair === "bun") {
+    grown(0.08, cap(0.98, 0.3), stick([0.1, 0.85, 0.3], [-0.7, 0.5, 0.62], 0.24, 0.08), stick([0.1, 0.85, 0.3], [0.72, 0.42, 0.6], 0.26, 0.08), ...sideburns(-0.45, 0.13));
+    grown(0, ball([0.05, 1.16, -0.3], [0.42, 0.4, 0.42]));
+    groups.push({ parts: [[ball([0.03, 0.9, -0.25], [0.3, 0.1, 0.3]), "#ff4d8d"]] });
+  }
+  if (hair === "buzz") grown(0, cap(0.9, 0.34, 0.5));
+  if (hair === "beanie") {
+    const rib = figureTint(coverColor);
+    const band = solid(at(0, 0.36, -0.03), 0.27, (x, y, z) => {
+      const [u, v] = [Math.hypot(x, z + 0.008) - 0.226, y - 0.09 - z * 0.16];
+      return (Math.hypot(u, Math.max(0, Math.abs(v) - 0.022)) - 0.016) * 0.9;
+    });
+    groups.push({ parts: [[cap(1.02, 0.4, 0.25), coverColor]] }, { parts: [[band, rib]] });
+    groups.push({ parts: [[ball([0, 1.2, -0.08], [0.2, 0.2, 0.2]), rib]] });
+    grown(0.05, ...sideburns(-0.2, 0.15));
+  }
+  if (hair === "hijab") {
+    const veil = ball([0, 0.04, -0.08], [1.02, 1.06, 0.98]);
+    const face = ball([0, -0.08, 0.95], [0.68, 0.78, 0.7]);
+    groups.push({
+      blend: 0.03,
+      parts: [
+        [solid(veil.c, veil.r, (x, y, z) => Math.max(veil.d(x, y, z), -face.d(x, y, z)) * 0.85), coverColor],
+        [ball([0, -0.86, 0.05], [0.66, 0.36, 0.62]), coverColor],
+      ],
+    });
+  }
+  if (beard !== "none") {
+    const stache = [-1, 1].map((s) => ball([s * 0.22, -0.4, 0.74], [0.25, 0.1, 0.13], -s * 0.3));
+    grown(0.08, ...stache);
+  }
+  if (beard === "beard")
+    grown(0.12, ball([0, -0.66, 0.3], [0.6, 0.4, 0.5]), ...[-1, 1].map((s) => ball([s * 0.58, -0.36, 0.18], [0.22, 0.4, 0.38])));
+  return groups;
+};
+/* A lighter shade of a color, for trims. */
+const figureTint = (hex) =>
+  "#" + mix3(hexColor(hex), [1, 0.96, 0.84], 0.35).map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
+
+const EYE = "#1d1226";
+const climberMarks = ({ skin, hair, hairColor, beard }) => {
+  const [deep] = figureRamp(skin).map((c) => "#" + c.map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join(""));
+  const lips = SKINS.indexOf(skin) > 5 ? "#c4666a" : "#8a3b3f";
+  const bald = hair === "hijab" || hair === "bald";
+  return [
+    ...[-1, 1].flatMap((s) => [
+      {
+        p: [s * 0.4, 0.02, 0.76],
+        stamp: ({ blink, joy }) => (blink ? ["....", "....", "####"] : joy ? [".##.", "#..#", "#..#"] : [".##.", "#ww#", "####", "####", ".##."]),
+        colors: { "#": EYE, w: "#ffffff" },
+      },
+      { p: [s * 0.42, 0.38, 0.72], stamp: () => ["####"], colors: { "#": bald ? deep : hairColor } },
+      { p: [s * 0.62, -0.24, 0.6], stamp: () => ["##"], colors: { "#": "#e0705f" }, soft: 0.5 },
+    ]),
+    beard === "beard"
+      ? { p: [0, -0.56, 0.75], stamp: () => ["####"], colors: { "#": lips } }
+      : { p: [0, -0.52, 0.7], stamp: ({ joy }) => (joy ? ["######", "#wwww#", ".####."] : ["#....#", ".####."]), colors: { "#": lips, w: "#ffffff" } },
+  ].map((m) => ({ ...m, p: m.p.map((v) => v * HEAD) }));
+};
+// Where the head can point, as [turn, nod].
+const CLIMBER_LOOKS = { ahead: [-0.34, 0], front: [0.05, 0], right: [0.5, 0], down: [-0.2, -0.42] };
+const CLIMBER_TURN = -0.42;
+
+/* The climber at `scale` pixels per metre, standing with their feet at pixel
+   `feet` of a w x h canvas. Pieces are drawn when first needed, then kept,
+   and dress() only throws out what the change touches. */
+const createClimber = ({ w, h, scale, feet, light }) => {
+  const origin = [w / 2, feet];
+  const neck = [
+    Math.round(origin[0] + CLIMBER_HEAD[2] * Math.sin(CLIMBER_TURN) * scale),
+    Math.round(origin[1] - CLIMBER_HEAD[1] * scale),
+  ];
+  let outfit = null; // { look, gear }
+  let bodies = {};
+  let heads = {};
+  let keys = [];
+  let shown = null; // the body and head last drawn
+  const body = (pose) =>
+    (bodies[pose] =
+      bodies[pose] ||
+      drawFigure(climberBody(outfit.look, outfit.gear, pose), {
+        ...{ w, h, scale, origin, light },
+        turn: CLIMBER_TURN,
+        nod: -0.2,
+        casters: [egg(CLIMBER_HEAD, [0.2, 0.2, 0.2])],
+      }));
+  const head = (look) => {
+    if (!heads[look]) {
+      const [turn, nod] = CLIMBER_LOOKS[look];
+      const drawn = drawFigure(climberHead(outfit.look), { w, h, scale, origin: neck, light, turn, nod });
+      heads[look] = { ...drawn, marks: climberMarks(outfit.look).map((m) => ({ ...m, at: drawn.spot(m.p, 0.05) })) };
+    }
+    return heads[look];
+  };
+  return {
+    w,
+    h,
+    dress: (look, gear) => {
+      const { hair, coverColor, skin, hairColor, beard, ...clothes } = look;
+      const next = [
+        JSON.stringify([clothes, skin, hair === "hijab" && coverColor, gear.ids]),
+        JSON.stringify([hair, coverColor, skin, hairColor, beard]),
+      ];
+      if (next[0] !== keys[0]) bodies = {};
+      if (next[1] !== keys[1]) heads = {};
+      keys = next;
+      outfit = { look, gear };
+    },
+    /* Calls put(x, y, color, alpha) for each pixel. `lift` raises the head.
+       Draws at most one missing piece per call, and shows the last whole
+       climber until the rest is there. */
+    draw: ({ pose = "stand", look = "ahead", lift = 0, ...face }, put) => {
+      const whole = bodies[pose] || heads[look];
+      const next = bodies[pose] ? { top: head(look), bottom: bodies[pose] } : { top: heads[look], bottom: body(pose) };
+      if (whole) shown = next;
+      if (!shown) return;
+      const { top, bottom } = shown;
+      const paint = ({ pixels }, up) => pixels.forEach((c, o) => c && put(o % w, Math.floor(o / w) - up, c));
+      paint(bottom, 0);
+      paint(top, lift);
+      for (const { at, stamp, colors, soft = 1 } of top.marks) {
+        if (!at) continue;
+        const rows = stamp(face);
+        rows.forEach((row, j) =>
+          [...row].forEach((ch, i) => {
+            const x = at[0] + i - (row.length >> 1);
+            const y = at[1] + j - (rows.length >> 1);
+            if (ch !== "." && top.pixels[y * w + x]) put(x, y - lift, hexColor(colors[ch]), soft);
+          })
+        );
+      }
+    },
+  };
+};
+
 /* What the rest of the app needs to know about a wall. `meters` is how wide
    the climbable face is, `grid` the scene's size in pixels, and `face` its
    climbable area as 0-1 fractions: the left/right edges at the top and
@@ -10920,6 +11412,57 @@ const getScene = (def) => {
   scenes.set(def.key, scene);
   if (scenes.size > SCENES_KEPT) scenes.delete(scenes.keys().next().value);
   return scene;
+};
+
+/* ------------------------------- ROOMS ------------------------------ */
+/* What the shop and the climber's den share: a window onto the mountains, in
+   a wall at z = 0, given as { x0, x1, y0, y1 }. */
+const windowFrame = ({ box }, { x0, x1, y0, y1 }) => {
+  const [across, up] = [(x0 + x1) / 2, (y0 + y1) / 2];
+  box(x0 - 0.05, x1 + 0.05, y0 - 0.06, y0, -0.02, 0.05, "wood");
+  box(x0 - 0.05, x1 + 0.05, y1, y1 + 0.05, -0.02, 0.05, "wood");
+  box(x0 - 0.05, x0, y0, y1, -0.02, 0.05, "wood");
+  box(x1, x1 + 0.05, y0, y1, -0.02, 0.05, "wood");
+  box(across - 0.015, across + 0.015, y0, y1, -0.02, 0.05, "wood");
+  box(x0, x1, up - 0.01, up + 0.02, -0.02, 0.05, "wood");
+  box(x0 - 0.09, x1 + 0.09, y0 - 0.1, y0 - 0.06, 0, 0.16, "wood");
+};
+// hour, sky at the top and bottom of the window, light in the room
+const ROOM_DAY = [
+  [0, "#0b1236", "#2b2f6b", [0.36, 0.33, 0.5]],
+  [5.5, "#2a2f6b", "#c96f7c", [0.38, 0.35, 0.5]],
+  [7, "#6fa2da", "#ffd59a", [0.52, 0.48, 0.54]],
+  [12, "#5fb0ea", "#cdeaf5", [0.6, 0.57, 0.6]],
+  [16.5, "#6ba6df", "#ffdf9e", [0.56, 0.52, 0.56]],
+  [18.2, "#5a4a9a", "#ff8a5c", [0.45, 0.4, 0.52]],
+  [19.5, "#141a4a", "#4a3f86", [0.37, 0.34, 0.5]],
+  [24, "#0b1236", "#2b2f6b", [0.36, 0.33, 0.5]],
+].map(([h, top, low, amb]) => [h, hexColor(top), hexColor(low), amb]);
+const roomTime = (h) => {
+  const [top, low, amb] = atHour(ROOM_DAY, h);
+  return { ...daylight(h), col: [0, 0, 0], top, low, amb };
+};
+const FAR_HILL = hexColor("#3b3a7a");
+const NEAR_HILL = hexColor("#1d2450");
+const drawWindowView = (f, project, window, T, t) => {
+  const [x0, y0] = project([window.x0, window.y1, 0]);
+  const [x1, y1] = project([window.x1, window.y0, 0]);
+  for (let y = Math.floor(y0); y <= y1; y++) {
+    for (let x = Math.floor(x0); x <= x1; x++) {
+      if (!f.isSky(y * f.W + x)) continue;
+      const v = (y - y0) / (y1 - y0);
+      const peaks = 0.62 - 0.3 * noise(x * 0.13 + 3, 1) - 0.12 * noise(x * 0.4, 2);
+      const hills = 0.86 - 0.25 * noise(x * 0.09 + 8, 5);
+      let c = mix3(T.top, T.low, Math.round(v * 7) / 7);
+      if (v > hills) c = mix3(T.low, NEAR_HILL, 0.85);
+      else if (v > peaks + 0.07) c = mix3(T.low, FAR_HILL, 0.62);
+      else if (v > peaks) c = mix3(mix3(T.low, FAR_HILL, 0.62), [1, 1, 1], 0.35); // snow
+      else if (T.night > 0.3 && hash(x, y) > 0.965)
+        c = mix3(c, [1, 0.95, 0.85], T.night * (0.7 + 0.3 * Math.sin(t * 2 + x * 7 + y)));
+      else if (T.day && noise((x + t * 0.4) * 0.12, y * 0.3) > 0.66) c = mix3(c, [1, 1, 1], 0.45);
+      f.pixel(x, y, c);
+    }
+  }
 };
 
 /* ---------------------------- LIVING SHOP --------------------------- */
@@ -11021,8 +11564,6 @@ const createShop = () =>
       pot: "#d4663c",
       shade: "#2fa39a",
       purple: "#6a45b8",
-      hill: "#3b3a7a",
-      hillB: "#1d2450",
       red: "#e5484d",
     });
     const PLAIN = "woodD black rope ropeB cream teal pink gold plant plantB pot shade purple inside".split(" ");
@@ -11056,14 +11597,7 @@ const createShop = () =>
       wall(x1, 3, 0, 4);
       wall(x0, x1, 0, y0);
       wall(x0, x1, y1, 4);
-      const mid = (x0 + x1) / 2;
-      box(x0 - 0.05, x1 + 0.05, y0 - 0.06, y0, -0.02, 0.05, "wood");
-      box(x0 - 0.05, x1 + 0.05, y1, y1 + 0.05, -0.02, 0.05, "wood");
-      box(x0 - 0.05, x0, y0, y1, -0.02, 0.05, "wood");
-      box(x1, x1 + 0.05, y0, y1, -0.02, 0.05, "wood");
-      box(mid - 0.015, mid + 0.015, y0, y1, -0.02, 0.05, "wood");
-      box(x0, x1, 2.17, 2.2, -0.02, 0.05, "wood");
-      box(x0 - 0.09, x1 + 0.09, y0 - 0.1, y0 - 0.06, 0, 0.16, "wood");
+      windowFrame(kit, WINDOW);
       // a plant on the sill
       const pot = [-1.13, 1.8, 0.09];
       beam(pot, [pot[0], 1.92, 0.09], 0.05, "pot", 0.065);
@@ -11132,21 +11666,6 @@ const createShop = () =>
       { p: [0.5, 2.7, 1.35], aim: [0.5, 1.75, 0], power: 1.02, inner: 0.8, outer: 1.35, falloff: 0.1 },
       { p: [LAMP.x, 2.7, 1], aim: [-0.62, 1, 1], power: 1.6, inner: 0.6, outer: 1.2, falloff: 0.12 },
     ];
-    // hour, sky at the top and bottom of the window, light in the room
-    const DAY = [
-      [0, "#0b1236", "#2b2f6b", [0.36, 0.33, 0.5]],
-      [5.5, "#2a2f6b", "#c96f7c", [0.38, 0.35, 0.5]],
-      [7, "#6fa2da", "#ffd59a", [0.52, 0.48, 0.54]],
-      [12, "#5fb0ea", "#cdeaf5", [0.6, 0.57, 0.6]],
-      [16.5, "#6ba6df", "#ffdf9e", [0.56, 0.52, 0.56]],
-      [18.2, "#5a4a9a", "#ff8a5c", [0.45, 0.4, 0.52]],
-      [19.5, "#141a4a", "#4a3f86", [0.37, 0.34, 0.5]],
-      [24, "#0b1236", "#2b2f6b", [0.36, 0.33, 0.5]],
-    ].map(([h, top, low, amb]) => [h, hexColor(top), hexColor(low), amb]);
-    const timeOfDay = (h) => {
-      const [top, low, amb] = atHour(DAY, h);
-      return { ...daylight(h), col: [0, 0, 0], top, low, amb };
-    };
     const NEON = [1, 0.24, 0.52];
     const extraLight = (p, n, T, out) => {
       // pink from the sign
@@ -11164,26 +11683,6 @@ const createShop = () =>
     };
 
     /* ---- movement ---- */
-    const drawWindow = (f, T, t) => {
-      const [x0, y0] = project([WINDOW.x0, WINDOW.y1, 0]);
-      const [x1, y1] = project([WINDOW.x1, WINDOW.y0, 0]);
-      for (let y = Math.floor(y0); y <= y1; y++) {
-        for (let x = Math.floor(x0); x <= x1; x++) {
-          if (!f.isSky(y * W + x)) continue;
-          const v = (y - y0) / (y1 - y0);
-          const peaks = 0.62 - 0.3 * noise(x * 0.13 + 3, 1) - 0.12 * noise(x * 0.4, 2);
-          const hills = 0.86 - 0.25 * noise(x * 0.09 + 8, 5);
-          let c = mix3(T.top, T.low, Math.round(v * 7) / 7);
-          if (v > hills) c = mix3(T.low, P.hillB, 0.85);
-          else if (v > peaks + 0.07) c = mix3(T.low, P.hill, 0.62);
-          else if (v > peaks) c = mix3(mix3(T.low, P.hill, 0.62), [1, 1, 1], 0.35); // snow
-          else if (T.night > 0.3 && hash(x, y) > 0.965)
-            c = mix3(c, [1, 0.95, 0.85], T.night * (0.7 + 0.3 * Math.sin(t * 2 + x * 7 + y)));
-          else if (T.day && noise((x + t * 0.4) * 0.12, y * 0.3) > 0.66) c = mix3(c, [1, 1, 1], 0.45);
-          f.pixel(x, y, c);
-        }
-      }
-    };
     const drawSign = (f, t, wind) => {
       // It buzzes and dips for a moment now and then.
       const a = t % 23;
@@ -11287,7 +11786,7 @@ const createShop = () =>
     };
 
     const animate = (f, T, t, wind, show) => {
-      drawWindow(f, T, t);
+      drawWindowView(f, project, WINDOW, T, t);
       drawSign(f, t, wind);
       f.halo([LAMP.x, 2.68, LAMP.z], 26, [1, 0.85, 0.5], 0.3);
       for (let i = -3; i <= 3; i++) f.point([LAMP.x + i * 0.012, 2.705, 1.14], [1, 0.95, 0.75]);
@@ -11304,7 +11803,8 @@ const createShop = () =>
     };
 
     return {
-      ...{ materials, build, timeOfDay, animate, lamps, extraLight },
+      ...{ materials, build, animate, lamps, extraLight },
+      timeOfDay: roomTime,
       glow: () => [0.45, 1, 0.85, 0.9],
       skyFill: 0.18,
       bounce: 0,
@@ -11317,6 +11817,321 @@ const SHOP_DEF = {
   create: createShop,
   grid: [SHOP_VIEW.width, SHOP_VIEW.height],
   aspect: `${SHOP_VIEW.width} / ${SHOP_VIEW.height}`,
+};
+
+/* --------------------------- CLIMBER'S DEN -------------------------- */
+/* The user's own room, at the top of Profile: their climber on a crash pad,
+   the training tool they've picked on the wall, a cup for each title, their
+   name in neon, and a chest when there's one to open. */
+const DEN_VIEW = {
+  width: 240,
+  height: 236,
+  camera: { y: 1.3, z: 6, f: 500, horizon: 100 },
+  board: { w: 1.02, len: 0.78, y: 1.13, lean: 0 },
+};
+const DEN = {
+  climber: [0, 0.1, 0.9], // where they stand
+  toolX: 0.87, // the middle of the training board
+  shelf: { x0: -1.38, x1: -0.62, y: 0.86 },
+  chest: [1.02, 0, 0.75],
+  signY: 2.17,
+};
+/* World to den pixels. */
+const denPixel = ([x, y, z]) => {
+  const { width, camera } = DEN_VIEW;
+  const k = camera.f / (camera.z - z);
+  return [width / 2 + x * k, camera.horizon - (y - camera.y) * k];
+};
+
+/* Text as rows of true/false, in the app's own font. Anything it lacks
+   letters for is drawn finer, so it stays readable. */
+const signTexts = {};
+const SIGN_FONT = "'Press Start 2P', monospace";
+const textPixels = (text) => {
+  const plain = /^[ -~]*$/.test(text);
+  const ready = !document.fonts || document.fonts.check(`8px ${SIGN_FONT}`);
+  const key = `${text}|${ready}`;
+  if (!signTexts[key]) {
+    const size = plain ? 8 : 16;
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.font = `${size}px ${SIGN_FONT}`;
+    const w = Math.max(1, Math.min(224, Math.ceil(ctx.measureText(text).width)));
+    const h = size + (plain ? 0 : 8);
+    ctx.canvas.width = w;
+    ctx.canvas.height = h;
+    ctx.font = `${size}px ${SIGN_FONT}`;
+    ctx.textBaseline = plain ? "top" : "middle";
+    ctx.fillText(text, 0, plain ? 0 : h / 2);
+    const { data } = ctx.getImageData(0, 0, w, h);
+    const zoom = plain && w * 2 <= 212 ? 2 : 1;
+    signTexts[key] = { w: w * zoom, h: h * zoom, lit: (x, y) => x >= 0 && y >= 0 && x < w * zoom && y < h * zoom && data[(Math.floor(y / zoom) * w + Math.floor(x / zoom)) * 4 + 3] > 110 };
+  }
+  return signTexts[key];
+};
+
+const TROPHY = ["h#####h", "h#####h", "h#####h", ".#####.", "..###..", "...#...", "...#...", "..###..", ".bbbbb.", ".bbbbb."];
+
+const createDen = () =>
+  createScene(DEN_VIEW, (kit) => {
+    const { W, CAM, BOARD, part, quad, box, beam, project } = kit;
+    const P = hexColors({
+      brick: "#434a8c",
+      brickB: "#3d4381",
+      brickC: "#4b5398",
+      mortar: "#2d3166",
+      board: "#b98552",
+      boardB: "#a97646",
+      gap: "#6b4430",
+      wood: "#b5764a",
+      woodB: "#a4683f",
+      woodD: "#7c4a34",
+      panel: "#6d4668",
+      hole: "#4a2c4a",
+      pad: "#2fb5a8",
+      padSide: "#1f7f7c",
+      stripe: "#ffcf4d",
+      black: "#1b1730",
+      metal: "#8d93b4",
+      cream: "#f2e6cf",
+      gold: "#ffcf4d",
+      plant: "#5fae52",
+      plantB: "#3f8a4c",
+      pot: "#d4663c",
+      rope: "#ff8a3c",
+      ropeB: "#ffe0a8",
+      rug: "#7a4bc4",
+      rugB: "#5f38a4",
+      base: "#4a3a62",
+    });
+    const PLAIN = "woodD black metal cream gold plant plantB pot rope ropeB padSide stripe".split(" ");
+    const materials = {
+      wall: (x, y) => {
+        const row = Math.floor(y / 0.095);
+        const across = (x + 9) / 0.24 + (row % 2) / 2;
+        if ((y / 0.095) % 1 < 0.14 || across % 1 < 0.055) return P.mortar;
+        const shade = hash(Math.floor(across), row);
+        return shade > 0.72 ? P.brickC : shade > 0.3 ? P.brick : P.brickB;
+      },
+      floor: (x, y, z) => {
+        const plank = (z + 9) / 0.24;
+        if (plank % 1 < 0.06) return P.gap;
+        const cut = (x + 9 + hash(Math.floor(plank)) * 2) / 1.3;
+        return cut % 1 < 0.012 ? P.gap : hash(Math.floor(plank), Math.floor(cut)) > 0.5 ? P.board : P.boardB;
+      },
+      rug: (x, y, z) => {
+        const r = Math.hypot(x / 1.24, (z - 0.95) / 0.72);
+        return r > 0.93 ? P.gold : Math.floor(r * 9) % 3 === 1 ? P.rugB : P.rug;
+      },
+      wood: (x, y, z) => (noise(x * 2 + z * 3, y * 14) > 0.55 ? P.woodB : P.wood),
+      panel: (x, y) => (((x + 9) / 0.12) % 1 < 0.2 && ((y + 9) / 0.12) % 1 < 0.2 ? P.hole : P.panel),
+      pad: (x) => (Math.abs(Math.abs(x) - 0.42) < 0.045 ? P.stripe : P.pad),
+      skirting: () => P.base,
+      ...Object.fromEntries(PLAIN.map((name) => [name, () => P[name]])),
+    };
+
+    const WINDOW = { x0: -1.3, x1: -0.7, y0: 1.32, y1: 1.92 };
+    const SIGN = [0, DEN.signY, 0.1];
+    const [left, right] = [DEN.toolX - BOARD.w / 2, DEN.toolX + BOARD.w / 2];
+    const [low, high] = [BOARD.y, BOARD.y + BOARD.len];
+    const PAD = { x: 0.74, z0: 0.5, z1: 1.32, top: DEN.climber[1] };
+
+    const build = () => {
+      part();
+      quad([-3, 0, 3], [3, 0, 3], [3, 0, 0], [-3, 0, 0], "floor");
+      const { x0, x1, y0, y1 } = WINDOW;
+      const wall = (a, b, c, d) => quad([a, c, 0], [b, c, 0], [b, d, 0], [a, d, 0], "wall");
+      part();
+      wall(-3, x0, 0, 4);
+      wall(x1, 3, 0, 4);
+      wall(x0, x1, 0, y0);
+      wall(x0, x1, y1, 4);
+      windowFrame(kit, WINDOW);
+      box(-3, 3, 0, 0.11, 0, 0.03, "skirting");
+      // the board the training tool is screwed to
+      box(left, right, low, high, 0.02, 0.07, "panel");
+      box(left - 0.03, right + 0.03, high, high + 0.05, 0, 0.12, "wood");
+      box(left - 0.03, right + 0.03, low - 0.05, low, 0, 0.1, "wood");
+      // the cup shelf, with a plant at its end
+      const { shelf } = DEN;
+      box(shelf.x0, shelf.x1, shelf.y - 0.045, shelf.y, 0, 0.2, "wood");
+      for (const x of [shelf.x0 + 0.08, shelf.x1 - 0.12]) box(x, x + 0.035, shelf.y - 0.17, shelf.y - 0.045, 0, 0.12, "woodD");
+      // a rope on its hook
+      const coil = (x, y) => {
+        const at = (n, ring) => {
+          const a = (n / 14) * 2 * Math.PI;
+          const r = 0.09 + ring * 0.016;
+          return [x + Math.cos(a) * r * 0.75, y - 0.15 + Math.sin(a) * r * 1.6, 0.06 + ring * 0.02];
+        };
+        for (let ring = 0; ring < 3; ring++)
+          for (let n = 0; n < 14; n++) beam(at(n, ring), at(n + 1, ring), 0.013, (n + ring) % 4 ? "rope" : "ropeB");
+        beam([x - 0.06, y - 0.04, 0.12], [x + 0.06, y - 0.04, 0.12], 0.022, "ropeB");
+      };
+      coil(0.62, 0.98);
+      // a leafy plant in the corner
+      const pot = [-1.04, 0, 0.35];
+      beam(pot, [pot[0], 0.24, pot[2]], 0.09, "pot", 0.12);
+      for (let i = 0; i < 13; i++) {
+        const a = i * 2.4;
+        const r = 0.1 + 0.05 * (i % 3);
+        const mid = [pot[0] + Math.cos(a) * r * 0.6, 0.4 + 0.05 * (i % 4), pot[2] + Math.sin(a) * r * 0.4];
+        const tip = [pot[0] + Math.cos(a) * r * 1.5, 0.5 + 0.045 * (i % 4), pot[2] + Math.sin(a) * r * 0.8];
+        beam([pot[0], 0.22, pot[2]], mid, 0.014, "plantB", 0.022);
+        beam(mid, tip, 0.03, i % 2 ? "plant" : "plantB", 0.006);
+      }
+      // the rug, and the crash pad on it
+      part();
+      const N = 28;
+      for (let i = 0; i < N; i++) {
+        const at = (n) => [Math.cos((n / N) * 2 * Math.PI) * 1.24, 0.006, 0.95 + Math.sin((n / N) * 2 * Math.PI) * 0.72];
+        kit.tri([0, 0.006, 0.95], at(i), at(i + 1), "rug");
+      }
+      box(-PAD.x, PAD.x, 0.01, PAD.top - 0.015, PAD.z0, PAD.z1, "padSide");
+      box(-PAD.x, PAD.x, PAD.top - 0.015, PAD.top, PAD.z0, PAD.z1, "pad");
+    };
+
+    const lamps = [
+      { p: [-0.7, 3.1, 3.2], aim: [0, 0.7, 0.8], power: 1.45, inner: 0.5, outer: 1.05, falloff: 0.05 },
+      { p: [DEN.toolX, 2.5, 1.2], aim: [DEN.toolX, 1.45, 0], power: 0.9, inner: 0.5, outer: 1.1, falloff: 0.1 },
+    ];
+    const NEON = [0.25, 0.92, 1];
+    const extraLight = (p, n, T, out) => {
+      const [dx, dy, dz] = sub(SIGN, p);
+      const g = 0.085 / (0.1 + dx * dx * 0.22 + dy * dy + dz * dz);
+      for (let i = 0; i < 3; i++) out[i] += NEON[i] * g;
+      // what comes in through the window
+      const [wx, wy, wz] = sub([(WINDOW.x0 + WINDOW.x1) / 2, 1.6, 0], p);
+      const d = (T.day ? 0.16 : 0.05) * (Math.max(0, wz * -1) / (0.5 + wx * wx + wy * wy + wz * wz));
+      for (let i = 0; i < 3; i++) out[i] += T.low[i] * d;
+    };
+
+    /* ---- movement ---- */
+    const drawName = (f, name, t, wind) => {
+      const text = textPixels(name);
+      const a = (t + 9) % 29;
+      const on = wind && a < 0.7 && Math.sin(a * 40) > 0.2 ? 0.4 : 1;
+      const [cx, cy] = project(SIGN).map(Math.round);
+      const [x0, y0] = [cx - (text.w >> 1), cy - (text.h >> 1)];
+      f.halo(SIGN, 44 + text.w / 4, NEON, 0.1 * on);
+      for (let y = -1; y <= text.h; y++)
+        for (let x = -1; x <= text.w; x++) {
+          if (text.lit(x, y)) f.pixel(x0 + x, y0 + y, mix3(NEON, [0.92, 1, 1], 0.7 * on));
+          else if (text.lit(x - 1, y) || text.lit(x + 1, y) || text.lit(x, y - 1) || text.lit(x, y + 1))
+            f.pixel(x0 + x, y0 + y, mix3(NEON, [0, 0.35, 0.75], 0.55), 0.85 * on);
+        }
+    };
+    const drawPicture = (f, { w, h, data }, x0, y0) => {
+      for (let o = 0; o < w * h; o++) {
+        const i = o * 4;
+        if (data[i + 3] > 127) f.pixel(x0 + (o % w), y0 + Math.floor(o / w), [data[i], data[i + 1], data[i + 2]].map((v) => v / 255));
+      }
+    };
+    const drawTool = (f, tool) => {
+      const [cx, cy] = project([DEN.toolX, BOARD.y + BOARD.len / 2, 0.07]).map(Math.round);
+      const [x0, y0] = [cx - (tool.w >> 1), cy - (tool.h >> 1)];
+      // its shadow on the wood
+      for (let o = 0; o < tool.w * tool.h; o++)
+        if (tool.data[o * 4 + 3] > 127) f.pixel(x0 + 2 + (o % tool.w), y0 + 2 + Math.floor(o / tool.w), P.woodD, 0.55);
+      drawPicture(f, tool, x0, y0);
+    };
+    const drawCups = (f, cups) => {
+      const { shelf } = DEN;
+      const [x0, y0] = project([shelf.x0 + 0.05, shelf.y, 0.1]).map(Math.round);
+      cups.slice(0, DEN_CUPS).forEach((color, n) =>
+        TROPHY.forEach((row, j) =>
+          [...row].forEach((ch, i) => {
+            if (ch === ".") return;
+            const c = ch === "b" ? P.woodD : mix3(color, i < 3 ? [1, 1, 1] : [0.1, 0.05, 0.2], ch === "h" ? 0.2 : i < 3 ? 0.4 : i > 4 ? 0.3 : 0);
+            f.pixel(x0 + n * 8 + i, y0 - TROPHY.length + j, c);
+          })
+        )
+      );
+    };
+    const drawChest = (f, { picture, count, color }, t, wind) => {
+      const [cx, floor] = project(DEN.chest).map(Math.round);
+      const { w, h } = picture;
+      const beat = wind ? 0.5 + 0.5 * Math.sin(t * 2.4) : 0.5;
+      f.halo([DEN.chest[0], 0.16, DEN.chest[2]], 30, color, 0.16 + 0.12 * beat);
+      for (let x = -w / 2; x < w / 2; x++) f.pixel(Math.round(cx + x), floor, P.black, 0.5);
+      const hop = wind && t % 5 < 0.5 ? Math.round(3 * Math.sin((t % 5) * 2 * Math.PI)) : 0;
+      drawPicture(f, picture, cx - (w >> 1), floor - h - Math.max(0, hop));
+      // how many are waiting
+      const text = String(Math.min(99, count));
+      const [bx, by] = [cx + (w >> 1) - 9, floor - h - 4];
+      for (let y = 0; y < 9; y++) for (let x = 0; x < text.length * 4 + 3; x++) f.pixel(bx + x, by + y, color);
+      tinyText(text, (x, y) => f.pixel(bx + 2 + x, by + 2 + y, P.black));
+    };
+
+    const scale = CAM.f / (CAM.z - DEN.climber[2]);
+    const size = { w: 124, h: 170 };
+    const climber = createClimber({ ...size, scale: scale * 0.97, feet: size.h - 8, light: [-0.45, 0.8, 0.62] });
+    const [standX, standY] = project(DEN.climber).map(Math.round);
+    let roomShown = false;
+    const drawClimber = (f, { look, gear, mood, since }, t, wind) => {
+      climber.dress(look, gear);
+      // a shadow on the pad
+      for (let y = -4; y <= 5; y++)
+        for (let x = -30; x <= 34; x++)
+          if (Math.hypot((x - 2) / 31, y / 4.6) < 1) f.pixel(standX + x, standY + y, P.black, 0.38);
+      const busy = mood && since < DEN_MOODS[mood].seconds;
+      const doing = busy ? DEN_MOODS[mood] : {};
+      const glance = t % 17;
+      const idle = !wind || glance < 9 ? "ahead" : glance < 13 ? "front" : glance < 15 ? "right" : "ahead";
+      const hop = wind && doing.hop ? Math.round(4 * Math.abs(Math.sin(since * 8))) : 0;
+      climber.draw(
+        {
+          pose: doing.pose,
+          look: doing.look || idle,
+          joy: doing.joy,
+          lift: wind && Math.sin(t * 1.8) > 0.2 ? 1 : 0,
+          blink: wind > 0 && !doing.joy && (t % 4.1 < 0.15 || (t + 2) % 12.3 < 0.15),
+        },
+        (x, y, c, a) => f.pixel(standX - (size.w >> 1) + x, standY - size.h + 8 + y - hop, c, a)
+      );
+      // a puff of chalk
+      if (doing.chalk && wind)
+        for (let i = 0; i < 26; i++) {
+          const a = clamp(since / doing.seconds);
+          const angle = hash(i, 3) * 6.28;
+          const r = (8 + 30 * hash(i, 5)) * Math.sqrt(a);
+          const [hx, hy] = [standX + (i % 2 ? 40 : -44), standY - 138];
+          f.pixel(Math.round(hx + Math.cos(angle) * r), Math.round(hy + Math.sin(angle) * r + a * 9), [1, 1, 1], 0.75 * (1 - a));
+        }
+    };
+
+    const animate = (f, T, t, wind, show) => {
+      drawWindowView(f, project, WINDOW, T, t);
+      if (!show) return;
+      drawName(f, show.name, t, wind);
+      if (show.tool) drawTool(f, show.tool);
+      drawCups(f, show.cups);
+      if (show.chest) drawChest(f, show.chest, t, wind);
+      // The room shows first; the climber takes a moment to draw.
+      if (roomShown) drawClimber(f, show, t, wind);
+      roomShown = true;
+    };
+
+    return {
+      ...{ materials, build, animate, lamps, extraLight },
+      timeOfDay: roomTime,
+      skyFill: 0.2,
+      bounce: 0,
+      shades: 60,
+      lampSkips: ["black"],
+    };
+  });
+const DEN_CUPS = 7;
+// What the climber does for a moment when something happens.
+const DEN_MOODS = {
+  wave: { pose: "wave", look: "front", joy: true, seconds: 1.8 },
+  flex: { pose: "flex", look: "front", joy: true, seconds: 1.8 },
+  cheer: { pose: "cheer", look: "front", joy: true, hop: true, chalk: true, seconds: 1.6 },
+  admire: { look: "down", seconds: 1.6 },
+};
+const DEN_DEF = {
+  key: "den",
+  create: createDen,
+  grid: [DEN_VIEW.width, DEN_VIEW.height],
+  aspect: `${DEN_VIEW.width} / ${DEN_VIEW.height}`,
 };
 
 const BIGGEST_HUNG_PX = 58;
@@ -12205,35 +13020,9 @@ function BillySpeech({ text, at, onTap }) {
   );
 }
 
-/* A see-through button over something in the shop, given its corners in shop pixels. */
-const ShopSpot = ({ label, box: [x0, y0, x1, y1], onTap }) => {
-  const { width, height } = SHOP_VIEW;
-  return (
-    <button
-      aria-label={label}
-      onClick={onTap}
-      style={{
-        position: "absolute",
-        left: `${(x0 / width) * 100}%`,
-        top: `${(y0 / height) * 100}%`,
-        width: `${((x1 - x0) / width) * 100}%`,
-        height: `${((y1 - y0) / height) * 100}%`,
-        background: "transparent",
-        border: "none",
-        padding: 0,
-        cursor: "pointer",
-        WebkitTapHighlightColor: "transparent",
-      }}
-    />
-  );
-};
-
-/* A single hold's picture, sized to fit its place in the counter. */
-const goodsPicture = (listing, [w, h]) => {
-  const model = holdModel({ itemId: listing.holdId, color: listing.color });
-  if (model) return modelPicture(model, w, h);
-  // An uploaded picture.
-  const sprite = spriteCache.get(listing.image)?.sprite;
+/* A picture shrunk to fit w x h pixels, once it's loaded (see useSprites). */
+const fitPicture = (src, [w, h]) => {
+  const sprite = spriteCache.get(src)?.sprite;
   if (!sprite) return null;
   const k = Math.min(1, w / sprite.w, h / sprite.h);
   const [sw, sh] = [Math.max(1, Math.round(sprite.w * k)), Math.max(1, Math.round(sprite.h * k))];
@@ -12245,6 +13034,13 @@ const goodsPicture = (listing, [w, h]) => {
     }
   }
   return { w: sw, h: sh, data };
+};
+
+/* A single hold's picture, sized to fit its place in the counter. */
+const goodsPicture = (listing, [w, h]) => {
+  const model = holdModel({ itemId: listing.holdId, color: listing.color });
+  if (model) return modelPicture(model, w, h);
+  return fitPicture(listing.image, [w, h]);
 };
 
 function ShopTab({ data, persist }) {
@@ -12452,16 +13248,16 @@ function ShopTab({ data, persist }) {
           {open && (
             <>
               <LivingWall def={SHOP_DEF} renders={renders} show={show} />
-              <ShopSpot
+              <SceneSpot grid={SHOP_DEF.grid}
                 label={set ? `Featured set: ${set.name}${setSold ? ", sold" : ""}` : "Pegboard"}
                 box={boardBox}
                 onTap={pickSet}
               />
-              <ShopSpot label="Talk to Billy" box={[14, 112, 100, 196]} onTap={chat} />
+              <SceneSpot grid={SHOP_DEF.grid} label="Talk to Billy" box={[14, 112, 100, 196]} onTap={chat} />
               {singles.slice(0, goods.length).map((l, n) => {
                 const { foot, tag } = shopSlot(n);
                 return (
-                  <ShopSpot
+                  <SceneSpot grid={SHOP_DEF.grid}
                     key={l.id}
                     label={`${l.name}, ${isSold(l.id) ? "sold" : `${RARITY_BUY_PRICE[l.rarity]} coins`}`}
                     box={[tag[0] - slotWide / 2, foot[1] - 30, tag[0] + slotWide / 2, tag[1] + 5]}
@@ -13361,11 +14157,533 @@ function LevelUpReveal({ info, onClose }) {
   );
 }
 
+/* ----------------------------- MY CLIMBER --------------------------- */
+const pixelFont = (fontSize, color) => ({ fontFamily: "'Press Start 2P', monospace", fontSize, color });
+const textFont = (fontSize, color) => ({ fontFamily: "'VT323', monospace", fontSize, color });
+
+const GEAR_SLOTS = [
+  { key: "shoes", label: "CLIMBING SHOES", short: "SHOES" },
+  { key: "chalk", label: "CHALK BAG", short: "CHALK" },
+  { key: "harness", label: "HARNESS", short: "HARNESS" },
+  { key: "trainingTool", label: "TRAINING TOOL", short: "TOOL" },
+];
+const RARITY_ORDER = ["common", "rare", "epic", "legendary"];
+const NOTHING = "none"; // an equippedItems entry for a slot left empty on purpose
+/* What's worn in a slot: the user's pick, or the rarest they own. */
+const wornItem = (data, slot) => {
+  if (!GEAR_SLOTS.some((s) => s.key === slot)) return null;
+  const pick = data.equippedItems?.[slot];
+  if (pick === NOTHING) return null;
+  const items = (data.loot || []).filter((i) => i.slot === slot && i.image);
+  const rank = (i) => RARITY_ORDER.indexOf(i.rarity);
+  return items.find((i) => i.id === pick) || items.sort((a, b) => rank(b) - rank(a))[0] || null;
+};
+
+/* A row of things to tap, one of them picked. */
+const Chip = ({ picked, onClick, children }) => (
+  <button
+    onClick={onClick}
+    aria-pressed={picked}
+    style={{
+      ...pixelFont(8, picked ? C.bgDeep : C.bone),
+      padding: "9px 8px",
+      background: picked ? C.cyan : C.panelHi,
+      border: "none",
+      cursor: "pointer",
+      textTransform: "uppercase",
+    }}
+  >
+    {children}
+  </button>
+);
+const Swatches = ({ colors, picked, onPick, label }) => (
+  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+    {colors.map((color, i) => (
+      <button
+        key={color}
+        aria-label={`${label} ${i + 1}`}
+        aria-pressed={color === picked}
+        onClick={() => onPick(color)}
+        style={{
+          width: 32,
+          height: 32,
+          padding: 0,
+          background: color,
+          border: `3px solid ${color === picked ? C.bone : C.bgDeep}`,
+          boxShadow: color === picked ? `0 0 0 2px ${C.cyan}` : "none",
+          cursor: "pointer",
+        }}
+      />
+    ))}
+  </div>
+);
+
+/* Little heads to pick a hairstyle from, drawn one at a time and kept. */
+const HEAD_W = 40;
+const HEAD_H = 44;
+const headPictures = new Map();
+function HeadPicture({ look }) {
+  const canvasRef = useRef(null);
+  const key = JSON.stringify([look.skin, look.hair, look.hairColor, look.coverColor, look.beard]);
+  useEffect(() => {
+    const show = (image) => canvasRef.current?.getContext("2d").putImageData(image, 0, 0);
+    if (headPictures.has(key)) {
+      show(headPictures.get(key));
+      return;
+    }
+    const timer = setTimeout(() => {
+      const image = new ImageData(HEAD_W, HEAD_H);
+      const { pixels, spot } = drawFigure(climberHead(look), {
+        ...{ w: HEAD_W, h: HEAD_H, scale: 68, origin: [HEAD_W / 2, 24], light: [-0.5, 0.75, 0.62], turn: -0.2, nod: 0 },
+      });
+      const put = (x, y, c) => image.data.set([...c.map((v) => v * 255), 255], (y * HEAD_W + x) * 4);
+      pixels.forEach((c, o) => c && put(o % HEAD_W, Math.floor(o / HEAD_W), c));
+      for (const s of [-1, 1]) {
+        const eye = spot([s * 0.1, 0, 0.19]);
+        if (eye) for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1], [0, 2], [1, 2]]) put(eye[0] + dx, eye[1] + dy, hexColor(EYE));
+      }
+      if (headPictures.size > 60) headPictures.clear();
+      headPictures.set(key, image);
+      show(image);
+    }, 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return <canvas ref={canvasRef} width={HEAD_W} height={HEAD_H} style={{ width: "100%", display: "block", imageRendering: "pixelated" }} />;
+}
+
+/* A see-through button over something in a scene, given its corners in the scene's pixels. */
+const SceneSpot = ({ grid: [width, height], label, box: [x0, y0, x1, y1], onTap }) => (
+  <button
+    aria-label={label}
+    onClick={onTap}
+    style={{
+      position: "absolute",
+      left: `${(x0 / width) * 100}%`,
+      top: `${(y0 / height) * 100}%`,
+      width: `${((x1 - x0) / width) * 100}%`,
+      height: `${((y1 - y0) / height) * 100}%`,
+      background: "transparent",
+      border: "none",
+      padding: 0,
+      cursor: "pointer",
+      WebkitTapHighlightColor: "transparent",
+    }}
+  />
+);
+
+const HAIR_NAMES = { short: "Short", curly: "Curly", long: "Long", bun: "Bun", buzz: "Buzz", bald: "Bald", beanie: "Beanie", hijab: "Hijab" };
+const TOP_NAMES = { tee: "T-shirt", tank: "Tank", long: "Long sleeve", hoodie: "Hoodie" };
+const BEARD_NAMES = { none: "None", stache: "Mustache", beard: "Beard" };
+const BOTTOM_NAMES = { pants: "Pants", shorts: "Shorts" };
+const WARDROBE_TABS = ["skin", "hair", "beard", "top", "bottom"];
+
+/* Changes how the climber looks. `change` gets the parts that change. */
+function Wardrobe({ look, change }) {
+  const [tab, setTab] = useState("hair");
+  const chips = (key, names) => (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
+      {LOOK_CHOICES[key].map((v) => (
+        <Chip key={v} picked={look[key] === v} onClick={() => change({ [key]: v })}>
+          {names[v]}
+        </Chip>
+      ))}
+    </div>
+  );
+  const swatches = (key, label) => (
+    <Swatches colors={LOOK_CHOICES[key]} picked={look[key]} label={label} onPick={(color) => change({ [key]: color })} />
+  );
+  const covered = look.hair === "beanie" || look.hair === "hijab";
+  const surprise = () => change(Object.fromEntries(Object.entries(LOOK_CHOICES).map(([key, choices]) => [key, pickLine(choices)])));
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 4, marginBottom: 12 }}>
+        {WARDROBE_TABS.map((key) => (
+          <button
+            key={key}
+            onClick={() => setTab(key)}
+            aria-pressed={tab === key}
+            style={{
+              ...pixelFont(8, tab === key ? C.cyan : C.boneDim),
+              flex: 1,
+              padding: "8px 0",
+              background: "transparent",
+              border: "none",
+              borderBottom: `3px solid ${tab === key ? C.cyan : C.panelHi}`,
+              cursor: "pointer",
+              textTransform: "uppercase",
+            }}
+          >
+            {key === "bottom" ? "legs" : key}
+          </button>
+        ))}
+      </div>
+      <div style={{ minHeight: 82 }}>
+        {tab === "skin" && swatches("skin", "Skin")}
+        {tab === "hair" && (
+          <>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(8, 1fr)", gap: 4, marginBottom: 10 }}>
+              {LOOK_CHOICES.hair.map((hair) => (
+                <button
+                  key={hair}
+                  aria-label={HAIR_NAMES[hair]}
+                  aria-pressed={look.hair === hair}
+                  onClick={() => change({ hair })}
+                  style={{
+                    padding: 0,
+                    minWidth: 0,
+                    background: C.bgDeep,
+                    border: `2px solid ${look.hair === hair ? C.cyan : C.panelHi}`,
+                    cursor: "pointer",
+                  }}
+                >
+                  <HeadPicture look={{ ...look, hair }} />
+                </button>
+              ))}
+            </div>
+            {look.hair !== "bald" && (covered ? swatches("coverColor", HAIR_NAMES[look.hair]) : swatches("hairColor", "Hair"))}
+          </>
+        )}
+        {tab === "beard" && (
+          <>
+            {chips("beard", BEARD_NAMES)}
+            {look.beard !== "none" && swatches("hairColor", "Beard")}
+          </>
+        )}
+        {tab === "top" && (
+          <>
+            {chips("top", TOP_NAMES)}
+            {swatches("topColor", "Top")}
+          </>
+        )}
+        {tab === "bottom" && (
+          <>
+            {chips("bottom", BOTTOM_NAMES)}
+            {swatches("bottomColor", "Legs")}
+          </>
+        )}
+      </div>
+      <div style={{ marginTop: 12 }}>
+        <Btn onClick={surprise} color={C.magenta} small>
+          Surprise me
+        </Btn>
+      </div>
+    </div>
+  );
+}
+
+/* Everything owned for one slot, to put on or take off. */
+function SlotPicker({ data, slot, onPick }) {
+  const items = (data.loot || [])
+    .filter((i) => i.slot === slot.key)
+    .sort((a, b) => RARITY_ORDER.indexOf(b.rarity) - RARITY_ORDER.indexOf(a.rarity));
+  const worn = wornItem(data, slot.key);
+  // One tile per thing, however many copies there are.
+  const kinds = items.filter((i, n) => i.id === worn?.id || !items.some((o, m) => (m < n || o.id === worn?.id) && o !== i && (o.itemId || o.id) === (i.itemId || i.id)));
+  const tile = (picked, color) => ({
+    width: 56,
+    height: 56,
+    padding: 4,
+    background: picked ? C.panelHi : C.bgDeep,
+    border: `2px solid ${color}`,
+    boxShadow: picked ? `0 0 0 2px ${C.bone}` : "none",
+    cursor: "pointer",
+  });
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, marginBottom: 10 }}>
+        <span style={{ ...textFont(20, C.bone), lineHeight: 1 }}>{worn ? worn.name || `${slot.label} TOKEN` : "Nothing"}</span>
+        <span style={{ ...pixelFont(8, worn ? RARITY[worn.rarity].color : C.boneDim), whiteSpace: "nowrap" }}>
+          {worn ? RARITY[worn.rarity].label : slot.label}
+        </span>
+      </div>
+      {items.length === 0 ? (
+        <div style={textFont(17, C.boneDim)}>None yet. Open chests to find some.</div>
+      ) : (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+          {kinds.map((item) => (
+            <button
+              key={item.id}
+              aria-label={`${item.name || slot.label}, ${RARITY[item.rarity].label}`}
+              aria-pressed={item.id === worn?.id}
+              onClick={() => onPick(item)}
+              style={tile(item.id === worn?.id, RARITY[item.rarity].color)}
+            >
+              {item.image ? (
+                <img src={item.image} alt="" style={{ width: "100%", height: "100%", objectFit: "contain", imageRendering: "pixelated" }} />
+              ) : (
+                <span style={pixelFont(14, C.boneDim)}>?</span>
+              )}
+            </button>
+          ))}
+          <button aria-label="Nothing" aria-pressed={!worn} onClick={() => onPick(null)} style={{ ...tile(!worn, C.panelHi), ...pixelFont(8, C.boneDim) }}>
+            NONE
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* The climber in their den, with their name, title, gear and wardrobe. */
+function ClimberCard({ data, persist, cups, title, onTitle, chest, onChest }) {
+  const { name } = data.profile;
+  const [open, setOpen] = useState(null); // "name", "look", a gear slot, or nothing
+  const [draftName, setDraftName] = useState(name || "CLIMBER");
+  const toggle = (what) => setOpen(open === what ? null : what);
+
+  // What the climber is up to. The scene reads this every frame.
+  const stage = useRef({ mood: null, at: 0 });
+  const act = (mood) => (stage.current = { mood, at: performance.now() });
+
+  const look = climberLook(data.profile);
+  const worn = Object.fromEntries(GEAR_SLOTS.map(({ key }) => [key, wornItem(data, key)]));
+  const pictures = useSprites([...Object.values(worn).map((i) => i?.image), chest?.tier.image].filter(Boolean));
+  const gear = useMemo(() => {
+    const items = [worn.shoes, worn.chalk, worn.harness];
+    return {
+      ...Object.fromEntries(items.filter(Boolean).map((i) => [i.slot, gearStyle(i, spriteCache.get(i.image)?.sprite)])),
+      ids: items.map((i) => i && [i.itemId || i.id, !!spriteCache.get(i.image)?.sprite]).join(),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [worn.shoes, worn.chalk, worn.harness, pictures]);
+  const toolPicture = useMemo(() => fitPicture(worn.trainingTool?.image, [74, 52]), [worn.trainingTool, pictures]); // eslint-disable-line react-hooks/exhaustive-deps
+  const chestPicture = useMemo(() => fitPicture(chest?.tier.image, [40, 36]), [chest?.tier, pictures]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The scene takes a moment to build, so the page gets to appear before it.
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    document.fonts?.load(`8px ${SIGN_FONT}`).catch(() => {});
+    const timer = setTimeout(() => {
+      setReady(true);
+      act("wave");
+    }, 50);
+    return () => clearTimeout(timer);
+  }, []);
+  const cardRef = useRef(null);
+  useEffect(() => {
+    if (!ready) return;
+    const top = cardRef.current.getBoundingClientRect().top + window.scrollY - 56;
+    window.scrollTo({ top, behavior: isCalm() ? "auto" : "smooth" });
+  }, [ready]);
+
+  const saveName = () => {
+    const v = draftName.trim() || "CLIMBER";
+    setDraftName(v);
+    setOpen(null);
+    persist((prev) => ({ ...prev, profile: { ...prev.profile, name: v }, ...adminPerks(prev, v) }));
+  };
+  const wear = (slot, item) => {
+    persist((prev) => ({ ...prev, equippedItems: { ...(prev.equippedItems || {}), [slot]: item ? item.id : NOTHING } }));
+    act(item ? (slot === "trainingTool" ? "flex" : "cheer") : "admire");
+  };
+  const changeLook = (parts) => persist((prev) => ({ ...prev, profile: { ...prev.profile, look: { ...climberLook(prev.profile), ...parts } } }));
+  const tapClimber = () => act(stage.current.mood === "flex" ? "cheer" : stage.current.mood === "cheer" ? "wave" : "flex");
+
+  const show = {
+    name: name || "CLIMBER",
+    look,
+    gear,
+    cups: cups.map((rarity) => hexColor(RARITY[rarity].color)),
+    tool: toolPicture,
+    chest: chest && chestPicture && { picture: chestPicture, count: chest.count, color: hexColor(chest.tier.color) },
+    get mood() {
+      return stage.current.mood;
+    },
+    get since() {
+      return (performance.now() - stage.current.at) / 1000;
+    },
+  };
+
+  const [standX, standY] = denPixel(DEN.climber);
+  const [chestX, chestY] = denPixel(DEN.chest);
+  const { board } = DEN_VIEW;
+  const toolBox = [...denPixel([DEN.toolX - board.w / 2, board.y + board.len, 0]), ...denPixel([DEN.toolX + board.w / 2, board.y, 0])];
+  const shelfBox = [...denPixel([DEN.shelf.x0, DEN.shelf.y + 0.2, 0]), ...denPixel([DEN.shelf.x1, DEN.shelf.y - 0.1, 0])];
+  const slot = GEAR_SLOTS.find((s) => s.key === open);
+  const spot = { grid: DEN_DEF.grid };
+
+  return (
+    <div ref={cardRef}>
+      <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.cyan}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 10 }}>
+          <button
+            onClick={() => toggle("name")}
+            aria-label="Change name"
+            style={{ ...pixelFont(12, C.bone), background: "transparent", border: "none", padding: 0, cursor: "pointer", textAlign: "left", overflow: "hidden", textOverflow: "ellipsis" }}
+          >
+            {name || "CLIMBER"}
+          </button>
+          <button
+            onClick={onTitle}
+            aria-label={title ? `Title: ${title.name}` : "Pick a title"}
+            style={{
+              ...pixelFont(8, title ? C.bgDeep : C.boneDim),
+              background: title ? RARITY[title.rarity].color : "transparent",
+              border: title ? "none" : `2px dashed ${C.panelHi}`,
+              padding: "7px 8px",
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {title ? title.name : "PICK A TITLE"}
+          </button>
+        </div>
+
+        {open === "name" && (
+          <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+            <input
+              style={inputStyle}
+              aria-label="Name"
+              value={draftName}
+              maxLength={16}
+              onChange={(e) => setDraftName(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && saveName()}
+            />
+            <Btn onClick={saveName} color={C.cyan} small>
+              SET
+            </Btn>
+          </div>
+        )}
+
+        <div
+          style={{
+            position: "relative",
+            width: "100%",
+            aspectRatio: DEN_DEF.aspect,
+            border: `2px solid ${C.panelHi}`,
+            boxSizing: "border-box",
+            background: C.bgDeep,
+            marginBottom: 10,
+          }}
+        >
+          {ready && (
+            <>
+              <LivingWall def={DEN_DEF} renders={NO_HOLDS} show={show} />
+              <SceneSpot {...spot} label="Training tool" box={toolBox} onTap={() => toggle("trainingTool")} />
+              <SceneSpot {...spot} label={`Titles: ${cups.length} cups`} box={shelfBox} onTap={onTitle} />
+              <SceneSpot {...spot} label="Your climber" box={[standX - 38, standY - 150, standX + 40, standY + 4]} onTap={tapClimber} />
+              {chest && (
+                <SceneSpot
+                  {...spot}
+                  label={`${chest.count} chests to open`}
+                  box={[chestX - 24, chestY - 48, chestX + 26, chestY + 4]}
+                  onTap={onChest}
+                />
+              )}
+            </>
+          )}
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 6 }}>
+          {GEAR_SLOTS.map((s) => {
+            const item = worn[s.key];
+            return (
+              <button
+                key={s.key}
+                aria-label={`${s.label}: ${item?.name || "nothing"}`}
+                aria-expanded={open === s.key}
+                onClick={() => toggle(s.key)}
+                style={{ minWidth: 0, padding: 0, background: "transparent", border: "none", cursor: "pointer" }}
+              >
+                <span
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    aspectRatio: "1",
+                    padding: 5,
+                    background: open === s.key ? C.panelHi : C.bgDeep,
+                    border: `2px ${item ? "solid" : "dashed"} ${item ? RARITY[item.rarity].color : C.panelHi}`,
+                  }}
+                >
+                  {item ? (
+                    <img src={item.image} alt="" style={{ width: "100%", height: "100%", minHeight: 0, objectFit: "contain", imageRendering: "pixelated" }} />
+                  ) : (
+                    <span style={pixelFont(12, C.boneDim)}>+</span>
+                  )}
+                </span>
+                <span style={{ ...pixelFont(7, open === s.key ? C.cyan : C.boneDim), display: "block", marginTop: 6 }}>{s.short}</span>
+              </button>
+            );
+          })}
+          <button
+            aria-label="Change look"
+            aria-expanded={open === "look"}
+            onClick={() => toggle("look")}
+            style={{ minWidth: 0, padding: 0, background: "transparent", border: "none", cursor: "pointer" }}
+          >
+            <span
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                aspectRatio: "1",
+                padding: 5,
+                background: open === "look" ? C.panelHi : C.bgDeep,
+                border: `2px solid ${C.cyan}`,
+              }}
+            >
+              <span style={{ width: "88%" }}>
+                <HeadPicture look={look} />
+              </span>
+            </span>
+            <span style={{ ...pixelFont(7, open === "look" ? C.cyan : C.boneDim), display: "block", marginTop: 6 }}>LOOK</span>
+          </button>
+        </div>
+
+        {(slot || open === "look") && (
+          <div style={{ marginTop: 12, padding: 12, background: C.bgDeep, border: `2px solid ${C.panelHi}` }}>
+            {slot ? <SlotPicker data={data} slot={slot} onPick={(item) => wear(slot.key, item)} /> : <Wardrobe look={look} change={changeLook} />}
+          </div>
+        )}
+      </Panel>
+    </div>
+  );
+}
+const NO_HOLDS = [];
+
 /* --------------------------- PROFILE ------------------------------- */
+const CHEST_NOTES = {
+  daily: "First session of the day. Never legendary.",
+  standard: "One per Training Level and full quest week.",
+  rankup: "One per new rank. Mostly epic and legendary.",
+  holdbox: "One per day you open the app. Holds only.",
+};
+/* Naming yourself "admin" unlocks the test account, once. */
+const adminPerks = (data, name) => {
+  const isAdmin = (n) => (n || "").trim().toLowerCase() === "admin";
+  if (!isAdmin(name) || isAdmin(data.profile.name)) return {};
+  const xp = trainingXPBreakdown(data, data.profile.bodyweight || 64).total;
+  return {
+    coins: (data.coins ?? 50) + 1000000,
+    adminBonusXP: (data.adminBonusXP || 0) + Math.max(0, trainingLevelThreshold(30) - xp),
+  };
+};
+
+const PanelHead = ({ title, note, color }) => (
+  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 10 }}>
+    <span style={pixelFont(10, color)}>{title}</span>
+    <span style={textFont(17, C.boneDim)}>{note}</span>
+  </div>
+);
+/* A panel that opens when its heading is tapped. */
+const Fold = ({ title, note, color, open, onToggle, children }) => (
+  <Panel style={{ padding: 14, marginBottom: 14 }}>
+    <button
+      onClick={onToggle}
+      aria-expanded={open}
+      style={{ display: "flex", width: "100%", alignItems: "baseline", gap: 10, padding: 0, background: "transparent", border: "none", cursor: "pointer" }}
+    >
+      <span style={pixelFont(10, color)}>{title}</span>
+      <span style={{ ...textFont(17, C.boneDim), marginLeft: "auto" }}>{note}</span>
+      <span style={pixelFont(8, C.boneDim)}>{open ? "▲" : "▼"}</span>
+    </button>
+    {open && <div style={{ marginTop: 12 }}>{children}</div>}
+  </Panel>
+);
 
 function ProfileTab({ data, bw, persist }) {
-  const [nameEdit, setNameEdit] = useState(data.profile.name || "CLIMBER");
-
   const earnedSet = new Set(TITLES.filter((t) => t.check(data, bw)).map((t) => t.id));
   const equipped =
     data.profile.equippedTitleId && earnedSet.has(data.profile.equippedTitleId)
@@ -13420,17 +14738,24 @@ function ProfileTab({ data, bw, persist }) {
   const [invFilterSlot, setInvFilterSlot] = useState("all");
   const [invFilterRarity, setInvFilterRarity] = useState("all");
   const [invSelectedId, setInvSelectedId] = useState(null);
-  const equippedItems = data.equippedItems || {};
-
-  const equipGearItem = (item) => {
-    persist((prev) => ({ ...prev, equippedItems: { ...(prev.equippedItems || {}), [item.slot]: item.id } }));
-  };
-  const unequipGearSlot = (slotKey) => {
-    persist((prev) => {
-      const next = { ...(prev.equippedItems || {}) };
-      delete next[slotKey];
-      return { ...prev, equippedItems: next };
-    });
+  const wearItem = (slot, pick) =>
+    persist((prev) => ({ ...prev, equippedItems: { ...(prev.equippedItems || {}), [slot]: pick } }));
+  const invFiltered = lootItems
+    .filter((item) => invFilterSlot === "all" || item.slot === invFilterSlot)
+    .filter((item) => invFilterRarity === "all" || item.rarity === invFilterRarity)
+    .sort((a, b) => (a.date < b.date ? 1 : -1));
+  const selected = invFiltered.find((i) => i.id === invSelectedId);
+  const selectedSlot = GEAR_SLOTS.find((s) => s.key === selected?.slot);
+  const isWorn = !!selected && wornItem(data, selected.slot)?.id === selected.id;
+  const isPlaced = (data.wallHolds || []).some((w) => w.lootItemId === invSelectedId);
+  const sellItem = (item) => {
+    persist((prev) => ({
+      ...prev,
+      coins: (prev.coins ?? 50) + RARITY_SELL_PRICE[item.rarity],
+      loot: (prev.loot || []).filter((i) => i.id !== item.id),
+    }));
+    playJingle(SELL_JINGLE);
+    setInvSelectedId(null);
   };
 
   const [mergeMode, setMergeMode] = useState(false);
@@ -13470,24 +14795,6 @@ function ProfileTab({ data, bw, persist }) {
     setMergeMode(false);
   };
 
-  const saveName = () => {
-    const v = nameEdit.trim() || "CLIMBER";
-    const wasAdmin = (data.profile.name || "").trim().toLowerCase() === "admin";
-    const isAdmin = v.toLowerCase() === "admin";
-    const currentXP = trainingXPBreakdown(data, bw).total;
-    const level30XP = trainingLevelThreshold(30);
-    persist((prev) => ({
-      ...prev,
-      profile: { ...prev.profile, name: v },
-      ...(isAdmin && !wasAdmin
-        ? {
-            coins: (prev.coins ?? 50) + 1000000,
-            adminBonusXP: (prev.adminBonusXP || 0) + Math.max(0, level30XP - currentXP),
-          }
-        : {}),
-    }));
-  };
-
   const toggleEquip = (id) => {
     persist((prev) => ({
       ...prev,
@@ -13518,81 +14825,53 @@ function ProfileTab({ data, bw, persist }) {
       return { weekKey: r.weekKey, done, total: defs.length };
     });
 
+  const unopened = Object.values(unopenedByTier).reduce((a, b) => a + b);
+  // The best chest waiting: the one shown in the den, and picked to begin with.
+  const bestTier = ["rankup", "standard", "holdbox", "daily"].find((key) => unopenedByTier[key] > 0);
+  const [chestPick, setChestPick] = useState(null);
+  const chestKey = chestPick || bestTier || "daily";
+  const chestTier = CHEST_TIERS[chestKey];
+
+  const [titlesOpen, setTitlesOpen] = useState(false);
+  const [xpOpen, setXpOpen] = useState(false);
+  const chestsRef = useRef(null);
+  const titlesRef = useRef(null);
+  const goTo = (ref) =>
+    requestAnimationFrame(() => {
+      const top = ref.current.getBoundingClientRect().top + window.scrollY - 12;
+      window.scrollTo({ top, behavior: isCalm() ? "auto" : "smooth" });
+    });
+  const showTitles = () => {
+    setTitlesOpen(true);
+    goTo(titlesRef);
+  };
+  const earnedTitles = TITLES.filter((t) => earnedSet.has(t.id)).sort(
+    (a, b) => RARITY_ORDER.indexOf(b.rarity) - RARITY_ORDER.indexOf(a.rarity)
+  );
+
   return (
     <div>
-      <Panel style={{ padding: 16, marginBottom: 14 }} accent={C.gold}>
-        <Field label="NAME">
-          <div style={{ display: "flex", gap: 8 }}>
-            <input
-              style={inputStyle}
-              value={nameEdit}
-              maxLength={16}
-              onChange={(e) => setNameEdit(e.target.value)}
-            />
-            <Btn onClick={saveName} color={C.cyan} small>
-              SET
-            </Btn>
-          </div>
-        </Field>
+      <ClimberCard
+        data={data}
+        persist={persist}
+        cups={earnedTitles.map((t) => t.rarity)}
+        title={equipped}
+        onTitle={showTitles}
+        chest={bestTier ? { tier: CHEST_TIERS[bestTier], count: unopened } : null}
+        onChest={() => {
+          setChestPick(bestTier);
+          goTo(chestsRef);
+        }}
+      />
 
-        <div
-          style={{
-            fontFamily: "'VT323', monospace",
-            fontSize: 15,
-            color: C.boneDim,
-            marginBottom: 6,
-          }}
-        >
-          EQUIPPED TITLE
-        </div>
-        {equipped ? (
-          <span
-            style={{
-              fontFamily: "'Press Start 2P', monospace",
-              fontSize: 11,
-              background: RARITY[equipped.rarity].color,
-              color: C.bgDeep,
-              padding: "8px 10px",
-              display: "inline-block",
-            }}
-          >
-            {equipped.name}
-          </span>
-        ) : (
-          <div style={{ fontFamily: "'VT323', monospace", fontSize: 18, color: C.boneDim }}>
-            None equipped — pick one below.
-          </div>
-        )}
-      </Panel>
-
-      <GearRack name={data.profile.name} lootItems={lootItems} equippedItems={data.equippedItems} />
-
-      <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.cyan}>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "baseline",
-            marginBottom: 4,
-          }}
-        >
-          <span style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 10, color: C.cyan }}>
-            WEEKLY QUESTS
-          </span>
-          <span style={{ fontFamily: "'VT323', monospace", fontSize: 16, color: C.boneDim }}>
-            {completedThisWeek.length}/{thisWeekQuests.length}
-          </span>
-        </div>
-        <div style={{ fontFamily: "'VT323', monospace", fontSize: 14, color: C.boneDim, marginBottom: 10 }}>
-          Any order, any day this week — no rush.
-        </div>
+      <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.green}>
+        <PanelHead title="WEEKLY QUESTS" note={`${completedThisWeek.length}/${thisWeekQuests.length}`} color={C.green} />
         <XPBar
           pct={thisWeekQuests.length ? completedThisWeek.length / thisWeekQuests.length : 0}
-          color={C.cyan}
+          color={C.green}
           segments={5}
         />
-
-        <div style={{ marginTop: 14 }}>
+        <div style={{ marginTop: 12, display: "grid", gap: 6 }}>
           {thisWeekQuests.map((q) => {
             const done = completedThisWeek.includes(q);
             return (
@@ -13600,406 +14879,300 @@ function ProfileTab({ data, bw, persist }) {
                 key={q.id}
                 style={{
                   display: "flex",
-                  justifyContent: "space-between",
                   alignItems: "center",
-                  gap: 8,
-                  padding: "9px 0",
-                  borderBottom: `1px solid ${C.panelHi}`,
-                  opacity: done ? 1 : 0.85,
+                  gap: 10,
+                  padding: "8px 10px",
+                  background: C.bgDeep,
+                  borderLeft: `4px solid ${done ? C.green : C.panelHi}`,
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span
-                    style={{
-                      fontFamily: "'Press Start 2P', monospace",
-                      fontSize: 10,
-                      color: done ? C.green : C.boneDim,
-                      width: 14,
-                    }}
-                  >
-                    {done ? "✓" : "○"}
-                  </span>
-                  <span
-                    style={{
-                      fontFamily: "'VT323', monospace",
-                      fontSize: 17,
-                      color: done ? C.boneDim : C.bone,
-                      textDecoration: done ? "line-through" : "none",
-                    }}
-                  >
-                    {q.text}
-                  </span>
-                </div>
                 <span
+                  aria-label={done ? "Done" : "To do"}
                   style={{
-                    fontFamily: "'Press Start 2P', monospace",
-                    fontSize: 9,
-                    color: done ? C.green : C.cyan,
-                    whiteSpace: "nowrap",
+                    ...pixelFont(9, C.bgDeep),
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    width: 16,
+                    height: 16,
+                    flexShrink: 0,
+                    background: done ? C.green : "transparent",
+                    border: `2px solid ${done ? C.green : C.boneDim}`,
                   }}
                 >
-                  +{q.xp}
+                  {done ? "✓" : ""}
                 </span>
+                <span style={{ ...textFont(18, done ? C.boneDim : C.bone), lineHeight: 1.05, flex: 1 }}>{q.text}</span>
+                <span style={{ ...pixelFont(8, done ? C.green : C.gold), whiteSpace: "nowrap" }}>+{q.xp}</span>
               </div>
             );
           })}
         </div>
-
-        <div style={{ marginTop: 14, paddingTop: 12, borderTop: `1px solid ${C.panelHi}` }}>
-          {data.profile.gymAccess ? (
-            <>
-              <div style={{ fontFamily: "'VT323', monospace", fontSize: 15, color: C.boneDim, marginBottom: 8 }}>
-                Gym-based quests unlocked.
-              </div>
-              <Btn onClick={toggleGymAccess} color={C.panelHi} small>
-                Lost gym access again
-              </Btn>
-            </>
-          ) : (
-            <>
-              <div style={{ fontFamily: "'VT323', monospace", fontSize: 15, color: C.boneDim, marginBottom: 8 }}>
-                🔒 Gym-based quests locked — only hangboard/weighted training right now.
-              </div>
-              <Btn onClick={toggleGymAccess} color={C.cyan} small>
-                I'm back in the gym
-              </Btn>
-            </>
-          )}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginTop: 12 }}>
+          <span style={{ ...textFont(16, C.boneDim), lineHeight: 1.05 }}>
+            {data.profile.gymAccess ? "Gym quests are on." : "Gym quests are off: hangboard and weights only."}
+          </span>
+          <Btn onClick={toggleGymAccess} color={data.profile.gymAccess ? C.panelHi : C.green} small>
+            {data.profile.gymAccess ? "No gym for now" : "I'm back in the gym"}
+          </Btn>
         </div>
-
         {pastWeeks.length > 0 && (
-          <div style={{ marginTop: 14, paddingTop: 12, borderTop: `1px solid ${C.panelHi}` }}>
-            <div style={{ fontFamily: "'VT323', monospace", fontSize: 14, color: C.boneDim, marginBottom: 6 }}>
-              PAST WEEKS
-            </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 14px", marginTop: 10, ...textFont(16, C.boneDim) }}>
             {pastWeeks.map((w) => (
-              <div
-                key={w.weekKey}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  fontFamily: "'VT323', monospace",
-                  fontSize: 15,
-                  color: C.boneDim,
-                  padding: "3px 0",
-                }}
-              >
-                <span>Week {w.weekKey.split("-")[1]}</span>
-                <span>{w.done}/{w.total} completed</span>
-              </div>
+              <span key={w.weekKey}>
+                Week {w.weekKey.split("-")[1]}: {w.done}/{w.total}
+              </span>
             ))}
           </div>
         )}
       </Panel>
 
-      <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.gold}>
-        <span style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 10, color: C.gold }}>
-          LOOT
-        </span>
-        <div style={{ fontFamily: "'VT323', monospace", fontSize: 14, color: C.boneDim, margin: "6px 0 14px" }}>
-          Three chest tiers, each earned a different way. Drops are cosmetic items — banked now, spendable
-          on the Gear Rack and Spray Wall.
-        </div>
-
-        {[
-          {
-            tier: CHEST_TIERS.daily,
-            desc: "First session of the day. Never legendary.",
-            earned: earnedByTier.daily,
-          },
-          {
-            tier: CHEST_TIERS.standard,
-            desc: "1 per Training Level, +1 per full quest week.",
-            earned: earnedByTier.standard,
-          },
-          {
-            tier: CHEST_TIERS.rankup,
-            desc: "1 per new rank. No commons — mostly epic/legendary.",
-            earned: earnedByTier.rankup,
-          },
-          {
-            tier: CHEST_TIERS.holdbox,
-            desc: "1 per day you open the app. Holds only.",
-            earned: earnedByTier.holdbox,
-          },
-        ].map(({ tier, desc }) => (
-          <div key={tier.key} style={{ marginBottom: 14, paddingBottom: 14, borderBottom: `1px solid ${C.panelHi}` }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4 }}>
-              <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                {tier.image && (
+      <div ref={chestsRef}>
+        <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.gold}>
+          <PanelHead title="CHESTS" note={unopened ? `${unopened} waiting` : "all opened"} color={C.gold} />
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6, marginBottom: 12 }}>
+            {["daily", "standard", "rankup", "holdbox"].map((key) => {
+              const tier = CHEST_TIERS[key];
+              const left = unopenedByTier[key];
+              const picked = key === chestKey;
+              return (
+                <button
+                  key={key}
+                  aria-pressed={picked}
+                  onClick={() => setChestPick(key)}
+                  style={{
+                    minWidth: 0,
+                    padding: "10px 4px 8px",
+                    background: picked ? C.panelHi : C.bgDeep,
+                    border: `2px solid ${picked ? tier.color : C.panelHi}`,
+                    cursor: "pointer",
+                  }}
+                >
                   <img
                     src={tier.image}
                     alt=""
-                    style={{ width: 28, height: 28, objectFit: "contain", imageRendering: "pixelated" }}
+                    style={{
+                      width: "78%",
+                      aspectRatio: "1",
+                      objectFit: "contain",
+                      imageRendering: "pixelated",
+                      filter: left ? "none" : "grayscale(1) brightness(0.55)",
+                    }}
                   />
-                )}
-                <span style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 9, color: tier.color }}>
-                  {tier.label}
-                </span>
-              </span>
-              <span style={{ fontFamily: "'VT323', monospace", fontSize: 15, color: C.boneDim }}>
-                {unopenedByTier[tier.key]} unopened
-              </span>
-            </div>
-            <div style={{ fontFamily: "'VT323', monospace", fontSize: 13, color: C.boneDim, marginBottom: 8 }}>
-              {desc}
-            </div>
-            <Btn
-              onClick={() => openChest(tier.key)}
-              color={tier.color}
-              disabled={unopenedByTier[tier.key] <= 0}
-              full
-            >
-              {unopenedByTier[tier.key] > 0 ? `Open (${unopenedByTier[tier.key]} left)` : "No chests to open"}
-            </Btn>
+                  <span style={{ ...textFont(15, left ? tier.color : C.boneDim), display: "block", lineHeight: 1, marginTop: 6 }}>
+                    {left} unopened
+                  </span>
+                </button>
+              );
+            })}
           </div>
-        ))}
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, marginBottom: 10 }}>
+            <span style={{ ...pixelFont(9, chestTier.color), whiteSpace: "nowrap" }}>{chestTier.label}</span>
+            <span style={{ ...textFont(16, C.boneDim), lineHeight: 1.05, textAlign: "right" }}>{CHEST_NOTES[chestKey]}</span>
+          </div>
+          <Btn onClick={() => openChest(chestKey)} color={chestTier.color} disabled={unopenedByTier[chestKey] <= 0} full>
+            {unopenedByTier[chestKey] > 0 ? `Open (${unopenedByTier[chestKey]} left)` : "No chests to open"}
+          </Btn>
+        </Panel>
+      </div>
 
-        {lootItems.length > 0 && (
-          <div style={{ marginTop: 16 }}>
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: 8,
-              }}
-            >
-              <div
+      <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.magenta}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+          <span style={pixelFont(10, C.magenta)}>INVENTORY — {lootItems.length}</span>
+          <Btn small color={mergeMode ? C.magenta : C.panelHi} onClick={toggleMergeMode}>
+            {mergeMode ? "Cancel merge" : "Merge items"}
+          </Btn>
+        </div>
+
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+          {[["all", "ALL"], ...GEAR_SLOTS.map((s) => [s.key, s.short]), ["wall", "HOLDS"]].map(([key, label]) => (
+            <Chip key={key} picked={invFilterSlot === key} onClick={() => setInvFilterSlot(key)}>
+              {label}
+            </Chip>
+          ))}
+        </div>
+        <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+          {RARITY_ORDER.map((key) => {
+            const picked = invFilterRarity === key;
+            return (
+              <button
+                key={key}
+                aria-label={`Only ${RARITY[key].label}`}
+                aria-pressed={picked}
+                onClick={() => setInvFilterRarity(picked ? "all" : key)}
                 style={{
-                  fontFamily: "'Press Start 2P', monospace",
-                  fontSize: 8,
-                  color: C.boneDim,
+                  ...pixelFont(7, picked ? C.bgDeep : RARITY[key].color),
+                  flex: 1,
+                  minWidth: 0,
+                  padding: "8px 0",
+                  background: picked ? RARITY[key].color : "transparent",
+                  border: `2px solid ${RARITY[key].color}`,
+                  opacity: invFilterRarity === "all" || picked ? 1 : 0.4,
+                  cursor: "pointer",
                 }}
               >
-                INVENTORY — {lootItems.length}
-              </div>
-              <Btn small color={mergeMode ? C.magenta : C.panelHi} onClick={toggleMergeMode}>
-                {mergeMode ? "Cancel merge" : "Merge items"}
-              </Btn>
-            </div>
+                {RARITY[key].label}
+              </button>
+            );
+          })}
+        </div>
 
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
-              {[["all", "ALL"], ...GEAR_SLOTS.map((s) => [s.key, s.label]), ["wall", "WALL"]].map(
-                ([key, label]) => (
-                  <Btn
-                    key={key}
-                    small
-                    color={invFilterSlot === key ? C.cyan : C.panelHi}
-                    onClick={() => setInvFilterSlot(key)}
-                  >
-                    {label}
-                  </Btn>
-                )
-              )}
-            </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
-              {[["all", "ALL"], ["common", "COMMON"], ["rare", "RARE"], ["epic", "EPIC"], ["legendary", "LEGENDARY"]].map(
-                ([key, label]) => (
-                  <Btn
-                    key={key}
-                    small
-                    color={invFilterRarity === key ? (key === "all" ? C.cyan : RARITY[key].color) : C.panelHi}
-                    onClick={() => setInvFilterRarity(key)}
-                  >
-                    {label}
-                  </Btn>
-                )
-              )}
-            </div>
-
-            {(() => {
-              const invFiltered = lootItems
-                .filter((item) => invFilterSlot === "all" || item.slot === invFilterSlot)
-                .filter((item) => invFilterRarity === "all" || item.rarity === invFilterRarity)
-                .slice()
-                .sort((a, b) => (a.date < b.date ? 1 : -1));
-
-              return (
-                <>
-                  <div
+        <div style={{ maxHeight: 236, overflowY: "auto", background: C.bgDeep, border: `2px solid ${C.panelHi}`, padding: 8 }}>
+          {invFiltered.length === 0 ? (
+            <div style={textFont(17, C.boneDim)}>{lootItems.length ? "Nothing matches these filters." : "Empty. Open a chest!"}</div>
+          ) : (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(50px, 1fr))", gap: 6 }}>
+              {invFiltered.map((item) => {
+                const picked = mergeMode ? mergeSelected.includes(item.id) : invSelectedId === item.id;
+                const isWorn = wornItem(data, item.slot)?.id === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    aria-pressed={picked}
+                    onClick={() => (mergeMode ? toggleMergeSelect(item.id) : setInvSelectedId(picked ? null : item.id))}
+                    title={item.name}
                     style={{
-                      maxHeight: 220,
-                      overflowY: "auto",
-                      border: `1px solid ${C.panelHi}`,
-                      padding: 8,
+                      position: "relative",
+                      minWidth: 0,
+                      aspectRatio: "1",
+                      padding: 3,
+                      background: picked ? C.panelHi : C.bg,
+                      border: `2px solid ${RARITY[item.rarity].color}`,
+                      boxShadow: picked ? `0 0 0 2px ${mergeMode ? C.green : C.bone}` : "none",
+                      cursor: "pointer",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      opacity: mergeMode && !picked && mergeSelected.length >= 5 ? 0.4 : 1,
                     }}
                   >
-                    {invFiltered.length === 0 ? (
-                      <div style={{ fontFamily: "'VT323', monospace", fontSize: 15, color: C.boneDim }}>
-                        Nothing matches these filters.
-                      </div>
+                    {item.image ? (
+                      <img
+                        src={item.image}
+                        alt={item.name}
+                        style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain", imageRendering: "pixelated" }}
+                      />
                     ) : (
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                        {invFiltered.map((item) => (
-                          <button
-                            key={item.id}
-                            onClick={() =>
-                              mergeMode
-                                ? toggleMergeSelect(item.id)
-                                : setInvSelectedId(invSelectedId === item.id ? null : item.id)
-                            }
-                            title={item.name}
-                            style={{
-                              width: 48,
-                              height: 48,
-                              border: `2px solid ${
-                                mergeMode
-                                  ? mergeSelected.includes(item.id)
-                                    ? C.green
-                                    : RARITY[item.rarity].color
-                                  : invSelectedId === item.id
-                                  ? C.cyan
-                                  : RARITY[item.rarity].color
-                              }`,
-                              background: C.bgDeep,
-                              padding: 3,
-                              cursor: "pointer",
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              opacity: mergeMode && !mergeSelected.includes(item.id) && mergeSelected.length >= 5 ? 0.4 : 1,
-                            }}
-                          >
-                            {item.image ? (
-                              <img
-                                src={item.image}
-                                alt={item.name}
-                                style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain", imageRendering: "pixelated" }}
-                              />
-                            ) : (
-                              <span style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 14, color: C.boneDim }}>
-                                ?
-                              </span>
-                            )}
-                          </button>
-                        ))}
-                      </div>
+                      <span style={pixelFont(14, C.boneDim)}>?</span>
                     )}
-                  </div>
+                    {isWorn && (
+                      <span style={{ ...pixelFont(6, C.bgDeep), position: "absolute", top: 0, right: 0, padding: 2, background: C.cyan }}>ON</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
 
-                  {mergeMode && (
-                    <div style={{ marginTop: 10, paddingTop: 10, borderTop: `1px solid ${C.panelHi}` }}>
-                      <div style={{ fontFamily: "'VT323', monospace", fontSize: 14, color: C.boneDim, marginBottom: 8 }}>
-                        Pick 5 items of the same rarity to fuse into 1 random item of the next rarity up.
-                        Wall holds only fuse with other wall holds. Legendary items can't be merged.
-                      </div>
-                      <div
-                        style={{
-                          fontFamily: "'VT323', monospace",
-                          fontSize: 15,
-                          color: mergeError ? C.red : C.boneDim,
-                          marginBottom: 8,
-                        }}
-                      >
-                        {mergeSelected.length}/5 selected{mergeError ? ` — ${mergeError}` : ""}
-                      </div>
-                      <Btn onClick={doMerge} color={C.green} disabled={!canMerge} full>
-                        Merge
-                      </Btn>
-                    </div>
-                  )}
-
-                  {!mergeMode && invSelectedId &&
-                    (() => {
-                      const item = invFiltered.find((i) => i.id === invSelectedId);
-                      if (!item) return null;
-                      const canEquip = GEAR_SLOTS.some((s) => s.key === item.slot);
-                      const isEquipped = equippedItems[item.slot] === item.id;
-                      const isPlaced = (data.wallHolds || []).some((w) => w.lootItemId === item.id);
-                      const sellPrice = RARITY_SELL_PRICE[item.rarity];
-                      const sellItem = () => {
-                        if (isEquipped || isPlaced) return;
-                        persist((prev) => ({
-                          ...prev,
-                          coins: (prev.coins ?? 50) + sellPrice,
-                          loot: (prev.loot || []).filter((i) => i.id !== item.id),
-                        }));
-                        playJingle(SELL_JINGLE);
-                        setInvSelectedId(null);
-                      };
-                      return (
-                        <div
-                          style={{
-                            marginTop: 10,
-                            paddingTop: 10,
-                            borderTop: `1px solid ${C.panelHi}`,
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 12,
-                          }}
-                        >
-                          {item.image && (
-                            <img
-                              src={item.image}
-                              alt={item.name}
-                              style={{ width: 48, height: 48, objectFit: "contain", imageRendering: "pixelated", flexShrink: 0 }}
-                            />
-                          )}
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ fontFamily: "'VT323', monospace", fontSize: 17, color: C.bone }}>
-                              {item.name ||
-                                `${GEAR_SLOTS.find((s) => s.key === item.slot)?.label || item.slot.toUpperCase()} TOKEN`}
-                            </div>
-                            <div style={{ fontFamily: "'VT323', monospace", fontSize: 13, color: RARITY[item.rarity].color }}>
-                              {RARITY[item.rarity].label}
-                            </div>
-                            {canEquip && (
-                              <div style={{ marginTop: 6 }}>
-                                <Btn
-                                  small
-                                  color={isEquipped ? C.gold : C.cyan}
-                                  onClick={() => (isEquipped ? unequipGearSlot(item.slot) : equipGearItem(item))}
-                                >
-                                  {isEquipped ? "Equipped — tap for auto" : "Equip to Gear Rack"}
-                                </Btn>
-                              </div>
-                            )}
-                            <div style={{ marginTop: 6 }}>
-                              <Btn small color={C.gold} onClick={sellItem} disabled={isEquipped || isPlaced}>
-                                <>
-                                  Sell — <CoinIcon size={11} /> {sellPrice}
-                                </>
-                              </Btn>
-                              {(isEquipped || isPlaced) && (
-                                <div style={{ fontFamily: "'VT323', monospace", fontSize: 12, color: C.boneDim, marginTop: 4 }}>
-                                  {isEquipped ? "Unequip first to sell." : "Remove from the wall first to sell."}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })()}
-                </>
-              );
-            })()}
+        {mergeMode && (
+          <div style={{ marginTop: 12 }}>
+            <div style={{ ...textFont(16, C.boneDim), lineHeight: 1.1, marginBottom: 8 }}>
+              Pick 5 items of the same rarity to fuse into 1 random item of the next rarity up. Wall holds only
+              fuse with other wall holds. Legendary items can't be merged.
+            </div>
+            <div style={{ ...textFont(17, mergeError ? C.red : C.bone), marginBottom: 8 }}>
+              {mergeSelected.length}/5 selected{mergeError ? ` — ${mergeError}` : ""}
+            </div>
+            <Btn onClick={doMerge} color={C.green} disabled={!canMerge} full>
+              Merge
+            </Btn>
           </div>
         )}
 
-        <div style={{ marginTop: 16, paddingTop: 12, borderTop: `1px solid ${C.panelHi}` }}>
-          <Btn onClick={resetItems} color={confirmingReset ? C.red : C.panelHi} small>
-            {confirmingReset ? "Tap again to confirm reset" : "Reset items"}
-          </Btn>
-          <div style={{ fontFamily: "'VT323', monospace", fontSize: 13, color: C.boneDim, marginTop: 6 }}>
-            Permanently clears all unlocked items and placed wall holds back to the starter set.
-            Chests you've already opened don't come back. Doesn't touch your coins, benchmarks or
-            training log.
+        {!mergeMode && selected && (
+          <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 12 }}>
+            <div
+              style={{
+                width: 76,
+                height: 76,
+                flexShrink: 0,
+                boxSizing: "border-box",
+                padding: 5,
+                background: C.bgDeep,
+                border: `2px solid ${RARITY[selected.rarity].color}`,
+              }}
+            >
+              {selected.image && (
+                <img
+                  src={selected.image}
+                  alt={selected.name}
+                  style={{ width: "100%", height: "100%", objectFit: "contain", imageRendering: "pixelated" }}
+                />
+              )}
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ ...textFont(20, C.bone), lineHeight: 1 }}>
+                {selected.name || `${selectedSlot?.label || selected.slot.toUpperCase()} TOKEN`}
+              </div>
+              <div style={{ ...pixelFont(8, RARITY[selected.rarity].color), margin: "6px 0 8px" }}>{RARITY[selected.rarity].label}</div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {selectedSlot && (
+                  <Btn small color={isWorn ? C.panelHi : C.cyan} onClick={() => wearItem(selected.slot, isWorn ? NOTHING : selected.id)}>
+                    {selected.slot === "trainingTool" ? (isWorn ? "Take down" : "Hang up") : isWorn ? "Take off" : "Wear"}
+                  </Btn>
+                )}
+                <Btn small color={C.gold} onClick={() => sellItem(selected)} disabled={isWorn || isPlaced}>
+                  Sell — <CoinIcon size={11} /> {RARITY_SELL_PRICE[selected.rarity]}
+                </Btn>
+              </div>
+              {(isWorn || isPlaced) && (
+                <div style={{ ...textFont(15, C.boneDim), marginTop: 6 }}>
+                  {isWorn ? "In use, so it can't be sold." : "Remove from the wall first to sell."}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </Panel>
 
-      <Panel style={{ padding: 14, marginBottom: 14 }}>
-        <div
-          style={{
-            fontFamily: "'Press Start 2P', monospace",
-            fontSize: 9,
-            color: C.magenta,
-            marginBottom: 12,
-          }}
+      <div ref={titlesRef}>
+        <Fold
+          title="TITLES"
+          note={`${earnedSet.size}/${TITLES.length}`}
+          color={C.gold}
+          open={titlesOpen}
+          onToggle={() => setTitlesOpen(!titlesOpen)}
         >
-          TRAINING XP BREAKDOWN
-        </div>
+          <XPBar pct={earnedSet.size / TITLES.length} color={C.gold} segments={TITLES.length} />
+          <div style={{ display: "grid", gap: 6, marginTop: 12 }}>
+            {[...earnedTitles, ...TITLES.filter((t) => !earnedSet.has(t.id))].map((t) => {
+              const earned = earnedSet.has(t.id);
+              const rarity = RARITY[t.rarity];
+              const isEquipped = data.profile.equippedTitleId === t.id;
+              return (
+                <button
+                  key={t.id}
+                  disabled={!earned}
+                  aria-pressed={isEquipped}
+                  onClick={() => toggleEquip(t.id)}
+                  style={{
+                    padding: 10,
+                    textAlign: "left",
+                    background: isEquipped ? rarity.color : C.bgDeep,
+                    border: "none",
+                    borderLeft: `4px solid ${earned ? rarity.color : C.panelHi}`,
+                    cursor: earned ? "pointer" : "default",
+                  }}
+                >
+                  <span style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                    <span style={pixelFont(9, isEquipped ? C.bgDeep : earned ? C.bone : C.boneDim)}>
+                      {earned ? "" : "🔒 "}
+                      {t.name}
+                    </span>
+                    <span style={{ ...pixelFont(7, isEquipped ? C.bgDeep : rarity.color), whiteSpace: "nowrap" }}>{rarity.label}</span>
+                  </span>
+                  <span style={{ ...textFont(16, isEquipped ? C.bgDeep : C.boneDim), display: "block", lineHeight: 1.1, marginTop: 4 }}>
+                    {t.desc}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </Fold>
+      </div>
+
+      <Fold title="TRAINING XP" note={`${xpBreakdown.total} XP`} color={C.magenta} open={xpOpen} onToggle={() => setXpOpen(!xpOpen)}>
         {[
           ["Sessions & benchmarks logged", xpBreakdown.activity, `capped at ${DAILY_ACTIVITY_XP_CAP}/day — rest days count too`],
           ["New ranks reached", xpBreakdown.rankUps, `${RANK_UP_XP} XP each, once per new best`],
@@ -14008,111 +15181,28 @@ function ProfileTab({ data, bw, persist }) {
         ].map(([label, val, note]) => (
           <div
             key={label}
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "flex-start",
-              padding: "8px 0",
-              borderBottom: `1px solid ${C.panelHi}`,
-            }}
+            style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderTop: `1px solid ${C.panelHi}` }}
           >
             <div>
-              <div style={{ fontFamily: "'VT323', monospace", fontSize: 18, color: C.bone }}>{label}</div>
-              <div style={{ fontFamily: "'VT323', monospace", fontSize: 14, color: C.boneDim }}>{note}</div>
+              <div style={textFont(18, C.bone)}>{label}</div>
+              <div style={textFont(15, C.boneDim)}>{note}</div>
             </div>
-            <div style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 11, color: C.magenta }}>
-              +{val}
-            </div>
+            <div style={pixelFont(11, C.magenta)}>+{val}</div>
           </div>
         ))}
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            paddingTop: 10,
-          }}
-        >
-          <span style={{ fontFamily: "'VT323', monospace", fontSize: 18, color: C.boneDim }}>TOTAL</span>
-          <span style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 11, color: C.bone }}>
-            {xpBreakdown.total} XP
-          </span>
-        </div>
-      </Panel>
-
-      <Panel style={{ padding: 14 }}>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "baseline",
-            marginBottom: 10,
-          }}
-        >
-          <span style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 10, color: C.bone }}>
-            TITLES
-          </span>
-          <span style={{ fontFamily: "'VT323', monospace", fontSize: 16, color: C.boneDim }}>
-            {earnedSet.size}/{TITLES.length}
-          </span>
-        </div>
-        <XPBar pct={earnedSet.size / TITLES.length} color={C.gold} segments={TITLES.length} />
-
-        <div style={{ marginTop: 16, maxHeight: 320, overflowY: "auto" }}>
-          {TITLES.map((t) => {
-            const earned = earnedSet.has(t.id);
-            const rarity = RARITY[t.rarity];
-            const isEquipped = data.profile.equippedTitleId === t.id;
-            return (
-              <div
-                key={t.id}
-                onClick={() => earned && toggleEquip(t.id)}
-                style={{
-                  padding: "10px 10px",
-                  marginBottom: 6,
-                  background: isEquipped ? rarity.color : "transparent",
-                  borderLeft: `4px solid ${earned ? rarity.color : C.panelHi}`,
-                  cursor: earned ? "pointer" : "default",
-                }}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                  <span
-                    style={{
-                      fontFamily: "'Press Start 2P', monospace",
-                      fontSize: 9,
-                      color: isEquipped ? C.bgDeep : earned ? C.bone : C.boneDim,
-                    }}
-                  >
-                    {earned ? "" : "🔒 "}
-                    {t.name}
-                  </span>
-                  <span
-                    style={{
-                      fontFamily: "'Press Start 2P', monospace",
-                      fontSize: 7,
-                      color: isEquipped ? C.bgDeep : rarity.color,
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {rarity.label}
-                  </span>
-                </div>
-                <div
-                  style={{
-                    fontFamily: "'VT323', monospace",
-                    fontSize: 15,
-                    color: isEquipped ? C.bgDeep : C.boneDim,
-                    marginTop: 4,
-                  }}
-                >
-                  {t.desc}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </Panel>
+      </Fold>
 
       <DataPanel data={data} persist={persist} />
+
+      <div style={{ padding: "0 14px" }}>
+        <Btn onClick={resetItems} color={confirmingReset ? C.red : C.panelHi} small>
+          {confirmingReset ? "Tap again to confirm reset" : "Reset items"}
+        </Btn>
+        <div style={{ ...textFont(15, C.boneDim), lineHeight: 1.1, marginTop: 6 }}>
+          Permanently clears all unlocked items and placed wall holds back to the starter set. Chests you've
+          already opened don't come back. Doesn't touch your coins, benchmarks or training log.
+        </div>
+      </div>
 
       <LootReveal item={revealItem} onClose={() => setRevealItem(null)} />
     </div>
