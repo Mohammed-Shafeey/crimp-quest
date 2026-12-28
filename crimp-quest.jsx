@@ -945,6 +945,16 @@ const renderModel = (model, { cx, cy, k, rot = 0, slope = 0, side = 0, light = D
       data.set([...ramp[color], 255], (y * w + x) * 4);
     }
   }
+  // Painted details: the bright line along a ridge, and bolt holes.
+  const spot = [0, 0, 0];
+  const paintDot = ([px, py, pz], color) => {
+    project(px * cos + py * sin, py * cos - px * sin, pz, spot, 0);
+    const x = Math.floor(spot[0]) - left;
+    const y = Math.floor(spot[1]) - top;
+    if (solid(x, y)) data.set(color, (y * w + x) * 4);
+  };
+  (model.mesh.shine || []).forEach((point) => paintDot(point, ramp[6]));
+  (model.mesh.bolts || []).forEach((point) => paintDot(point, ramp[0]));
   return trimRender({ left: left + cx, top: top + cy, w, h, data, shadow });
 };
 
@@ -1177,6 +1187,445 @@ const BLOOD_ORANGE = modelledSet({
 /* Bundled wall-hold sets sold only through the Shop's set slot — never
    as individual chest drops or single shop listings. Buying a set adds
    every hold in it to the inventory in one purchase. */
+/* -------- 3D versions of drawn sets --------
+   Sculpted from the original pictures, in the pictures' own pixels (y down).
+   The pictures are still what the shop, tray and inventory show.
+   - outline: traced from the picture, "x,y x,y ..."
+   - ridge: the hold's highest line, "x,y,height ...". The surface falls from
+     there to the outline; `sides` says how, right and left of the ridge as it
+     runs: "round" bulges, "slab" is a flat cut, "pillow" has a thin rim.
+   - peaks and faces: for holds with flat facets. Faces list corners by number,
+     outline first and then peaks.
+   - dish: a hollow, "x,y,radius,depth"
+   - bolts: "x,y ..."
+   - shine: "from,to", the stretch of the ridge (0 to 1) with a bright line on it */
+const numbers = (text) =>
+  text
+    ? text
+        .trim()
+        .split(/\s+/)
+        .map((p) => p.split(",").map(Number))
+    : [];
+const FALLS = {
+  round: (t) => Math.sqrt(1 - (1 - t) * (1 - t)),
+  slab: (t) => t,
+  pillow: (t) => 0.1 + 0.9 * Math.sin((smoothstep(0.06, 0.9, t) * Math.PI) / 2),
+};
+/* Closest point to (x, y) on a line of corners: [distance, x, y, segment, how far along it]. */
+const nearestOnLine = (line, closed, x, y) => {
+  let best = [Infinity, 0, 0, 0, 0];
+  const count = closed ? line.length : Math.max(1, line.length - 1);
+  for (let i = 0; i < count; i++) {
+    const [ax, ay] = line[i];
+    const [bx, by] = line[(i + 1) % line.length];
+    const long = (bx - ax) ** 2 + (by - ay) ** 2;
+    const t = long ? Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / long)) : 0;
+    const px = ax + (bx - ax) * t;
+    const py = ay + (by - ay) * t;
+    const d = Math.hypot(x - px, y - py);
+    if (d < best[0]) best = [d, px, py, i, t];
+  }
+  return best;
+};
+const insideOutline = (outline, x, y) => {
+  let inside = false;
+  outline.forEach(([ax, ay], i) => {
+    const [bx, by] = outline[(i + 1) % outline.length];
+    if (ay > y !== by > y && x < ax + ((y - ay) / (by - ay)) * (bx - ax)) inside = !inside;
+  });
+  return inside;
+};
+/* The same line with its corners rounded off. */
+const smoothLine = (line) => {
+  if (line.length < 3) return line;
+  const at = (i) => line[Math.max(0, Math.min(line.length - 1, i))];
+  return line.flatMap((b, i) => {
+    if (i === line.length - 1) return [b];
+    const [a, c, d] = [at(i - 1), at(i + 1), at(i + 2)];
+    return [0, 1, 2, 3].map((j) => {
+      const t = j / 4;
+      return b.map(
+        (v, k) =>
+          v + 0.5 * t * (c[k] - a[k] + t * (2 * a[k] - 5 * v + 4 * c[k] - d[k] + t * (3 * (v - c[k]) + d[k] - a[k])))
+      );
+    });
+  });
+};
+const sculptedHeight = ({ outline, ridge: corners, sides, dish }) => {
+  const ridge = smoothLine(corners);
+  const falls = [].concat(sides, sides).slice(0, 2);
+  return (x, y) => {
+    if (!insideOutline(outline, x, y)) return 0;
+    const [out] = nearestOnLine(outline, true, x, y);
+    const [near, , , i, t] = nearestOnLine(ridge, false, x, y);
+    const a = ridge[i];
+    const b = ridge[i + 1] || a;
+    const right = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) > 0;
+    let h = lerp(a[2], b[2], t) * FALLS[falls[right ? 0 : 1]](out / (out + near || 1));
+    if (dish) h -= dish[3] * (1 - smoothstep(0.25, 1, Math.hypot(x - dish[0], y - dish[1]) / dish[2]));
+    return Math.max(0.05, h);
+  };
+};
+const SCULPT_CELLS = 34; // along the longer side
+/* A grid over the hold, with the corners just outside pulled onto the outline. */
+const sculptedMesh = (hold) => {
+  const { outline } = hold;
+  const height = sculptedHeight(hold);
+  const xs = outline.map((p) => p[0]);
+  const ys = outline.map((p) => p[1]);
+  const [x0, y0] = [Math.min(...xs), Math.min(...ys)];
+  const step = Math.max(Math.max(...xs) - x0, Math.max(...ys) - y0) / SCULPT_CELLS;
+  const wide = Math.ceil((Math.max(...xs) - x0) / step) + 1;
+  const tall = Math.ceil((Math.max(...ys) - y0) / step) + 1;
+  const points = [];
+  for (let j = 0; j < tall; j++) {
+    for (let i = 0; i < wide; i++) {
+      const [x, y] = [x0 + i * step, y0 + j * step];
+      const h = height(x, y);
+      const [, px, py] = h ? [] : nearestOnLine(outline, true, x, y);
+      points.push(h ? [x, y, h] : [px, py, 0]);
+    }
+  }
+  // Soft shapes lose their creases; cut ones keep more of their edge.
+  for (let pass = [].concat(hold.sides).includes("slab") ? 2 : 4; pass > 0; pass--) {
+    const before = points.map((p) => p[2]);
+    points.forEach((p, a) => {
+      if (p[2])
+        p[2] = (before[a] * 2 + before[a - 1] + before[a + 1] + before[a - wide] + before[a + wide]) / 6 || p[2];
+    });
+  }
+  const faces = [];
+  for (let j = 0; j + 1 < tall; j++) {
+    for (let i = 0; i + 1 < wide; i++) {
+      const a = j * wide + i;
+      const [b, c, d] = [a + 1, a + wide, a + wide + 1];
+      // Split each square along its flatter diagonal, so ridges stay sharp.
+      const across = Math.abs(points[a][2] - points[d][2]) < Math.abs(points[b][2] - points[c][2]);
+      for (const f of across
+        ? [
+            [a, b, d],
+            [a, d, c],
+          ]
+        : [
+            [a, b, c],
+            [b, d, c],
+          ])
+        if (f.some((k) => points[k][2])) faces.push(f);
+    }
+  }
+  return { points, faces };
+};
+const facetedMesh = ({ outline, peaks, faces }) => ({
+  points: [...outline.map(([x, y]) => [x, y, 0]), ...peaks],
+  faces: faces.flatMap((f) => f.slice(2).map((_, i) => [f[0], f[i + 1], f[i + 2]])),
+});
+/* Height of a mesh's surface at (x, y). */
+const surfaceAt = ({ points, faces }, x, y) => {
+  let h = 0;
+  for (const [a, b, c] of faces.map((f) => f.map((k) => points[k]))) {
+    const area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    if (!area) continue;
+    const u = ((b[0] - x) * (c[1] - y) - (b[1] - y) * (c[0] - x)) / area;
+    const v = ((c[0] - x) * (a[1] - y) - (c[1] - y) * (a[0] - x)) / area;
+    if (u >= 0 && v >= 0 && u + v <= 1) h = Math.max(h, u * a[2] + v * b[2] + (1 - u - v) * c[2]);
+  }
+  return h;
+};
+/* Points along the stretch of ridge that carries a bright line. */
+const SHINE_POINTS = 60;
+const shineLine = ({ ridge, shine }) => {
+  if (!shine) return [];
+  const [from, to] = shine;
+  const steps = Array.from({ length: SHINE_POINTS }, (_, i) => i / (SHINE_POINTS - 1));
+  const line = smoothLine(ridge);
+  return steps.map((t) => {
+    const at = (from + (to - from) * t) * (line.length - 1);
+    const i = Math.min(line.length - 2, Math.floor(at));
+    return line[i].map((v, k) => lerp(v, line[i + 1][k], at - i));
+  });
+};
+/* Centers a mesh and brings it to the size the renderers expect: about two
+   units long, y up. */
+const finishMesh = (mesh, bolts, shine) => {
+  const size = (axis) => {
+    const v = mesh.points.map((p) => p[axis]);
+    return [Math.min(...v), Math.max(...v)];
+  };
+  const [[x0, x1], [y0, y1]] = [size(0), size(1)];
+  const k = 2 / Math.max(x1 - x0, y1 - y0);
+  const place = ([x, y, z]) => [(x - (x0 + x1) / 2) * k, ((y0 + y1) / 2 - y) * k, z * k];
+  return {
+    points: Float32Array.from(mesh.points.flatMap(place)),
+    triangles: Uint16Array.from(mesh.faces.flat()),
+    width: (x1 - x0) * k,
+    height: (y1 - y0) * k,
+    bolts: bolts.map(([x, y]) => place([x, y, surfaceAt(mesh, x, y)])),
+    shine: shine.map(([x, y]) => place([x, y, surfaceAt(mesh, x, y)])),
+  };
+};
+const SCULPTED_SETS = {
+  ocean_slopers: {
+    ramp: ["#1b4a5e", "#256f98", "#3b86a0", "#4fa8ac", "#6fd3c3", "#a2e8d2", "#c9f7e8"],
+    under: "#4796c0",
+    gloss: 0.35,
+    cmPerPixel: 1.2,
+    holds: [
+      {
+        outline:
+          "44,41.5 37.5,46 35.5,46 31.5,48 24.5,48 16.5,45 8,38.5 3,29.5 2,18.5 6,7.5 11.5,2 14.5,2 18,5.5 24,14.5 25,17.5 42,36.5 44,39.5",
+        ridge: "13,4,2 13,11,11 16,20,17 21,29,19 29,35,15 37,39,8 43,40,2",
+        sides: ["round", "slab"],
+        shine: "0.04,0.96",
+      },
+      {
+        outline:
+          "2,29.5 3,24.5 10.5,17 13.5,16 17.5,13 29.5,2 32.5,2 38.5,5 45,12.5 45,16.5 38,27.5 30.5,35 25.5,38 12.5,37 6.5,34",
+        ridge: "7,26,5 14,25,13 22,23,17 29,19,17 34,12,13 36,7,7",
+        sides: "round",
+        shine: "0.25,0.75",
+      },
+      {
+        outline:
+          "51,5.5 51,11.5 48,17.5 43.5,23 39.5,25 28.5,25 27.5,26 22.5,27 19.5,29 11.5,38 9.5,39 5,35.5 2,29.5 2,23.5 4,18.5 7.5,15 14.5,12 24.5,12 25.5,11 32.5,10 44.5,2 48.5,2",
+        ridge: "9,33,4 9,24,9 14,18,12 22,16,12 32,16,12 40,12,11 46,6,6",
+        sides: "round",
+        shine: "0.45,0.8",
+      },
+      {
+        outline:
+          "2,32.5 2,29.5 9,22.5 13,13.5 18.5,8 24.5,5 26.5,5 30.5,3 33.5,3 34.5,2 37.5,3 40,5.5 41,7.5 40,17.5 36,26.5 29.5,34 25.5,36 20.5,36 19.5,35 5.5,36",
+        ridge: "5,31,3 13,26,9 22,19,15 30,13,14 37,6,6",
+        sides: "round",
+        shine: "0.6,0.9",
+      },
+      {
+        outline:
+          "32,7.5 33,9.5 33,13.5 28.5,18 26.5,18 22,21.5 19,31.5 16.5,34 13.5,34 7.5,31 4,27.5 2,23.5 2,17.5 5,12.5 12.5,5 15.5,3 24.5,2 28.5,4",
+        ridge: "15,28,6 13,20,13 17,13,15 25,9,11 29,8,7",
+        sides: "round",
+        shine: "0.55,0.75",
+      },
+      {
+        outline: "5.5,31 2,28.5 2,25.5 7,19.5 8,14.5 4,6.5 7.5,2 10.5,2 12.5,3 19,10.5 18,19.5 15,26.5 12.5,29 8.5,31",
+        ridge: "5,28,3 10,24,7 14,18,9 14,11,8 11,5,4",
+        sides: "round",
+        shine: "0.2,0.9",
+      },
+      {
+        outline:
+          "20.5,2 25,7.5 25,12.5 24,14.5 21,18.5 12.5,26 8.5,26 6.5,25 2,20.5 2,19.5 4.5,17 10.5,15 15,9.5 15,4.5 17.5,2",
+        ridge: "5,20,3 12,19,7 18,14,9 20,9,7 20,5,4",
+        sides: "round",
+        shine: "0.45,0.95",
+      },
+    ],
+  },
+  soft_venom: {
+    ramp: ["#22073c", "#3f1263", "#5f2683", "#7c3897", "#9450aa", "#a660ba", "#bd78ce"],
+    under: "#6d2f9c",
+    gloss: 0.08,
+    cmPerPixel: 1.15,
+    holds: [
+      {
+        outline:
+          "2,30.5 2,19.5 3,18.5 4,13.5 9.5,7 16.5,3 19.5,3 20.5,2 29.5,2 38.5,6 43,10.5 47,18.5 47,29.5 45,32.5 44,36.5 37.5,43 28.5,47 20.5,47 11.5,43 5,36.5",
+        ridge: "24.5,24.5,19",
+        sides: "round",
+      },
+      {
+        outline:
+          "2,17.5 5,11.5 11.5,5 18.5,2 27.5,2 34.5,5 40,9.5 44,18.5 44,26.5 43,27.5 43,30.5 40,35.5 32.5,42 27.5,44 18.5,44 10.5,40 5,34.5 3,30.5 3,26.5 2,25.5",
+        ridge: "23,23,17",
+        sides: "round",
+        dish: "23.5,25,14,9",
+      },
+      {
+        outline: "11.5,2 13.5,2 44,34.5 43,36.5 35.5,43 30.5,45 19.5,45 11.5,41 6,35.5 2,26.5 2,15.5 6,7.5",
+        ridge: "13,3,2 13,11,12 16,19,18 21,27,20 29,33,16 36,36,9 43,36,2",
+        sides: ["round", "slab"],
+        shine: "0.03,0.97",
+      },
+      {
+        outline:
+          "32.5,2 35,7.5 35,14.5 34,15.5 33,20.5 26.5,27 24.5,27 21.5,29 14.5,29 7.5,26 2,19.5 2,18.5 6.5,14 30.5,2",
+        ridge: "4,19,2 11,20.5,9 19,19,14 26,14,13 30,8,8 32,3,2",
+        sides: ["round", "slab"],
+        shine: "0.03,0.97",
+      },
+      {
+        outline:
+          "16.5,35 7.5,31 5,28.5 2,21.5 2,14.5 3,13.5 3,11.5 5,7.5 11.5,2 18,2.5 18,9.5 19,10.5 19,27.5 18,28.5 18,31.5",
+        ridge: "17.5,4,4 17.5,10,11 17.5,18,14 17.5,26,11 17.5,32,4",
+        sides: ["round", "slab"],
+      },
+      {
+        outline: "17.5,2 18,32.5 13.5,33 7.5,30 5,27.5 2,21.5 2,13.5 4,9.5 9.5,4 13.5,2",
+        ridge: "16.5,3,2 14,9,9 13,16,13 13.5,23,11 16.5,32,2",
+        sides: ["round", "slab"],
+        shine: "0.05,0.95",
+      },
+    ],
+  },
+  honeycomb: {
+    ramp: ["#4a2f02", "#8f5d06", "#b37c0c", "#d49b14", "#efbb22", "#f8cc30", "#ffdd68"],
+    under: "#cf8a10",
+    gloss: 0.1,
+    cmPerPixel: 1.05,
+    holds: [
+      {
+        outline: "22,2 32,18 27,31 23,38 2,45 3,26 4,20",
+        peaks: "23,20,15 10,22,11 10,31,10 20,31,12",
+        faces: "0,6,8 0,8,7 0,7,1 6,5,4,9,8 7,8,9,10 1,7,10,3,2 9,4,3,10",
+        bolts: "15,26",
+      },
+      {
+        outline: "2,4 44,2 43,9 39,16 16,24 5,12",
+        peaks: "26,13,12 26,16,11",
+        faces: "0,1,6 0,6,7,4,5 1,2,3,7,6 7,3,4",
+        bolts: "24,8.5",
+      },
+      {
+        outline: "2,13 24,3 33,19 22,31 8,28 4,17",
+        peaks: "18,21,14 19,26,9",
+        faces: "0,1,6 1,2,6 6,2,3,7 7,3,4 0,6,7,4,5",
+        bolts: "20.5,18",
+      },
+      {
+        outline: "9,6 24,2 29,4 24,17 14,36 2,34 3,20 6,7",
+        peaks: "10,17,10 15,17,12",
+        faces: "0,1,2,9,8 2,3,4,9 8,9,4,5 7,0,8,5,6",
+        bolts: "14,13",
+      },
+      { outline: "2,12 38,2 38,9 17,28", peaks: "20,17,13", faces: "0,1,4 0,4,3 4,1,2,3", bolts: "18,13.5" },
+      {
+        outline: "23,2 28,9 27,22 24,30 7,31 2,26",
+        peaks: "21,23,12 15,25,9",
+        faces: "5,0,6 0,1,2,6 6,2,3 5,6,7,4 7,6,3,4",
+        bolts: "16,21",
+      },
+      {
+        outline: "18,2 28,11 25,24 12,27 8,28 2,16",
+        peaks: "16,20,13",
+        faces: "5,0,6 0,1,6 6,1,2 6,2,3 5,6,3,4",
+        bolts: "14,15",
+      },
+      {
+        outline: "2,15 29,2 32,11 26,26 11,23",
+        peaks: "18,21,12 23,19,9",
+        faces: "0,1,5 0,5,4 1,6,5 1,2,3,6 5,6,3,4",
+        bolts: "16.5,15.5",
+      },
+      { outline: "5,2 32,18 11,29 2,5", peaks: "13,21,12", faces: "0,1,4 4,1,2 0,4,2,3", bolts: "15,18" },
+      {
+        outline: "20,2 21,12 22,20 12,25 4,22 2,8",
+        peaks: "12,17,11",
+        faces: "5,0,6 0,1,2,6 6,2,3 5,6,3,4",
+        bolts: "12,12",
+      },
+    ],
+  },
+  punch_city: {
+    ramp: ["#1c0406", "#5a0c10", "#7a1013", "#981619", "#9f1a19", "#b82522", "#cb3630"],
+    under: "#9c1a20",
+    gloss: 0.15,
+    cmPerPixel: 0.9,
+    holds: [
+      {
+        outline:
+          "2,41.5 3,36.5 6,32.5 6,30.5 8,27.5 19.5,16 30.5,9 45.5,2 49.5,2 52.5,4 57.5,5 67.5,10 74,15.5 74,18.5 53,39.5 53,40.5 47.5,45 43.5,45 42.5,46 33.5,46 32.5,47 10.5,47 9.5,46 6.5,46",
+        ridge: "13,36,11 26,26,18 40,20,20 53,16,17 62,15,11",
+        sides: "pillow",
+        bolts: "6.5,41.5 47.5,4.5 70.5,17 47,42",
+      },
+      {
+        outline:
+          "57,6.5 57,11.5 51,25.5 49,27.5 46,33.5 40.5,39 38.5,39 33.5,42 30.5,42 26.5,44 23.5,44 22.5,45 15.5,46 14.5,47 6.5,47 3,43.5 2,41.5 2,32.5 3,31.5 4,22.5 5,21.5 8,10.5 13.5,3 25.5,3 26.5,2 49.5,2 50.5,3 53.5,3",
+        ridge: "13,34,12 20,23,19 31,16,20 43,12,14",
+        sides: "pillow",
+        bolts: "14.5,6 53,7 7,43.5",
+      },
+      {
+        outline:
+          "2,36.5 2,29.5 3,28.5 4,23.5 7,18.5 17.5,8 26.5,2 41.5,3 42.5,4 50.5,6 54,9.5 54,17.5 53,18.5 52,25.5 47,35.5 39.5,44 35.5,45 25.5,41 12.5,40 11.5,39 4.5,39",
+        ridge: "12,30,11 20,22,17 31,16,18 41,14,13",
+        sides: "pillow",
+        bolts: "28,4.5 50.5,10.5 5,35.5 36.5,41.5",
+      },
+      {
+        outline:
+          "52,4.5 52,9.5 51,10.5 50,15.5 41,33.5 35.5,39 16.5,39 15.5,38 11.5,38 6.5,36 2,31.5 2,23.5 3,22.5 3,19.5 6,14.5 11.5,9 22.5,5 30.5,4 31.5,3 37.5,3 38.5,2 48.5,2",
+        ridge: "10,27,11 18,19,17 29,15,18 40,12,12",
+        sides: "pillow",
+        bolts: "49.5,5.5 36,35.5",
+      },
+      {
+        outline:
+          "47,4.5 47,8.5 43,15.5 43,17.5 39,24.5 39,26.5 37,30.5 34.5,33 31.5,33 30.5,34 14.5,34 13.5,33 7.5,33 2,28.5 3,19.5 7,13.5 12.5,8 14.5,8 24.5,4 30.5,4 31.5,3 35.5,3 36.5,2 43.5,2",
+        ridge: "9,26,9 16,19,15 27,14,16 37,10,10",
+        sides: "pillow",
+        bolts: "43.5,6.5 32.5,29.5",
+      },
+      {
+        outline:
+          "51,6.5 51,9.5 45,18.5 39,24.5 39,25.5 28.5,35 24.5,35 23.5,34 18.5,33 13.5,30 11.5,30 9.5,28 6.5,27 2,22.5 3,18.5 5.5,16 24.5,7 31.5,2 46.5,3",
+        ridge: "9,20,7 19,17,12 30,13,14 40,10,10",
+        sides: "pillow",
+        bolts: "33.5,4.5 47,7 4.5,21.5 28.5,31",
+      },
+      {
+        outline:
+          "2,26.5 2,22.5 7,13.5 18.5,2 25.5,2 26.5,3 31.5,4 35,6.5 36,11.5 35,12.5 34,19.5 31,25.5 27.5,29 23.5,31 10.5,31 9.5,30 4.5,29",
+        ridge: "10,23,9 15,17,13 21,12,14 27,9,9",
+        sides: "pillow",
+        bolts: "19.5,5.5",
+      },
+      {
+        outline:
+          "2,21.5 2,18.5 5,14.5 5,12.5 14.5,2 20.5,2 21.5,3 23.5,3 29.5,6 33,9.5 33,16.5 32,17.5 31,23.5 29,27.5 25.5,31 17.5,31 11.5,28 9.5,28",
+        ridge: "11,18,11 16,14,14 23,12,11",
+        sides: "pillow",
+        bolts: "15.5,5 29.5,10.5 23.5,28.5",
+      },
+      {
+        outline:
+          "32,9.5 32,16.5 28,24.5 24.5,28 22.5,28 21.5,29 11.5,29 8.5,27 6.5,27 3,23.5 3,21.5 2,20.5 2,11.5 4,6.5 7.5,3 9.5,3 10.5,2 22.5,3 28.5,6",
+        ridge: "12,14,12 17,14,14 21,14,12",
+        sides: "pillow",
+      },
+      {
+        outline:
+          "2,23.5 2,19.5 7.5,14 16.5,9 23.5,2 28.5,2 36.5,6 40,9.5 40,12.5 36,18.5 31.5,23 25.5,26 21.5,26 20.5,27 6.5,27",
+        ridge: "9,21,7 17,17,11 25,12,12 32,10,8",
+        sides: "pillow",
+        bolts: "24.5,5 37,11.5",
+      },
+    ],
+  },
+};
+for (const [setId, set] of Object.entries(SCULPTED_SETS)) {
+  const toRgb = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+  const ramp = set.ramp.map(toRgb);
+  const under = toRgb(set.under);
+  set.holds.forEach((texts, i) => {
+    const hold = { ...texts };
+    for (const key of ["outline", "ridge", "peaks", "faces", "bolts"]) hold[key] = numbers(texts[key]);
+    hold.dish = numbers(texts.dish)[0];
+    hold.shine = numbers(texts.shine)[0];
+    const width = Math.max(...hold.outline.map((p) => p[0])) - Math.min(...hold.outline.map((p) => p[0]));
+    let mesh = null;
+    HOLD_MODELS[`${setId}_${i + 1}`] = {
+      ramp,
+      under,
+      gloss: set.gloss,
+      cm: width * set.cmPerPixel,
+      get mesh() {
+        return (mesh =
+          mesh || finishMesh(hold.peaks.length ? facetedMesh(hold) : sculptedMesh(hold), hold.bolts, shineLine(hold)));
+      },
+    };
+  });
+}
+
 const HOLD_SETS = {
   ocean_slopers: {
     id: "ocean_slopers",
@@ -3230,7 +3679,8 @@ const NUDGE_RADIUS = 24; // wall pixels
 const findFreeSpot = (def, sprite, item, taken, x, y, rot) => {
   const [gw, gh] = def.grid;
   const size = renderHold(sprite, item, def, x, y, rot);
-  for (let radius = 0; radius <= NUDGE_RADIUS; radius++) {
+  const reach = Math.max(NUDGE_RADIUS, size.w, size.h); // big holds may have to move further
+  for (let radius = 0; radius <= reach; radius++) {
     const steps = radius ? Math.max(8, radius * 4) : 1;
     for (let i = 0; i < steps; i++) {
       const a = (i / steps) * Math.PI * 2;
@@ -3314,7 +3764,21 @@ const usePlacedHolds = (data, def) => {
       placed
         .map((p) => ({ ...p, sprite: spriteCache.get(p.item.image)?.sprite }))
         .filter((p) => p.sprite)
-        .map((p) => ({ ...p, render: renderHold(p.sprite, p.item, def, p.hold.x, p.hold.y, p.hold.rot) })),
+        .map((p) => {
+          const draw = (x, y) => renderHold(p.sprite, p.item, def, x, y, p.hold.rot);
+          let { x, y } = p.hold;
+          let render = draw(x, y);
+          // Sets that became 3D grew to real sizes, so one placed near an edge
+          // back when it was small may need to move in to stay on the board.
+          // Twice, as a hold's outline changes a little with where it is.
+          for (let i = 0; i < 2 && HOLD_MODELS[p.item.itemId]; i++) {
+            const [cx, cy] = clampToFace(def, render, x, y);
+            if (Math.hypot((cx - x) * def.grid[0], (cy - y) * def.grid[1]) < 2) break;
+            [x, y] = [cx, cy];
+            render = draw(x, y);
+          }
+          return { ...p, hold: { ...p.hold, x, y }, render };
+        }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data.wallHolds, data.loot, def, version]
   );
@@ -3661,11 +4125,18 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD }, describ
   };
   /* Draws a 3D hold centred on pixel (cx, cy). Same result shape as renderHold. */
   const renderModelHold = (model, id, metres, cx, cy, rot) => {
-    const mesh = (meshes[id] = meshes[id] || meshFromHeight(model.height, HOLD_CELLS));
+    const mesh = (meshes[id] = meshes[id] || (model.height ? meshFromHeight(model.height, HOLD_CELLS) : model.mesh));
     const k = metres / mesh.width;
     const c = boardHit((cx + 0.5) * SS, (cy + 0.5) * SS, 0);
     const cos = Math.cos((rot * Math.PI) / 180);
     const sin = Math.sin((rot * Math.PI) / 180);
+    // A point of the mesh, out in the scene.
+    const place = (x, y, z) => {
+      const u = (x * cos + y * sin) * k;
+      const v = (y * cos - x * sin) * k;
+      const out = z * k + 0.002;
+      return [c[0] + u, c[1] + upB[1] * v + nB[1] * out, c[2] + upB[2] * v + nB[2] * out];
+    };
     const count = mesh.points.length / 3;
     const world = [];
     const flat = [];
@@ -3677,12 +4148,7 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD }, describ
       y1 = -Infinity;
     for (let i = 0; i < count; i++) {
       if (!used[i]) continue;
-      const mx = mesh.points[i * 3] * k;
-      const my = mesh.points[i * 3 + 1] * k;
-      const mz = mesh.points[i * 3 + 2] * k + 0.002;
-      const u = mx * cos + my * sin;
-      const v = my * cos - mx * sin;
-      world[i] = [c[0] + u, c[1] + upB[1] * v + nB[1] * mz, c[2] + upB[2] * v + nB[2] * mz];
+      world[i] = place(mesh.points[i * 3], mesh.points[i * 3 + 1], mesh.points[i * 3 + 2]);
       const q = (flat[i] = projectSample(world[i]));
       x0 = Math.min(x0, q[0]);
       x1 = Math.max(x1, q[0]);
@@ -3726,10 +4192,26 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD }, describ
           }
         }
         if (list.length * 2 < SS * SS) continue;
-        data.set([...model.ramp[4], 255], (y * w + x) * 4);
+        let own = model.ramp[4];
+        if (model.under) {
+          // Some sets are painted a cooler or deeper color underneath.
+          const up = list.reduce((sum, q) => sum + dot(q.n, upB), 0) / list.length;
+          own = mix3(own, model.under, smoothstep(0.05, -0.6, up));
+        }
+        data.set([...own, 255], (y * w + x) * 4);
         samples[y * w + x] = list;
       }
     }
+    // Painted details: the bright line along a ridge, and bolt holes.
+    const paintDot = (point, color) => {
+      const q = projectSample(place(...point));
+      const sx = Math.floor(q[0]) - left * SS;
+      const sy = Math.floor(q[1]) - top * SS;
+      const o = Math.floor(sy / SS) * w + Math.floor(sx / SS);
+      if (samples[o] && q[2] > inv[sy * sw + sx] * 0.985) data.set(color, o * 4);
+    };
+    (mesh.shine || []).forEach((point) => paintDot(point, model.ramp[6]));
+    (mesh.bolts || []).forEach((point) => paintDot(point, model.ramp[0]));
     const cut = trimRender({ left, top, w, h, data, shadow: null });
     const kept = Array.from(
       { length: cut.w * cut.h },
