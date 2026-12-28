@@ -14567,8 +14567,9 @@ const createGym = () =>
       const [bu, bv] = [((u + 9) % 0.2) - 0.1, ((v + 9) % 0.2) - 0.1];
       return Math.hypot(bu, bv) < 0.013 ? mix3(own, P.black, 0.45) : own;
     };
-    // The light board, tilted out over the mats on the right.
-    const led = wallFacet([[0.66, 0.34, -2.35], [1.62, 0.34, -1.8], [1.62, 2.56, -1.15], [0.66, 2.56, -1.7]]);
+    // The light board, tilted out over the mats on the right. Its corners
+    // make a true rectangle, or its holds would stray off it.
+    const led = wallFacet([[0.82, 0.34, -2.35], [1.78, 0.34, -1.8], [1.457, 2.56, -1.236], [0.497, 2.56, -1.786]]);
     const [ledW, ledH] = [1.1, 2.3];
     const GRID = [];
     for (let row = 0; row < 11; row++)
