@@ -426,10 +426,10 @@ const CHEST_TIERS = {
    How each one looks is in LIVING_WALLS. */
 const WALL_DEFS = {
   backyard: { key: "backyard", label: "BACKYARD", unlockLevel: 0 },
-  basement: { key: "basement", label: "BASEMENT", unlockLevel: 5 },
-  beachside: { key: "beachside", label: "BEACHSIDE", unlockLevel: 10 },
-  mountaintop: { key: "mountaintop", label: "MOUNTAIN TOP", unlockLevel: 15 },
-  space: { key: "space", label: "SPACE", unlockLevel: 20 },
+  basement: { key: "basement", label: "BASEMENT", unlockLevel: 8 },
+  beachside: { key: "beachside", label: "BEACHSIDE", unlockLevel: 16 },
+  mountaintop: { key: "mountaintop", label: "MOUNTAIN TOP", unlockLevel: 23 },
+  space: { key: "space", label: "SPACE", unlockLevel: 30 },
 };
 const WALL_ORDER = ["backyard", "basement", "beachside", "mountaintop", "space"];
 
@@ -3861,7 +3861,20 @@ const HOLD_SET_ORDER = ["ocean_slopers", "cherry_breakers", "soft_venom", "honey
 /* Given away once: takes over the shop's set slot, free, until claimed. */
 const GIFT_SET = "blood_orange";
 const giftPending = (data) => !(data.claimedGifts || []).includes(GIFT_SET);
-
+/* The gift can be handed back, for no coins. This is what goes: one of each
+   hold, as the same set can be bought later on too. */
+const giftedHolds = (data) =>
+  giftPending(data)
+    ? []
+    : HOLD_SETS[GIFT_SET].holds.map((hold) => data.loot.find((i) => i.tier === "shop" && i.itemId === hold.id)).filter(Boolean);
+const returnGift = (data) => {
+  const gone = new Set(giftedHolds(data).map((i) => i.id));
+  return {
+    ...data,
+    loot: data.loot.filter((i) => !gone.has(i.id)),
+    wallHolds: (data.wallHolds || []).filter((w) => !gone.has(w.lootItemId)),
+  };
+};
 
 /* Merges the built-in GEAR_CATALOG with anything the user has added
    themselves via the in-app item manager (data.customItems). Custom
@@ -4779,11 +4792,16 @@ const migrateNames = (data) => ({
   loot: data.loot.map((i) => (i.slot === "shoes" && i.itemId && RENAMED[i.name] ? { ...i, name: RENAMED[i.name] } : i)),
 });
 
+/* Walls used to open at lower levels. One that already had holds on it then
+   stays open, or they'd be stuck there. Worked out once per save. */
+const migrateOpenWalls = (data) =>
+  data.openWalls ? data : { ...data, openWalls: [...new Set(data.wallHolds.map((w) => w.wallId || "backyard"))] };
+
 const isValidSave = (d) => !!d && typeof d === "object" && !!d.profile && Array.isArray(d.entries);
 
 /* Everything a stored or imported save goes through before use. */
 const migrateSave = (data) =>
-  [migrateStarterLootTier, migrateOpenedChests, migrateRetiredHolds, migrateSetPictures, migrateNames].reduce(
+  [migrateStarterLootTier, migrateOpenedChests, migrateRetiredHolds, migrateSetPictures, migrateNames, migrateOpenWalls].reduce(
     // In this order: opened chests may be counted from holds that go next.
     (save, migrate) => migrate(save),
     { ...data, sessions: data.sessions || [] }
@@ -5042,22 +5060,45 @@ export default function CrimpQuest() {
   const [page, setPage] = useState("home");
   /* The menu is one step back in the browser's history, so the phone's own
      back gesture leads there too. */
-  const openPage = (id) => {
-    window.history.pushState({ page: id }, "");
+  const iris = useRef(null);
+  const moving = useRef(false);
+  const pageRef = useRef(page);
+  const travel = async (id, go) => {
+    if (moving.current) return;
+    moving.current = true;
+    await iris.current?.close(id);
+    go();
+  };
+  const show = (id) => {
+    if (pageRef.current === id) moving.current = false;
+    pageRef.current = id;
     setPage(id);
     window.scrollTo(0, 0);
   };
+  const openPage = (id) =>
+    travel(id, () => {
+      window.history.pushState({ page: id }, "");
+      show(id);
+    });
   // From one page to another: the menu stays one step back.
-  const switchPage = (id) => {
-    window.history.replaceState({ page: id }, "");
-    setPage(id);
-    window.scrollTo(0, 0);
-  };
+  const switchPage = (id) =>
+    travel(id, () => {
+      window.history.replaceState({ page: id }, "");
+      show(id);
+    });
+  const back = () => travel("home", () => window.history.back());
   useEffect(() => {
-    const onPop = () => setPage("home");
+    const onPop = () => {
+      if (pageRef.current !== "home" && !moving.current) iris.current?.cover("home");
+      show("home");
+    };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
+  useEffect(() => {
+    moving.current = false;
+    iris.current?.open();
+  }, [page]);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState(null);
@@ -5231,7 +5272,7 @@ export default function CrimpQuest() {
             color: C.gold,
             fontSize: 12,
             textAlign: "center",
-            padding: 60,
+            padding: `calc(${SAFE_TOP} + 60px) 60px`,
           }}
         >
           LOADING<span className="cq-blink">_</span>
@@ -5243,58 +5284,38 @@ export default function CrimpQuest() {
   if (loadError) {
     return (
       <Shell>
-        <LoadError rawSave={loadError.rawSave} onRetry={load} onStartFresh={startFresh} />
+        <div style={{ padding: `calc(${SAFE_TOP} + 20px) 14px 40px` }}>
+          <LoadError rawSave={loadError.rawSave} onRetry={load} onStartFresh={startFresh} />
+        </div>
       </Shell>
     );
   }
 
+  const over = (
+    <>
+      {xpToast && <XPToast toast={xpToast} onDone={() => setXpToast(null)} />}
+      <LevelUpReveal info={levelUp} onClose={() => setLevelUp(null)} />
+    </>
+  );
+  // The iris keeps its place in the tree, so it can close on one page and open on another.
   if (page === "home") {
     return (
       <Shell>
+        <Iris control={iris} />
         <MainMenu {...{ data, bw, persist, trainingLevel, trainingPct, err }} onGo={openPage} />
-        {xpToast && <XPToast toast={xpToast} onDone={() => setXpToast(null)} />}
-        <LevelUpReveal info={levelUp} onClose={() => setLevelUp(null)} />
+        {over}
       </Shell>
     );
   }
 
-  const back = () => window.history.back();
   return (
     <Shell>
-      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 14 }}>
-        <button
-          className="cq-btn"
-          onClick={back}
-          style={{ ...pixelFont(9, C.bone), padding: "11px 12px 10px 9px", background: C.panel, border: `2px solid ${C.panelHi}`, cursor: "pointer" }}
-        >
-          ◀ MENU
-        </button>
-        <h1 style={{ ...pixelFont(13, C.bone), flex: 1, margin: 0 }}>{PAGE_NAMES[page]}</h1>
-        <span style={{ ...pixelFont(10, C.gold), whiteSpace: "nowrap" }}>
-          <CoinIcon /> {data.coins ?? 50}
-        </span>
-      </div>
-
-      {err && (
-        <div
-          style={{
-            fontFamily: "'VT323', monospace",
-            fontSize: 17,
-            color: C.red,
-            background: C.bgDeep,
-            border: `2px solid ${C.red}`,
-            padding: 10,
-            marginBottom: 12,
-          }}
-        >
-          {err}
-        </div>
-      )}
-
-      {page === "items" && <ItemsPage data={data} persist={persist} onBack={back} />}
+      <Iris control={iris} />
+      <PageBar title={PAGE_NAMES[page]} coins={data.coins ?? 50} err={err} solid={page === "wall"} onBack={back} />
+      {page === "items" && <ItemsPage data={data} persist={persist} />}
       {page === "profile" && <ProfileTab data={data} bw={bw} persist={persist} />}
       {page === "stats" && (
-        <>
+        <StatsTab data={data} bw={bw} persist={persist} rank={level}>
           <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.gold}>
             <div
               style={{
@@ -5378,35 +5399,16 @@ export default function CrimpQuest() {
               From logging sessions, hitting new ranks, and training consistency — separate from Rank Level.
             </div>
           </Panel>
-          <StatsTab data={data} bw={bw} persist={persist} />
-          <div
-            style={{
-              fontFamily: "'VT323', monospace",
-              fontSize: 15,
-              color: C.boneDim,
-              marginTop: 24,
-              borderTop: `2px solid ${C.panel}`,
-              paddingTop: 12,
-              lineHeight: 1.5,
-            }}
-          >
-            Ranks marked YOUR OWN SCALE are invented for motivation — they're not
-            population data. The V-grade ladder is derived from a third-party
-            reconstruction of Lattice's chart, converted with your assumed 0.90
-            edge coefficient. Treat all of it as a training signal, not a ranking.
-          </div>
-        </>
+        </StatsTab>
       )}
       {page === "wall" && <WallTab data={data} persist={persist} trainingLevel={trainingLevel} />}
       {page === "shop" && <ShopTab data={data} persist={persist} />}
-      {page === "timer" && <TimerTab />}
+      {page === "timer" && <TimerTab data={data} />}
       {page === "log" && <LogTab data={data} persist={persist} onGym={() => switchPage("gym")} />}
       {page === "gym" && <GymTab data={data} bw={bw} persist={persist} onDone={back} />}
-      {page === "quests" && <QuestsTab data={data} bw={bw} persist={persist} />}
-      {page === "charts" && <ChartsTab data={data} bw={bw} />}
-
-      {xpToast && <XPToast toast={xpToast} onDone={() => setXpToast(null)} />}
-      <LevelUpReveal info={levelUp} onClose={() => setLevelUp(null)} />
+      {page === "quests" && <QuestsTab data={data} bw={bw} persist={persist} onChest={() => switchPage("profile")} />}
+      {page === "charts" && <ChartsPage data={data} bw={bw} />}
+      {over}
     </Shell>
   );
 }
@@ -5415,14 +5417,7 @@ export default function CrimpQuest() {
 
 function Shell({ children }) {
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        background: C.bg,
-        padding: "20px 14px 40px",
-        position: "relative",
-      }}
-    >
+    <div style={{ minHeight: "100vh", background: C.bg, position: "relative" }}>
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap');
         .cq-blink { animation: cqblink 1s steps(2) infinite; }
@@ -5448,6 +5443,23 @@ function Shell({ children }) {
         @keyframes cqtoastin { from { transform: translateY(20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
         .cq-toast-out { animation: cqtoastout 0.4s ease-in forwards; }
         @keyframes cqtoastout { from { transform: translateY(0); opacity: 1; } to { transform: translateY(10px); opacity: 0; } }
+        /* A page arriving: the place first, then the rest slides in over it. */
+        .cq-arriving .cq-scene { animation: cqwalk 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) backwards; }
+        @keyframes cqwalk { from { transform: scale(1.22); } to { transform: none; } }
+        .cq-arriving .cq-sheet { animation: cqsheet 0.45s 0.08s cubic-bezier(0.2, 1.1, 0.35, 1) backwards; }
+        @keyframes cqsheet { from { transform: translateY(45vh); } to { transform: none; } }
+        .cq-arriving .cq-sheet > * { animation: cqrise 0.35s 0.32s ease-out backwards; }
+        .cq-arriving .cq-sheet > :nth-child(1) { animation-delay: 0.2s; }
+        .cq-arriving .cq-sheet > :nth-child(2) { animation-delay: 0.26s; }
+        @keyframes cqrise { from { transform: translateY(26px); opacity: 0; } to { transform: none; opacity: 1; } }
+        .cq-arriving .cq-from-top { animation: cqdrop 0.4s 0.1s cubic-bezier(0.2, 1.1, 0.35, 1) backwards; }
+        @keyframes cqdrop { from { transform: translateY(-140px); } to { transform: none; } }
+        .cq-arriving .cq-from-below > * { animation: cqlift 0.42s 0.24s cubic-bezier(0.2, 1.1, 0.35, 1) backwards; }
+        .cq-arriving .cq-from-below > :nth-child(2) { animation-delay: 0.12s; }
+        .cq-arriving .cq-from-below > :nth-child(3) { animation-delay: 0.18s; }
+        @keyframes cqlift { from { transform: translateY(300px); } to { transform: none; } }
+        /* Nothing moves until it can be seen. */
+        .cq-covered .cq-scene, .cq-covered .cq-sheet, .cq-covered .cq-sheet > *, .cq-covered .cq-from-top, .cq-covered .cq-from-below > * { animation-play-state: paused !important; }
         @media (prefers-reduced-motion: reduce) {
           .cq-blink { animation: none; }
           .cq-rays { animation: none; }
@@ -5457,11 +5469,205 @@ function Shell({ children }) {
         }
       `}</style>
       <div className="cq-scan" />
-      <div style={{ maxWidth: 560, margin: "0 auto", position: "relative", zIndex: 1 }}>
+      <div style={{ maxWidth: PAGE_WIDTH, margin: "0 auto", position: "relative", zIndex: 1 }}>{children}</div>
+    </div>
+  );
+}
+
+/* ------------------------------ PAGES ------------------------------- */
+/* Every page but the menu is a place at the top and a sheet of panels that
+   slides up over it. The bar floats above both, clear of the phone's own
+   clock and battery. */
+const PAGE_WIDTH = 560;
+const SAFE_TOP = "env(safe-area-inset-top, 0px)";
+const BAR_HEIGHT = 58; // px, without the safe area
+
+function PageBar({ title, coins, err, solid, onBack }) {
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 24);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+  const isSolid = solid || scrolled;
+  const glass = { background: MENU_GLASS, border: `2px solid ${C.panelHi}`, boxSizing: "border-box" };
+  return (
+    <div
+      style={{
+        ...{ position: "fixed", zIndex: 40, top: 0, left: 0, right: 0, margin: "0 auto", maxWidth: PAGE_WIDTH, boxSizing: "border-box" },
+        padding: `calc(${SAFE_TOP} + 8px) 12px 8px`,
+        background: isSolid ? "rgba(12,10,28,0.94)" : "linear-gradient(rgba(12,10,28,0.72), rgba(12,10,28,0))",
+        boxShadow: isSolid ? `0 3px 0 ${C.panelHi}` : "none",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 12, height: BAR_HEIGHT - 16 }}>
+        <button className="cq-btn" onClick={onBack} style={{ ...glass, ...pixelFont(9, C.bone), height: 40, padding: "0 12px 0 9px", cursor: "pointer" }}>
+          ◀ MENU
+        </button>
+        <h1 style={{ ...pixelFont(13, C.bone), flex: 1, margin: 0, textShadow: `2px 2px 0 ${C.bgDeep}` }}>{title}</h1>
+        <span style={{ ...glass, ...pixelFont(10, C.gold), display: "flex", alignItems: "center", gap: 6, height: 40, padding: "0 10px", whiteSpace: "nowrap" }}>
+          <CoinIcon /> {coins}
+        </span>
+      </div>
+      {err && <div style={{ ...textFont(17, C.red), background: C.bgDeep, border: `2px solid ${C.red}`, padding: 10, marginTop: 8 }}>{err}</div>}
+    </div>
+  );
+}
+
+/* `def` is the scene, `show` what it needs to know, and `spots` lie over it:
+   buttons and text. `overlap` is how many of its rows the sheet covers. Walls
+   have no ceiling to put the bar over, so they start `below` it. An `idle`
+   scene isn't drawn. */
+function Page({ def, show, renders = NO_HOLDS, spots, overlap = 6, below, idle, children }) {
+  const [width, height] = def.grid;
+  const sceneRef = useRef(null);
+  const isCovered = () => window.scrollY > sceneRef.current?.offsetHeight - BAR_HEIGHT;
+  return (
+    <div>
+      <div style={{ position: "sticky", top: 0, isolation: "isolate", paddingTop: below ? `calc(${SAFE_TOP} + ${BAR_HEIGHT}px)` : 0, background: C.bgDeep }}>
+        <div ref={sceneRef} style={{ position: "relative", aspectRatio: `${width} / ${height}`, overflow: "hidden" }}>
+          <div className="cq-scene" style={{ position: "absolute", inset: 0 }}>
+            {!idle && <LivingWall key={def.key} def={def} renders={renders} show={show} isCovered={isCovered} />}
+            {spots}
+          </div>
+        </div>
+      </div>
+      <div
+        className="cq-sheet"
+        style={{
+          position: "relative",
+          minHeight: "40vh",
+          // Both are as wide as the page, so this keeps to the scene's pixels.
+          marginTop: `${(-100 * overlap) / width}%`,
+          padding: "16px 14px calc(40px + env(safe-area-inset-bottom, 0px))",
+          borderTop: `4px solid ${mixHex(def.floor || C.panelHi, "#ffffff", 0.28)}`,
+          background: `linear-gradient(${mixHex(def.floor || C.panelHi, C.bg, 0.45)}, ${C.bg} 340px)`,
+          boxShadow: "0 -5px 0 rgba(12,10,28,0.4)",
+        }}
+      >
         {children}
       </div>
     </div>
   );
+}
+const mixHex = (a, b, t) => "#" + mix3(hexColor(a), hexColor(b), t).map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
+
+/* What closes over one page and opens on the next: a circle of big pixels
+   that starts where the finger was. It stays shut until the new place has
+   been built, with the page's icon to look at. `control` gets close(id),
+   cover(id) and open(). */
+const IRIS_CELL = 9; // px
+const IRIS_CLOSE_MS = 210;
+const IRIS_OPEN_MS = 380;
+const IRIS_PATIENCE_MS = 2500;
+const PAGE_ICONS = { quests: "boss", gym: "power", items: "body", profile: "movement" };
+function Iris({ control }) {
+  const canvasRef = useRef(null);
+  const finger = useRef(null);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const root = document.documentElement;
+    let run = 0; // only the latest animation draws
+    let icon = null;
+    let leaving = 0;
+    const down = (e) => (finger.current = { x: e.clientX, y: e.clientY, at: performance.now() });
+    window.addEventListener("pointerdown", down, true);
+
+    const paint = (share, [cx, cy], t = 0) => {
+      const [w, h] = [Math.ceil(window.innerWidth / IRIS_CELL), Math.ceil(window.innerHeight / IRIS_CELL)];
+      if (canvas.width !== w || canvas.height !== h) Object.assign(canvas, { width: w, height: h });
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, w, h);
+      const [x0, y0] = [cx / IRIS_CELL, cy / IRIS_CELL];
+      const radius = share * Math.max(...[0, w].flatMap((x) => [0, h].map((y) => Math.hypot(x - x0, y - y0))));
+      for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++) {
+          const d = Math.hypot(x + 0.5 - x0, y + 0.5 - y0);
+          if (d < radius) continue;
+          ctx.fillStyle = share > 0 && d < radius + 1.2 ? C.magenta : C.bgDeep;
+          ctx.fillRect(x, y, 1, 1);
+        }
+      if (share > 0 || !icon) return;
+      // the icon hops while it waits
+      const rows = MENU_ICONS[icon];
+      const hop = Math.round(2 * Math.abs(Math.sin(t / 170)));
+      const [ix, iy] = [(w - rows[0].length) >> 1, ((h - rows.length) >> 1) - hop];
+      rows.forEach((row, j) =>
+        [...row].forEach((ch, i) => {
+          if (ch === ".") return;
+          ctx.fillStyle = ch === "w" ? C.bone : C.magenta;
+          ctx.fillRect(ix + i, iy + j, 1, 1);
+        })
+      );
+    };
+    const animate = (ms, frame) =>
+      new Promise((done) => {
+        const mine = ++run;
+        const start = performance.now();
+        const tick = () => {
+          if (mine !== run) return done(false);
+          const k = Math.min(1, (performance.now() - start) / ms);
+          frame(k);
+          if (k < 1) requestAnimationFrame(tick);
+          else done(true);
+        };
+        tick();
+      });
+    const shut = (id) => {
+      run++;
+      clearTimeout(leaving);
+      icon = PAGE_ICONS[id] || (MENU_ICONS[id] ? id : null);
+      canvas.style.display = "block";
+      root.classList.add("cq-covered", "cq-arriving");
+    };
+    control.current = {
+      close: async (id) => {
+        if (isCalm()) return;
+        const recent = finger.current && performance.now() - finger.current.at < 1000;
+        const from = recent ? [finger.current.x, finger.current.y] : [window.innerWidth / 2, window.innerHeight / 2];
+        icon = null;
+        canvas.style.display = "block";
+        // A hidden page gets no frames, and must not wait for them.
+        await Promise.race([animate(IRIS_CLOSE_MS, (k) => paint((1 - k) ** 1.5, from)), new Promise((done) => setTimeout(done, IRIS_CLOSE_MS * 3))]);
+        shut(id);
+        paint(0, from);
+      },
+      cover: (id) => {
+        if (isCalm()) return;
+        shut(id);
+        paint(0, [0, 0]);
+      },
+      open: async () => {
+        if (canvas.style.display !== "block") return;
+        let ready = false;
+        const onReady = () => (ready = true);
+        window.addEventListener(SCENE_READY, onReady, { once: true });
+        const start = performance.now();
+        while (!ready && performance.now() - start < IRIS_PATIENCE_MS) {
+          const t = performance.now() - start;
+          if (t > 160) paint(0, [0, 0], t); // quick ones don't need the icon
+          await new Promise((done) => setTimeout(done, 40));
+        }
+        window.removeEventListener(SCENE_READY, onReady);
+        root.classList.remove("cq-covered");
+        canvas.style.pointerEvents = "none";
+        const middle = [window.innerWidth / 2, window.innerHeight * 0.3];
+        const finished = await Promise.race([animate(IRIS_OPEN_MS, (k) => paint(Math.max(0.001, k * k * (3 - 2 * k)), middle)), new Promise((done) => setTimeout(() => done(true), IRIS_OPEN_MS * 3))]);
+        canvas.style.pointerEvents = "auto";
+        if (!finished) return;
+        canvas.style.display = "none";
+        leaving = setTimeout(() => root.classList.remove("cq-arriving"), 900);
+      },
+    };
+    return () => {
+      run++;
+      clearTimeout(leaving);
+      root.classList.remove("cq-covered", "cq-arriving");
+      window.removeEventListener("pointerdown", down, true);
+    };
+  }, [control]);
+  return <canvas ref={canvasRef} data-iris="" aria-hidden="true" style={{ position: "fixed", inset: 0, width: "100%", height: "100%", zIndex: 300, display: "none", imageRendering: "pixelated" }} />;
 }
 
 /* ------------------------- WALL RENDERING --------------------------- */
@@ -6335,6 +6541,7 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
   const f = {
     W,
     H,
+    CAM,
     frame,
     project,
     /* True where nothing solid stands, so the sky shows. */
@@ -12695,6 +12902,10 @@ const CLIMBER_ARMS = {
     [-1, -0.1, 0.1, 0.02, 1, 0.12],
     [1, -0.1, 0.1, -0.02, 1, 0.12],
   ],
+  hang: [
+    [-0.42, 1, 0.12, 0.06, 1, 0.02],
+    [0.42, 1, 0.12, -0.06, 1, 0.02],
+  ],
   cheer: [
     [-0.7, 0.75, 0.1, -0.25, 1, 0.1],
     [0.7, 0.75, 0.1, 0.25, 1, 0.1],
@@ -13032,7 +13243,7 @@ const LIVING_WALLS = {
 
 /* Scenes are built when first shown. Each takes a good few megabytes, so
    only the latest couple are kept. */
-const SCENES_KEPT = 2;
+const SCENES_KEPT = 3;
 const scenes = new Map();
 const getScene = (def, unfinished = false) => {
   const scene = scenes.get(def.key) || def.create();
@@ -13313,14 +13524,20 @@ const drawWindowView = (f, project, window, T, t) => {
   }
 };
 
+/* World to pixels, for a view. */
+const viewPixel = ({ width, camera }, [x, y, z]) => {
+  const k = camera.f / (camera.z - z);
+  return [width / 2 + x * k, camera.horizon - (y - camera.y) * k];
+};
+
 /* ---------------------------- LIVING SHOP --------------------------- */
 /* Billy's shop: the featured set hangs on the pegboard, the day's holds sit
    in the counter, and Billy stands in between. Runs on the same engine as the
    walls, with the pegboard as its board. */
 const SHOP_VIEW = {
   width: 240,
-  height: 308,
-  camera: { y: 1.5, z: 6.4, f: 500, horizon: 150 },
+  height: 356,
+  camera: { y: 1.5, z: 6.4, f: 500, horizon: 198 },
   board: { w: 1.72, len: 1.62, y: 1.18, lean: 0 },
   holdCells: 52, // holds hang larger here than on a wall
 };
@@ -13332,12 +13549,7 @@ const SHOP = {
   perShelf: 5,
   billy: [-0.7, 0.62], // x, z
 };
-/* World to shop pixels. */
-const shopPixel = ([x, y, z]) => {
-  const { width, camera } = SHOP_VIEW;
-  const k = camera.f / (camera.z - z);
-  return [width / 2 + x * k, camera.horizon - (y - camera.y) * k];
-};
+const shopPixel = (p) => viewPixel(SHOP_VIEW, p);
 /* Where the nth hold stands in the counter, and how much room it has. */
 const shopSlot = (n) => {
   const { counter, shelves, tags, perShelf } = SHOP;
@@ -13381,7 +13593,9 @@ const TINY = {
   B: "110101110101110",
   C: "011100100100011",
   E: "111100110100111",
+  F: "111100110100100",
   G: "011100101101011",
+  H: "101101111101101",
   I: "111010010010111",
   K: "101101110101101",
   M: "101111111101101",
@@ -13393,6 +13607,10 @@ const TINY = {
   U: "101101101101111",
   V: "101101101101010",
   W: "101101111111101",
+  X: "101101010101101",
+  Y: "101101010010010",
+  "?": "110001010000010",
+  " ": "000000000000000",
 };
 const tinyText = (text, put) =>
   [...text].forEach((ch, n) =>
@@ -13523,7 +13741,7 @@ const createShop = () =>
       box(MUG[0] + 0.05, MUG[0] + 0.085, top + 0.03, top + 0.09, 1.37, 1.39, "cream");
       // the lamp over Billy
       beam([LAMP.x, 2.86, LAMP.z], [LAMP.x, LAMP.y, LAMP.z], 0.04, "shade", 0.13);
-      beam([LAMP.x, 3.4, LAMP.z], [LAMP.x, 2.86, LAMP.z], 0.008, "black");
+      beam([LAMP.x, 4.2, LAMP.z], [LAMP.x, 2.86, LAMP.z], 0.008, "black");
     };
 
     const lamps = [
@@ -13678,9 +13896,9 @@ const createShop = () =>
   });
 const SHOP_DEF = {
   key: "shop",
+  floor: "#4a3560",
   create: createShop,
   grid: [SHOP_VIEW.width, SHOP_VIEW.height],
-  aspect: `${SHOP_VIEW.width} / ${SHOP_VIEW.height}`,
 };
 
 /* ------------------------------- STAGE ------------------------------ */
@@ -13733,17 +13951,21 @@ const CLIMBER_MOODS = {
   admire: { look: "down", seconds: 1.6 },
 };
 /* The climber standing at pixel `at`, `scale` pixels per metre. Returns what
-   draws them: `tint` is the light on them, white if left out. */
+   draws them: `tint` is the light on them, white if left out. They can hang
+   by their hands, or stand `shift` pixels from their place. */
+const HANG_LIFT = 0.16; // metres between their feet and the floor
 const stageClimber = ({ at, scale }) => {
-  const [standX, standY] = at.map(Math.round);
+  const [homeX, homeY] = at.map(Math.round);
   const u = scale / 95;
   const size = { w: 2 * Math.round(62 * u), h: Math.round(170 * u) };
   const climber = createClimber({ ...size, scale, feet: size.h - 8, light: [-0.45, 0.8, 0.62] });
-  return (f, { look, gear, mood, since }, t, wind, tint) => {
+  return (f, { look, gear, mood, since, hanging, shift = [0, 0] }, t, wind, tint) => {
     climber.dress(look, gear);
+    const [standX, ground] = [homeX + shift[0], homeY];
+    const standY = homeY + shift[1] - (hanging ? Math.round(HANG_LIFT * scale) : 0);
     for (let y = Math.floor(-4 * u); y <= 5 * u; y++)
       for (let x = Math.floor(-30 * u); x <= 34 * u; x++)
-        if (Math.hypot((x / u - 2) / 31, y / u / 4.6) < 1) f.pixel(standX + x, standY + y, SHADE, 0.38);
+        if (Math.hypot((x / u - 2) / 31, y / u / 4.6) < 1) f.pixel(standX + x, ground + y, SHADE, hanging ? 0.25 : 0.38);
     const busy = mood && since < CLIMBER_MOODS[mood].seconds;
     const doing = busy ? CLIMBER_MOODS[mood] : {};
     const glance = t % 17;
@@ -13751,7 +13973,7 @@ const stageClimber = ({ at, scale }) => {
     const hop = wind && doing.hop ? Math.round(4 * u * Math.abs(Math.sin(since * 8))) : 0;
     climber.draw(
       {
-        pose: doing.pose,
+        pose: hanging ? "hang" : doing.pose,
         look: doing.look || idle,
         joy: doing.joy,
         lift: wind && Math.sin(t * 1.8) > 0.2 ? 1 : 0,
@@ -13778,8 +14000,8 @@ const stageClimber = ({ at, scale }) => {
    name in neon, and a chest when there's one to open. */
 const DEN_VIEW = {
   width: 240,
-  height: 236,
-  camera: { y: 1.3, z: 6, f: 500, horizon: 100 },
+  height: 294,
+  camera: { y: 1.3, z: 6, f: 500, horizon: 158 },
   board: { w: 1.02, len: 0.78, y: 1.13, lean: 0 },
 };
 const DEN = {
@@ -13789,21 +14011,16 @@ const DEN = {
   chest: [1.02, 0, 0.75],
   signY: 2.17,
 };
-/* World to den pixels. */
-const denPixel = ([x, y, z]) => {
-  const { width, camera } = DEN_VIEW;
-  const k = camera.f / (camera.z - z);
-  return [width / 2 + x * k, camera.horizon - (y - camera.y) * k];
-};
+const denPixel = (p) => viewPixel(DEN_VIEW, p);
 
 /* Text as rows of true/false, in the app's own font. Anything it lacks
    letters for is drawn finer, so it stays readable. */
 const signTexts = {};
 const SIGN_FONT = "'Press Start 2P', monospace";
-const textPixels = (text) => {
+const textPixels = (text, widest = 212) => {
   const plain = /^[ -~]*$/.test(text);
   const ready = !document.fonts || document.fonts.check(`8px ${SIGN_FONT}`);
-  const key = `${text}|${ready}`;
+  const key = `${text}|${widest}|${ready}`;
   if (!signTexts[key]) {
     const size = plain ? 8 : 16;
     const ctx = document.createElement("canvas").getContext("2d");
@@ -13816,7 +14033,7 @@ const textPixels = (text) => {
     ctx.textBaseline = plain ? "top" : "middle";
     ctx.fillText(text, 0, plain ? 0 : h / 2);
     const { data } = ctx.getImageData(0, 0, w, h);
-    const zoom = plain && w * 2 <= 212 ? 2 : 1;
+    const zoom = plain && w * 2 <= widest ? 2 : 1;
     signTexts[key] = { w: w * zoom, h: h * zoom, lit: (x, y) => x >= 0 && y >= 0 && x < w * zoom && y < h * zoom && data[(Math.floor(y / zoom) * w + Math.floor(x / zoom)) * 4 + 3] > 110 };
   }
   return signTexts[key];
@@ -14004,9 +14221,9 @@ const createDen = () =>
   });
 const DEN_DEF = {
   key: "den",
+  floor: "#6b4430",
   create: createDen,
   grid: [DEN_VIEW.width, DEN_VIEW.height],
-  aspect: `${DEN_VIEW.width} / ${DEN_VIEW.height}`,
 };
 
 /* ---------------------------- HOME SCENES --------------------------- */
@@ -14021,12 +14238,7 @@ const HOME_VIEW = {
 const HOME_CHEST = [0.76, 0, 0.12];
 const HOME_SCALE = HOME_VIEW.camera.f / HOME_VIEW.camera.z; // pixels per metre where they stand
 const HOME_FEET = [HOME_VIEW.width / 2, HOME_VIEW.camera.horizon + HOME_VIEW.camera.y * HOME_SCALE];
-/* World to pixels, on the main menu. */
-const homePixel = ([x, y, z]) => {
-  const { width, camera } = HOME_VIEW;
-  const k = camera.f / (camera.z - z);
-  return [width / 2 + x * k, camera.horizon - (y - camera.y) * k];
-};
+const homePixel = (p) => viewPixel(HOME_VIEW, p);
 const homeClimber = () => stageClimber({ at: HOME_FEET, scale: HOME_SCALE });
 /* The light on the climber outdoors: that of the scene, but never too dark
    to see them. */
@@ -14042,7 +14254,7 @@ const outdoorTint = (T) => {
    in front of it. */
 const SKY_PARTS = 16; // frames to repaint it all
 const SKY_CELL = 2; // clouds come in squares of this many pixels
-const createSky = ({ W, H }, far) => {
+const createSky = ({ W, H, CAM }, far) => {
   const sky = new Float32Array(W * H * 3);
   const cloud = new Float32Array(Math.ceil(W / SKY_CELL));
   let frame = 0;
@@ -14051,7 +14263,7 @@ const createSky = ({ W, H }, far) => {
     const all = T !== lit;
     lit = T;
     frame++;
-    const base = HOME_VIEW.camera.horizon;
+    const base = CAM.horizon;
     const cloudLit = mix3(T.low, [1, 1, 1], 0.6 * (1 - T.night));
     const cloudDim = mix3(T.top, T.low, 0.6);
     for (let y = 0; y < H; y++) {
@@ -14118,12 +14330,12 @@ const rock = ({ tri, part }, [cx, cy, cz], [rx, ry, rz], seed, mat, rough = 0.2)
     }
 };
 /* Land from a height function: finer up close, wide enough to fill the view. */
-const landscape = ({ tri, part }, height, rows, mat, cols = 40) => {
+const landscape = ({ W, CAM, tri, part }, height, rows, mat, cols = 40) => {
   part();
-  const { z: eye } = HOME_VIEW.camera;
+  const reach = (W / 2 / CAM.f) * 1.134;
   const at = (row, col) => {
     const z = rows[row];
-    const x = ((col / cols) * 2 - 1) * (eye - z) * 0.27;
+    const x = ((col / cols) * 2 - 1) * (CAM.z - z) * reach;
     return [x, height(x, z), z];
   };
   for (let i = 0; i + 1 < rows.length; i++)
@@ -14170,7 +14382,7 @@ const drawFire = (f, [x, y, z], t, on) => {
     return k > 0 ? [1.35 * k, 0.7 * k, 0.26 * k] : null;
   });
   const [cx, floor, near] = f.project([x, y, z]);
-  const m = HOME_VIEW.camera.f * near; // pixels per metre
+  const m = f.CAM.f * near; // pixels per metre
   const [half, tall] = [0.15 * m, 0.4 * m];
   for (let j = 0; j < tall * 1.3; j++)
     for (let i = -Math.ceil(half * 1.3); i <= half * 1.3; i++) {
@@ -15133,6 +15345,1154 @@ const HOME_SCENES = Object.fromEntries(
   ])
 );
 
+/* ---------------------------- PAGE ROOMS ---------------------------- */
+/* Every page opens on a place of its own, drawn by the same engine as the
+   menu. The top rows of each are ceiling or sky: the page's title, and on a
+   phone the clock and battery, sit over them. `floor` tints the page below. */
+const PAGE_CEILING = 63; // rows that may be covered
+const pageRoom = (key, floor, height, camera, create) => {
+  const view = { width: 240, height, camera, board: { w: 1, len: 0.5, y: 1, lean: 0 } }; // the engine wants a board
+  return { key, floor, view, grid: [240, height], create: () => createScene(view, create) };
+};
+const TROPHY_HALL = { top: 1.16, low: 0.47 }; // height of its shelves
+const GYM_ZONES = ["movement", "power", "engine", "send", "test"];
+
+/* Small pictures and words, straight onto the frame. */
+const drawIcon = (f, name, x0, y0, size, color, light = [1, 1, 1], alpha = 1) => {
+  const paint = { w: light, a: color, d: SHADE };
+  MENU_ICONS[name].forEach((row, j) =>
+    [...row].forEach((ch, i) => {
+      if (paint[ch]) for (let b = 0; b < size; b++) for (let a = 0; a < size; a++) f.pixel(x0 + i * size + a, y0 + j * size + b, paint[ch], alpha);
+    })
+  );
+};
+const drawTiny = (f, text, cx, y, color) => {
+  const x0 = Math.round(cx - (text.length * 4 - 1) / 2);
+  tinyText(text, (x, dy) => f.pixel(x0 + x, y + dy, color));
+};
+const drawPatch = (f, x0, y0, w, h, color, alpha = 1) => {
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) f.pixel(x0 + x, y0 + y, color, alpha);
+};
+/* A hanging lantern's frame; its light is drawn each frame. */
+const hangLantern = ({ beam, box }, [x, y, z], top) => {
+  beam([x, y + 0.17, z], [x, top, z], 0.006, "black");
+  beam([x, y + 0.12, z], [x, y + 0.17, z], 0.07, "black", 0.025);
+  box(x - 0.05, x + 0.05, y - 0.03, y + 0.12, z - 0.05, z + 0.05, "flame", { glow: "lamp" });
+  for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) beam([x + a * 0.055, y - 0.04, z + b * 0.055], [x + a * 0.055, y + 0.13, z + b * 0.055], 0.007, "black");
+  box(x - 0.07, x + 0.07, y - 0.06, y - 0.03, z - 0.07, z + 0.07, "black");
+};
+const flicker = (t, wind, n = 0) => 1 + wind * 0.12 * (Math.sin(t * 7.3 + n * 5) * Math.sin(t * 4.1 + n));
+/* A rope laid in rings on something flat. */
+const ropePile = ({ beam }, [x, y, z], r, rings, mat, matB) => {
+  for (let ring = 0; ring < rings; ring++)
+    for (let n = 0; n < 18; n++) {
+      const at = (m) => {
+        const a = (m / 18) * 2 * Math.PI;
+        const q = r - (ring % 2) * 0.02;
+        return [x + Math.cos(a) * q, y + 0.018 + ring * 0.028, z + Math.sin(a) * q * 0.8];
+      };
+      beam(at(n), at(n + 1), 0.017, (n + ring) % 5 ? mat : matB);
+    }
+};
+
+/* ---- quests: the board in the climbers' lodge ---- */
+const QUEST_BOARD = { x: 1.06, y0: 0.96, y1: 2.03 };
+const QUEST_NOTES = {
+  boss: { x: 29, y: 71, w: 54, h: 92, lean: 0 },
+  slots: [0, 1, 2, 3, 4, 5].map((n) => ({
+    ...{ x: 90 + (n % 3) * 41 + [0, -1, 1, 1, 0, 0][n], y: 71 + Math.floor(n / 3) * 48 + [1, -1, 0, 0, 1, 0][n] },
+    ...{ w: 36, h: 43, lean: [0.03, -0.04, 0.02, -0.03, 0.04, 0][n] },
+  })),
+};
+const createQuestHall = (kit) => {
+  const { part, quad, box, beam, project } = kit;
+  const P = hexColors({
+    log: "#9a6242", logB: "#8a5539", logC: "#a86e4a", gap: "#4a2c2a", wood: "#b5764a", woodB: "#a4683f", woodD: "#6d4030", frame: "#8a5230", frameB: "#7a4629",
+    cork: "#c99a64", corkB: "#b98952", corkC: "#d8ab74", top: "#c98b50", topB: "#b97b45", black: "#241a30", steel: "#aeb6d0", red: "#d2483f", blue: "#3a7fc0",
+    cream: "#f2e6cf", rope: "#2fb5a8", ropeB: "#e8f0d8", helmet: "#ff8a3c", flame: "#ffcf6a", wax: "#f2e6cf", brass: "#d9a441", page: "#fbf4e2", ink: "#6d5a78",
+  });
+  const PLAIN = "woodD black steel red blue cream rope ropeB helmet flame wax brass ink gap".split(" ");
+  const materials = {
+    log: (x, y, z) => {
+      const grain = noise(x * 2.4 + Math.floor(y / 0.23) * 7, y * 34);
+      return grain > 0.66 ? P.logC : grain > 0.34 ? P.log : P.logB;
+    },
+    wood: (x, y, z) => (noise(x * 2 + z * 3, y * 14) > 0.55 ? P.woodB : P.wood),
+    frame: (x, y, z) => (noise(x * 9, y * 9) > 0.55 ? P.frameB : P.frame),
+    cork: (x, y) => {
+      const n = hash(Math.floor(x * 92), Math.floor(y * 92));
+      return n > 0.88 ? P.corkC : n < 0.14 ? P.corkB : P.cork;
+    },
+    top: (x, y, z) => (((z + 9) / 0.16) % 1 < 0.06 ? P.woodD : noise(x * 3, z * 22) > 0.55 ? P.topB : P.top),
+    front: (x, y) => (((x + 9) / 0.2) % 1 < 0.07 ? P.gap : noise(x * 24, y * 3) > 0.55 ? P.woodB : P.wood),
+    page: (x, y, z) => (((z + 9) / 0.022) % 1 < 0.35 && Math.abs(Math.abs(x) - 0.075) < 0.055 ? mix3(P.page, P.ink, 0.5) : P.page),
+    ...Object.fromEntries(PLAIN.map((name) => [name, () => P[name]])),
+  };
+  const { x: half, y0, y1 } = QUEST_BOARD;
+  const LANTERNS = [[-0.98, 2.24, 0.32], [0.98, 2.24, 0.32]];
+  const CANDLE = [-0.42, 0.95, 0.5];
+  const build = () => {
+    // walls of round logs
+    const R = 0.115;
+    for (let n = 0; n < 15; n++) {
+      part();
+      const y = n * R * 2 + R;
+      const at = (i) => {
+        const a = -Math.PI / 2 + (i / 6) * Math.PI;
+        return [y + Math.sin(a) * R, Math.cos(a) * R * 0.62 - R * 0.62];
+      };
+      for (let i = 0; i < 6; i++) quad([-2, at(i)[0], at(i)[1]], [2, at(i)[0], at(i)[1]], [2, at(i + 1)[0], at(i + 1)[1]], [-2, at(i + 1)[0], at(i + 1)[1]], "log");
+    }
+    // the board
+    box(-half, half, y0, y1, 0, 0.03, "cork");
+    box(-half - 0.06, half + 0.06, y1, y1 + 0.07, 0, 0.09, "frame");
+    box(-half - 0.06, half + 0.06, y0 - 0.07, y0, 0, 0.09, "frame");
+    for (const s of [-1, 1]) box(s > 0 ? half : -half - 0.06, s > 0 ? half + 0.06 : -half, y0, y1, 0, 0.08, "frame");
+    for (const s of [-1, 1]) for (const y of [y0 - 0.035, y1 + 0.035]) beam([s * (half + 0.03), y, 0.09], [s * (half + 0.03), y, 0.1], 0.014, "brass");
+    // a beam under the ceiling, and two ice axes over the board
+    box(-2, 2, 2.62, 2.8, 0.1, 0.42, "frame");
+    for (const s of [-1, 1]) {
+      const [low, high] = [[s * 0.42, 2.2, 0.05], [s * -0.3, 2.56, 0.07]];
+      beam(low, high, 0.016, s > 0 ? "red" : "blue");
+      beam(low, [low[0] + s * 0.05, low[1] - 0.026, 0.05], 0.01, "steel", 0.003);
+      beam(high, [high[0] - s * 0.03, high[1] - 0.12, 0.07], 0.016, "steel", 0.005);
+      beam(high, [high[0] + s * 0.1, high[1] + 0.035, 0.07], 0.018, "steel", 0.02);
+    }
+    LANTERNS.forEach((p) => hangLantern(kit, p, 3));
+    // the counter in front of it
+    box(-2, 2, 0.72, 0.78, 0.3, 0.86, "top");
+    part();
+    quad([-2, 0, 0.82], [2, 0, 0.82], [2, 0.72, 0.82], [-2, 0.72, 0.82], "front");
+    ropePile(kit, [-0.86, 0.78, 0.56], 0.15, 4, "rope", "ropeB");
+    // a helmet on the rope
+    rock(kit, [-0.86, 0.94, 0.56], [0.115, 0.085, 0.13], 5, "helmet", 0.03);
+    box(-0.98, -0.74, 0.895, 0.915, 0.46, 0.7, "black");
+    // the guest book, a candle and a mug
+    part();
+    for (const s of [-1, 1]) quad([0, 0.795, 0.42], [s * 0.15, 0.81, 0.42], [s * 0.15, 0.805, 0.66], [0, 0.79, 0.66], "page");
+    box(-0.165, 0.165, 0.78, 0.786, 0.41, 0.675, "red");
+    beam([CANDLE[0], 0.78, CANDLE[2]], [CANDLE[0], 0.79, CANDLE[2]], 0.055, "brass");
+    beam([CANDLE[0], 0.79, CANDLE[2]], [CANDLE[0], 0.9, CANDLE[2]], 0.02, "wax");
+    beam([0.36, 0.78, 0.5], [0.36, 0.88, 0.5], 0.042, "blue");
+    beam([0.4, 0.86, 0.5], [0.445, 0.83, 0.5], 0.008, "blue");
+    beam([0.445, 0.83, 0.5], [0.4, 0.8, 0.5], 0.008, "blue");
+  };
+  const lamps = [
+    { p: [0, 3, 3.1], aim: [0, 1.2, 0], power: 1.2, inner: 0.55, outer: 1.05, falloff: 0.04, color: [1, 0.88, 0.7] },
+  ];
+
+  /* ---- the notes ---- */
+  const PAPER = hexColor("#f6e9c8");
+  const OLD_PAPER = hexColor("#ead3a0");
+  const STAMP = hexColor("#2f9e58");
+  const drawPaper = (f, { x, y, w, h, lean }, paper, pin, { picked, done, ragged }) => {
+    const lift = picked ? 2 : 0;
+    const shift = (j) => Math.round((j - h / 2) * lean);
+    const torn = (i, j) => ragged && ((j === 0 || j === h - 1) && hash(i, j + x) > 0.6);
+    for (let j = 0; j < h; j++)
+      for (let i = 0; i < w; i++) if (!torn(i, j)) f.pixel(x + i + shift(j) + 2 + lift, y + j + 2 + lift, SHADE, 0.32);
+    for (let j = 0; j < h; j++)
+      for (let i = 0; i < w; i++) {
+        if (torn(i, j)) continue;
+        const edge = j === h - 1 || i === w - 1 ? 0.16 : 0;
+        const spot = noise(i * 0.16 + x, j * 0.16 + y) > 0.72 ? 0.07 : 0;
+        f.pixel(x + i + shift(j) - lift, y + j - lift, mix3(paper, [0.35, 0.2, 0.15], edge + spot + (done ? 0.18 : 0)));
+      }
+    const [px, py] = [x + (w >> 1) + shift(0) - lift, y - lift];
+    for (const [a, b, k] of [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [-1, 0, 0], [-1, 1, 0], [0, -1, 0.45], [1, -1, 0], [0, 2, -0.4], [1, 2, -0.4]]) f.pixel(px + a, py + b + 1, k < 0 ? mix3(pin, SHADE, -k) : mix3(pin, [1, 1, 1], k));
+    return [x - lift, y - lift];
+  };
+  const drawPips = (f, x, y, w, count, goal, color) => {
+    const wide = Math.floor((w + 1) / goal) - 1;
+    const room = wide > 0 ? goal * (wide + 1) - 1 : w;
+    const left = x + ((w - room) >> 1);
+    if (wide > 0) for (let n = 0; n < goal; n++) drawPatch(f, left + n * (wide + 1), y, wide, 4, n < count ? color : [0.62, 0.52, 0.44]);
+    else drawPatch(f, x, y, w, 4, [0.62, 0.52, 0.44]), drawPatch(f, x, y, Math.round((w * count) / goal), 4, color);
+  };
+  const drawStamp = (f, cx, cy) => {
+    for (let a = 0; a < 60; a++) for (const r of [12, 13]) f.pixel(Math.round(cx + Math.cos(a / 9.55) * r), Math.round(cy + Math.sin(a / 9.55) * r), STAMP, hash(a, r) > 0.12 ? 0.95 : 0.4);
+    for (let i = 0; i < 12; i++) for (let k = 0; k < 3; k++) f.pixel(cx - 5 + i, cy + (i < 4 ? i : 7 - i) - 1 + k, STAMP);
+  };
+  const animate = (f, T, t, wind, show) => {
+    LANTERNS.forEach(([x, y, z], n) => {
+      const on = flicker(t, wind, n);
+      f.halo([x, y + 0.04, z], 34, [1, 0.62, 0.25], 0.26 * on);
+      f.halo([x, y + 0.04, z], 11, [1, 0.8, 0.45], 0.3 * on);
+    });
+    const [cx, cy] = project(CANDLE).map(Math.round);
+    const sway = wind ? Math.round(Math.sin(t * 3) * 0.7) : 0;
+    [["#ff8a2a", 1, 0], ["#ff8a2a", 0, 0], ["#ffd35a", 0, -1], ["#ffd35a", 1, -1], ["#fff0b0", 0, 0], ["#ffd35a", sway, -2], ["#ff8a2a", sway, -3]].forEach(([c, a, b]) => f.pixel(cx + a, cy + b, hexColor(c)));
+    f.halo([CANDLE[0], CANDLE[1] + 0.02, CANDLE[2]], 17, [1, 0.6, 0.25], 0.22 * flicker(t, wind, 4));
+    if (!show) return;
+    const { boss, notes, reward, picked } = show;
+    if (boss) {
+      const spot = QUEST_NOTES.boss;
+      const [x, y] = drawPaper(f, spot, OLD_PAPER, boss.color, { picked: picked === boss.id, done: boss.done, ragged: true });
+      drawTiny(f, "WANTED", x + 27, y + 7, SHADE);
+      drawPatch(f, x + 7, y + 16, 40, 44, [0.3, 0.13, 0.17]);
+      const glare = wind && t % 6 < 0.5 ? [1, 0.75, 0.3] : boss.color;
+      drawIcon(f, "boss", x + 9, y + 21, 3, glare, [0.98, 0.93, 0.84]);
+      drawTiny(f, `${boss.xp} XP`, x + 27, y + 65, [0.5, 0.2, 0.15]);
+      drawPips(f, x + 7, y + 77, 40, boss.goal - boss.count, boss.goal, boss.color);
+      if (boss.done) drawStamp(f, x + 27, y + 38);
+      if (picked === boss.id) drawFrameCorners(f, x - 3, y - 3, x + spot.w + 2, y + spot.h + 2, 8);
+    }
+    notes.forEach((q, n) => {
+      const spot = QUEST_NOTES.slots[n];
+      const [x, y] = drawPaper(f, spot, PAPER, q.color, { picked: picked === q.id, done: q.done });
+      drawIcon(f, q.skill, x + 6, y + 7, 2, q.done ? mix3(q.color, [0.6, 0.55, 0.5], 0.5) : mix3(q.color, SHADE, 0.12), mix3(SHADE, q.color, 0.12));
+      drawPips(f, x + 4, y + 35, 28, q.count, q.goal, mix3(q.color, SHADE, 0.12));
+      if (q.done) drawStamp(f, x + 18, y + 19);
+      if (picked === q.id) drawFrameCorners(f, x - 2, y - 2, x + spot.w + 1, y + spot.h + 1, 7);
+    });
+    // the last note is what they're all for
+    const spot = QUEST_NOTES.slots[5];
+    const [x, y] = drawPaper(f, spot, hexColor("#cfe3d2"), hexColor(C.green), {});
+    drawTiny(f, `${reward.count} OF ${reward.goal}`, x + 18, y + 7, [0.12, 0.35, 0.22]);
+    if (reward.small) drawPicture(f, reward.small, x + 18 - (reward.small.w >> 1), y + 36 - reward.small.h);
+    if (reward.count >= reward.goal) drawStamp(f, x + 18, y + 19);
+    if (show.chest) drawChest(f, show.chest, [0.86, 0.78, 0.62], t, wind);
+  };
+  return {
+    ...{ materials, build, animate, lamps },
+    timeOfDay: roomTime,
+    extraLight: (p, n, T, out) => {
+      for (const l of LANTERNS) {
+        const [x, y, z] = sub(l, p);
+        const d2 = 0.06 + x * x + y * y + z * z;
+        const k = (0.16 * (0.35 + 0.65 * Math.max(0, (x * n[0] + y * n[1] + z * n[2]) / Math.sqrt(d2)))) / d2;
+        out[0] += k;
+        out[1] += k * 0.66;
+        out[2] += k * 0.32;
+      }
+    },
+    glow: () => [1, 0.86, 0.5, 0.95],
+    skyFill: 0.2,
+    bounce: 0,
+    shades: 60,
+    lampSkips: ["frame", "flame", "black"],
+  };
+};
+/* Marks what's picked. */
+const drawFrameCorners = (f, x0, y0, x1, y1, long, color = hexColor(C.gold)) => {
+  for (const [x, y, dx, dy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x0, y1, 1, -1], [x1, y1, -1, -1]])
+    for (let k = 0; k < long; k++) {
+      f.pixel(x + dx * k, y, color);
+      f.pixel(x, y + dy * k, color);
+    }
+};
+
+/* ---- stats: a trophy for every benchmark ---- */
+/* Better ranks earn a bigger trophy in a better metal: a medal, a cup, a cup
+   with handles, and one with a star on top. All carry the benchmark's color. */
+const TROPHY_METALS = ["#d07f3e", "#b9c4dc", "#ffbe32", "#5fdfe8"];
+const trophyShape = (level, own) => {
+  const metal = TROPHY_METALS[level];
+  const [WOOD, DARK] = ["#7c4a34", "#4e2c26"];
+  // Turned on a lathe: rows of [height, radius].
+  const turned = (rows, color, hollow) => {
+    const [low, high] = [rows[0][0], rows.at(-1)[0]];
+    const radius = (y) => {
+      let i = 0;
+      while (i < rows.length - 2 && rows[i + 1][0] < y) i++;
+      return lerp(rows[i][1], rows[i + 1][1], smoothstep(rows[i][0], rows[i + 1][0], y));
+    };
+    const most = Math.max(...rows.map((r) => r[1]));
+    return [
+      solid([0, (low + high) / 2, 0], Math.hypot((high - low) / 2, most), (x, y, z) => {
+        const r = Math.hypot(x, z);
+        const wall = Math.max(r - radius(clamp(y, low, high)), low - y, y - high);
+        return (hollow ? Math.max(wall, Math.min(radius(clamp(y, low, high)) - 0.035 - r, y - hollow) * 1) : wall) * 0.6;
+      }),
+      color,
+    ];
+  };
+  const block = (y0, y1, half, color) => [roundBox([0, (y0 + y1) / 2, 0], [half, (y1 - y0) / 2, half], 0.012), color];
+  const badge = (cy, r) => (x, y, z) => (z > 0 && Math.abs(x) * 0.9 + Math.abs(y - cy) * 0.8 < r ? own : metal);
+  if (level === 0) {
+    const coin = solid([0, 0.42, 0], 0.27, (x, y, z) => Math.max(Math.hypot(x, y - 0.42) - 0.24, Math.abs(z) - 0.045) * 0.9);
+    const ring = solid([0, 0.42, 0.045], 0.26, (x, y, z) => Math.hypot(Math.hypot(x, y - 0.42) - 0.215, z - 0.045) - 0.026);
+    return [{ parts: [block(0, 0.11, 0.2, WOOD)] }, { parts: [[bone([0, 0.1, 0], [0, 0.22, 0], 0.045), metal]] }, { parts: [[coin, (x, y) => (Math.hypot(x, y - 0.42) < 0.13 ? own : metal)]] }, { parts: [[ring, metal]] }];
+  }
+  const tall = [0, 0.5, 0.6, 0.62][level];
+  const wide = [0, 0.19, 0.24, 0.26][level];
+  const foot = level === 1 ? 0.12 : 0.17;
+  const groups = [
+    { parts: [block(0, foot * 0.55, wide * 0.95, DARK)] },
+    { parts: [[roundBox([0, foot * 0.7, 0], [wide * 0.76, foot * 0.36, wide * 0.76], 0.012), (x, y, z) => (z > 0 && Math.abs(x) < wide * 0.45 && y > foot * 0.45 && y < foot * 0.95 ? "#ffd98a" : WOOD)]] },
+    { parts: [turned([[foot, wide * 0.6], [foot + 0.04, wide * 0.5], [foot + 0.1, 0.045], [foot + 0.15, 0.06], [foot + 0.19, 0.045], [foot + 0.25, wide * 0.55], [foot + 0.36, wide * 0.92], [foot + tall, wide]], badge(foot + tall * 0.72, wide * 0.52), level < 3 && foot + 0.4)] },
+    { parts: [[solid([0, foot + tall, 0], wide + 0.03, (x, y, z) => Math.hypot(Math.hypot(x, z) - wide, y - foot - tall) - 0.02), metal]] },
+  ];
+  if (level > 1)
+    for (const s of [-1, 1]) {
+      const c = [s * (wide + 0.03), foot + tall * 0.7];
+      groups.push({ parts: [[solid([...c, 0], 0.2, (x, y, z) => (Math.hypot(Math.hypot((x - c[0]) * 1.15, (y - c[1]) * 0.85) - 0.12, z) - 0.027) * 0.85), metal]] });
+    }
+  if (level === 3) {
+    const y0 = foot + tall;
+    groups.push({ parts: [turned([[y0, wide * 0.9], [y0 + 0.06, wide * 0.7], [y0 + 0.1, 0.05], [y0 + 0.14, 0.04]], metal)] });
+    const points = Array.from({ length: 10 }, (_, i) => [Math.sin((i / 5) * Math.PI) * (i % 2 ? 0.065 : 0.15), y0 + 0.26 + Math.cos((i / 5) * Math.PI) * (i % 2 ? 0.065 : 0.15)]);
+    const outline = lineDistance(points, true);
+    groups.push({ parts: [[solid([0, y0 + 0.26, 0], 0.17, (x, y, z) => Math.max(outline(x, y), Math.abs(z) - 0.035) * 0.85), "#ffcf3f"]] });
+  }
+  return groups;
+};
+const trophyPictures = {};
+const trophyPicture = (level, own) =>
+  (trophyPictures[`${level}${own}`] = trophyPictures[`${level}${own}`] || (() => {
+    const [w, h] = [44, 48];
+    const { pixels } = drawFigure(trophyShape(level, own), { w, h, scale: 38, origin: [w / 2, h - 4], turn: -0.35, nod: -0.16, vivid: true, ledge: 0.03, light: ITEM_LIGHT });
+    const data = new Uint8ClampedArray(w * h * 4);
+    pixels.forEach((c, o) => c && data.set([...c.map((v) => v * 255), 255], o * 4));
+    return trimRender({ left: 0, top: 0, w, h, data });
+  })());
+const TROPHY_LABELS = { send: "SEND", flash: "FLASH", powerHour: "HOUR", fourByFour: "4X4", dyno: "DYNO", cleanFeet: "FEET", repeaters: "REPS", twoArm: "2 ARM", oneArm: "1 ARM", pinch: "PINCH" };
+/* Where the trophy of a benchmark stands, as pixels: middle and foot. */
+const trophySpot = (key) => {
+  const row = GYM_SCALES.includes(key) ? GYM_SCALES : FINGER_SCALES;
+  const wide = row === GYM_SCALES ? 0.45 : 0.6;
+  const x = (row.indexOf(key) - (row.length - 1) / 2) * wide;
+  return viewPixel(ROOMS.stats.view, [x, row === GYM_SCALES ? TROPHY_HALL.top : TROPHY_HALL.low, 0.12]).map(Math.round);
+};
+const createTrophyHall = (kit) => {
+  const { part, quad, box, beam, project } = kit;
+  const P = hexColors({
+    paper: "#1f5a5c", paperB: "#1a4e52", leaf: "#2b6e6a", wood: "#8a4a34", woodB: "#7a3f2d", woodD: "#54291f", back: "#3d2745", backB: "#472e4f", gold: "#d9a441", goldB: "#f2c869",
+    carpet: "#b0304a", carpetB: "#9a2842", floor: "#4a2c34", floorB: "#54333a", rope: "#c23a5a", glass: "#ffe9b0", black: "#1b1730", white: "#f2e6cf",
+  });
+  const PLAIN = "woodD gold goldB rope glass black white".split(" ");
+  const materials = {
+    paper: (x, y) => {
+      const u = ((x + 9 + (Math.floor((y + 9) / 0.2) % 2) * 0.1) % 0.2) - 0.1;
+      const v = ((y + 9) % 0.2) - 0.1;
+      const d = Math.abs(u) * 1.5 + Math.abs(v);
+      return d < 0.03 ? P.gold : d < 0.075 && d > 0.045 ? P.leaf : ((x + 9) / 0.1) % 1 < 0.5 ? P.paper : P.paperB;
+    },
+    wood: (x, y, z) => (noise(x * 3 + z * 3, y * 16) > 0.55 ? P.woodB : P.wood),
+    back: (x, y) => (((x + 9) / 0.15) % 1 < 0.5 ? P.back : P.backB),
+    carpet: (x, y, z) => (z > 1.02 ? (Math.floor((x + 9) / 0.07) % 2 ? P.gold : P.carpet) : noise(x * 26, z * 20) > 0.6 ? P.carpetB : P.carpet),
+    floor: (x, y, z) => (Math.floor((x + 9) / 0.3) + Math.floor((z + 9) / 0.3)) % 2 ? P.floor : P.floorB,
+    ...Object.fromEntries(PLAIN.map((name) => [name, () => P[name]])),
+  };
+  const half = 1.4;
+  const { top, low } = TROPHY_HALL;
+  const ceiling = 1.66;
+  const build = () => {
+    part();
+    quad([-2, 0, 3], [2, 0, 3], [2, 0, 0], [-2, 0, 0], "floor");
+    box(-1.2, 1.2, 0, 0.012, 0.32, 1.06, "carpet");
+    part();
+    quad([-2, 0, 0], [2, 0, 0], [2, 3, 0], [-2, 3, 0], "paper");
+    // the cabinet, open at the front
+    box(-half, half, 0.12, ceiling, 0.004, 0.012, "back");
+    box(-half - 0.07, half + 0.07, 0, 0.14, 0, 0.3, "wood");
+    box(-half - 0.1, half + 0.1, ceiling, ceiling + 0.07, 0, 0.32, "wood");
+    box(-half - 0.13, half + 0.13, ceiling + 0.07, ceiling + 0.1, 0, 0.35, "gold");
+    for (const s of [-1, 1]) {
+      box(s > 0 ? half : -half - 0.07, s > 0 ? half + 0.07 : -half, 0.14, ceiling, 0, 0.3, "wood");
+      for (const y of [0.24, 1.56]) box(s > 0 ? half - 0.005 : -half - 0.075, s > 0 ? half + 0.075 : -half + 0.005, y - 0.02, y + 0.02, 0, 0.31, "gold");
+    }
+    for (const y of [top, low]) {
+      box(-half, half, y - 0.13, y, 0, 0.26, "wood");
+      box(-half, half, y - 0.012, y, 0.25, 0.268, "gold");
+    }
+    // the plaque over it, and lamps leaning over the shelves
+    box(-0.5, 0.5, 1.8, 2.02, 0, 0.05, "woodD");
+    box(-0.52, 0.52, 2.02, 2.04, 0, 0.06, "gold");
+    box(-0.52, 0.52, 1.78, 1.8, 0, 0.06, "gold");
+    for (const x of [-1.05, 1.05]) {
+      beam([x, 2, 0], [x, 2.06, 0.2], 0.012, "gold");
+      beam([x - 0.13, 2.05, 0.22], [x + 0.13, 2.05, 0.22], 0.035, "gold");
+      box(x - 0.12, x + 0.12, 2.005, 2.016, 0.19, 0.25, "glass", { glow: "lamp" });
+    }
+    // posts with a velvet rope
+    const POSTS = [-1.12, -0.38, 0.38, 1.12];
+    POSTS.forEach((x, i) => {
+      beam([x, 0, 0.92], [x, 0.02, 0.92], 0.07, "gold");
+      beam([x, 0.02, 0.92], [x, 0.4, 0.92], 0.014, "goldB");
+      beam([x, 0.4, 0.92], [x, 0.44, 0.92], 0.026, "goldB");
+      if (!i) return;
+      const at = (k) => [lerp(POSTS[i - 1], x, k / 10), 0.38 - 0.14 * Math.sin((k / 10) * Math.PI), 0.92];
+      if (i !== 2) for (let k = 0; k < 10; k++) beam(at(k), at(k + 1), 0.018, "rope");
+    });
+  };
+  const lamps = [
+    { p: [0, 2.9, 2.6], aim: [0, 0.9, 0], power: 1.15, inner: 0.6, outer: 1.1, falloff: 0.05, color: [1, 0.9, 0.74] },
+  ];
+  const drawTrophy = (f, { key, color, level, picked }, t, wind) => {
+    const [cx, foot] = trophySpot(key);
+    const beat = wind ? 0.5 + 0.5 * Math.sin(t * 1.2 + cx) : 0.5;
+    // a warm light behind each
+    for (let y = -42; y < 0; y++)
+      for (let x = -16; x <= 16; x++) {
+        const d = Math.hypot(x / 16, (y + 19) / 23);
+        if (d < 1) f.pixel(cx + x, foot + y, [1, 0.78, 0.45], (level < 0 ? 0.08 : picked ? 0.5 : 0.24) * (Math.ceil((1 - d) * 3) / 3));
+      }
+    const label = TROPHY_LABELS[key];
+    drawPatch(f, cx - 12, foot + 2, 24, 9, mix3(P.gold, SHADE, picked ? 0 : 0.25));
+    drawTiny(f, label, cx, foot + 4, SHADE);
+    if (level < 0) {
+      // nothing yet: only the stand waits
+      drawPatch(f, cx - 5, foot - 3, 11, 3, mix3(CUP_BASE, SHADE, 0.35));
+      drawTiny(f, "?", cx + 1, foot - 11, [0.72, 0.62, 0.72]);
+    } else {
+      const picture = trophyPicture(level, color);
+      drawPatch(f, cx - (picture.w >> 1) + 1, foot - 1, picture.w, 2, SHADE, 0.45);
+      drawPicture(f, picture, cx - (picture.w >> 1), foot - picture.h + 1);
+      // now and then one glints
+      const g = (t + cx * 0.37) % 7;
+      if (wind && g < 0.5) for (const [a, b] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], ...(g < 0.25 ? [[2, 0], [-2, 0], [0, 2], [0, -2]] : [])]) f.pixel(cx - 4 + a, foot - picture.h + 9 + b, [1, 1, 1], 0.9);
+    }
+    if (picked) drawFrameCorners(f, cx - 17, foot - 42, cx + 17, foot + 13, 6, mix3(hexColor(C.gold), [1, 1, 1], 0.4 * beat));
+  };
+  const animate = (f, T, t, wind, show) => {
+    for (const x of [-1.05, 1.05]) f.halo([x, 2.0, 0.22], 24, [1, 0.8, 0.45], 0.2);
+    if (!show) return;
+    const [px, py] = project([0, 1.91, 0.05]).map(Math.round);
+    const text = textPixels(show.plaque, 76);
+    for (let y = 0; y < text.h; y++) for (let x = 0; x < text.w; x++) if (text.lit(x, y)) f.pixel(px - (text.w >> 1) + x, py - (text.h >> 1) + y, P.goldB);
+    show.trophies.forEach((trophy) => drawTrophy(f, trophy, t, wind));
+  };
+  return {
+    ...{ materials, build, animate, lamps },
+    timeOfDay: (h) => ({ ...roomTime(h), amb: roomTime(h).amb.map((v) => v * 0.85) }),
+    glow: () => [1, 0.92, 0.7, 0.95],
+    skyFill: 0.2,
+    bounce: 0,
+    shades: 60,
+    lampSkips: ["glass"],
+  };
+};
+
+/* ---- timer: the training cellar ---- */
+/* The scoreboard's face is left empty: the page writes the time on it. */
+const CELLAR = { board: { x0: -1.37, x1: 0.02, y0: 0.93, y1: 1.72 }, rigX: 0.74, grip: 1.55, z: 0.5 };
+const createCellar = (kit) => {
+  const { part, quad, box, beam, project, CAM } = kit;
+  const P = hexColors({
+    brick: "#6a4a6e", brickB: "#5e4164", brickC: "#785478", mortar: "#3d2b4a", floor: "#4a4468", floorB: "#433d60", gap: "#2a2444", ply: "#c99a64", plyB: "#bb8b56", bolt: "#5a3a34",
+    wood: "#b5764a", woodB: "#a4683f", woodD: "#6d4030", black: "#1b1730", steel: "#7d86a8", mat: "#2fb5a8", matB: "#289c92", stripe: "#ffc53d", red: "#d2483f", blue: "#3a7fc0", orange: "#ff8a3c",
+    face: "#0e0b1d", cream: "#f2e6cf", chalk: "#fbf8f0", pipe: "#9a6a4a",
+  });
+  const PLAIN = "woodD black steel stripe red blue orange face cream chalk pipe".split(" ");
+  const materials = {
+    brick: (x, y) => {
+      const row = Math.floor(y / 0.1);
+      const across = (x + 9) / 0.26 + (row % 2) / 2;
+      if ((y / 0.1) % 1 < 0.13 || across % 1 < 0.05) return P.mortar;
+      const shade = hash(Math.floor(across), row);
+      return shade > 0.74 ? P.brickC : shade > 0.32 ? P.brick : P.brickB;
+    },
+    floor: (x, y, z) => (((x + 9) / 0.55) % 1 < 0.02 || ((z + 9) / 0.55) % 1 < 0.03 ? P.gap : noise(x * 3, z * 4) > 0.55 ? P.floorB : P.floor),
+    ply: (x, y) => (Math.hypot(((x + 9) % 0.17) - 0.085, ((y + 9) % 0.17) - 0.085) < 0.012 ? P.bolt : noise(x * 3, y * 18) > 0.6 ? P.plyB : P.ply),
+    wood: (x, y, z) => (noise(x * 14 + z * 3, y * 3) > 0.55 ? P.woodB : P.wood),
+    mat: (x, y, z) => (Math.abs(Math.abs(x - CELLAR.rigX) - 0.4) < 0.025 ? P.stripe : noise(x * 6, z * 6) > 0.55 ? P.matB : P.mat),
+    ...Object.fromEntries(PLAIN.map((name) => [name, () => P[name]])),
+  };
+  const { board: b, rigX, grip, z: rigZ } = CELLAR;
+  const LAMP = [rigX, 2.15, 1.05];
+  const build = () => {
+    part();
+    quad([-2, 0, 3], [2, 0, 3], [2, 0, 0], [-2, 0, 0], "floor");
+    part();
+    quad([-2, 0, 0], [2, 0, 0], [2, 3, 0], [-2, 3, 0], "brick");
+    box(-2, 2, 0, 0.1, 0, 0.02, "black");
+    // pipes under the ceiling
+    for (const [y, r, mat] of [[2.16, 0.035, "pipe"], [2.28, 0.02, "steel"]]) beam([-2, y, 0.12], [2, y, 0.12], r, mat);
+    for (const x of [-1.25, 0.3]) box(x - 0.02, x + 0.02, 2.1, 2.34, 0, 0.17, "black");
+    // the scoreboard, on chains
+    box(b.x0 - 0.045, b.x1 + 0.045, b.y0 - 0.045, b.y1 + 0.045, 0.04, 0.13, "black");
+    box(b.x0, b.x1, b.y0, b.y1, 0.13, 0.135, "face");
+    for (const x of [b.x0 + 0.12, b.x1 - 0.12]) beam([x, b.y1 + 0.04, 0.09], [x, 2.15, 0.12], 0.008, "steel");
+    for (const [x, y] of [[b.x0, b.y0], [b.x1, b.y0], [b.x0, b.y1], [b.x1, b.y1]]) box(x - 0.02, x + 0.02, y - 0.02, y + 0.02, 0.13, 0.14, "steel");
+    // the plywood panel behind the rig, and rungs up it
+    box(rigX - 0.62, rigX + 0.66, 0.1, 2.02, 0.02, 0.06, "ply");
+    // the rig: two posts, a beam and feet
+    for (const s of [-1, 1]) {
+      const x = rigX + s * 0.53;
+      box(x - 0.035, x + 0.035, 0, 1.98, rigZ - 0.09, rigZ - 0.02, "wood");
+      beam([x, 0.03, rigZ - 0.3], [x, 0.03, rigZ + 0.28], 0.03, "woodD");
+      beam([x, 0.32, rigZ - 0.05], [x, 0.05, rigZ + 0.2], 0.018, "woodD");
+    }
+    box(rigX - 0.6, rigX + 0.6, 1.86, 1.96, rigZ - 0.1, rigZ - 0.01, "wood");
+    box(rigX - 0.46, rigX + 0.46, grip - 0.01, 1.87, rigZ - 0.09, rigZ - 0.05, "ply");
+    box(rigX - 0.8, Math.min(1.9, rigX + 0.8), 0.004, 0.06, rigZ - 0.32, rigZ + 0.5, "mat");
+    // under the scoreboard: a shelf of weights, chalk and tape
+    box(-1.42, 0.02, 0.4, 0.45, 0.03, 0.34, "wood");
+    for (const x of [-1.36, -0.08]) box(x, x + 0.05, 0, 0.4, 0.06, 0.3, "woodD");
+    box(-1.42, 0.02, 0.1, 0.14, 0.03, 0.34, "wood");
+    const bell = (x, y, z, r, mat) => {
+      rock(kit, [x, y + r, z], [r, r, r * 0.9], 3, mat, 0.02);
+      beam([x - r * 0.6, y + r * 1.5, z], [x - r * 0.5, y + r * 2.3, z], 0.013, "steel");
+      beam([x + r * 0.6, y + r * 1.5, z], [x + r * 0.5, y + r * 2.3, z], 0.013, "steel");
+      beam([x - r * 0.55, y + r * 2.3, z], [x + r * 0.55, y + r * 2.3, z], 0.015, "steel");
+    };
+    bell(-1.2, 0.45, 0.2, 0.085, "red");
+    bell(-0.96, 0.45, 0.2, 0.07, "blue");
+    bell(-1.18, 0.14, 0.2, 0.075, "stripe");
+    for (let i = 0; i < 4; i++) beam([-0.78 + i * 0.045, 0.23, 0.12], [-0.78 + i * 0.045, 0.23, 0.13], 0.085 - i * 0.012, "black");
+    beam([-0.62, 0.45, 0.2], [-0.62, 0.57, 0.2], 0.065, "orange", 0.075);
+    rock(kit, [-0.62, 0.575, 0.2], [0.07, 0.035, 0.07], 8, "chalk", 0.4);
+    beam([-0.4, 0.45, 0.2], [-0.4, 0.49, 0.2], 0.045, "cream");
+    beam([-0.4, 0.49, 0.2], [-0.4, 0.53, 0.2], 0.04, "blue");
+    beam([-0.2, 0.45, 0.2], [-0.2, 0.62, 0.2], 0.032, "mat");
+    beam([-0.2, 0.62, 0.2], [-0.2, 0.66, 0.2], 0.018, "black");
+    // a rope coiled on the floor shelf
+    ropePile(kit, [-0.36, 0.14, 0.18], 0.13, 4, "orange", "cream");
+    // the lamp over the rig
+    beam([LAMP[0], 2.6, LAMP[2]], [LAMP[0], LAMP[1] + 0.05, LAMP[2]], 0.006, "black");
+    beam([LAMP[0], LAMP[1] + 0.06, LAMP[2]], [LAMP[0], LAMP[1] - 0.03, LAMP[2]], 0.03, "black", 0.11);
+  };
+  const lamps = [
+    { p: [LAMP[0] - 0.1, 2.9, 1.7], aim: [rigX, 0.7, 0.3], power: 1.25, inner: 0.45, outer: 0.95, falloff: 0.06, color: [1, 0.88, 0.7] },
+    { p: [-1.1, 2.8, 2.4], aim: [-0.8, 0.8, 0], power: 0.6, inner: 0.5, outer: 1, falloff: 0.05, color: [0.8, 0.82, 1] },
+  ];
+  const climber = stageClimber({ at: project([rigX, 0.06, rigZ]), scale: CAM.f / (CAM.z - rigZ) });
+  let shown = false;
+  const animate = (f, T, t, wind, show) => {
+    f.halo([LAMP[0], LAMP[1] - 0.03, LAMP[2]], 30, [1, 0.85, 0.5], 0.26);
+    if (!show) return;
+    // the scoreboard lights the cellar in the color of what's on
+    if (show.glow) {
+      const c = show.glow;
+      const beat = wind && show.hanging ? 0.88 + 0.12 * Math.sin(t * 6) : 1;
+      const [lx, ly, lz] = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, 0.75];
+      f.addLight((x, y, z, nx, ny, nz) => {
+        const [dx, dy, dz] = [lx - x, ly - y, lz - z];
+        const d2 = 0.3 + dx * dx * 0.5 + dy * dy + dz * dz;
+        const k = Math.round(((0.4 + 0.6 * Math.max(0, (dx * nx + dy * ny + dz * nz) / Math.sqrt(d2))) / d2) * beat * 5) / 8;
+        return k > 0.05 ? [c[0] * k, c[1] * k, c[2] * k] : null;
+      });
+      const [x0, y0] = project([b.x0, b.y1, 0.135]).map(Math.round);
+      const [x1, y1] = project([b.x1, b.y0, 0.135]).map(Math.round);
+      for (let x = x0; x < x1; x++) for (const y of [y0, y1 - 1]) f.pixel(x, y, c, 0.8);
+      for (let y = y0; y < y1; y++) for (const x of [x0, x1 - 1]) f.pixel(x, y, c, 0.8);
+      // how far along it is, as a row of bulbs
+      const bulbs = 24;
+      for (let i = 0; i < bulbs; i++) {
+        const x = x0 + 4 + Math.round((i * (x1 - x0 - 10)) / (bulbs - 1));
+        drawPatch(f, x, y1 - 6, 2, 2, i < Math.round(show.progress * bulbs) ? c : [0.2, 0.17, 0.32]);
+      }
+    }
+    if (show.tool) {
+      const [cx, foot] = project([rigX, grip + 0.17, rigZ]).map(Math.round);
+      drawPicture(f, show.tool, cx - (show.tool.w >> 1), foot - (show.tool.h >> 1));
+    }
+    if (shown) climber(f, show, t, wind, show.glow && show.glow.map((v) => 0.93 + 0.07 * v));
+    shown = true;
+  };
+  return {
+    ...{ materials, build, animate, lamps },
+    timeOfDay: (h) => ({ ...roomTime(h), amb: [0.36, 0.33, 0.47] }),
+    skyFill: 0.2,
+    bounce: 0,
+    shades: 60,
+    lampSkips: ["black"],
+  };
+};
+
+/* ---- log: base camp ---- */
+const CAMP_FIRE = [0.92, 0.02, -0.55];
+const CAMP_PLACE = [0.2, 0, 0.3]; // where the climber stands
+const createCamp = (kit) => {
+  const { W, CAM, part, quad, box, beam, tri, project } = kit;
+  const HZ = CAM.horizon;
+  const P = hexColors({
+    turf: "#7a9a55", turfB: "#6a8a4c", turfC: "#8fae5e", dirt: "#a88a68", dirtB: "#977a5b", snow: "#eaf1fb", snowB: "#cfdcf0", rock: "#8a86a0", rockB: "#75718c", rockC: "#a09cb4",
+    tent: "#ffb52e", tentB: "#f09a1e", door: "#5a2a3c", pole: "#e8e2d4", wood: "#a86e46", woodB: "#94603c", woodD: "#6d4030", page: "#fbf4e2", ink: "#7a6480", cover: "#c93a55",
+    black: "#1b1730", flame: "#ffcf6a", steel: "#aeb6d0", red: "#e0485a", log: "#7d5740", pack: "#2f8fd0", packB: "#236fa8", bed: "#ff7a4a", mtn: "#8f93c9", mtnB: "#666ba8",
+  });
+  const PLAIN = "snow door pole woodD cover black flame steel red log pack packB bed".split(" ");
+  const height = (x, z) => {
+    if (z > -1.6) return 0;
+    const away = -1.6 - z;
+    return -0.05 * away + 0.16 * away * (noise(x * 0.3 + 2, z * 0.25 + 5) - 0.42) * smoothstep(0, 5, away);
+  };
+  const materials = {
+    turf: (x, y, z) => {
+      const n = noise(x * 1.6 + 3, z * 1.1) * 0.65 + noise(x * 6, z * 5) * 0.35;
+      const away = smoothstep(4, 15, -z);
+      if (n + away * 0.5 > 0.72) return hash(Math.floor(x * 40), Math.floor(z * 24)) > 0.6 ? P.snowB : P.snow;
+      if (n < 0.33) return noise(x * 14, z * 9) > 0.5 ? P.dirt : P.dirtB;
+      const blade = hash(Math.floor(x * 70), Math.floor(z * 30));
+      return blade > 0.72 ? P.turfC : blade > 0.32 ? P.turf : P.turfB;
+    },
+    rock: (x, y, z) => {
+      if (y > 0.3 && noise(x * 5, z * 5) > 0.45) return P.snow;
+      const n = noise(x * 5 + z * 3, y * 7);
+      return n > 0.62 ? P.rockC : n > 0.36 ? P.rock : P.rockB;
+    },
+    tent: (x, y, z) => (((z + 9) / 0.5) % 1 < 0.08 ? P.tentB : noise(x * 3, y * 3) > 0.62 ? P.tentB : P.tent),
+    wood: (x, y, z) => (((y + 9) / 0.115) % 1 < 0.1 ? P.woodD : noise(x * 3, y * 26 + z * 3) > 0.55 ? P.woodB : P.wood),
+    crateTop: (x, y, z) => (((z + 9) / 0.12) % 1 < 0.08 ? P.woodD : noise(x * 3, z * 26) > 0.55 ? P.woodB : P.wood),
+    page: (x, y, z) => (((z + 9) / 0.026) % 1 < 0.35 ? mix3(P.page, P.ink, 0.45) : P.page),
+    ...Object.fromEntries(PLAIN.map((name) => [name, () => P[name]])),
+  };
+  const TENT = { x: -1.02, z: -1.75, half: 0.78, tall: 1.12, long: 1.3 };
+  const CRATE = { x: -0.76, z: 0.62, top: 0.42 };
+  const LANTERN = [-1.04, CRATE.top + 0.07, 0.5];
+  const POLES = [[-1.62, 1.9, -1.0], [1.62, 2.0, -1.2]];
+  const build = () => {
+    landscape(kit, height, [3.6, 2.8, 2.2, 1.6, 1, 0.5, 0, -0.5, -1, -1.5, -2, -2.6, -3.3, -4.2, -5.3, -6.6, -8.2, -10, -12.5, -15, -18, -22, -27], "turf", 60);
+    // the tent, open toward us
+    const { x, z, half, tall, long } = TENT;
+    const arch = (k) => [x + Math.cos(Math.PI * (1 - k)) * half, Math.pow(Math.sin(Math.PI * k), 0.72) * tall];
+    part();
+    const N = 14;
+    for (let i = 0; i < N; i++) {
+      const [a, b] = [arch(i / N), arch((i + 1) / N)];
+      quad([a[0], a[1], z], [b[0], b[1], z], [b[0], b[1] * 0.96, z - long], [a[0], a[1] * 0.96, z - long], "tent");
+    }
+    part();
+    for (let i = 0; i < N; i++) {
+      const [a, b] = [arch(i / N), arch((i + 1) / N)];
+      tri([x, 0, z - 0.05], [a[0], a[1], z - 0.05], [b[0], b[1], z - 0.05], "door", { glow: "tent" });
+    }
+    for (const s of [-1, 1]) {
+      part();
+      for (let i = 0; i < 6; i++) {
+        const at = (k) => (s < 0 ? arch(k) : [2 * x - arch(k)[0], arch(k)[1]]);
+        const [a, b] = [at((i / 6) * 0.42), at(((i + 1) / 6) * 0.42)];
+        tri([x + s * half * 0.62, 0, z - 0.01], [a[0], a[1], z - 0.01], [b[0], b[1], z - 0.01], "tent");
+      }
+    }
+    for (let i = 0; i < N; i++) {
+      const [a, b] = [arch(i / N), arch((i + 1) / N)];
+      beam([a[0], a[1], z + 0.01], [b[0], b[1], z + 0.01], 0.018, "pole");
+    }
+    box(x - 0.3, x + 0.3, 0.02, 0.1, z - 0.8, z - 0.02, "bed");
+    // the crate, with the logbook on it and a lantern beside
+    const { x: cx, z: cz, top } = CRATE;
+    box(cx - 0.36, cx + 0.4, 0, top - 0.03, cz - 0.25, cz + 0.25, "wood");
+    box(cx - 0.4, cx + 0.44, top - 0.03, top, cz - 0.28, cz + 0.28, "crateTop");
+    for (const s of [-0.36, 0.36]) box(cx + s - 0.01, cx + s + 0.05, 0, top - 0.03, cz + 0.25, cz + 0.27, "woodD");
+    box(cx - 0.08, cx + 0.34, top, top + 0.012, cz - 0.15, cz + 0.17, "cover");
+    part();
+    for (const s of [-1, 1]) quad([cx + 0.13, top + 0.022, cz - 0.14], [cx + 0.13 + s * 0.195, top + 0.038, cz - 0.14], [cx + 0.13 + s * 0.195, top + 0.034, cz + 0.155], [cx + 0.13, top + 0.018, cz + 0.155], "page");
+    beam([cx + 0.2, top + 0.045, cz + 0.12], [cx + 0.37, top + 0.05, cz + 0.02], 0.009, "red");
+    hangLantern(kit, LANTERN, LANTERN[1] + 0.2);
+    // a pack with a rolled mat, and ice axes stuck in the snow
+    rock(kit, [1.2, 0.21, 0.4], [0.17, 0.22, 0.14], 6, "pack", 0.08);
+    rock(kit, [1.2, 0.14, 0.52], [0.11, 0.09, 0.06], 9, "packB", 0.06);
+    beam([1.03, 0.45, 0.4], [1.37, 0.45, 0.4], 0.045, "red");
+    for (const x of [1.12, 1.28]) beam([x, 0.02, 0.56], [x, 0.44, 0.46], 0.01, "black");
+    // the fire: stones, logs, and a log to sit on
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * 2 * Math.PI;
+      rock(kit, [CAMP_FIRE[0] + Math.cos(a) * 0.25, 0.02, CAMP_FIRE[2] + Math.sin(a) * 0.22], [0.07, 0.055, 0.06], i, "rock");
+    }
+    for (const a of [0.3, 1.4, 2.5]) beam([CAMP_FIRE[0] - Math.cos(a) * 0.17, 0.03, CAMP_FIRE[2] - Math.sin(a) * 0.14], [CAMP_FIRE[0] + Math.cos(a) * 0.17, 0.11, CAMP_FIRE[2] + Math.sin(a) * 0.14], 0.028, "log");
+    beam([0.62, 0.09, -1.5], [1.5, 0.09, -1.6], 0.085, "log");
+    // boulders, and the poles the flags hang from
+    rock(kit, [1.75, 0.1, -2.4], [0.6, 0.55, 0.5], 4, "rock", 0.3);
+    rock(kit, [0.35, 0, -3.4], [0.34, 0.24, 0.3], 7, "rock", 0.3);
+    POLES.forEach(([a, b, c]) => {
+      beam([a, 0, c], [a, b, c], 0.022, "woodD", 0.016);
+      rock(kit, [a, 0.02, c], [0.13, 0.09, 0.12], 3, "rock");
+    });
+  };
+
+  /* Big mountains, close by, pink when the sun is low. */
+  const PEAKS = [[-10, 58, 0.72], [62, 100, 0.95], [128, 74, 0.8], [186, 118, 1.05], [262, 70, 0.8]];
+  const skyline = Array.from({ length: W }, (_, x) =>
+    Math.max(...PEAKS.map(([cx, tall, slope]) => tall - Math.abs(x - cx) * slope)) + 9 * (noise(x * 0.12, 4) - 0.5) + 5 * (noise(x * 0.42, 9) - 0.5)
+  );
+  const far = (x, y, T, sky) => {
+    const top = HZ + 8 - skyline[x];
+    if (y < top) return null;
+    const light = T.amb.map((v, i) => clamp(v + T.col[i] * 0.55));
+    const [near] = PEAKS.map(([cx, tall, slope]) => [cx, tall - Math.abs(x - cx) * slope]).sort((a, b) => b[1] - a[1]);
+    const bend = 9 * (noise(y * 0.09, near[0]) - 0.5);
+    const sunny = x + bend < near[0];
+    const deep = (y - top) / 60;
+    const bare = noise(x * 0.16 + (sunny ? 0 : 40), y * 0.11) > 0.82 - deep * 0.55;
+    const c = bare ? (sunny ? P.mtn : P.mtnB) : sunny ? P.snow : P.snowB;
+    const glow = smoothstep(0.5, 0.05, Math.min(T.m, 1 - T.m) * 2.4) * (T.day ? 1 : 0);
+    const warm = sunny ? mix3(light, [1.15, 0.72, 0.55], glow * 0.7) : light.map((v, i) => v * [0.68, 0.74, 0.9][i]);
+    return mix3([c[0] * warm[0], c[1] * warm[1], c[2] * warm[2]], sky, 0.1 + 0.3 * clamp(deep * 0.7));
+  };
+  const sky = createSky(kit, far);
+  const climber = stageClimber({ at: project(CAMP_PLACE), scale: CAM.f / (CAM.z - CAMP_PLACE[2]) });
+  const FLAG_DAYS = [C.magenta, C.gold, C.green, C.cyan, C.violet, "#ff8a3c", "#4aa8ff"].map(hexColor);
+  let shown = false;
+  const animate = (f, T, t, wind, show) => {
+    sky(f, T, t, T.orb);
+    const light = outdoorTint(T);
+    // a line of flags: one for each day of the week, in color if they trained
+    const [a, b] = POLES;
+    const line = (k) => [lerp(a[0], b[0], k), lerp(a[1], b[1], k) - 0.34 * Math.sin(k * Math.PI) - 0.03, lerp(a[2], b[2], k)];
+    for (let i = 0; i < 160; i++) f.point(line(i / 160), SHADE, 0.8);
+    (show?.week || [0, 0, 0, 0, 0, 0, 0]).forEach((trained, d) => {
+      const k = (d + 0.5) / 7;
+      const c = trained ? FLAG_DAYS[d] : [0.72, 0.7, 0.78];
+      for (let i = 0; i < 9; i++) {
+        const [p, q] = [line(k + (i / 9 - 0.5) * 0.095), line(k + ((i + 1) / 9 - 0.5) * 0.095)];
+        const wave = (n) => wind * 0.05 * Math.sin(t * 4 + d * 1.7 + n * 0.8);
+        const [u, v] = [wave(i), wave(i + 1)];
+        const shade = (0.86 + 2.2 * (v - u)) * (trained ? 1 : 0.62);
+        const own = c.map((s, n) => clamp(s * shade * light[n]));
+        const drop = trained ? 0.24 : 0.17;
+        f.tri(p, q, [q[0], q[1] - drop + v * 0.5, q[2] + 0.02], own);
+        f.tri(p, [q[0], q[1] - drop + v * 0.5, q[2] + 0.02], [p[0], p[1] - drop + u * 0.5, p[2] + 0.02], own);
+      }
+    });
+    drawFire(f, CAMP_FIRE, t, 0.55 + 0.45 * T.lamps);
+    f.halo([LANTERN[0], LANTERN[1] + 0.04, LANTERN[2]], 24, [1, 0.65, 0.3], (0.08 + 0.26 * T.lamps) * flicker(t, wind));
+    // snow in the air
+    if (wind)
+      for (let i = 0; i < 26; i++) {
+        const p = [-1.7 + ((3.4 * hash(i, 1) + t * 0.09 + 0.12 * Math.sin(t * 0.8 + i)) % 3.4), 2.4 - ((2.4 * hash(i, 2) + t * 0.16) % 2.4), -1.2 + 2 * hash(i, 3)];
+        f.point(p, [1, 1, 1], 0.55);
+      }
+    if (!show) return;
+    if (shown) climber(f, show, t, wind, light.map((v, i) => Math.min(1, v + T.lamps * [0.34, 0.14, 0][i])));
+    shown = true;
+  };
+  return {
+    ...{ materials, build, animate },
+    timeOfDay: (h) => {
+      const T = homeTime(h);
+      return { ...T, orb: [120 - Math.cos(Math.PI * T.m) * 104, 118 - Math.sin(Math.PI * T.m) * 78] };
+    },
+    extraLight: (p, n, T, out) => {
+      const [x, y, z] = sub([LANTERN[0], LANTERN[1] + 0.1, LANTERN[2]], p);
+      const d2 = 0.03 + x * x + y * y + z * z;
+      const k = (0.05 + 0.1 * T.lamps) * (0.3 + 0.7 * Math.max(0, (x * n[0] + y * n[1] + z * n[2]) / Math.sqrt(d2))) / d2;
+      out[0] += k;
+      out[1] += k * 0.62;
+      out[2] += k * 0.28;
+    },
+    sunArea: { center: [0, 0.6, -0.8], radius: 4.2 },
+    glow: (tag, T) => (tag === "tent" ? [1, 0.66, 0.3, 0.25 + 0.6 * T.lamps] : [1, 0.86, 0.5, 0.95]),
+    shades: 60,
+  };
+};
+
+/* ---- charts: the observatory ---- */
+/* Your results as a constellation, seen through the open dome. */
+const STAR_CHART = { x0: 52, x1: 188, y0: 78, y1: 134 };
+const createObservatory = (kit) => {
+  const { W, H, part, quad, box, beam, tri } = kit;
+  const P = hexColors({
+    dome: "#33407e", domeB: "#2c3870", rib: "#c98b3c", ribB: "#e8b45a", wall: "#3d2f63", wallB: "#372a5a", trim: "#d9a441", floor: "#2c2450", floorB: "#352b5e", star: "#e8b45a",
+    brass: "#d9993c", brassB: "#f2c869", brassD: "#94602c", glass: "#9fe8ff", wood: "#8a4a34", woodB: "#7a3f2d", woodD: "#54291f", black: "#161228", page: "#f6ecd2", ink: "#5a4a8a",
+    sea: "#2f8fc0", land: "#5fae6a", red: "#c23a5a", green: "#3f8a5c", flame: "#ffcf6a",
+  });
+  const PLAIN = "rib ribB trim star brass brassB brassD glass woodD black sea red green flame".split(" ");
+  const back = -1.3;
+  const SLIT = { half: 1.12, y0: 0.98, y1: 1.72 }; // straight up to y1, then round
+  const materials = {
+    dome: (x, y, z) => (((y + 9) / 0.3) % 1 < 0.035 ? P.rib : noise(x * 2, y * 5 + z) > 0.55 ? P.domeB : P.dome),
+    wall: (x, y, z) => (((x + z * 0.7 + 9) / 0.16) % 1 < 0.08 ? P.trim : ((x + z * 0.7 + 9) / 0.16) % 1 < 0.54 ? P.wall : P.wallB),
+    floor: (x, y, z) => {
+      const [u, v] = [x, z - 0.2];
+      const r = Math.hypot(u, v);
+      const a = Math.atan2(v, u);
+      if (Math.abs(r - 1.22) < 0.03 || Math.abs(r - 1.08) < 0.012) return P.star;
+      if (r < 1.02 && r < 0.42 + 0.58 * Math.pow(Math.abs(Math.cos(a * 4)), 10)) return r < 0.36 ? P.floor : P.star;
+      return r > 1.22 ? P.floorB : P.floor;
+    },
+    wood: (x, y, z) => (noise(x * 3 + z * 2, y * 16) > 0.55 ? P.woodB : P.wood),
+    page: (x, y, z) => (Math.abs(((x * 3 + z * 7 + 9) % 0.3) - 0.15) < 0.025 ? P.ink : P.page),
+    globe: (x, y, z) => (noise(x * 11 + 3, y * 11 + z * 6) > 0.56 ? P.land : P.sea),
+    ...Object.fromEntries(PLAIN.map((name) => [name, () => P[name]])),
+  };
+  const CANDLE = [-1.02, 0.72, 0.42];
+  const build = () => {
+    part();
+    quad([-3, 0, 3], [3, 0, 3], [3, 0, back], [-3, 0, back], "floor");
+    // the back of the dome, around the opening
+    const { half, y0, y1 } = SLIT;
+    part();
+    quad([-3, 0, back], [3, 0, back], [3, y0 - 0.12, back], [-3, y0 - 0.12, back], "wall");
+    part();
+    for (const s of [-1, 1]) quad([s * 3, y0 - 0.12, back], [s * half, y0 - 0.12, back], [s * half, y1, back], [s * 3, y1, back], "dome");
+    quad([-half, y0 - 0.12, back], [half, y0 - 0.12, back], [half, y0, back], [-half, y0, back], "dome");
+    const N = 20;
+    const round = (k) => [-Math.cos(k * Math.PI) * half, y1 + Math.sin(k * Math.PI) * 1.0];
+    for (let i = 0; i < N; i++) {
+      const [a, b] = [round(i / N), round((i + 1) / N)];
+      quad([a[0], a[1], back], [b[0], b[1], back], [b[0], 5, back], [a[0], 5, back], "dome");
+      beam([a[0], a[1], back + 0.03], [b[0], b[1], back + 0.03], 0.045, "ribB");
+      const [c, d] = [[a[0] * 1.13, y1 + (a[1] - y1) * 1.13], [b[0] * 1.13, y1 + (b[1] - y1) * 1.13]];
+      beam([c[0], c[1], back + 0.02], [d[0], d[1], back + 0.02], 0.02, "rib");
+    }
+    for (const s of [-1, 1]) {
+      quad([s * 3, y1, back], [s * half, y1, back], [s * half, 5, back], [s * 3, 5, back], "dome");
+      beam([s * half, y0, back + 0.03], [s * half, y1, back + 0.03], 0.045, "ribB");
+      beam([s * half * 1.13, y0, back + 0.02], [s * half * 1.13, y1, back + 0.02], 0.02, "rib");
+      // curved side walls with their ribs
+      for (let i = 0; i < 6; i++) {
+        const at = (k) => [s * (1.98 - 0.5 * (1 - Math.cos((k / 6) * 1.2))), back + (k / 6) * 2.4];
+        const [p, q] = [at(i), at(i + 1)];
+        part();
+        quad([p[0], 0, p[1]], [q[0], 0, q[1]], [q[0], 0.86, q[1]], [p[0], 0.86, p[1]], "wall");
+        quad([p[0], 0.86, p[1]], [q[0], 0.86, q[1]], [q[0] * 0.8, 3, q[1]], [p[0] * 0.8, 3, p[1]], "dome");
+      }
+    }
+    box(-3, 3, y0 - 0.16, y0 - 0.06, back, back + 0.12, "trim");
+    // the telescope on its mount, aimed at the opening
+    const joint = [0.92, 0.95, 0.2];
+    for (const a of [0.4, 2.5, 4.6]) beam([joint[0], 0.55, joint[2]], [joint[0] + Math.cos(a) * 0.36, 0.01, joint[2] + Math.sin(a) * 0.3], 0.024, "wood");
+    beam([joint[0], 0.5, joint[2]], [joint[0], 0.92, joint[2]], 0.035, "brassD");
+    beam([joint[0] - 0.09, 0.93, joint[2]], [joint[0] + 0.09, 0.93, joint[2]], 0.05, "brass");
+    const along = normalize([-0.72, 0.5, -0.6]);
+    const spot = (k, off = 0) => [joint[0] + along[0] * k, joint[1] + 0.08 + along[1] * k + off, joint[2] + along[2] * k];
+    const tube = (k0, k1, r0, r1, mat) => {
+      part();
+      const s = normalize(cross(along, [0, 1, 0]));
+      const u = cross(s, along);
+      const at = (k, r, i) => spot(k).map((v, j) => v + r * (s[j] * Math.cos((i / 10) * 2 * Math.PI) + u[j] * Math.sin((i / 10) * 2 * Math.PI)));
+      for (let i = 0; i < 10; i++) {
+        quad(at(k0, r0, i), at(k0, r0, i + 1), at(k1, r1, i + 1), at(k1, r1, i), mat);
+        tri(spot(k1), at(k1, r1, i), at(k1, r1, i + 1), mat === "brassB" ? "glass" : mat);
+        tri(spot(k0), at(k0, r0, i), at(k0, r0, i + 1), mat);
+      }
+    };
+    tube(-0.42, 0.1, 0.055, 0.07, "brass");
+    tube(0.1, 0.62, 0.085, 0.1, "brass");
+    tube(0.62, 0.7, 0.118, 0.118, "brassB");
+    tube(0.06, 0.12, 0.096, 0.096, "brassD");
+    tube(-0.5, -0.42, 0.036, 0.036, "black");
+    beam(spot(-0.2, 0.12), spot(0.25, 0.14), 0.018, "brassB");
+    // the desk: charts, a globe, books and a candle
+    box(-1.7, -0.52, 0.62, 0.67, 0.1, 0.68, "wood");
+    for (const x of [-1.5, -0.62]) box(x, x + 0.06, 0, 0.62, 0.14, 0.62, "woodD");
+    box(-1.44, -0.62, 0.48, 0.62, 0.62, 0.65, "wood");
+    box(-1.06, -1.0, 0.53, 0.56, 0.65, 0.67, "trim");
+    part();
+    quad([-1.24, 0.675, 0.24], [-0.66, 0.675, 0.2], [-0.62, 0.675, 0.56], [-1.2, 0.675, 0.6], "page");
+    beam([-1.24, 0.685, 0.22], [-1.18, 0.685, 0.6], 0.016, "page");
+    rock(kit, [-1.36, 0.9, 0.3], [0.13, 0.13, 0.13], 2, "globe", 0.01);
+    beam([-1.36, 0.67, 0.3], [-1.36, 0.69, 0.3], 0.07, "brassD");
+    beam([-1.36, 0.69, 0.3], [-1.36, 0.78, 0.3], 0.014, "brass");
+    for (let i = 0; i < 14; i++) {
+      const at = (k) => [-1.36 + 0.155 * Math.sin((k / 14) * Math.PI), 0.9 - 0.155 * Math.cos((k / 14) * Math.PI), 0.3];
+      beam(at(i), at(i + 1), 0.011, "brassB");
+    }
+    [["red", 0.045], ["green", 0.035], ["ink", 0.05]].reduce((y, [mat, tall]) => {
+      box(-0.84 + y * 0.03, -0.6 + y * 0.03, y, y + tall, 0.12, 0.3, mat === "ink" ? "sea" : mat);
+      return y + tall;
+    }, 0.67);
+    beam([CANDLE[0], 0.67, CANDLE[2]], [CANDLE[0], 0.68, CANDLE[2]], 0.045, "brass");
+    beam([CANDLE[0], 0.68, CANDLE[2]], [CANDLE[0], CANDLE[1] + 0.03, CANDLE[2]], 0.017, "page");
+  };
+  const lamps = [
+    { p: [-0.6, 2.9, 2.6], aim: [0, 0.6, 0], power: 0.85, inner: 0.6, outer: 1.15, falloff: 0.05, color: [1, 0.8, 0.62] },
+  ];
+
+  /* ---- the sky ---- */
+  const night = [hexColor("#0a0c2c"), hexColor("#1d2468"), hexColor("#533a8c")];
+  const backdrop = Array.from({ length: W * H }, (_, o) => {
+    const [x, y] = [o % W, Math.floor(o / W)];
+    let c = mix3(night[0], night[1], clamp(Math.round((y / 150) * 9) / 9));
+    // the milky way
+    const across = (x * 0.55 - (150 - y)) / 26 + 3 * (noise(x * 0.02, y * 0.02) - 0.5);
+    const milk = Math.exp(-across * across * 0.35) * (0.35 + 0.65 * noise(x * 0.09, y * 0.09));
+    c = mix3(c, night[2], Math.round(milk * 6) / 7);
+    const s = hash(x, y);
+    if (s > 0.994 - milk * 0.02) c = mix3(c, [1, 0.95, 0.88], 0.4 + 0.6 * hash(y, x));
+    return c;
+  });
+  const starAt = ([x, y]) => [Math.round(lerp(STAR_CHART.x0, STAR_CHART.x1, x)), Math.round(lerp(STAR_CHART.y1, STAR_CHART.y0, y))];
+  const animate = (f, T, t, wind, show) => {
+    for (let o = 0; o < W * H; o++) {
+      if (!f.isSky(o)) continue;
+      const c = backdrop[o];
+      f.frame.set(c, o * 3);
+    }
+    const putSky = (x, y, c, a = 1) => x >= 0 && y >= 0 && x < W && y < H && f.isClear(y * W + x) && f.pixel(x, y, c, a);
+    for (let i = 0; i < 16; i++) {
+      const [x, y] = [30 + Math.floor(180 * hash(i, 7)), 8 + Math.floor(128 * hash(i, 8))];
+      const on = 0.3 + 0.7 * Math.abs(Math.sin(t * (0.5 + hash(i)) + i));
+      for (const [a, b] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) putSky(x + a, y + b, [0.85, 0.92, 1], a || b ? on * 0.45 : 1);
+    }
+    // a shooting star now and then
+    const s = t % 11;
+    if (wind && s < 0.8) {
+      const n = Math.floor(t / 11);
+      const [x0, y0] = [70 + 110 * hash(n, 1), 14 + 40 * hash(n, 2)];
+      for (let k = 0; k < 18; k++) putSky(Math.round(x0 - s * 80 + k * 1.6), Math.round(y0 + s * 34 - k * 0.7), [1, 1, 0.9], 1 - k / 18);
+    }
+    f.halo([CANDLE[0], CANDLE[1] + 0.07, CANDLE[2]], 26, [1, 0.6, 0.25], 0.28 * flicker(t, wind));
+    f.point([CANDLE[0], CANDLE[1] + 0.045, CANDLE[2]], [1, 0.75, 0.3]);
+    f.point([CANDLE[0], CANDLE[1] + 0.06, CANDLE[2]], [1, 0.95, 0.7]);
+    f.point([CANDLE[0], CANDLE[1] + 0.075, CANDLE[2]], [1, 0.6, 0.2]);
+    if (!show) return;
+    const { points, color, name, since } = show;
+    const c = hexColor(color);
+    const spots = points.map(starAt);
+    // it draws itself, star by star
+    const drawn = wind ? since * 3.2 : 99;
+    spots.forEach(([x, y], i) => {
+      if (i > drawn) return;
+      if (i) {
+        const [px, py] = spots[i - 1];
+        const steps = Math.max(Math.abs(x - px), Math.abs(y - py), 1);
+        const upTo = Math.min(1, drawn - i + 1);
+        for (let k = 0; k <= steps * upTo; k++) if (k % 4 < 3) putSky(Math.round(lerp(px, x, k / steps)), Math.round(lerp(py, y, k / steps)), mix3(c, [1, 1, 1], 0.25), 0.75);
+      }
+      const last = i === spots.length - 1;
+      const r = last ? 4 + (wind && t % 1.6 < 0.8 ? 1 : 0) : 2;
+      for (let b = -r; b <= r; b++)
+        for (let a = -r; a <= r; a++) {
+          const d = Math.abs(a) + Math.abs(b);
+          if ((a === 0 || b === 0 || d < 3) && d <= r) putSky(x + a, y + b, d < 2 ? [1, 1, 1] : mix3(c, [1, 1, 1], 0.35), d < 2 ? 1 : 0.85);
+        }
+    });
+    const text = textPixels(name, 150);
+    const [tx, ty] = [(W - text.w) >> 1, STAR_CHART.y1 + 12];
+    const edge = mix3(c, [0, 0, 0], 0.35);
+    for (let y = -6; y < text.h + 6; y++)
+      for (let x = -8; x < text.w + 8; x++) {
+        const rim = y === -6 || y === text.h + 5 || x === -8 || x === text.w + 7;
+        f.pixel(tx + x, ty + y, rim ? edge : text.lit(x, y) ? c : hexColor(C.bgDeep));
+      }
+  };
+  return {
+    ...{ materials, build, animate, lamps },
+    timeOfDay: (h) => ({ ...roomTime(h), amb: [0.36, 0.35, 0.56] }),
+    extraLight: (p, n, T, out) => {
+      const [x, y, z] = sub([CANDLE[0], CANDLE[1] + 0.12, CANDLE[2]], p);
+      const d2 = 0.05 + x * x + y * y + z * z;
+      const k = (0.09 * (0.3 + 0.7 * Math.max(0, (x * n[0] + y * n[1] + z * n[2]) / Math.sqrt(d2)))) / d2;
+      out[0] += k;
+      out[1] += k * 0.62;
+      out[2] += k * 0.3;
+      // starlight through the opening
+      const w = 0.28 * Math.max(0, -n[2] * 0.3 + n[1] * 0.7) * smoothstep(1.4, 0.2, Math.abs(p[0]));
+      out[1] += w * 0.5;
+      out[2] += w;
+    },
+    skyFill: 0.2,
+    bounce: 0,
+    shades: 60,
+    lampSkips: ["dome", "rib", "ribB"],
+  };
+};
+
+/* ---- the gym: a wall for every kind of session ---- */
+const GYM_HALL = { wide: 0.67, z: 0.42 };
+const zoneX = (n) => (n - 2) * GYM_HALL.wide;
+const createGymHall = (kit) => {
+  const { part, quad, box, beam, project, CAM } = kit;
+  const back = -0.95;
+  const P = hexColors({
+    ply: "#e9dcc2", plyB: "#dccdb0", navy: "#2d3a74", kick: "#2a2540", mat: "#3a4f9a", matB: "#334689", seam: "#1f2a5a", steel: "#4b5068", black: "#1b1730", wall: "#3a3158", wallB: "#443a66",
+    cyan: "#2fc4c4", magenta: "#ff3d7f", green: "#4ccf78", gold: "#ffbf34", violet: "#9a7bff", white: "#f2ede2", lampOn: "#fff0c4", wood: "#b5764a", woodD: "#7c4a34", orange: "#ff8330",
+  });
+  const ZONE_MATS = ["cyan", "magenta", "green", "gold", "violet"];
+  const PLAIN = "kick steel black white lampOn wood woodD orange".split(" ").concat(ZONE_MATS);
+  // Five facets side by side, each leaning its own way.
+  const low = 0.24;
+  const FOOT = [-0.95, -0.62, -0.98, -0.72, -0.6, -0.95];
+  const HEAD = [-1.12, -0.1, -0.3, -0.62, -0.02, -0.7];
+  const edge = (i) => (i - 2.5) * 0.8;
+  const top = 2.5;
+  const facets = ZONE_MATS.map((_, i) => wallFacet([[edge(i), low, FOOT[i]], [edge(i + 1), low, FOOT[i + 1]], [edge(i + 1), top, HEAD[i + 1]], [edge(i), top, HEAD[i]]]));
+  const plywood = (facet, tone, i) => (x, y, z) => {
+    const [u, v] = facet.uv(x, y, z);
+    if ((v + 9.55) % 1.1 < 0.014) return mix3(P.ply, P.black, 0.35);
+    // each has its own stripe of paint
+    const paint = [Math.abs(v - 0.5 - u * 0.5) < 0.2, v > 1.1 + Math.abs(u - 0.4) * 1.6, Math.hypot(u - 0.4, v - 1.05) < 0.42 && Math.hypot(u - 0.4, v - 1.05) > 0.24, v < 0.55 + u * 0.4, (Math.floor(u / 0.2) + Math.floor(v / 0.2)) % 2 && v < 0.86][i];
+    const own = paint ? mix3(tone, P.black, 0.08) : noise(u * 2, v * 5) > 0.55 ? P.plyB : P.ply;
+    return Math.hypot(((u + 9) % 0.17) - 0.085, ((v + 9) % 0.17) - 0.085) < 0.013 ? mix3(own, P.black, 0.4) : own;
+  };
+  const materials = {
+    mat: (x, y, z) => (((x + 9.38) / 0.76) % 1 < 0.02 || ((z + 9) / 0.9) % 1 < 0.02 ? P.seam : noise(x * 1.7, z * 2.3) > 0.55 ? P.matB : P.mat),
+    wall: (x, y) => (((y + 9) / 0.22) % 1 < 0.1 ? P.wallB : P.wall),
+    ...Object.fromEntries(facets.map((facet, i) => [`zone${i}`, plywood(facet, P[ZONE_MATS[i]], i)])),
+    ...Object.fromEntries(PLAIN.map((name) => [name, () => P[name]])),
+  };
+  /* Holds: small feet on the slab, few and far on the steep one, a long
+     circle to go round, one proud line, and a neat grid to measure on. */
+  const ROUTES = [
+    [["chip", 0.2, 0.3, 14], ["chip", 0.55, 0.5, 14], ["crimp", 0.3, 0.8, 17], ["chip", 0.62, 1.05, 14], ["crimp", 0.35, 1.35, 18], ["jug", 0.6, 1.7, 20], ["chip", 0.15, 1.6, 13]],
+    [["jug", 0.3, 0.35, 26], ["sloper", 0.6, 0.95, 28], ["jug", 0.28, 1.75, 28]],
+    [["jug", 0.2, 0.5, 18], ["jug", 0.5, 0.32, 18], ["pinch", 0.72, 0.65, 18], ["jug", 0.72, 1.2, 18], ["crescent", 0.45, 1.6, 20], ["jug", 0.18, 1.35, 18], ["pocket", 0.12, 0.9, 16]],
+    [["bucket", 0.3, 0.4, 24], ["pinch", 0.5, 0.85, 22, 0.4], ["crescent", 0.3, 1.25, 24], ["wedge", 0.55, 1.62, 28], ["jug", 0.45, 2.0, 24]],
+    [["jug", 0.2, 0.35, 17], ["jug", 0.6, 0.35, 17], ["jug", 0.4, 0.85, 17], ["jug", 0.4, 1.3, 17], ["jug", 0.4, 1.75, 17]],
+  ];
+  const build = () => {
+    part();
+    quad([-3, 0, 3.6], [3, 0, 3.6], [3, 0, back], [-3, 0, back], "mat");
+    part();
+    quad([-3, 0, back - 0.4], [3, 0, back - 0.4], [3, 5, back - 0.4], [-3, 5, back - 0.4], "wall");
+    facets.forEach((facet, i) => {
+      part();
+      quad(...facet.corners, `zone${i}`);
+      part();
+      const [a, b] = facet.corners;
+      quad([a[0], 0, a[2]], [b[0], 0, b[2]], b, a, "kick");
+      beam(facet.corners[3], facet.corners[2], 0.03, "steel");
+      ROUTES[i].forEach(([shape, u, v, cm, turn]) => boltOn(kit, facet, [shape, u, v, cm, i === 1 || i === 3 ? "white" : ZONE_MATS[i], turn]));
+      // an arrow up the test wall's side, for measuring
+      if (i === 4) for (let n = 0; n < 9; n++) box(facet.at(0.06, 0)[0], facet.at(0.06, 0)[0] + (n % 2 ? 0.04 : 0.08), 0.4 + n * 0.2, 0.42 + n * 0.2, facet.at(0.06, 0.2 + n * 0.2, 0.02)[2], facet.at(0.06, 0.2 + n * 0.2, 0.03)[2], "white");
+    });
+    // the rail, its lights, and a banner over each wall
+    for (const dy of [0, 0.12]) beam([-2.6, 2.5 + dy, 0.35], [2.6, 2.5 + dy, 0.35], 0.016, "steel");
+    for (let i = 0; i < 20; i++) beam([-2.6 + i * 0.26, 2.5 + (i % 2) * 0.12, 0.35], [-2.34 + i * 0.26, 2.5 + ((i + 1) % 2) * 0.12, 0.35], 0.008, "steel");
+    ZONE_MATS.forEach((mat, i) => {
+      const x = zoneX(i);
+      box(x - 0.2, x + 0.2, 1.88, 2.34, 0.34, 0.345, mat);
+      part();
+      kit.tri([x - 0.2, 1.88, 0.345], [x + 0.2, 1.88, 0.345], [x, 1.76, 0.345], mat);
+      beam([x - 0.215, 2.34, 0.345], [x + 0.215, 2.34, 0.345], 0.014, "wood");
+      for (const s of [-0.18, 0.18]) beam([x + s, 2.35, 0.345], [x + s, 2.5, 0.35], 0.005, "black");
+    });
+    // a bench and a bucket of chalk at the sides
+    box(1.62, 2.3, 0.2, 0.25, 0.3, 0.55, "wood");
+    box(1.68, 1.73, 0, 0.2, 0.33, 0.52, "steel");
+    beam([-1.86, 0, 0.15], [-1.86, 0.2, 0.15], 0.075, "orange", 0.09);
+    rock(kit, [-1.86, 0.2, 0.15], [0.085, 0.045, 0.085], 8, "white", 0.4);
+  };
+  const lamps = [
+    { p: [0, 3.9, 3.0], aim: [0, 0.8, -0.5], power: 1.2, inner: 0.7, outer: 1.3, falloff: 0.02, color: [1, 0.95, 0.86] },
+  ];
+  const climber = stageClimber({ at: project([0, 0, GYM_HALL.z]), scale: CAM.f / (CAM.z - GYM_HALL.z) });
+  const tone = ZONE_MATS.map((m) => P[m]);
+  let shown = false;
+  let where = null; // the climber's place along the walls, which eases
+  const animate = (f, T, t, wind, show) => {
+    const on = show ? GYM_ZONES.indexOf(show.zone) : -1;
+    if (on >= 0) {
+      const [x0, c] = [zoneX(on), tone[on]];
+      f.addLight((x, y, z, nx, ny, nz) => {
+        // a cone of light from the rail, wider toward the floor
+        const reach = 0.24 + (2.5 - y) * 0.09;
+        const d = Math.abs(x - x0 * (1 + 0.13 * clamp(-z))) / reach;
+        if (d > 1.25) return null;
+        const k = (d < 0.85 ? 0.42 : d < 1.05 ? 0.26 : 0.12) * (0.55 + 0.45 * Math.max(nz, ny));
+        return [k * (0.7 + 0.5 * c[0]), k * (0.7 + 0.5 * c[1]), k * (0.7 + 0.5 * c[2])];
+      });
+      // the others wait in the dark
+      const [zx] = project([x0, 1, 0]);
+      if (show.only)
+        for (let y = 0; y < f.H; y++)
+          for (let x = 0; x < f.W; x++) {
+            const d = Math.abs(x + 0.5 - zx) / 34;
+            if (d > 1) {
+              const o = (y * f.W + x) * 3;
+              const k = d > 1.25 ? 0.5 : 0.72;
+              for (let i = 0; i < 3; i++) f.frame[o + i] *= k;
+            }
+          }
+    }
+    GYM_ZONES.forEach((zone, i) => {
+      const [cx, cy] = project([zoneX(i), 2.1, 0.345]).map(Math.round);
+      const lit = i === on || !show?.only;
+      drawIcon(f, PLAN_ICONS[zone] || zone, cx - 12, cy - 13, 2, [1, 1, 1], mix3(tone[i], SHADE, 0.72), lit ? 1 : 0.5);
+      if (i === on) f.halo([zoneX(i), 2.55, 0.4], 20, [1, 0.95, 0.8], 0.4);
+    });
+    if (!show) return;
+    const goal = zoneX(Math.max(0, on));
+    if (where === null || !wind) where = goal;
+    const step = goal - where;
+    where += Math.abs(step) < 0.02 ? step : step * 0.3;
+    const walking = Math.abs(step) > 0.05;
+    const shift = [Math.round(project([where, 0, GYM_HALL.z])[0] - project([0, 0, GYM_HALL.z])[0]), walking ? -Math.round(3 * Math.abs(Math.sin(t * 11))) : 0];
+    if (shown) climber(f, { ...{ look: show.look, gear: show.gear, mood: show.mood, since: show.since }, shift }, t, wind);
+    shown = true;
+  };
+  return {
+    ...{ materials, build, animate, lamps },
+    timeOfDay: (h) => ({ ...roomTime(h), amb: [0.46, 0.43, 0.54] }),
+    skyFill: 0.2,
+    bounce: 0,
+    shades: 60,
+    lampSkips: ["steel", "black", "wood", ...ZONE_MATS],
+  };
+};
+
+/* ---- settings: the gear room ---- */
+const GEAR_NOOKS = [-0.93, -0.31, 0.31, 0.93];
+const createGearRoom = (kit) => {
+  const { part, quad, box, beam, project } = kit;
+  const P = hexColors({
+    slat: "#4f6a8c", slatB: "#476182", gap: "#2c3f5c", wood: "#c08a58", woodB: "#ae7a4b", woodD: "#7c4a34", inside: "#3a2f52", insideB: "#42375c", floor: "#6a5470", floorB: "#604b66", black: "#1b1730",
+    steel: "#aeb6d0", orange: "#ff8a3c", cream: "#f2e6cf", teal: "#2fb5a8", red: "#d2483f", gold: "#ffc53d", box: "#c99a64", boxB: "#b98952", tape: "#e8d8b0", blue: "#3a7fc0", glow: "#ffe2a0",
+  });
+  const PLAIN = "woodD black steel orange cream teal red gold tape blue glow".split(" ");
+  const materials = {
+    slat: (x, y) => (((y + 9) / 0.17) % 1 < 0.13 ? P.gap : hash(Math.floor((y + 9) / 0.17)) > 0.5 ? P.slat : P.slatB),
+    wood: (x, y, z) => (noise(x * 3 + z * 3, y * 16) > 0.55 ? P.woodB : P.wood),
+    inside: (x) => (((x + 9) / 0.12) % 1 < 0.5 ? P.inside : P.insideB),
+    floor: (x, y, z) => (((x + 9) / 0.3) % 1 < 0.03 ? P.black : hash(Math.floor((x + 9) / 0.3)) > 0.5 ? P.floor : P.floorB),
+    box: (x, y) => (noise(x * 20, y * 20) > 0.6 ? P.boxB : P.box),
+    ...Object.fromEntries(PLAIN.map((name) => [name, () => P[name]])),
+  };
+  const SHELF = { y: 1.0, tall: 0.56 };
+  const carabiner = (x, y, mat) => {
+    const at = (k) => [x + Math.cos((k / 10) * 2 * Math.PI) * 0.035, y + Math.sin((k / 10) * 2 * Math.PI) * 0.06, 0.05];
+    for (let k = 0; k < 10; k++) beam(at(k), at(k + 1), 0.011, k === 1 || k === 2 ? "steel" : mat);
+  };
+  const build = () => {
+    part();
+    quad([-2, 0, 3], [2, 0, 3], [2, 0, 0], [-2, 0, 0], "floor");
+    part();
+    quad([-2, 0, 0], [2, 0, 0], [2, 3, 0], [-2, 3, 0], "slat");
+    // four nooks, one for each piece of gear
+    const { y, tall } = SHELF;
+    box(-1.28, 1.28, y, y + tall, 0.005, 0.012, "inside");
+    box(-1.3, 1.3, y - 0.06, y, 0, 0.32, "wood");
+    box(-1.3, 1.3, y + tall, y + tall + 0.05, 0, 0.32, "wood");
+    for (let i = 0; i <= 4; i++) box(-1.265 + i * 0.62, -1.215 + i * 0.62, y, y + tall, 0, 0.31, "wood");
+    for (const x of GEAR_NOOKS) box(x - 0.2, x + 0.2, y + tall - 0.012, y + tall - 0.001, 0.2, 0.26, "glow", { glow: "lamp" });
+    // what's on hooks above, and stacked below
+    for (let i = 0; i < 9; i++) {
+      const x = -1.16 + i * 0.29;
+      beam([x, 1.86, 0], [x, 1.86, 0.06], 0.01, "steel");
+      carabiner(x, 1.8, ["orange", "teal", "gold", "red", "blue"][i % 5]);
+    }
+    box(-1.35, 1.35, 0.42, 0.47, 0, 0.36, "wood");
+    for (const x of [-1.3, 1.22]) box(x, x + 0.08, 0, 0.94, 0.02, 0.34, "woodD");
+    ropePile(kit, [-0.98, 0.47, 0.18], 0.15, 6, "orange", "cream");
+    ropePile(kit, [-0.62, 0.47, 0.18], 0.14, 4, "teal", "gold");
+    box(-0.36, 0.04, 0.47, 0.72, 0.04, 0.3, "box");
+    box(-0.2, -0.12, 0.47, 0.725, 0.035, 0.305, "tape");
+    rock(kit, [0.32, 0.59, 0.2], [0.14, 0.12, 0.15], 5, "red", 0.03);
+    rock(kit, [0.66, 0.59, 0.2], [0.14, 0.12, 0.15], 6, "blue", 0.03);
+    box(0.86, 1.16, 0.47, 0.64, 0.06, 0.3, "teal");
+    beam([0.95, 0.68, 0.18], [1.07, 0.68, 0.18], 0.012, "black");
+    for (const x of [0.95, 1.07]) beam([x, 0.63, 0.18], [x, 0.68, 0.18], 0.01, "black");
+    box(-1.0, -0.42, 0, 0.32, 0.3, 0.72, "box");
+    box(-0.75, -0.67, 0, 0.325, 0.295, 0.725, "tape");
+    box(0.3, 0.72, 0, 0.26, 0.34, 0.72, "wood");
+  };
+  const lamps = [
+    { p: [-0.4, 2.9, 2.6], aim: [0, 0.9, 0], power: 1.15, inner: 0.6, outer: 1.15, falloff: 0.05, color: [1, 0.92, 0.8] },
+  ];
+  const animate = (f, T, t, wind, show) => {
+    GEAR_NOOKS.forEach((x, i) => {
+      const [cx, foot] = project([x, SHELF.y, 0.17]).map(Math.round);
+      f.halo([x, SHELF.y + SHELF.tall - 0.05, 0.2], 24, [1, 0.8, 0.5], 0.22);
+      const picture = show?.gear[i];
+      if (!picture) return;
+      drawPatch(f, cx - (picture.w >> 1) + 2, foot - 1, picture.w - 4, 2, SHADE, 0.45);
+      drawPicture(f, picture, cx - (picture.w >> 1), foot - picture.h);
+    });
+  };
+  return {
+    ...{ materials, build, animate, lamps },
+    timeOfDay: roomTime,
+    glow: () => [1, 0.92, 0.7, 0.95],
+    skyFill: 0.2,
+    bounce: 0,
+    shades: 60,
+    lampSkips: ["glow"],
+  };
+};
+
+const ROOMS = {
+  quests: pageRoom("quests", "#4a2c2a", 226, { y: 1.25, z: 5, f: 460, horizon: 143 }, createQuestHall),
+  stats: pageRoom("stats", "#4a2c34", 236, { y: 1.25, z: 5.4, f: 420, horizon: 122 }, createTrophyHall),
+  timer: pageRoom("timer", "#433d60", 236, { y: 1.3, z: 5.2, f: 430, horizon: 104 }, createCellar),
+  log: pageRoom("log", "#56703f", 226, { y: 1.2, z: 5.2, f: 440, horizon: 112 }, createCamp),
+  charts: pageRoom("charts", "#2c2450", 236, { y: 1.2, z: 5, f: 430, horizon: 124 }, createObservatory),
+  gym: pageRoom("gym", "#334689", 252, { y: 1.3, z: 6.2, f: 420, horizon: 144 }, createGymHall),
+  items: pageRoom("items", "#604b66", 206, { y: 1.2, z: 5, f: 430, horizon: 112 }, createGearRoom),
+};
+
 const BIGGEST_HUNG_PX = 58;
 /* Hangs a set on the pegboard: in rows, at their sizes next to each other,
    as big as fits. Returns renders for the scene. */
@@ -15184,6 +16544,7 @@ const hangSet = (set) => {
 
 /* Shows a wall with its holds and keeps it moving, stretched to fill its parent. `floating` is the hold
    being dragged, if any, and `show` whatever else the scene needs to know. */
+const SCENE_READY = "crimpquest:scene";
 const SCENE_FRAME_MS = 83; // 12 a second suits pixel art and spares the battery
 const SCENE_MAX_REST_MS = 250;
 const BUILD_STEP_MS = 24;
@@ -15192,10 +16553,11 @@ const localHour = () => {
   const now = new Date();
   return now.getHours() + now.getMinutes() / 60;
 };
-function LivingWall({ def, renders, outline = {}, floating, show }) {
+const FRAMES_TO_SETTLE = 3; // until everyone in the scene is drawn
+function LivingWall({ def, renders, outline = {}, floating, show, isCovered }) {
   const canvasRef = useRef(null);
-  const state = useRef({ holds: null, time: null, job: null, latest: null });
-  state.current.latest = { renders, outline, floating, show };
+  const state = useRef({ holds: null, time: null, job: null, latest: null, frames: 0 });
+  state.current.latest = { renders, outline, floating, show, isCovered };
 
   const refresh = (animate) => {
     const s = state.current;
@@ -15249,9 +16611,12 @@ function LivingWall({ def, renders, outline = {}, floating, show }) {
     let next = 0;
     let handle = requestAnimationFrame(function tick(ms) {
       handle = requestAnimationFrame(tick);
-      if (!visible || ms < next) return;
+      // The page can be gone already, just before this is told to stop.
+      if (!canvasRef.current || !visible || ms < next || state.current.latest.isCovered?.()) return;
       const start = performance.now();
       if (!refresh(true)) return;
+      if (state.current.frames < FRAMES_TO_SETTLE && ++state.current.frames === FRAMES_TO_SETTLE) window.dispatchEvent(new Event(SCENE_READY));
+      if (state.current.frames < FRAMES_TO_SETTLE) return;
       // Slow phones get fewer frames rather than a sluggish app.
       next = ms + Math.max(SCENE_FRAME_MS, Math.min(SCENE_MAX_REST_MS, (performance.now() - start) * 3));
     });
@@ -15810,7 +17175,7 @@ function WallTab({ data, persist, trainingLevel }) {
   // A locked wall being looked at. It can't be edited, and isn't saved.
   const [preview, setPreview] = useState(null);
 
-  const isUnlocked = (key) => trainingLevel >= WALL_DEFS[key].unlockLevel;
+  const isUnlocked = (key) => trainingLevel >= WALL_DEFS[key].unlockLevel || (data.openWalls || []).includes(key);
   const ownWall = data.activeWall in WALL_DEFS && isUnlocked(data.activeWall) ? data.activeWall : "backyard";
   const locked = !!preview && !isUnlocked(preview);
   const activeWall = locked ? preview : ownWall;
@@ -15827,7 +17192,15 @@ function WallTab({ data, persist, trainingLevel }) {
   };
 
   return (
-    <div>
+    // The editor covers this one, so only one of them needs to run.
+    <Page
+      def={wallDef}
+      idle={editing}
+      renders={renders}
+      below
+      overlap={0}
+      spots={!locked && <SceneSpot grid={wallDef.grid} label="Edit wall" box={[0, 0, ...wallDef.grid]} onTap={() => setEditing(true)} />}
+    >
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
         {WALL_ORDER.map((key) => {
           const def = WALL_DEFS[key];
@@ -15876,22 +17249,6 @@ function WallTab({ data, persist, trainingLevel }) {
           </span>
         </div>
 
-        <div
-          onClick={locked ? undefined : () => setEditing(true)}
-          style={{
-            position: "relative",
-            width: "100%",
-            aspectRatio: wallDef.aspect,
-            border: `2px solid ${C.panelHi}`,
-            boxSizing: "border-box",
-            cursor: locked ? "default" : "pointer",
-            marginBottom: 12,
-          }}
-        >
-          {/* The editor covers this one, so only one of them needs to run. */}
-          {!editing && <LivingWall key={activeWall} def={wallDef} renders={renders} />}
-        </div>
-
         {locked ? (
           <Btn onClick={() => setPreview(null)} color={C.cyan} full>
             Back to {WALL_DEFS[ownWall].label}
@@ -15913,7 +17270,7 @@ function WallTab({ data, persist, trainingLevel }) {
       </Panel>
 
       {editing && <WallEditor data={data} persist={persist} def={wallDef} onClose={() => setEditing(false)} />}
-    </div>
+    </Page>
   );
 }
 
@@ -16077,13 +17434,6 @@ function ShopTab({ data, persist }) {
     return () => clearTimeout(timer);
   }, []);
   const open = ready && !!shop;
-  // The shop wants the whole screen, so bring it up to just below the tabs.
-  const panelRef = useRef(null);
-  useEffect(() => {
-    if (!open) return;
-    const top = panelRef.current.getBoundingClientRect().top + window.scrollY - 56;
-    window.scrollTo({ top, behavior: isCalm() ? "auto" : "smooth" });
-  }, [open]);
   useEffect(() => {
     if (!open) return;
     const greeting = billyGreeting({ set, setSold, isGift, hour: localHour() });
@@ -16105,15 +17455,7 @@ function ShopTab({ data, persist }) {
     [open, shop?.singles, uploads]
   );
 
-  if (!shop) {
-    return (
-      <Panel style={{ padding: 14 }}>
-        <div style={{ fontFamily: "'VT323', monospace", fontSize: 16, color: C.boneDim }}>
-          Loading today's shop…
-        </div>
-      </Panel>
-    );
-  }
+  if (!shop) return null; // it's drawn up as the page opens
 
   const isSold = (id) => shop.boughtSingleIds.includes(id);
   const show = {
@@ -16232,35 +17574,19 @@ function ShopTab({ data, persist }) {
   const slotWide = shopSlot(1).tag[0] - shopSlot(0).tag[0];
 
   return (
-    <div ref={panelRef}>
-      <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.gold}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 10 }}>
-          <span style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 12, color: C.gold }}>SHOP</span>
-          <span style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 12, color: C.gold }}>
-            <CoinIcon /> {coins}
-          </span>
-        </div>
-
-        <div
-          style={{
-            position: "relative",
-            width: "100%",
-            aspectRatio: SHOP_DEF.aspect,
-            border: `2px solid ${C.panelHi}`,
-            boxSizing: "border-box",
-            background: C.bgDeep,
-            marginBottom: 12,
-          }}
-        >
-          {open && (
+    <Page
+      def={SHOP_DEF}
+      overlap={1}
+      renders={renders}
+      show={show}
+      spots={
             <>
-              <LivingWall def={SHOP_DEF} renders={renders} show={show} />
               <SceneSpot grid={SHOP_DEF.grid}
                 label={set ? `Featured set: ${set.name}${setSold ? ", sold" : ""}` : "Pegboard"}
                 box={boardBox}
                 onTap={pickSet}
               />
-              <SceneSpot grid={SHOP_DEF.grid} label="Talk to Billy" box={[14, 112, 100, 196]} onTap={chat} />
+              <SceneSpot grid={SHOP_DEF.grid} label="Talk to Billy" box={[14, 160, 100, 244]} onTap={chat} />
               {singles.slice(0, goods.length).map((l, n) => {
                 const { foot, tag } = shopSlot(n);
                 return (
@@ -16273,9 +17599,8 @@ function ShopTab({ data, persist }) {
                 );
               })}
             </>
-          )}
-        </div>
-
+      }
+    >
         <BillySpeech text={speech?.text || ""} at={speech?.at || 0} onTap={chat} />
 
         {offer ? (
@@ -16310,8 +17635,7 @@ function ShopTab({ data, persist }) {
             Tap a hold in the counter to see what it costs.
           </div>
         )}
-      </Panel>
-    </div>
+    </Page>
   );
 }
 
@@ -16366,7 +17690,7 @@ function ItemPicture({ item }) {
   );
 }
 
-function ItemsPage({ data, persist, onBack }) {
+function ItemsPage({ data, persist }) {
   const [name, setName] = useState("");
   const [slot, setSlot] = useState("shoes");
   const [rarity, setRarity] = useState("common");
@@ -16482,17 +17806,13 @@ function ItemsPage({ data, persist, onBack }) {
     return true;
   });
 
-  return (
-    <div>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
-        <Btn onClick={onBack} color={C.panelHi} small>
-          ← Back
-        </Btn>
-        <span style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 12, color: C.bone }}>
-          ITEMS
-        </span>
-      </div>
+  // What they wear, in the nooks.
+  const worn = GEAR_SLOTS.map(({ key }) => wornItem(data, key)?.image);
+  const pictures = useSprites(worn.filter(Boolean));
+  const gear = useMemo(() => worn.map((image) => image && fitPicture(image, [46, 42])), [pictures, worn.join()]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  return (
+    <Page def={ROOMS.items} show={{ gear }}>
       <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.green}>
         <div style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 10, color: C.green, marginBottom: 4 }}>
           {editingId ? "EDIT ITEM" : "ADD CUSTOM ITEM"}
@@ -16742,7 +18062,7 @@ function ItemsPage({ data, persist, onBack }) {
             );
           })()}
       </Panel>
-    </div>
+    </Page>
   );
 }
 
@@ -17224,7 +18544,7 @@ function XPToast({ toast, onDone }) {
       style={{
         position: "fixed",
         left: "50%",
-        bottom: 20,
+        bottom: "calc(20px + env(safe-area-inset-bottom, 0px))",
         transform: "translateX(-50%)",
         zIndex: 150,
         width: "min(340px, calc(100vw - 32px))",
@@ -17627,7 +18947,8 @@ function SlotPicker({ data, slot, onPick }) {
 }
 
 /* What a scene needs to show the user's climber: who they are, what they
-   wear, their cups, the training tool on the wall and the chests waiting.
+   wear, their cups, the training tool on the wall (if it's given a size) and
+   the chests waiting.
    `act(mood)` makes them do something. */
 function useClimber(data, { cups, chest, toolSize }) {
   // The scene reads this every frame.
@@ -17647,8 +18968,8 @@ function useClimber(data, { cups, chest, toolSize }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [worn.shoes, worn.chalk, worn.harness, pictures]);
   const toolId = worn.trainingTool?.itemId;
-  const tool = useMemo(() => ITEM_MODELS[toolId] && drawItem(toolId, ...toolSize), [toolId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const toolPicture = useMemo(() => tool || fitPicture(worn.trainingTool?.image, toolSize), [tool, worn.trainingTool, pictures]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tool = useMemo(() => toolSize && ITEM_MODELS[toolId] && drawItem(toolId, ...toolSize), [toolId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const toolPicture = useMemo(() => tool || (toolSize && fitPicture(worn.trainingTool?.image, toolSize)), [tool, worn.trainingTool, pictures]); // eslint-disable-line react-hooks/exhaustive-deps
   const chestPicture = useMemo(() => fitPicture(chest?.tier.image, [40, 36]), [chest?.tier, pictures]); // eslint-disable-line react-hooks/exhaustive-deps
   const show = {
     name: data.profile.name || "CLIMBER",
@@ -17668,7 +18989,7 @@ function useClimber(data, { cups, chest, toolSize }) {
 }
 
 /* The climber in their den, with their name, title, gear and wardrobe. */
-function ClimberCard({ data, persist, cups, title, onTitle, chest, onChest }) {
+function ClimberPage({ data, persist, cups, title, onTitle, chest, onChest, children }) {
   const { name } = data.profile;
   const [open, setOpen] = useState(null); // "name", "look", a gear slot, or nothing
   const [draftName, setDraftName] = useState(name || "CLIMBER");
@@ -17676,22 +18997,12 @@ function ClimberCard({ data, persist, cups, title, onTitle, chest, onChest }) {
 
   const { look, worn, show, act, tapClimber } = useClimber(data, { cups, chest, toolSize: [74, 52] });
 
-  // The scene takes a moment to build, so the page gets to appear before it.
-  const [ready, setReady] = useState(false);
   useEffect(() => {
     document.fonts?.load(`8px ${SIGN_FONT}`).catch(() => {});
-    const timer = setTimeout(() => {
-      setReady(true);
-      act("wave");
-    }, 50);
+    const timer = setTimeout(() => act("wave"), 500);
     return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const cardRef = useRef(null);
-  useEffect(() => {
-    if (!ready) return;
-    const top = cardRef.current.getBoundingClientRect().top + window.scrollY - 56;
-    window.scrollTo({ top, behavior: isCalm() ? "auto" : "smooth" });
-  }, [ready]);
 
   const saveName = () => {
     const v = draftName.trim() || "CLIMBER";
@@ -17714,7 +19025,18 @@ function ClimberCard({ data, persist, cups, title, onTitle, chest, onChest }) {
   const spot = { grid: DEN_DEF.grid };
 
   return (
-    <div ref={cardRef}>
+    <Page
+      def={DEN_DEF}
+      show={show}
+      spots={
+        <>
+          <SceneSpot {...spot} label="Training tool" box={toolBox} onTap={() => toggle("trainingTool")} />
+          <SceneSpot {...spot} label={`Titles: ${cups.length} cups`} box={shelfBox} onTap={onTitle} />
+          <SceneSpot {...spot} label="Your climber" box={[standX - 38, standY - 150, standX + 40, standY + 4]} onTap={tapClimber} />
+          {chest && <SceneSpot {...spot} label={`${chest.count} chests to open`} box={[chestX - 24, chestY - 48, chestX + 26, chestY + 4]} onTap={onChest} />}
+        </>
+      }
+    >
       <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.cyan}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 10 }}>
           <button
@@ -17755,35 +19077,6 @@ function ClimberCard({ data, persist, cups, title, onTitle, chest, onChest }) {
             </Btn>
           </div>
         )}
-
-        <div
-          style={{
-            position: "relative",
-            width: "100%",
-            aspectRatio: DEN_DEF.aspect,
-            border: `2px solid ${C.panelHi}`,
-            boxSizing: "border-box",
-            background: C.bgDeep,
-            marginBottom: 10,
-          }}
-        >
-          {ready && (
-            <>
-              <LivingWall def={DEN_DEF} renders={NO_HOLDS} show={show} />
-              <SceneSpot {...spot} label="Training tool" box={toolBox} onTap={() => toggle("trainingTool")} />
-              <SceneSpot {...spot} label={`Titles: ${cups.length} cups`} box={shelfBox} onTap={onTitle} />
-              <SceneSpot {...spot} label="Your climber" box={[standX - 38, standY - 150, standX + 40, standY + 4]} onTap={tapClimber} />
-              {chest && (
-                <SceneSpot
-                  {...spot}
-                  label={`${chest.count} chests to open`}
-                  box={[chestX - 24, chestY - 48, chestX + 26, chestY + 4]}
-                  onTap={onChest}
-                />
-              )}
-            </>
-          )}
-        </div>
 
         <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 6 }}>
           {GEAR_SLOTS.map((s) => {
@@ -17848,10 +19141,12 @@ function ClimberCard({ data, persist, cups, title, onTitle, chest, onChest }) {
           </div>
         )}
       </Panel>
-    </div>
+      {children}
+    </Page>
   );
 }
 const NO_HOLDS = [];
+const NO_CUPS = [];
 
 /* ----------------------------- MAIN MENU ---------------------------- */
 /* The first screen: the climber somewhere nice, and the way to every page. */
@@ -17913,15 +19208,12 @@ const MenuButton = ({ name, label, color, badge, onClick }) => (
 
 function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) {
   const isUnlocked = (key) => (HOME_SCENES[key].rarity ? (data.foundScenes || []).includes(key) : trainingLevel >= HOME_SCENES[key].unlockLevel);
-  const own = data.homeScene in HOME_SCENES && isUnlocked(data.homeScene) ? data.homeScene : HOME_ORDER[0];
-  // A locked scene being looked at. It isn't saved.
-  const [preview, setPreview] = useState(null);
-  const key = preview || own;
+  const unlocked = HOME_ORDER.filter(isUnlocked);
+  const key = unlocked.includes(data.homeScene) ? data.homeScene : unlocked[0];
   const scene = HOME_SCENES[key];
   const step = (by) => {
-    const next = HOME_ORDER[(HOME_ORDER.indexOf(key) + by + HOME_ORDER.length) % HOME_ORDER.length];
-    setPreview(isUnlocked(next) ? null : next);
-    if (isUnlocked(next)) persist((prev) => ({ ...prev, homeScene: next }));
+    const next = unlocked[(unlocked.indexOf(key) + by + unlocked.length) % unlocked.length];
+    persist((prev) => ({ ...prev, homeScene: next }));
   };
 
   const chests = chestsWaiting(data, bw);
@@ -17959,19 +19251,19 @@ function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) 
             the ground, and what's cut off on short screens is sky. */}
         <div style={{ position: "absolute", left: "50%", bottom: 0, transform: "translateX(-50%)", minWidth: "100%", minHeight: "100%", height: "auto", aspectRatio: `${width} / ${height}` }}>
           {ready && (
-            <>
+            <div className="cq-scene" style={{ position: "absolute", inset: 0 }}>
               <LivingWall key={key} def={scene} renders={NO_HOLDS} show={show} />
               <SceneSpot grid={scene.grid} label="Your climber" box={[feetX - 48, feetY - 190, feetX + 50, feetY + 4]} onTap={tapClimber} />
               {chests.best && (
                 <SceneSpot grid={scene.grid} label={`${chests.best.count} chests to open`} box={[chestX - 24, chestY - 48, chestX + 26, chestY + 6]} onTap={() => onGo("profile")} />
               )}
-            </>
+            </div>
           )}
         </div>
         <div style={{ position: "absolute", inset: 0, pointerEvents: "none", background: "linear-gradient(rgba(12,10,28,0.55), rgba(12,10,28,0) 24%, rgba(12,10,28,0) 62%, rgba(12,10,28,0.6))" }} />
 
         {/* ---- who you are ---- */}
-        <div style={{ position: "absolute", top: 0, left: 0, right: 0, padding: "max(12px, env(safe-area-inset-top)) 12px 0" }}>
+        <div className="cq-from-top" style={{ position: "absolute", top: 0, left: 0, right: 0, padding: `calc(${SAFE_TOP} + 10px) 12px 0` }}>
           <div style={{ display: "flex", gap: 8, alignItems: "stretch" }}>
             <button
               onClick={() => onGo("profile")}
@@ -18002,13 +19294,14 @@ function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) 
         </div>
 
         {/* ---- where to ---- */}
-        <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, padding: "0 12px max(14px, env(safe-area-inset-bottom))", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 10 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", pointerEvents: "none" }}>
-            <span style={{ pointerEvents: "auto" }}>{arrow(-1, "Previous scene")}</span>
-            <span style={{ ...(preview ? { ...menuPanel, padding: "8px 10px" } : {}), ...pixelFont(8, C.gold) }}>
-              {preview && `${scene.label} · ${scene.rarity ? "IN CHESTS" : `LEVEL ${scene.unlockLevel}`}`}
-            </span>
-            <span style={{ pointerEvents: "auto" }}>{arrow(1, "Next scene")}</span>
+        <div className="cq-from-below" style={{ position: "absolute", left: 0, right: 0, bottom: 0, padding: "0 12px max(14px, env(safe-area-inset-bottom))", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 10 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", pointerEvents: "none" }}>
+            {unlocked.length > 1 && (
+              <>
+                <span style={{ pointerEvents: "auto" }}>{arrow(-1, "Previous scene")}</span>
+                <span style={{ pointerEvents: "auto" }}>{arrow(1, "Next scene")}</span>
+              </>
+            )}
           </div>
           {err && <div style={{ ...menuPanel, ...textFont(17, C.red), borderColor: C.red, padding: 10 }}>{err}</div>}
           {quests.week && (
@@ -18117,35 +19410,88 @@ function QuestCard({ quest: q, onCount, onSwap }) {
   );
 }
 
-function QuestsTab({ data, bw, persist }) {
+/* One line for something that can be opened. */
+const SlimRow = ({ icon, color, title, note, done, onClick }) => (
+  <button
+    className="cq-btn"
+    onClick={onClick}
+    style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", marginBottom: 6, padding: "10px 12px", background: C.panel, border: "none", borderLeft: `5px solid ${color}`, cursor: "pointer", textAlign: "left", opacity: done ? 0.7 : 1 }}
+  >
+    <MenuIcon name={icon} color={color} size={20} />
+    <span style={{ ...pixelFont(9, C.bone), flex: 1, minWidth: 0, lineHeight: 1.35 }}>{title}</span>
+    <span style={{ ...pixelFont(8, done ? C.green : C.gold), whiteSpace: "nowrap" }}>{note}</span>
+  </button>
+);
+const toTop = () => window.scrollTo({ top: 0, behavior: isCalm() ? "auto" : "smooth" });
+
+function QuestsTab({ data, bw, persist, onChest }) {
   const { week, all, done, boss } = questsThisWeek(data, bw);
+  // There's one quest of each kind, and a swap keeps the kind.
+  const [picked, setPicked] = useState(null);
+  const [doneAtStart] = useState(() => [...all, boss].filter((q) => q?.done).map((q) => q.skill));
+  const gold = CHEST_TIERS.standard.image;
+  const waiting = chestsWaiting(data, bw).byTier.standard;
+  const pictures = useSprites([gold]);
+  const prize = useMemo(() => [fitPicture(gold, [28, 22]), fitPicture(gold, [40, 36])], [gold, pictures]);
   if (!week || !boss) return null;
   const { weekKey } = week;
   const swaps = swapsLeft(week);
   const daysLeft = 7 - new Date().getDay();
-  const card = (q) => (
-    <QuestCard
-      key={q.id}
-      quest={q}
-      onCount={(by) => persist((prev) => countQuest(prev, weekKey, q.id, by))}
-      onSwap={swaps > 0 ? () => persist((prev) => swapQuest(prev, weekKey, q.id)) : null}
-    />
-  );
+  const everything = [boss, ...all];
+  const current = everything.find((q) => q.skill === picked) || all.find((q) => !doneAtStart.includes(q.skill)) || everything.find((q) => !q.done) || boss;
+  const pick = (q) => {
+    playTone(392);
+    setPicked(q.skill);
+  };
+  const note = (q) => ({ id: q.skill, skill: q.skill, color: hexColor(SKILLS[q.skill].color), count: q.count, goal: q.goal, done: q.done, xp: q.xp });
+  const show = {
+    boss: note(boss),
+    notes: all.map(note),
+    picked: current.skill,
+    reward: { count: done.length, goal: all.length, small: prize[0] },
+    chest: waiting > 0 && prize[1] && { picture: prize[1], count: waiting, color: hexColor(CHEST_TIERS.standard.color) },
+  };
+  const at = ({ x, y, w, h }) => [x - 2, y - 2, x + w + 2, y + h + 2];
+  const spot = { grid: ROOMS.quests.grid };
   const past = data.quests.filter((w) => w.weekKey !== weekKey).sort((a, b) => weekOrder(b.weekKey) - weekOrder(a.weekKey)).slice(0, 4);
   return (
-    <div>
-      <Panel style={{ padding: 14, marginBottom: 14 }} accent={done.length === all.length ? C.green : null}>
-        <PanelHead title="THIS WEEK" note={daysLeft === 1 ? "last day" : `${daysLeft} days left`} color={C.green} />
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <span style={{ flex: 1, display: "grid", gap: 8 }}>
-            <StepBar count={done.length} goal={all.length} color={C.green} height={14} />
-            <span style={{ ...textFont(17, C.boneDim), lineHeight: 1.1 }}>Finish all five for a gold chest. Beat the boss for another one.</span>
-          </span>
-          <img src={CHEST_TIERS.standard.image} alt="" style={{ width: 72, imageRendering: "pixelated" }} />
-        </div>
-      </Panel>
-      {card(boss)}
-      {all.map(card)}
+    <Page
+      def={ROOMS.quests}
+      show={show}
+      spots={
+        <>
+          <SceneSpot {...spot} label={`Boss: ${boss.name}`} box={at(QUEST_NOTES.boss)} onTap={() => pick(boss)} />
+          {all.map((q, n) => (
+            <SceneSpot key={q.skill} {...spot} label={`${SKILLS[q.skill].label}: ${q.name}`} box={at(QUEST_NOTES.slots[n])} onTap={() => pick(q)} />
+          ))}
+          {show.chest && <SceneSpot {...spot} label={`${waiting} gold chests to open`} box={[172, 152, 226, 200]} onTap={onChest} />}
+        </>
+      }
+    >
+      <PanelHead title={`${done.length} OF ${all.length} DONE`} note={daysLeft === 1 ? "last day" : `${daysLeft} days left`} color={C.green} />
+      <QuestCard
+        key={current.id}
+        quest={current}
+        onCount={(by) => persist((prev) => countQuest(prev, weekKey, current.id, by))}
+        onSwap={swaps > 0 ? () => persist((prev) => swapQuest(prev, weekKey, current.id)) : null}
+      />
+      {everything
+        .filter((q) => q !== current)
+        .map((q) => (
+          <SlimRow
+            key={q.skill}
+            icon={q.skill}
+            color={SKILLS[q.skill].color}
+            title={q.name}
+            done={q.done}
+            note={q.done ? "DONE" : `${q.count}/${q.goal}`}
+            onClick={() => {
+              pick(q);
+              toTop();
+            }}
+          />
+        ))}
+      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, margin: "14px 2px 8px" }}>Finish all five for a gold chest. Beat the boss for another one.</div>
       <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, margin: "4px 2px 0" }}>
         {swaps > 0
           ? `Gym doesn't have it, or something hurts? Swap it for another of the same kind. ${swaps} ${swaps === 1 ? "swap" : "swaps"} left this week.`
@@ -18164,7 +19510,7 @@ function QuestsTab({ data, bw, persist }) {
           })}
         </div>
       )}
-    </div>
+    </Page>
   );
 }
 
@@ -18307,21 +19653,67 @@ function GymTab({ data, bw, persist, onDone }) {
   );
 }
 
+/* The hall, with the climber at the wall of a plan. */
+const useGymHall = (data, zone, only) => {
+  const { show, act, tapClimber } = useClimber(data, { cups: NO_CUPS });
+  Object.assign(show, { zone, only });
+  return { show, act, tapClimber };
+};
+const gymSpot = (n) => {
+  const [x] = viewPixel(ROOMS.gym.view, [zoneX(n), 0, 0.345]);
+  return [x - 22, PAGE_CEILING, x + 22, ROOMS.gym.grid[1] - 6];
+};
+
 function PlanPicker({ data, persist }) {
   const [readiness, setReadiness] = useState(7);
   const [short, setShort] = useState(false);
   const [suggested, reason] = suggestPlan(data, readiness);
   const [picked, setPicked] = useState(null);
   const open = picked || suggested;
-  const start = (plan) => {
+  const plan = GYM_PLANS[open];
+  const { show } = useGymHall(data, open, false);
+  const pick = (key) => {
+    playTone(392);
+    setPicked(key);
+  };
+  const start = () => {
     const now = Date.now();
-    persist((prev) => ({ ...prev, gymSession: { plan, short, readiness, startedAt: now, stage: 0, stageAt: now, restUntil: 0, climbs: [] } }));
+    persist((prev) => ({ ...prev, gymSession: { plan: open, short, readiness, startedAt: now, stage: 0, stageAt: now, restUntil: 0, climbs: [] } }));
     playJingle(QUEST_JINGLE);
     window.scrollTo(0, 0);
   };
   return (
-    <div>
-      <Panel style={{ padding: 14, marginBottom: 14 }}>
+    <Page
+      def={ROOMS.gym}
+      show={show}
+      spots={GYM_ZONES.map((key, n) => (
+        <SceneSpot key={key} grid={ROOMS.gym.grid} label={`${GYM_PLANS[key].name} wall`} box={gymSpot(n)} onTap={() => pick(key)} />
+      ))}
+    >
+      <Panel style={{ padding: 12, marginBottom: 14 }} accent={plan.color}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
+          <MenuIcon name={PLAN_ICONS[open] || open} color={plan.color} size={36} />
+          <span style={{ flex: 1, minWidth: 0 }}>
+            {open === suggested && <span style={{ ...pixelFont(7, C.gold), display: "block", marginBottom: 7 }}>TODAY'S PICK</span>}
+            <span style={{ ...pixelFont(12, plan.color), display: "block" }}>{plan.name}</span>
+            <span style={{ ...textFont(18, C.boneDim), display: "block", lineHeight: 1.05, marginTop: 6 }}>{plan.line}</span>
+          </span>
+          <span style={{ ...pixelFont(8, C.bone), whiteSpace: "nowrap" }}>{planMinutes(open, short)} MIN</span>
+        </div>
+        <Btn onClick={start} color={plan.color} full>
+          Start
+        </Btn>
+        {open === suggested && <div style={{ ...textFont(18, C.gold), lineHeight: 1.1, margin: "12px 0 0" }}>{reason}</div>}
+        <div style={{ marginTop: 12 }}>
+          {stagesOf({ plan: open, short }).map((stage) => (
+            <div key={stage.name} style={{ display: "flex", justifyContent: "space-between", padding: "4px 0", borderTop: `1px solid ${C.panelHi}`, ...textFont(18, C.bone) }}>
+              <span>{stage.name}</span>
+              <span style={{ color: C.boneDim }}>{stage.minutes} min</span>
+            </div>
+          ))}
+        </div>
+      </Panel>
+      <Panel style={{ padding: "14px 14px 4px", marginBottom: 14 }}>
         <Field label={`HOW DO YOU FEEL? ${readiness}/10`}>
           <input type="range" min="1" max="10" aria-label="How do you feel?" value={readiness} onChange={(e) => setReadiness(Number(e.target.value))} style={{ width: "100%", accentColor: C.gold }} />
         </Field>
@@ -18336,44 +19728,20 @@ function PlanPicker({ data, persist }) {
           </div>
         </Field>
       </Panel>
-      {[suggested, ...Object.keys(GYM_PLANS).filter((key) => key !== suggested)].map((key) => {
-        const plan = GYM_PLANS[key];
-        const isOpen = key === open;
-        return (
-          <Panel key={key} style={{ padding: 0, marginBottom: 10 }} accent={isOpen ? plan.color : null}>
-            <button
-              onClick={() => setPicked(key)}
-              aria-expanded={isOpen}
-              style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", padding: 12, background: "transparent", border: "none", cursor: "pointer", textAlign: "left" }}
-            >
-              <MenuIcon name={PLAN_ICONS[key] || key} color={plan.color} size={36} />
-              <span style={{ flex: 1, minWidth: 0 }}>
-                {key === suggested && <span style={{ ...pixelFont(7, C.gold), display: "block", marginBottom: 7 }}>TODAY'S PICK</span>}
-                <span style={{ ...pixelFont(11, plan.color), display: "block" }}>{plan.name}</span>
-                <span style={{ ...textFont(18, C.boneDim), display: "block", lineHeight: 1.05, marginTop: 6 }}>{plan.line}</span>
-              </span>
-              <span style={{ ...pixelFont(8, C.bone), whiteSpace: "nowrap" }}>{planMinutes(key, short)} MIN</span>
-            </button>
-            {isOpen && (
-              <div style={{ padding: "0 12px 12px" }}>
-                {key === suggested && <div style={{ ...textFont(18, C.gold), lineHeight: 1.1, marginBottom: 10 }}>{reason}</div>}
-                {stagesOf({ plan: key, short }).map((stage) => (
-                  <div key={stage.name} style={{ display: "flex", justifyContent: "space-between", padding: "4px 0", borderTop: `1px solid ${C.panelHi}`, ...textFont(18, C.bone) }}>
-                    <span>{stage.name}</span>
-                    <span style={{ color: C.boneDim }}>{stage.minutes} min</span>
-                  </div>
-                ))}
-                <div style={{ marginTop: 12 }}>
-                  <Btn onClick={() => start(key)} color={plan.color} full>
-                    Start
-                  </Btn>
-                </div>
-              </div>
-            )}
-          </Panel>
-        );
-      })}
-    </div>
+      {GYM_ZONES.filter((key) => key !== open).map((key) => (
+        <SlimRow
+          key={key}
+          icon={PLAN_ICONS[key] || key}
+          color={GYM_PLANS[key].color}
+          title={GYM_PLANS[key].name}
+          note={key === suggested ? "TODAY'S PICK" : `${planMinutes(key, short)} MIN`}
+          onClick={() => {
+            pick(key);
+            toTop();
+          }}
+        />
+      ))}
+    </Page>
   );
 }
 
@@ -18496,9 +19864,26 @@ function RunningSession({ data, bw, persist, onDone }) {
   const [doneAtStart] = useState(() => [...all, boss].filter((q) => q?.done).map((q) => q.id));
   const drill = mine && doneAtStart.includes(mine.id) ? questById[pickQuest(stage.skill, randomFrom(`${session.startedAt}`), [mine.id])] : null;
 
-  if (finishing) return <SessionEnd {...{ data, session, plan, persist, onDone }} onBack={() => setFinishing(false)} />;
+  const { show, act, tapClimber } = useGymHall(data, session.plan, true);
+  // Half the hall is enough here: the climber stands behind the sheet.
+  const hall = {
+    ...{ def: ROOMS.gym, show, overlap: 80 },
+    spots: <SceneSpot grid={ROOMS.gym.grid} label="Your climber" box={[...gymSpot(GYM_ZONES.indexOf(session.plan)).slice(0, 3), 168]} onTap={tapClimber} />,
+  };
+  const count = (next) => {
+    const climbs = next(session.climbs);
+    if (climbs.length > session.climbs.length) act({ flash: "cheer", send: "flex", fall: "admire" }[climbs.at(-1).r]);
+    change((prev) => ({ climbs: next(prev.climbs) }));
+  };
+
+  if (finishing)
+    return (
+      <Page {...hall}>
+        <SessionEnd {...{ data, session, plan, persist, onDone }} onBack={() => setFinishing(false)} />
+      </Page>
+    );
   return (
-    <div>
+    <Page {...hall}>
       <Panel style={{ padding: 14, marginBottom: 14 }} accent={plan.color}>
         <PanelHead title={plan.name} note={`${Math.floor((now - session.startedAt) / 60000)} min in`} color={plan.color} />
         <div style={{ display: "flex", gap: 3, marginBottom: 16 }}>
@@ -18553,7 +19938,7 @@ function RunningSession({ data, bw, persist, onDone }) {
         mine && <QuestCard quest={mine} onCount={(by) => persist((prev) => countQuest(prev, week.weekKey, mine.id, by))} />
       )}
 
-      <ClimbCounter climbs={session.climbs} onChange={(next) => change((prev) => ({ climbs: next(prev.climbs) }))} />
+      <ClimbCounter climbs={session.climbs} onChange={count} />
 
       <div style={{ display: "grid", gridTemplateColumns: "auto minmax(0, 1fr)", gap: 8 }}>
         <Btn onClick={() => (at > 0 ? goTo(at - 1) : onDone())} color={C.boneDim}>
@@ -18568,7 +19953,7 @@ function RunningSession({ data, bw, persist, onDone }) {
           END SESSION HERE
         </button>
       )}
-    </div>
+    </Page>
   );
 }
 
@@ -18738,6 +20123,19 @@ function ProfileTab({ data, bw, persist }) {
     setInvSelectedId(null);
   };
 
+  // The free set from Billy can go back to him, all of it at once.
+  const gift = giftedHolds(data);
+  const [returning, setReturning] = useState(null); // the hold it was asked about
+  const giveBack = () => {
+    if (returning !== selected.id) {
+      setReturning(selected.id);
+      return;
+    }
+    persist(returnGift);
+    playJingle(SELL_JINGLE);
+    setInvSelectedId(null);
+  };
+
   const [mergeMode, setMergeMode] = useState(false);
   const [mergeSelected, setMergeSelected] = useState([]);
   const toggleMergeMode = () => {
@@ -18804,8 +20202,7 @@ function ProfileTab({ data, bw, persist }) {
   );
 
   return (
-    <div>
-      <ClimberCard
+      <ClimberPage
         data={data}
         persist={persist}
         cups={earnedTitles.map((t) => t.rarity)}
@@ -18816,7 +20213,7 @@ function ProfileTab({ data, bw, persist }) {
           setChestPick(bestTier);
           goTo(chestsRef);
         }}
-      />
+      >
 
       <div ref={chestsRef}>
         <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.gold}>
@@ -19012,6 +20409,16 @@ function ProfileTab({ data, bw, persist }) {
                   {isWorn ? "In use, so it can't be sold." : "Remove from the wall first to sell."}
                 </div>
               )}
+              {gift.includes(selected) && (
+                <div style={{ marginTop: 10 }}>
+                  <Btn small color={returning === selected.id ? C.red : C.cyan} onClick={giveBack}>
+                    {returning === selected.id ? `Really give back all ${gift.length}?` : "Give the set back"}
+                  </Btn>
+                  <div style={{ ...textFont(15, C.boneDim), lineHeight: 1.1, marginTop: 6 }}>
+                    A gift from Billy. All {gift.length} go back to him, also from your walls, for no coins.
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -19096,14 +20503,27 @@ function ProfileTab({ data, bw, persist }) {
       </div>
 
       {reveal}
-    </div>
+      </ClimberPage>
   );
 }
 
 /* --------------------------- STATS -------------------------------- */
 
-function StatsTab({ data, bw, persist }) {
+function StatsTab({ data, bw, persist, rank, children }) {
   const [open, setOpen] = useState(null);
+  const trophies = SCALE_ORDER.map((key) => {
+    const scale = SCALES[key];
+    const best = bestFor(data.entries, scale, bw);
+    const share = best && tierIndex(scale, scale.metric(best, bw)) / (scale.tiers.length - 1);
+    return { key, color: scale.color, level: best ? Math.min(3, Math.floor(share * 4)) : -1, picked: key === open };
+  });
+  const cards = useRef({});
+  const visit = (key) => {
+    playTone(392);
+    setOpen(key);
+    // Once it's open, or it would stop short.
+    requestAnimationFrame(() => requestAnimationFrame(() => cards.current[key]?.scrollIntoView({ block: "start", behavior: isCalm() ? "auto" : "smooth" })));
+  };
   const [bwEdit, setBwEdit] = useState(String(bw));
 
   const saveBw = () => {
@@ -19118,7 +20538,15 @@ function StatsTab({ data, bw, persist }) {
   };
 
   return (
-    <div>
+    <Page
+      def={ROOMS.stats}
+      show={{ plaque: `RANK ${rank}`, trophies }}
+      spots={SCALE_ORDER.map((key) => {
+        const [x, y] = trophySpot(key);
+        return <SceneSpot key={key} grid={ROOMS.stats.grid} label={`${SCALES[key].name} trophy`} box={[x - 17, y - 42, x + 17, y + 13]} onTap={() => visit(key)} />;
+      })}
+    >
+      {children}
       <Panel style={{ padding: 12, marginBottom: 14 }}>
         <Field label="BODYWEIGHT (KG)">
           <div style={{ display: "flex", gap: 8 }}>
@@ -19145,20 +20573,27 @@ function StatsTab({ data, bw, persist }) {
         <div key={title}>
           <h2 style={{ ...pixelFont(10, C.boneDim), margin: "22px 2px 12px" }}>{title}</h2>
           {scales.map((k) => (
-            <ScaleCard
-              key={k}
-              scale={SCALES[k]}
-              entries={data.entries}
-              bw={bw}
-              open={open === k}
-              onToggle={() => setOpen(open === k ? null : k)}
-              onAdd={(entry) => persist((prev) => ({ ...prev, entries: [...prev.entries, entry] }))}
-              onDelete={delEntry}
-            />
+            <div key={k} ref={(el) => (cards.current[k] = el)} style={{ scrollMarginTop: `calc(${SAFE_TOP} + ${BAR_HEIGHT + 10}px)` }}>
+              <ScaleCard
+                scale={SCALES[k]}
+                entries={data.entries}
+                bw={bw}
+                open={open === k}
+                onToggle={() => setOpen(open === k ? null : k)}
+                onAdd={(entry) => persist((prev) => ({ ...prev, entries: [...prev.entries, entry] }))}
+                onDelete={delEntry}
+              />
+            </div>
           ))}
         </div>
       ))}
-    </div>
+      <div style={{ ...textFont(15, C.boneDim), marginTop: 24, borderTop: `2px solid ${C.panel}`, paddingTop: 12, lineHeight: 1.5 }}>
+        Ranks marked YOUR OWN SCALE are invented for motivation — they're not
+        population data. The V-grade ladder is derived from a third-party
+        reconstruction of Lattice's chart, converted with your assumed 0.90
+        edge coefficient. Treat all of it as a training signal, not a ranking.
+      </div>
+    </Page>
   );
 }
 
@@ -19632,7 +21067,9 @@ const useWakeLock = (active) => {
   }, [active]);
 };
 
-function TimerTab() {
+/* Text on the scoreboard grows with the page: `size` is in the scene's pixels. */
+const boardText = (size, color) => ({ ...pixelFont(0, color), fontSize: `calc(min(100vw, ${PAGE_WIDTH}px) * ${size / 240})`, lineHeight: 1 });
+function TimerTab({ data }) {
   const [work, setWork] = useState(7);
   const [rest, setRest] = useState(3);
   const [reps, setReps] = useState(6);
@@ -19645,15 +21082,6 @@ function TimerTab() {
   const [left, setLeft] = useState(0);
   const [rep, setRep] = useState(1);
   const [set, setSet] = useState(1);
-
-  // Tracks whether `phase` just changed this render — lets the swipe-fill
-  // below skip its transition for exactly one render, so it teleports back
-  // to the start instead of animating backward across the whole card.
-  const prevPhaseRef = useRef(phase);
-  const phaseJustChanged = phase !== prevPhaseRef.current;
-  useEffect(() => {
-    prevPhaseRef.current = phase;
-  }, [phase]);
 
   const audioRef = useRef(null);
 
@@ -19817,68 +21245,58 @@ function TimerTab() {
       ? 100
       : 0;
 
+  const { show, act, tapClimber } = useClimber(data, { cups: NO_CUPS, toolSize: [74, 36] });
+  useEffect(() => {
+    if (phase === "done") act("cheer");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase]);
+  // Not spread: `show` reads the clock each time it's asked.
+  Object.assign(show, { glow: phase === "idle" ? hexColor(C.gold) : hexColor(phase === "done" ? C.green : phaseColor), progress: fillPct / 100, hanging: phase === "hang" && running });
+  const { view, grid } = ROOMS.timer;
+  const { x0, x1, y0, y1 } = CELLAR.board;
+  const [left0, top0] = viewPixel(view, [x0, y1, 0.13]);
+  const [right0, bottom0] = viewPixel(view, [x1, y0, 0.13]);
+  const [standX, standY] = viewPixel(view, [CELLAR.rigX, 0, CELLAR.z]);
+  const face = phase === "idle" ? work : phase === "done" ? "NICE" : left;
+
   return (
-    <div>
-      <Panel
-        style={{ padding: 20, marginBottom: 14, textAlign: "center", position: "relative", overflow: "hidden" }}
-        accent={phaseColor}
-      >
-        {phaseTotal > 0 && (
+    <Page
+      def={ROOMS.timer}
+      show={show}
+      spots={
+        <>
           <div
             style={{
               position: "absolute",
-              top: 0,
-              left: 0,
-              bottom: 0,
-              width: `${fillPct}%`,
-              background: `${phaseColor}33`,
-              // Skip the transition for the one render where the phase just
-              // changed, so the bar teleports back to empty instead of
-              // sliding backward across the whole card.
-              transition: phaseJustChanged ? "none" : "width 1s linear",
+              left: `${(left0 / grid[0]) * 100}%`,
+              top: `${(top0 / grid[1]) * 100}%`,
+              width: `${((right0 - left0) / grid[0]) * 100}%`,
+              height: `${((bottom0 - top0) / grid[1]) * 100}%`,
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "space-evenly",
+              paddingBottom: "4%",
+              boxSizing: "border-box",
               pointerEvents: "none",
             }}
-          />
-        )}
-        <div style={{ position: "relative" }}>
-          <div
-            style={{
-              fontFamily: "'Press Start 2P', monospace",
-              fontSize: 14,
-              color: phaseColor,
-              marginBottom: 16,
-            }}
           >
-            {phaseLabel}
+            <span style={boardText(7, phase === "idle" ? C.gold : phase === "done" ? C.green : phaseColor)}>{phaseLabel}</span>
+            <span role="timer" style={boardText(String(face).length > 3 ? 22 : 29, C.bone)}>{face}</span>
+            <span style={{ ...boardText(5, C.boneDim), display: "flex", gap: "1.6em" }}>
+              <span>
+                REP <b style={{ fontWeight: "normal", color: C.bone }}>{rep}/{reps}</b>
+              </span>
+              <span>
+                SET <b style={{ fontWeight: "normal", color: C.bone }}>{set}/{sets}</b>
+              </span>
+            </span>
           </div>
-          <div
-            style={{
-              fontFamily: "'Press Start 2P', monospace",
-              fontSize: 52,
-              color: C.bone,
-              lineHeight: 1.1,
-              textShadow: `4px 4px 0 ${phaseColor}`,
-              marginBottom: 18,
-            }}
-          >
-            {phase === "idle" ? work : phase === "done" ? "★" : left}
-          </div>
-
-          <div style={{ display: "flex", justifyContent: "center", gap: 24, marginBottom: 18 }}>
-            <div>
-              <div style={{ fontFamily: "'VT323', monospace", fontSize: 16, color: C.boneDim }}>REP</div>
-              <div style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 14, color: C.bone }}>
-                {rep}/{reps}
-              </div>
-            </div>
-            <div>
-              <div style={{ fontFamily: "'VT323', monospace", fontSize: 16, color: C.boneDim }}>SET</div>
-              <div style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 14, color: C.bone }}>
-                {set}/{sets}
-              </div>
-            </div>
-          </div>
-
+          <SceneSpot grid={grid} label="Your climber" box={[standX - 34, standY - 150, standX + 34, standY]} onTap={tapClimber} />
+        </>
+      }
+    >
+      <Panel style={{ padding: 14, marginBottom: 14 }} accent={phaseColor}>
           <div style={{ display: "flex", gap: 8, justifyContent: "center" }}>
             {!running && phase !== "done" && (
               <Btn onClick={start} color={C.magenta}>
@@ -19902,7 +21320,6 @@ function TimerTab() {
               {sound ? "🔊" : "🔇"}
             </Btn>
           </div>
-        </div>
       </Panel>
 
       <Panel style={{ padding: 14 }}>
@@ -19943,7 +21360,7 @@ function TimerTab() {
           max load, 2–3 min between sets.
         </div>
       </Panel>
-    </div>
+    </Page>
   );
 }
 
@@ -20084,12 +21501,24 @@ function LogTab({ data, persist, onGym }) {
   const isRest = form.type === "REST";
   const [page, setPage] = useState(0);
 
+  // The flags over the camp: one for each day of this week, Sunday first.
+  const { show, act, tapClimber } = useClimber(data, { cups: NO_CUPS });
+  const trained = new Set(data.sessions.filter((s) => s.type !== "REST").map((s) => s.date));
+  show.week = Array.from({ length: 7 }, (_, d) => {
+    const day = new Date();
+    day.setDate(day.getDate() - day.getDay() + d);
+    return trained.has(localDateStr(day));
+  });
+  const [standX, standY] = viewPixel(ROOMS.log.view, CAMP_PLACE);
+
   const add = () => {
     const { sets, reps, load, minutes, sent, ...rest } = form;
     const s = { id: uid(), ...rest, ...(isRest ? {} : isGym ? { minutes, sent } : { sets, reps, load }) };
     persist((prev) => ({ ...prev, sessions: [s, ...prev.sessions] }));
     setForm({ ...form, sets: "", reps: "", load: "", minutes: "", sent: "", note: "" });
     setPage(0);
+    act("cheer");
+    toTop();
   };
 
   const del = (id) =>
@@ -20106,7 +21535,11 @@ function LogTab({ data, persist, onGym }) {
   const pageDates = dates.slice(safePage * LOG_DAYS_PER_PAGE, safePage * LOG_DAYS_PER_PAGE + LOG_DAYS_PER_PAGE);
 
   return (
-    <div>
+    <Page
+      def={ROOMS.log}
+      show={show}
+      spots={<SceneSpot grid={ROOMS.log.grid} label="Your climber" box={[standX - 38, standY - 135, standX + 40, standY + 4]} onTap={tapClimber} />}
+    >
       <button
         className="cq-btn"
         onClick={onGym}
@@ -20326,7 +21759,58 @@ function LogTab({ data, persist, onGym }) {
           </Btn>
         </Panel>
       )}
-    </div>
+    </Page>
+  );
+}
+
+/* ------------------------- CHARTS' ROOM ----------------------------- */
+/* The best of each day, as stars: earliest on the left, best at the top. */
+const CONSTELLATION_STARS = 9;
+const constellation = (scale, entries, bw) => {
+  const days = {};
+  for (const e of entries) if (e.scale === scale.key) days[e.date] = Math.max(days[e.date] ?? -Infinity, scale.metric(e, bw));
+  const values = Object.keys(days).sort().slice(-CONSTELLATION_STARS).map((d) => days[d]);
+  const [low, high] = [Math.min(...values), Math.max(...values)];
+  return values.map((v, i) => [i / Math.max(1, values.length - 1), high > low ? 0.08 + (0.87 * (v - low)) / (high - low) : 0.5]);
+};
+// What's up there before there's anything to show: a mountain, roughly.
+const FIRST_STARS = [[0, 0.1], [0.17, 0.42], [0.27, 0.3], [0.48, 0.95], [0.62, 0.55], [0.72, 0.66], [1, 0.08]];
+
+function ChartsPage({ data, bw }) {
+  const skies = SCALE_ORDER.map((key) => ({ color: SCALES[key].color, name: SCALES[key].name, points: constellation(SCALES[key], data.entries, bw) })).filter((s) => s.points.length > 1);
+  const [turn, setTurn] = useState(0);
+  const at = useRef(null);
+  useEffect(() => {
+    at.current = performance.now() + (turn ? 0 : 500);
+  }, [turn]);
+  const sky = skies.length ? skies[turn % skies.length] : { color: C.gold, name: "NO STARS YET", points: FIRST_STARS };
+  const show = {
+    ...sky,
+    get since() {
+      return Math.max(0, (performance.now() - at.current) / 1000);
+    },
+  };
+  return (
+    <Page
+      def={ROOMS.charts}
+      show={show}
+      spots={
+        <SceneSpot
+          grid={ROOMS.charts.grid}
+          label={skies.length > 1 ? "Next constellation" : "Your constellation"}
+          box={[30, 60, 210, 165]}
+          onTap={() => {
+            playTone(523.25);
+            setTurn(turn + 1);
+          }}
+        />
+      }
+    >
+      <div style={{ ...textFont(18, C.boneDim), lineHeight: 1.1, margin: "0 2px 14px" }}>
+        {skies.length > 1 ? "Your results, as stars. Tap the sky for the next one." : skies.length ? "Your results, as stars." : "Log a benchmark on two days and it gets its own constellation."}
+      </div>
+      <ChartsTab data={data} bw={bw} />
+    </Page>
   );
 }
 
