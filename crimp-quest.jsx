@@ -302,37 +302,43 @@ const SPACE_WALL_BG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAANQAAAB4CAY
    `grid` is the art's own resolution in its visible pixels (the JPEGs are
    enlarged pixel art, so it's smaller than the file). `face` outlines the
    climbable area as 0-1 fractions: its left/right edges at the top and
-   bottom, which is what gives each wall its perspective. */
+   bottom, which is what gives each wall its perspective. `light` is how
+   3D holds are lit there, matched to the light in the picture. */
 const WALL_DEFS = {
   backyard: {
     key: "backyard", label: "BACKYARD", image: BACKYARD_WALL_BG, aspect: "1024 / 559",
     holdScale: 1.18, unlockLevel: 0,
     grid: [240, 131],
     face: { top: 0.06, bottom: 0.885, topX: [0.258, 0.752], bottomX: [0.29, 0.7] },
+    light: { dir: [-0.35, 0.75, 0.62], ambient: 0.24, tint: [1.02, 1, 0.94] },
   },
   basement: {
     key: "basement", label: "BASEMENT", image: WALL_BG, aspect: "256 / 136",
     holdScale: 1, unlockLevel: 5,
     grid: [256, 136],
     face: { top: 0.1, bottom: 0.925, topX: [0.168, 0.836], bottomX: [0.218, 0.783] },
+    light: { dir: [-0.15, 0.85, 0.6], ambient: 0.2, tint: [1, 0.98, 0.95] },
   },
   beachside: {
     key: "beachside", label: "BEACHSIDE", image: BEACHSIDE_WALL_BG, aspect: "1024 / 559",
     holdScale: 0.85, unlockLevel: 10,
     grid: [380, 207],
     face: { top: 0.105, bottom: 0.86, topX: [0.126, 0.878], bottomX: [0.189, 0.817] },
+    light: { dir: [0.6, 0.45, 0.6], ambient: 0.17, tint: [0.93, 0.97, 1.04] },
   },
   mountaintop: {
     key: "mountaintop", label: "MOUNTAIN TOP", image: MOUNTAINTOP_WALL_BG, aspect: "256 / 136",
     holdScale: 1, unlockLevel: 15,
     grid: [256, 136],
     face: { top: 0.12, bottom: 0.775, topX: [0.147, 0.875], bottomX: [0.22, 0.8] },
+    light: { dir: [0.45, 0.7, 0.6], ambient: 0.22, tint: [1.03, 1, 0.95] },
   },
   space: {
     key: "space", label: "SPACE", image: SPACE_WALL_BG, aspect: "212 / 120",
     holdScale: 1, unlockLevel: 20,
     grid: [212, 120],
     face: { top: 0.12, bottom: 0.75, topX: [0.127, 0.895], bottomX: [0.197, 0.82] },
+    light: { dir: [0.7, 0.4, 0.6], ambient: 0.12, tint: [0.96, 0.95, 1.1] },
   },
 };
 const WALL_ORDER = ["backyard", "basement", "beachside", "mountaintop", "space"];
@@ -696,6 +702,466 @@ const GEAR_CATALOG = {
 };
 
 /* --------------------------- HOLD SETS ------------------------------ */
+/* --------------------------- 3D HOLDS ------------------------------- */
+/* Holds modelled as real 3D shapes and drawn as pixel art by a small
+   software renderer (no WebGL, no library). Because the shape is real,
+   turning one or moving it to another wall relights it properly.
+
+   A model is { mesh, ramp, gloss }: a triangle mesh, its colors from
+   darkest to lightest, and how shiny it is. Mesh space is x right, y up
+   the wall and z out of the wall, with the wall surface at z = 0. Any
+   triangle mesh works, so imported models can use the same renderer. */
+
+const MODEL_SAMPLES = 4; // per axis, per output pixel
+const WALL_TILT = 0.38; // radians the walls lean toward the viewer
+const SIDE_PARALLAX = 0.45; // how much holds near the sides show their outer flank
+const MAX_SHADOW_REACH = 0.7; // cast shadow length per unit of hold depth
+
+/* `dir` points from the hold toward the light: right, up, toward viewer. */
+const DEFAULT_LIGHT = { dir: [-0.45, 0.7, 0.62], ambient: 0.2, tint: [1, 1, 1] };
+
+const normalize = ([x, y, z]) => {
+  const l = Math.hypot(x, y, z) || 1;
+  return [x / l, y / l, z / l];
+};
+
+/* Turns a height function into a mesh. height(x, y) covers -1.1..1.1 and
+   returns how far the hold sticks out there; 0 or less means bare wall. */
+const MESH_CELLS = 52;
+const meshFromHeight = (height) => {
+  const side = MESH_CELLS + 1;
+  const z = new Float32Array(side * side);
+  const at = (i) => -1.1 + (2.2 * i) / MESH_CELLS;
+  let minX = 9, maxX = -9, minY = 9, maxY = -9;
+  for (let j = 0; j < side; j++) {
+    for (let i = 0; i < side; i++) {
+      const h = Math.max(0, height(at(i), at(j)));
+      z[j * side + i] = h;
+      if (h > 0) {
+        minX = Math.min(minX, at(i));
+        maxX = Math.max(maxX, at(i));
+        minY = Math.min(minY, at(j));
+        maxY = Math.max(maxY, at(j));
+      }
+    }
+  }
+  const points = new Float32Array(side * side * 3);
+  for (let j = 0; j < side; j++) {
+    for (let i = 0; i < side; i++) {
+      points.set([at(i) - (minX + maxX) / 2, at(j) - (minY + maxY) / 2, z[j * side + i]], (j * side + i) * 3);
+    }
+  }
+  const triangles = [];
+  for (let j = 0; j < MESH_CELLS; j++) {
+    for (let i = 0; i < MESH_CELLS; i++) {
+      const a = j * side + i;
+      const b = a + 1;
+      const c = a + side;
+      const d = c + 1;
+      if (z[a] || z[b] || z[c]) triangles.push(a, b, c);
+      if (z[b] || z[c] || z[d]) triangles.push(b, d, c);
+    }
+  }
+  return { points, triangles: Uint16Array.from(triangles), width: maxX - minX, height: maxY - minY };
+};
+
+/* Calls visit(index, z) for every sample a screen-space triangle covers. */
+const rasterize = (ax, ay, az, bx, by, bz, cx, cy, cz, w, h, visit) => {
+  const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  if (!area) return;
+  const x0 = Math.max(0, Math.ceil(Math.min(ax, bx, cx) - 0.5));
+  const x1 = Math.min(w - 1, Math.floor(Math.max(ax, bx, cx) - 0.5));
+  const y0 = Math.max(0, Math.ceil(Math.min(ay, by, cy) - 0.5));
+  const y1 = Math.min(h - 1, Math.floor(Math.max(ay, by, cy) - 0.5));
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const px = x + 0.5;
+      const py = y + 0.5;
+      const u = ((bx - px) * (cy - py) - (by - py) * (cx - px)) / area;
+      const v = ((cx - px) * (ay - py) - (cy - py) * (ax - px)) / area;
+      const t = 1 - u - v;
+      if (u < -1e-6 || v < -1e-6 || t < -1e-6) continue;
+      visit(y * w + x, u * az + v * bz + t * cz);
+    }
+  }
+};
+
+/* Draws a model centered on wall pixel (cx, cy) at `k` pixels per mesh
+   unit. Returns the same shape as renderHold, plus a `shadow` mask. */
+const renderModel = (model, { cx, cy, k, rot = 0, slope = 0, side = 0, light = DEFAULT_LIGHT }) => {
+  const S = MODEL_SAMPLES;
+  const { points, triangles } = model.mesh;
+  const count = points.length / 3;
+  const cos = Math.cos((rot * Math.PI) / 180);
+  const sin = Math.sin((rot * Math.PI) / 180);
+  const ct = Math.cos(WALL_TILT);
+  const st = Math.sin(WALL_TILT);
+  const [lx, ly, lz] = normalize(light.dir);
+
+  // The light as the wall sees it, for the shadow each hold casts on it.
+  const wallLz = Math.max(0.05, lz * ct - ly * st);
+  let shadowX = -lx / wallLz;
+  let shadowY = -(ly * ct + lz * st) / wallLz;
+  const reach = Math.hypot(shadowX, shadowY);
+  if (reach > MAX_SHADOW_REACH) {
+    shadowX *= MAX_SHADOW_REACH / reach;
+    shadowY *= MAX_SHADOW_REACH / reach;
+  }
+
+  // Mesh to wall pixels, relative to the center. y points down from here on.
+  const project = (x, y, z, out, o) => {
+    const up = y * ct - z * st;
+    const toward = y * st + z * ct;
+    out[o + 1] = -up * k;
+    out[o] = (x + side * z) * k + slope * out[o + 1];
+    out[o + 2] = toward * k;
+  };
+  const body = new Float32Array(count * 3);
+  const cast = new Float32Array(count * 3);
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  const used = new Uint8Array(count);
+  triangles.forEach((i) => (used[i] = 1));
+  for (let i = 0; i < count; i++) {
+    if (!used[i]) continue;
+    const o = i * 3;
+    const z = points[o + 2];
+    const x = points[o] * cos + points[o + 1] * sin;
+    const y = points[o + 1] * cos - points[o] * sin;
+    project(x, y, z, body, o);
+    project(x + shadowX * z, y + shadowY * z, 0, cast, o);
+    for (const p of [body, cast]) {
+      box[0] = Math.min(box[0], p[o]);
+      box[1] = Math.min(box[1], p[o + 1]);
+      box[2] = Math.max(box[2], p[o]);
+      box[3] = Math.max(box[3], p[o + 1]);
+    }
+  }
+  const left = Math.floor(box[0]);
+  const top = Math.floor(box[1]);
+  const w = Math.ceil(box[2]) - left;
+  const h = Math.ceil(box[3]) - top;
+  const sw = w * S;
+  const sh = h * S;
+  for (let o = 0; o < body.length; o += 3) {
+    body[o] = (body[o] - left) * S;
+    body[o + 1] = (body[o + 1] - top) * S;
+    body[o + 2] *= S;
+    cast[o] = (cast[o] - left) * S;
+    cast[o + 1] = (cast[o + 1] - top) * S;
+  }
+
+  // Which triangle is in front at every sample, and where the shadow falls.
+  const depth = new Float32Array(sw * sh).fill(-Infinity);
+  const front = new Int32Array(sw * sh).fill(-1);
+  const dark = new Uint8Array(sw * sh);
+  const normals = new Float32Array(triangles.length);
+  for (let t = 0; t < triangles.length; t += 3) {
+    const a = triangles[t] * 3;
+    const b = triangles[t + 1] * 3;
+    const c = triangles[t + 2] * 3;
+    const ux = body[b] - body[a], uy = body[a + 1] - body[b + 1], uz = body[b + 2] - body[a + 2];
+    const vx = body[c] - body[a], vy = body[a + 1] - body[c + 1], vz = body[c + 2] - body[a + 2];
+    let n = normalize([uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]);
+    if (n[2] < 0) n = n.map((v) => -v);
+    normals.set(n, t);
+    rasterize(body[a], body[a + 1], body[a + 2], body[b], body[b + 1], body[b + 2], body[c], body[c + 1], body[c + 2], sw, sh, (i, z) => {
+      if (z > depth[i]) {
+        depth[i] = z;
+        front[i] = t;
+      }
+    });
+    rasterize(cast[a], cast[a + 1], 0, cast[b], cast[b + 1], 0, cast[c], cast[c + 1], 0, sw, sh, (i) => {
+      dark[i] = 1;
+    });
+  }
+
+  // Looks from a sample toward the light for anything standing in the way,
+  // which is what darkens pockets and the underside of lips.
+  const maxSteps = Math.ceil(k * S * 0.8);
+  const blocked = (sx, sy, z) => {
+    for (let d = 1.5; d < maxSteps; d += 1.5) {
+      const x = Math.round(sx + lx * d);
+      const y = Math.round(sy - ly * d);
+      if (x < 0 || y < 0 || x >= sw || y >= sh) return false;
+      if (depth[y * sw + x] > z + lz * d + S * 0.3) return true;
+    }
+    return false;
+  };
+  const half = normalize([lx, ly, lz + 1]);
+  const brightness = (i, sx, sy) => {
+    const t = front[i];
+    const nx = normals[t], ny = normals[t + 1], nz = normals[t + 2];
+    let value = light.ambient + 0.16 * (ny * 0.5 + 0.5);
+    const facing = nx * lx + ny * ly + nz * lz;
+    if (facing > 0 && !blocked(sx, sy, depth[i])) {
+      value += 0.66 * facing;
+      value += model.gloss * Math.pow(Math.max(0, nx * half[0] + ny * half[1] + nz * half[2]), 24);
+    }
+    return value;
+  };
+
+  const ramp = model.ramp.map((c) => c.map((v, i) => Math.min(255, v * light.tint[i])));
+  const data = new Uint8ClampedArray(w * h * 4);
+  const shadow = new Uint8Array(w * h);
+  const shade = new Int8Array(w * h).fill(-1);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let hits = 0, sum = 0, shaded = 0;
+      for (let j = 0; j < S; j++) {
+        for (let i = 0; i < S; i++) {
+          const sx = x * S + i;
+          const sy = y * S + j;
+          const s = sy * sw + sx;
+          shaded += dark[s];
+          if (front[s] < 0) continue;
+          hits++;
+          sum += brightness(s, sx, sy);
+        }
+      }
+      const p = y * w + x;
+      if (shaded * 2 >= S * S) shadow[p] = 1;
+      // Lightest color is kept for shine; 0 is kept for the outline.
+      if (hits * 2 >= S * S) shade[p] = Math.max(1, Math.min(ramp.length - 1, 1 + Math.floor((sum / hits) * (ramp.length - 1))));
+    }
+  }
+  const solid = (x, y) => x >= 0 && y >= 0 && x < w && y < h && shade[y * w + x] >= 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!solid(x, y)) continue;
+      let color = shade[y * w + x];
+      const lit = !solid(x, y - 1) || !solid(x + (lx < 0 ? -1 : 1), y);
+      if (!solid(x, y + 1) || !solid(x + (lx < 0 ? 1 : -1), y)) color = 0;
+      else if (lit) color = Math.min(color, 1);
+      data.set([...ramp[color], 255], (y * w + x) * 4);
+    }
+  }
+  return trimRender({ left: left + cx, top: top + cy, w, h, data, shadow });
+};
+
+/* The buffer above is sized for the shadow too. Collision and placement
+   only care about the hold, so its box is cut down to the solid pixels and
+   the shadow keeps a box of its own. */
+const trimRender = ({ left, top, w, h, data, shadow }) => {
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!data[(y * w + x) * 4 + 3]) continue;
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y);
+      y1 = Math.max(y1, y);
+    }
+  }
+  const cw = Math.max(0, x1 - x0 + 1);
+  const ch = Math.max(0, y1 - y0 + 1);
+  const cut = new Uint8ClampedArray(cw * ch * 4);
+  for (let y = 0; y < ch; y++) {
+    const from = ((y + y0) * w + x0) * 4;
+    cut.set(data.subarray(from, from + cw * 4), y * cw * 4);
+  }
+  return { left: left + x0, top: top + y0, w: cw, h: ch, data: cut, shadow: { left, top, w, h, mask: shadow } };
+};
+
+/* -------- shapes -------- */
+const smoothstep = (a, b, v) => {
+  const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+const smoothMin = (a, b, r) => {
+  const t = Math.max(0, r - Math.abs(a - b)) / r;
+  return Math.min(a, b) - t * t * r * 0.25;
+};
+// Distances to an outline: negative inside, positive outside.
+const ellipse = (x, y, a, b) => (Math.hypot(x / a, y / b) - 1) * Math.min(a, b);
+const capsule = (x, y, ax, ay, bx, by, r) => {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(x - ax - dx * t, y - ay - dy * t) - r;
+};
+/* Rises from the outline in a quarter circle of radius r, then stays flat. */
+const rounded = (d, r) => {
+  if (d >= 0) return 0;
+  const t = 1 - Math.min(1, -d / r);
+  return r * Math.sqrt(1 - t * t);
+};
+
+const HOLD_SHAPES = {
+  sloper: (x, y) => {
+    const t = Math.hypot(x, (y - 0.05 * Math.sin(x * 2.5)) / 0.8);
+    return t >= 1 ? 0 : 0.62 * Math.sqrt(1 - Math.pow(t, 2.3)) * (1 - 0.28 * y);
+  },
+  jug: (x, y) => {
+    const body = Math.min(0.66, rounded(ellipse(x, y, 1, 0.68), 0.5) * 1.35);
+    const lip = 0.1 + 0.22 * x * x;
+    const scoop = smoothstep(lip, lip + 0.1, y) * (1 - smoothstep(0.62, 0.8, Math.abs(x)));
+    return body * (1 - 0.82 * scoop);
+  },
+  bucket: (x, y) => {
+    const body = Math.min(0.72, rounded(ellipse(x, y, 0.8, 0.8), 0.5) * 1.5);
+    const scoop = 1 - smoothstep(0.75, 1.05, Math.hypot(x / 0.5, (y - 0.32) / 0.3));
+    return body * (1 - 0.8 * scoop);
+  },
+  crimp: (x, y) => {
+    const d = capsule(x, y, -0.72, 0.03, 0.72, -0.03, 0.37 + 0.03 * Math.sin(x * 5));
+    if (d >= 0) return 0;
+    const edge = 0.07 + 0.04 * Math.sin(x * 3.2);
+    if (y > edge) return Math.min(0.12, rounded(d, 0.12));
+    return Math.min(rounded(d, 0.12) * 4, 0.5 + (y - edge) * 0.8);
+  },
+  pinch: (x, y) => {
+    const halfWidth = 0.25 + 0.3 * Math.pow(Math.abs(y), 1.5);
+    const d = -smoothMin(halfWidth - Math.abs(x), -ellipse(x, y, 0.62, 1.05), 0.25);
+    if (d >= 0) return 0;
+    const ridge = 0.7 - Math.abs(x + 0.04) * 1.25;
+    return Math.min(rounded(d, 0.12) * 3.2, ridge, 0.62 - 0.25 * smoothstep(0.55, 1.05, Math.abs(y)));
+  },
+  pocket: (x, y) => {
+    const wobble = 0.05 * Math.sin(Math.atan2(y, x) * 3 + 0.6);
+    const body = Math.min(0.55, rounded(ellipse(x, y, 0.95 + wobble, 0.78 + wobble), 0.45) * 1.25);
+    const hole = 1 - smoothstep(0.85, 1.1, Math.hypot(x / 0.42, (y - 0.08) / 0.25));
+    return body * (1 - 0.88 * hole);
+  },
+  wedge: (x, y) => {
+    // Three flat faces meeting at an off-center peak.
+    const faces = [
+      (0.66 + y) * 1.25,
+      (0.5 - 0.86 * x - 0.5 * y) * 0.95,
+      (0.5 + 0.86 * x - 0.5 * y) * 1.6,
+    ];
+    return Math.min(...faces);
+  },
+  crescent: (x, y) => {
+    const outer = Math.hypot(x, y + 0.1) - 0.98;
+    const inner = Math.hypot(x + 0.06, y - 0.42) - 0.86;
+    const d = -smoothMin(-outer, inner, 0.12);
+    if (d >= 0) return 0;
+    return Math.min(rounded(d, 0.24) * 1.9, 0.5);
+  },
+  twin: (x, y) => {
+    const dome = (cx, cy, r, z) => {
+      const t = Math.hypot(x - cx, y - cy) / r;
+      return t >= 1 ? 0 : z * Math.sqrt(1 - t * t);
+    };
+    const bridge = Math.min(0.26, rounded(capsule(x, y, -0.45, 0.12, 0.55, -0.12, 0.3), 0.3));
+    return Math.max(dome(-0.5, 0.12, 0.58, 0.62), dome(0.58, -0.14, 0.44, 0.48), bridge);
+  },
+  chip: (x, y) => {
+    const faces = [
+      (0.6 + y) * 0.9,
+      (0.55 - y + 0.1 * x) * 1.6,
+      (0.85 - x - 0.2 * y) * 1.1,
+      (0.85 + x + 0.25 * y) * 0.8,
+      0.5 - 0.12 * x,
+    ];
+    return Math.min(...faces);
+  },
+};
+
+/* Every 3D hold by its catalog id. Filled in by modelledSet below. */
+const HOLD_MODELS = {};
+
+const drawToDataUrl = (w, h, paint) => {
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  paint(canvas.getContext("2d"));
+  return canvas.toDataURL("image/png");
+};
+
+/* Builds a HOLD_SETS entry from shapes. Meshes and the flat pictures used
+   by the tray, shop and inventory are only made when first needed. */
+const ICON_SIZE = 40; // px along the longer side
+const modelledSet = ({ id, name, rarity, ramp, gloss, light, shapes }) => {
+  const holds = shapes.map(([shape, size], i) => {
+    const holdId = `${id}_${i + 1}`;
+    let mesh = null;
+    const model = {
+      ramp,
+      gloss,
+      get mesh() {
+        return (mesh = mesh || meshFromHeight(HOLD_SHAPES[shape]));
+      },
+    };
+    HOLD_MODELS[holdId] = model;
+    let icon = null;
+    const draw = () => {
+      if (icon) return icon;
+      const { width, height } = model.mesh;
+      const r = renderModel(model, { cx: 0, cy: 0, k: ICON_SIZE / Math.max(width, height), light });
+      const image = drawToDataUrl(r.w, r.h, (ctx) => {
+        ctx.putImageData(new ImageData(r.data, r.w, r.h), 0, 0);
+      });
+      return (icon = { image, w: r.w, h: r.h, render: r });
+    };
+    return {
+      id: holdId,
+      name: `${name} #${i + 1}`,
+      w: size, // on-wall size, on the same scale as a flat sprite's pixel width
+      h: size,
+      get image() {
+        return draw().image;
+      },
+      get icon() {
+        return draw();
+      },
+    };
+  });
+  let preview = null;
+  const columns = 4;
+  const cell = ICON_SIZE + 6;
+  return {
+    id,
+    name,
+    rarity,
+    previewW: columns * cell,
+    previewH: Math.ceil(holds.length / columns) * cell,
+    get previewImage() {
+      preview =
+        preview ||
+        drawToDataUrl(this.previewW, this.previewH, (ctx) => {
+          holds.forEach(({ icon }, i) => {
+            const x = (i % columns) * cell + Math.floor((cell - icon.w) / 2);
+            const y = Math.floor(i / columns) * cell + Math.floor((cell - icon.h) / 2);
+            ctx.putImageData(new ImageData(icon.render.data, icon.w, icon.h), x, y);
+          });
+        });
+      return preview;
+    },
+    holds,
+  };
+};
+
+const BLOOD_ORANGE = modelledSet({
+  id: "blood_orange",
+  name: "Blood Orange",
+  rarity: "epic",
+  gloss: 0.3,
+  ramp: [
+    [74, 20, 24],
+    [122, 32, 26],
+    [172, 52, 24],
+    [216, 82, 26],
+    [244, 122, 38],
+    [255, 164, 72],
+    [255, 222, 160],
+  ],
+  // [shape, size]
+  shapes: [
+    ["sloper", 26],
+    ["jug", 25],
+    ["bucket", 19],
+    ["crimp", 24],
+    ["pinch", 10],
+    ["pocket", 20],
+    ["wedge", 25],
+    ["crescent", 23],
+    ["twin", 26],
+    ["chip", 11],
+  ],
+});
+
+
 /* Bundled wall-hold sets sold only through the Shop's set slot — never
    as individual chest drops or single shop listings. Buying a set adds
    every hold in it to the inventory in one purchase. */
@@ -857,8 +1323,13 @@ const HOLD_SETS = {
       { id: "lynx_20", name: "Lynx #20", w: 34, h: 31, image: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACIAAAAfCAYAAACCox+xAAAE1UlEQVR4AeRWW2tdRRT+1sw+ZydN2lSjFFtJ2qRYFeq7/0GfrOSlWgTFy4tvPgsqVlGwBoxoKdZf4AVKUd8UfNQ3EYnWxCSmSZrmes7ZlxnXN5OTJs392IjQzV5zn1nfXt9aa7bB/+S5e4BMfv22n/rqdT9z5Q1/45t3fO3HId9/8mHfdaTHH+k95ZuE3FGLUCmFCueuvOnnvj3vO7vaceDw4aAvbzicPPMWFho5kiRBUeRhnIVh0aqMXP3AU/Ev310MdWILUHH7wUOo3tONJG0LR7vCwcxnePSlT1FHFdoL40VRhJrFvwLS5RaD4p5qrNs6D/JMuLwRhJ1GvYHlpQaOv3oZ1kiQsnTI8hJrn5aBkHN0dMFU0iA8lO1mzXalanD6uUGcfuUi0mqFU8EahVJixId+s2gZSFKpoFpNmudsAMOJR85+BFddsRIMSm+QZw2IGHjtO8dVUVoCQt9o8h+PiSUpYYv1qbODWMw9cvUDp0q9B8qygPPCJfCKwiuc0NGiJSD3VZd0K4IfUGlTOFjUFnFs4EPU9cu9i85IpyQdZVlCRAKI0FeQ3EPZMxBaQ9rv5d4NdBSLi3hgYFBD06J0PvhDnue6VuC0L0qJcyWcmsdYA6shrJPh3ROQn65+7rtsPW5UJ2WDTmklR98zQ+h/8TI6O9r0i0tOKRUOqlPraBmndAAKSikSBWU1irDy7AlIr5kIuYGKKTyD9Ymn3lULRKV1TVa0BoXm94rEOa+AbgmtsTg1KnOTI9Fh9KBdA2HiSttSVDQk8yy6O0F0P/keln2qWbLQL6cl4tn0C341gaieAIR1W1WwND0WF3FgRXYNpJLGpQRBMNz/4NMXUE1TNlUEIlHKooQxFi5QAR2HPg5taQUz47esoIOrbzx9tbt5g8mr81B7cE6CqN2YR/cT5+NiTyusNJWGPM8gxqxaQETCJK0wM/Z77ISR9cWOQBglTN20BKlgkup7/hOk7R0hKiA2UMLQLDUcRYxaolQgpM/DqEPSH9ar3djbEUh7dhNOUzLlxMCFkKTEpqo8OmeWZeFU+kK0hAt9UpPqpTf397UtrRAWrhTbAvn1i/d9R2cFFhn6z30MhqroHVGoD1BxrjnCWhO+PtZeLWAhStf85DWZ+eu3XYEgli2BfK854/4DBfK6x/FzlyAmCTdmrZ6p6Z1aJPoGKbE2OiYvMlHCFqbHdw2AIChbAnkoH4NVSo4+OwRjbcgTpUYBr3DvHURUpWZJEQOvNcEYW8Ha3EAFu5VNgfz8w5eePzl9L1xCpZKikZXIsjyIMXFLBGOgcJBoqr458YfMjg/v2RJNoKbZWFsfMDU89vJnsOrx0Buy0GjgvBoBFK9hSiEViQW2C0vu241sCuTxM69hOQf4/wAIRATNh2mbba/0kIatEhTX7EU2AOk+2uNLn8B7rw5ZgIrNCh2FRosRG6KCCWovinZauw7Isd7+AIKbSr0h6YTG2ACI17dRqozuaCUqeOZ2osfGaYKwSQqvPzONeg1qEJR6axIArSMQWI0e0oF9eFaBjP05LHX9q3JZDcYaBeJV1FX1F09EYNUrGRnYp2cVCM+/PjosC7NTklhNUEoNx4zSsXB9RPYTRNDD4nah+WuzE7I0PSoEcfv8nemvP2WdRdZP/be9fwAAAP//6doMUgAAAAZJREFUAwBIpIJdKtw5gAAAAABJRU5ErkJggg==" },
     ],
   },
+  blood_orange: BLOOD_ORANGE,
 };
-const HOLD_SET_ORDER = ["ocean_slopers", "cherry_breakers", "soft_venom", "honeycomb", "mint_fire", "punch_city", "green_undies", "lynx"];
+const HOLD_SET_ORDER = ["ocean_slopers", "cherry_breakers", "soft_venom", "honeycomb", "mint_fire", "punch_city", "green_undies", "lynx", "blood_orange"];
+
+/* Given away once: takes over the shop's set slot, free, until claimed. */
+const GIFT_SET = "blood_orange";
+const giftPending = (data) => !(data.claimedGifts || []).includes(GIFT_SET);
 
 
 /* Merges the built-in GEAR_CATALOG with anything the user has added
@@ -1938,6 +2409,12 @@ export default function CrimpQuest() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data && (!data.shop || data.shop.date === today())]);
 
+  useEffect(() => {
+    if (!data?.shop || !giftPending(data) || data.shop.setId === GIFT_SET) return;
+    persist((prev) => ({ ...prev, shop: { ...prev.shop, setId: GIFT_SET, setBought: false } }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data && data.shop && data.shop.setId]);
+
   const bw = data?.profile?.bodyweight || 64;
 
   /* -------- rank level (best-ever benchmarks) -------- */
@@ -2517,6 +2994,7 @@ const wallPerspective = (def, x, y) => {
    the hold on the wall, before the wall's own perspective is applied. Colors
    are snapped back to the sprite's own palette so nothing turns muddy. */
 const renderHold = (sprite, item, def, x, y, rot = 0) => {
+  if (HOLD_MODELS[item.itemId]) return renderModelledHold(item, def, x, y, rot);
   const [gw, gh] = def.grid;
   const { slope, scale } = wallPerspective(def, x, y);
   const pct = item.isPrefab ? PREFAB_WALL_PCT : holdDisplayPct(item, def.holdScale);
@@ -2578,6 +3056,36 @@ const renderHold = (sprite, item, def, x, y, rot = 0) => {
   return { left, top, w, h, data };
 };
 
+/* The 3D version of the above. Drags and redraws ask for the same hold in
+   the same place many times over, so finished ones are kept for a while. */
+const MODEL_CACHE_SIZE = 400;
+const modelCache = new Map();
+const renderModelledHold = (item, def, x, y, rot) => {
+  const [gw, gh] = def.grid;
+  const cx = Math.round(x * gw);
+  const cy = Math.round(y * gh);
+  const key = [item.itemId, def.key, cx, cy, rot].join();
+  const known = modelCache.get(key);
+  if (known) return known;
+  const model = HOLD_MODELS[item.itemId];
+  const { slope, scale } = wallPerspective(def, cx / gw, cy / gh);
+  const [left, right] = faceEdgesAt(def, cy / gh);
+  const across = Math.max(0, Math.min(1, (cx / gw - left) / (right - left)));
+  const width = (holdDisplayPct(item, def.holdScale) / 100) * gw * scale;
+  const render = renderModel(model, {
+    cx,
+    cy,
+    k: width / model.mesh.width,
+    rot,
+    slope,
+    side: (across - 0.5) * SIDE_PARALLAX,
+    light: def.light,
+  });
+  if (modelCache.size >= MODEL_CACHE_SIZE) modelCache.clear();
+  modelCache.set(key, render);
+  return render;
+};
+
 const luma = (d, o) => d[o] * 0.3 + d[o + 1] * 0.59 + d[o + 2] * 0.11;
 
 const nearestColor = (sprite, r, g, b) => {
@@ -2608,7 +3116,7 @@ const eachSolid = (r, fn) => {
 };
 
 /* Paints rendered holds in order, each with a one-pixel shadow underneath
-   so it sits on the wall. `outline` maps an index to an [r, g, b] highlight.
+   so it sits on the wall (3D holds bring their own cast shadow). `outline` maps an index to an [r, g, b] highlight.
    Composed in one buffer: a canvas call per pixel is too slow to drag with. */
 const SHADOW_ALPHA = 97;
 const paintHolds = (ctx, renders, outline = {}) => {
@@ -2633,9 +3141,14 @@ const paintHolds = (ctx, renders, outline = {}) => {
     }
   };
   renders.forEach((r, i) => {
-    eachSolid(r, (x, y) => {
-      if (!isSolid(r, x, y + 1)) shade(x, y + 1);
-    });
+    if (r.shadow) {
+      const { left, top, w, mask } = r.shadow;
+      mask.forEach((on, p) => on && shade(left + (p % w), top + Math.floor(p / w)));
+    } else {
+      eachSolid(r, (x, y) => {
+        if (!isSolid(r, x, y + 1)) shade(x, y + 1);
+      });
+    }
     if (outline[i]) {
       eachSolid(r, (x, y) => {
         put(x + 1, y, ...outline[i]);
@@ -2702,6 +3215,9 @@ const findFreeSpot = (def, sprite, item, taken, x, y, rot) => {
       const px = x + (Math.cos(a) * radius) / gw;
       const py = y + (Math.sin(a) * radius) / gh;
       const [cx, cy] = clampToFace(def, size, px, py);
+      // Sliding the shape we have rules out most spots without redrawing it.
+      const slid = { ...size, left: size.left + Math.round(cx * gw) - Math.round(x * gw), top: size.top + Math.round(cy * gh) - Math.round(y * gh) };
+      if (overlapsTaken(def, taken, slid)) continue;
       const r = renderHold(sprite, item, def, cx, cy, rot);
       if (!overlapsTaken(def, taken, r)) return { x: cx, y: cy };
     }
@@ -3464,7 +3980,8 @@ function ShopTab({ data, persist }) {
   };
 
   const set = HOLD_SETS[shop.setId];
-  const setPrice = set ? RARITY_BUY_PRICE[set.rarity] * set.holds.length : 0;
+  const isGift = shop.setId === GIFT_SET && giftPending(data);
+  const setPrice = isGift ? 0 : set ? RARITY_BUY_PRICE[set.rarity] * set.holds.length : 0;
 
   const buySet = () => {
     if (!set || shop.setBought || coins < setPrice) return;
@@ -3486,6 +4003,7 @@ function ShopTab({ data, persist }) {
       coins: (prev.coins ?? 50) - setPrice,
       loot: [...(prev.loot || []), ...newItems],
       shop: { ...prev.shop, setBought: true },
+      ...(isGift ? { claimedGifts: [...(prev.claimedGifts || []), GIFT_SET] } : {}),
     }));
     playJingle(BUY_JINGLE);
   };
@@ -3587,6 +4105,8 @@ function ShopTab({ data, persist }) {
           <Btn onClick={buySet} color={C.magenta} disabled={shop.setBought || coins < setPrice} full>
             {shop.setBought ? (
               "Sold — back tomorrow"
+            ) : isGift ? (
+              "Free gift: take the set"
             ) : (
               <>
                 Buy full set — <CoinIcon /> {setPrice}
