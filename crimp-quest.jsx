@@ -940,56 +940,6 @@ const drawToDataUrl = (w, h, paint) => {
 const renderToUrl = (r) =>
   drawToDataUrl(r.w, r.h, (ctx) => ctx.putImageData(new ImageData(r.data, r.w, r.h), 0, 0));
 
-/* A set's holds side by side in centered rows, sized against each other as
-   in real life. Returns a function that draws them once. */
-const GROUP_WIDTH = 230;
-const GROUP_GAP = 5;
-const GROUP_HOLD_PX = 58; // the set's biggest hold
-const groupPicture = (ids, light) => {
-  let picture = null;
-  return () => {
-    if (picture) return picture;
-    const models = ids.map((id) => HOLD_MODELS[id]);
-    const size = ({ cm, mesh }) => (cm * Math.max(mesh.width, mesh.height)) / mesh.width; // longer side
-    const biggest = Math.max(...models.map(size));
-    const renders = models.map((model) =>
-      renderModel(model, { k: ((model.cm / biggest) * GROUP_HOLD_PX) / model.mesh.width, light })
-    );
-    const inRows = (limit) => {
-      const rows = [];
-      let across = Infinity;
-      renders.forEach((r) => {
-        if (across + r.w > limit) {
-          rows.push([]);
-          across = 0;
-        }
-        rows.at(-1).push(r);
-        across += r.w + GROUP_GAP;
-      });
-      return rows;
-    };
-    // As narrow as it gets without another row, so the last isn't left with one hold.
-    let limit = GROUP_WIDTH;
-    const fewest = inRows(limit).length;
-    while (limit > GROUP_HOLD_PX && inRows(limit - 4).length === fewest) limit -= 4;
-    const rows = inRows(limit);
-    const tall = rows.map((row) => Math.max(...row.map((r) => r.h)));
-    const height = tall.reduce((sum, h) => sum + h + GROUP_GAP, -GROUP_GAP);
-    return (picture = drawToDataUrl(GROUP_WIDTH, height, (ctx) => {
-      let top = 0;
-      rows.forEach((row, j) => {
-        const wide = row.reduce((sum, r) => sum + r.w + GROUP_GAP, -GROUP_GAP);
-        let left = Math.floor((GROUP_WIDTH - wide) / 2);
-        row.forEach((r) => {
-          ctx.putImageData(new ImageData(r.data, r.w, r.h), left, top + Math.floor((tall[j] - r.h) / 2));
-          left += r.w + GROUP_GAP;
-        });
-        top += tall[j] + GROUP_GAP;
-      });
-    }));
-  };
-};
-
 /* Builds a HOLD_SETS entry from shapes. Meshes and the flat pictures used
    by the tray, shop and inventory are only made when first needed. */
 const ICON_SIZE = 40; // px along the longer side
@@ -1019,14 +969,10 @@ const modelledSet = ({ id, name, rarity, ramp, gloss, light, shapes }) => {
       },
     };
   });
-  const preview = groupPicture(holds.map((hold) => hold.id), light);
   return {
     id,
     name,
     rarity,
-    get previewImage() {
-      return preview();
-    },
     holds,
   };
 };
@@ -3749,19 +3695,17 @@ const holdModel = ({ itemId, color }) => {
   return coloredModels[key];
 };
 const holdIcons = {};
+/* A model's picture, as big as fits in w x h pixels. */
+const modelPicture = (model, w, h) => {
+  const { ramp, second, gloss } = model;
+  const mesh = model.iconMesh ? model.iconMesh() : model.mesh;
+  return renderModel({ ramp, second, gloss, mesh }, { k: Math.min(w / mesh.width, h / mesh.height) });
+};
 const holdIcon = (itemId, color) => {
   const key = `${itemId} ${color}`;
   if (!holdIcons[key]) {
     const model = holdModel({ itemId, color });
-    const mesh = model.iconMesh();
-    const { width, height } = mesh;
-    const icon = renderModel(
-      { ramp: model.ramp, second: model.second, gloss: model.gloss, mesh },
-      { k: ICON_SIZE / Math.max(width, height) }
-    );
-    holdIcons[key] = drawToDataUrl(icon.w, icon.h, (ctx) => {
-      ctx.putImageData(new ImageData(icon.data, icon.w, icon.h), 0, 0);
-    });
+    holdIcons[key] = renderToUrl(modelPicture(model, ICON_SIZE, ICON_SIZE));
   }
   return holdIcons[key];
 };
@@ -3784,12 +3728,8 @@ const setPicture = (itemId) => {
     setPictures[itemId] || renderToUrl(renderModel(model, { k: ICON_SIZE / Math.max(width, height) })));
 };
 const collection = (set) => {
-  const preview = groupPicture(set.holds.map((hold) => hold.id));
   return {
     ...set,
-    get previewImage() {
-      return preview();
-    },
     holds: set.holds.map((hold) => ({
       ...hold,
       get image() {
@@ -5923,7 +5863,7 @@ const lookBasis = (d) => {
 };
 const SHADES = 42; // screen colors come in this many shades per channel
 
-const createScene = ({ width: W, height: H, camera: CAM, board: BOARD }, describe) => {
+const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells = HOLD_CELLS }, describe) => {
   const SS = SCENE_SAMPLES;
   const SW = W * SS;
   const SH = H * SS;
@@ -6000,7 +5940,7 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD }, describ
     materials, // name -> (x, y, z) => color
     build, // () => adds geometry with the kit
     timeOfDay, // hour -> T. The engine reads T.dir, T.col (sun or moon) and T.amb
-    animate, // (f, T, t, wind) => draws sky and movement; see `f` below
+    animate, // (f, T, t, wind, show) => draws sky and movement; see `f` below
     lamps = [], // up to 2-3 shadow-casting spotlights
     sunArea = { center: [0, 1.5, -2], radius: 8.5 }, // what the sun's shadows cover
     leaves = [], // loose moving flakes: { p, n, s, a, sway, c }
@@ -6185,7 +6125,7 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD }, describ
   };
   /* Draws a 3D hold centred on pixel (cx, cy). Same result shape as renderHold. */
   const renderModelHold = (model, id, metres, cx, cy, rot) => {
-    const mesh = (meshes[id] = meshes[id] || (model.height ? meshFromHeight(model.height, HOLD_CELLS) : model.mesh));
+    const mesh = (meshes[id] = meshes[id] || (model.height ? meshFromHeight(model.height, holdCells) : model.mesh));
     const k = metres / mesh.width;
     const c = boardHit((cx + 0.5) * SS, (cy + 0.5) * SS, 0);
     const cos = Math.cos((rot * Math.PI) / 180);
@@ -6496,10 +6436,10 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD }, describ
       }
     },
   };
-  const drawFrame = (T, t, wind) => {
+  const drawFrame = (T, t, wind, show) => {
     frame.set(still);
     depth.set(depthStill);
-    animate(f, T, t, wind);
+    animate(f, T, t, wind, show);
   };
 
   /* Puts the last frame on screen, with outlines and the hold being dragged
@@ -10540,6 +10480,405 @@ const createSpace = () =>
     };
   });
 
+/* ----------------------------- FIGURES ------------------------------ */
+/* Characters, built out of soft 3D shapes and drawn as pixel art. Units are
+   metres: x to the figure's left (our right), y up, z toward us.
+
+   A shape is { c, r, d }: a sphere around it, and the distance from a point
+   to its surface. A group is shapes that melt together over `blend` metres,
+   as [shape, color] pairs, where a color may depend on the point. */
+const egg = (c, r, turn = 0) => {
+  const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+  const [ix, iy, iz] = r.map((v) => 1 / v);
+  const least = Math.min(...r);
+  return {
+    c,
+    r: Math.max(...r),
+    d: (x, y, z) => {
+      const dx = x - c[0];
+      const dy = y - c[1];
+      const a = (dx * cos - dy * sin) * ix;
+      const b = (dx * sin + dy * cos) * iy;
+      const e = (z - c[2]) * iz;
+      const k = Math.sqrt(a * a + b * b + e * e);
+      const g = Math.sqrt((a * ix) ** 2 + (b * iy) ** 2 + (e * iz) ** 2);
+      return g < 1e-6 ? -least : (k * (k - 1)) / g;
+    },
+  };
+};
+/* A rounded stick from a to b, `ra` thick at one end and `rb` at the other. */
+const bone = (a, b, ra, rb = ra) => {
+  const [ux, uy, uz] = sub(b, a);
+  const uu = ux * ux + uy * uy + uz * uz;
+  return {
+    c: mix3(a, b, 0.5),
+    r: Math.sqrt(uu) / 2 + Math.max(ra, rb),
+    d: (x, y, z) => {
+      const [dx, dy, dz] = [x - a[0], y - a[1], z - a[2]];
+      const t = clamp((dx * ux + dy * uy + dz * uz) / uu);
+      return Math.hypot(dx - ux * t, dy - uy * t, dz - uz * t) - ra - (rb - ra) * t;
+    },
+  };
+};
+
+/* Six shades of a color, with cool shadows and warm lights. */
+const FIGURE_SHADES = [0.2, 0.36, 0.56, 0.82, 1];
+const figureRamps = {};
+const figureRamp = (hex) => {
+  if (!figureRamps[hex]) {
+    const c = hexColor(hex);
+    const dark = [0.15, 0.08, 0.24];
+    const bright = [1, 0.96, 0.84];
+    const b = 0.35 + 0.65 * Math.min(1, Math.max(...c) * 1.275);
+    figureRamps[hex] = [
+      ...[0.72, 0.5, 0.26].map((k) => mix3(c, dark, k)),
+      c,
+      mix3(c, bright, 0.2 * b),
+      mix3(c, bright, 0.42 * b * b),
+    ];
+  }
+  return figureRamps[hex];
+};
+const FIGURE_LINE = [0.07, 0.05, 0.13];
+
+/* Draws groups of shapes at `scale` pixels per metre, with the point (0, 0, 0)
+   at pixel `origin`. `turn` and `nod` are the angles they're seen from.
+   `casters` are shapes that only throw shadow. Returns colors (0-1, one
+   [r, g, b] or null per pixel) and `spot(point)`: the pixel a point on the
+   surface lands on, or null if something is in front of it. */
+const FIGURE_REACH = 2; // everything is within this many metres of the origin
+const drawFigure = (groups, { w, h, scale, origin, turn = 0, nod = 0.13, light, casters = [] }) => {
+  const [ct, st, cn, sn] = [Math.cos(turn), Math.sin(turn), Math.cos(nod), Math.sin(nod)];
+  const toModel = ([x, y, z]) => {
+    const back = y * sn + z * cn;
+    return [x * ct - back * st, y * cn - z * sn, x * st + back * ct];
+  };
+  const toView = ([x, y, z]) => {
+    const back = z * ct - x * st;
+    return [x * ct + z * st, y * cn + back * sn, back * cn - y * sn];
+  };
+  const [ax, ay, az] = toModel([0, 0, -1]);
+  const [lx, ly, lz] = toModel(normalize(light));
+  const bounded = groups.map(({ blend = 0, parts }, id) => {
+    const c = [0, 1, 2].map((i) => parts.reduce((sum, [s]) => sum + s.c[i], 0) / parts.length);
+    const r = Math.max(...parts.map(([s]) => Math.hypot(...sub(s.c, c)) + s.r)) + blend / 4;
+    return { id, c, r, blend, shapes: parts.map(([s]) => s), parts };
+  });
+  const shading = [...bounded, ...casters.map((s) => ({ c: s.c, r: s.r, blend: 0, shapes: [s] }))];
+  // The surface nearest to a point: how far, and which shape of which group.
+  let hitGroup = null;
+  let hitShape = 0;
+  const groupDistance = (g, x, y, z) => {
+    let d = 1e9;
+    let least = 1e9;
+    for (let i = 0; i < g.shapes.length; i++) {
+      const e = g.shapes[i].d(x, y, z);
+      if (e < least) {
+        least = e;
+        g.nearest = i;
+      }
+      const t = g.blend && d < 1e8 ? clamp(0.5 + (0.5 * (e - d)) / g.blend) : e < d ? 0 : 1;
+      d = d > 1e8 ? e : e + (d - e) * t - g.blend * t * (1 - t);
+    }
+    return d;
+  };
+  const distance = (list, x, y, z) => {
+    let best = 1e9;
+    for (const g of list) {
+      const away = Math.hypot(x - g.c[0], y - g.c[1], z - g.c[2]) - g.r;
+      if (away >= best) continue;
+      const d = away > 0.12 ? away : groupDistance(g, x, y, z);
+      if (d < best) {
+        best = d;
+        hitGroup = g;
+        hitShape = g.nearest;
+      }
+    }
+    return best;
+  };
+  /* The groups a ray comes within `slack` of. */
+  const alongRay = (list, x, y, z, dx, dy, dz, slack) =>
+    list.filter((g) => {
+      const [a, b, c] = [g.c[0] - x, g.c[1] - y, g.c[2] - z];
+      const t = a * dx + b * dy + c * dz;
+      return a * a + b * b + c * c - t * t < (g.r + slack) ** 2;
+    });
+
+  const depth = new Float32Array(w * h).fill(-1e9);
+  const paint = new Array(w * h).fill(null);
+  const shade = new Uint8Array(w * h);
+  for (let o = 0; o < w * h; o++) {
+    const [x0, y0, z0] = toModel([
+      ((o % w) + 0.5 - origin[0]) / scale,
+      (origin[1] - Math.floor(o / w) - 0.5) / scale,
+      FIGURE_REACH,
+    ]);
+    const near = alongRay(bounded, x0, y0, z0, ax, ay, az, 0);
+    if (!near.length) continue;
+    let t = 0;
+    let d = 1;
+    for (let i = 0; i < 80 && t < FIGURE_REACH * 2; i++) {
+      d = distance(near, x0 + ax * t, y0 + ay * t, z0 + az * t);
+      if (d < 0.002) break;
+      t += d * 0.9;
+    }
+    if (d >= 0.002) continue;
+    const g = hitGroup;
+    const [x, y, z] = [x0 + ax * t, y0 + ay * t, z0 + az * t];
+    const color = g.parts[hitShape][1];
+    paint[o] = typeof color === "function" ? color(x, y, z) : color;
+    depth[o] = FIGURE_REACH - t;
+    const here = [g];
+    const e = 0.004;
+    const slope = (i, j, k) =>
+      distance(here, x + i * e, y + j * e, z + k * e) - distance(here, x - i * e, y - j * e, z - k * e);
+    const [nx, ny, nz] = normalize([slope(1, 0, 0), slope(0, 1, 0), slope(0, 0, 1)]);
+    const facing = nx * lx + ny * ly + nz * lz;
+    let sun = facing > 0 ? 1 : 0;
+    if (sun) {
+      const between = alongRay(shading, x, y, z, lx, ly, lz, 0.1);
+      for (let s = 0.03, i = 0; i < 14 && s < 0.8; i++) {
+        const gap = distance(between, x + lx * s, y + ly * s, z + lz * s);
+        sun = Math.min(sun, (9 * gap) / s);
+        if (gap < 0.002) break;
+        s += clamp(gap, 0.03, 0.12);
+      }
+      sun = Math.max(0, sun);
+    }
+    const open = clamp(0.35 + (distance(bounded, x + nx * 0.07, y + ny * 0.07, z + nz * 0.07) / 0.07) * 0.65);
+    const l = (0.36 + 0.16 * ny) * open + Math.max(0, facing) * (0.25 + 0.75 * sun) * 0.78;
+    shade[o] = FIGURE_SHADES.filter((v) => l >= v).length;
+  }
+
+  const beside = (o) => [o % w ? o - 1 : -1, o % w < w - 1 ? o + 1 : -1, o - w, o + w < w * h ? o + w : -1];
+  // A lone pixel of another shade is noise.
+  for (let o = 0; o < w * h; o++) {
+    if (!paint[o]) continue;
+    const same = beside(o).filter((n) => n >= 0 && paint[n] === paint[o]);
+    if (same.length > 2 && same.every((n) => shade[n] !== shade[o])) shade[o] = shade[same[0]];
+  }
+  const pixels = paint.map((color, o) => {
+    if (!color) return null;
+    const ramp = figureRamp(color);
+    const around = beside(o);
+    if (around.some((n) => n < 0 || !paint[n])) return mix3(ramp[0], FIGURE_LINE, 0.55);
+    // Where something stands in front, what's behind darkens at its edge.
+    return ramp[around.some((n) => depth[n] - depth[o] > 0.045) ? Math.max(0, shade[o] - 2) : shade[o]];
+  });
+  const spot = (point, slack = 0.05) => {
+    const v = toView(point);
+    const x = Math.floor(origin[0] + v[0] * scale);
+    const y = Math.floor(origin[1] - v[1] * scale);
+    return depth[y * w + x] > v[2] + slack || !paint[y * w + x] ? null : [x, y];
+  };
+  return { w, h, pixels, spot };
+};
+
+/* ------------------------------ BILLY ------------------------------- */
+/* The shopkeeper, a mountain goat. Only drawn from the waist up, as he never
+   leaves his counter. Body and head are drawn apart, so he can look around;
+   his eyes and mouth go on last. */
+const GOAT = {
+  fur: "#f2ead9",
+  tuft: "#fffaf0",
+  pink: "#e6b8a4",
+  brow: "#b9a892",
+  mouth: "#8d4a4a",
+  hoof: "#4c4048",
+  horn: "#b08a5e",
+  hornRing: "#8d6a47",
+  shirt: "#2fb5a8",
+  apron: "#7a4bc4",
+  badge: "#ffcf4d",
+  eye: "#f4c542",
+  pupil: "#2a1a30",
+  tongue: "#d96a7c",
+};
+const BILLY_NECK = [0, 1.225, 0.04]; // the middle of his head, on the body
+// For each arm (his right, his left): which way the upper and lower half point.
+const BILLY_ARMS = {
+  lean: [
+    [-0.5, -1, 0.3, 0.45, -0.5, 0.8],
+    [0.5, -1, 0.3, -0.45, -0.5, 0.8],
+  ],
+  present: [
+    [-0.45, -1, 0.2, 0.1, -0.75, 0.8],
+    [0.8, -0.9, 0.3, 0.75, 0.75, 0.5],
+  ],
+  cheer: [
+    [-0.9, 0.1, 0.15, -0.3, 1, 0.15],
+    [0.9, 0.1, 0.15, 0.3, 1, 0.15],
+  ],
+};
+const billyBody = (pose) => {
+  const { fur, shirt, apron, badge, hoof } = GOAT;
+  const along = (p, [x, y, z], len) => p.map((v, i) => v + normalize([x, y, z])[i] * len);
+  const arms = BILLY_ARMS[pose].flatMap((arm, i) => {
+    const shoulder = [i ? 0.2 : -0.2, 0.91, 0];
+    const elbow = along(shoulder, arm.slice(0, 3), 0.215);
+    const wrist = along(elbow, arm.slice(3), 0.21);
+    const hand = along(wrist, arm.slice(3), 0.045);
+    return [
+      {
+        blend: 0.02,
+        parts: [
+          [bone(shoulder, mix3(shoulder, elbow, 0.85), 0.083, 0.087), shirt],
+          [bone(elbow, wrist, 0.061, 0.053), fur],
+        ],
+      },
+      { parts: [[egg(hand, [0.064, 0.08, 0.06]), hoof]] },
+    ];
+  });
+  // The apron is a sheet wrapped around his front, narrower at the chest.
+  const sheet = {
+    c: [0, 0.68, 0.1],
+    r: 0.3,
+    d: (x, y, z) => {
+      const flare = 1 + Math.max(0, 0.55 - y) * 0.32;
+      const [u, v] = [x / flare, (z * 1.12) / flare];
+      const half = y > 0.7 ? 0.11 : 0.18;
+      const off = Math.abs(Math.hypot(u, v) - 0.2) - 0.013;
+      return Math.max(off, Math.abs(y - 0.65) - 0.2, Math.abs(u) - half, -v) * 0.7;
+    },
+  };
+  const strap = (x, y) => (y > 0.8 && Math.abs(Math.abs(x) - 0.089) < 0.024 ? apron : shirt);
+  return [
+    {
+      blend: 0.09,
+      parts: [
+        [bone([0, 0.58, 0], [0, 0.76, 0.012], 0.17, 0.174), shirt],
+        [bone([-0.084, 0.855, 0], [0.084, 0.855, 0], 0.125), strap],
+      ],
+    },
+    { parts: [[sheet, (x, y) => (Math.hypot(x, y - 0.74) < 0.056 ? badge : apron)]] },
+    ...arms,
+    { parts: [[bone([0, 0.89, -0.01], [0, 1.12, 0], 0.105, 0.094), fur]] },
+  ];
+};
+/* His head, around its own middle. */
+const billyHead = () => {
+  const { fur, tuft, pink, horn, hornRing } = GOAT;
+  const S = 0.25; // the shapes below are in head sizes
+  const at = (x, y, z) => [x * S, y * S, z * S];
+  const ball = (c, r, turn) => egg(at(...c), at(...r), turn);
+  const stick = (a, b, ra, rb) => bone(at(...a), at(...b), ra * S, rb * S);
+  const sides = [-1, 1].flatMap((s) => {
+    const curl = [];
+    let p = [s * 0.32, 0.66, -0.05];
+    let angle = 1.25;
+    for (let i = 0; i < 9; i++) {
+      const next = [p[0] + s * (0.1 + 0.012 * i), p[1] + 0.235 * Math.sin(angle), p[2] - 0.235 * Math.cos(angle)];
+      curl.push([stick(p, next, 0.2 - 0.018 * i, 0.182 - 0.018 * i), i % 2 ? hornRing : horn]);
+      p = next;
+      angle -= 0.36;
+    }
+    return [
+      { parts: [[ball([s * 1.02, 0, -0.05], [0.46, 0.17, 0.2], s * 0.45), (x, y, z) => (z > -0.005 ? pink : fur)]] },
+      { blend: 0.0075, parts: curl },
+    ];
+  });
+  return [
+    {
+      blend: 0.055,
+      parts: [
+        [ball([0, 0.12, -0.05], [0.72, 0.72, 0.76]), fur],
+        [stick([0, -0.12, 0.3], [0, -0.5, 0.86], 0.46, 0.36), fur],
+        [ball([0, -0.5, 0.98], [0.36, 0.3, 0.26]), pink],
+      ],
+    },
+    {
+      blend: 0.025,
+      parts: [
+        [ball([0, 0.74, 0.22], [0.4, 0.24, 0.34]), tuft],
+        [ball([0.18, 0.6, 0.45], [0.2, 0.22, 0.18]), tuft],
+        [ball([-0.16, 0.58, 0.47], [0.18, 0.24, 0.18]), tuft],
+      ],
+    },
+    {
+      blend: 0.025,
+      parts: [
+        [stick([0, -0.86, 0.72], [0.03, -1.5, 0.62], 0.21, 0.05), tuft],
+        [stick([-0.1, -0.84, 0.66], [-0.1, -1.25, 0.6], 0.16, 0.05), tuft],
+      ],
+    },
+    ...sides,
+  ];
+};
+// His face: where each mark goes on the head, and how it's drawn, by state.
+const BILLY_MARKS = [
+  ...[-1, 1].flatMap((s) => [
+    { p: [s * 0.125, 0.09, 0.13], stamp: () => ["####"], colors: { "#": GOAT.brow } },
+    {
+      p: [s * 0.125, 0.035, 0.14],
+      stamp: ({ blink }) => (blink ? [".ff.", "ffff", "bbbb", ".ff."] : [".yyy.", "y###y", "y###y", ".yyy."]),
+      colors: { y: GOAT.eye, "#": GOAT.pupil, f: GOAT.fur, b: GOAT.brow },
+    },
+    { p: [s * 0.035, -0.105, 0.3], stamp: () => ["#"], colors: { "#": GOAT.mouth } },
+  ]),
+  {
+    p: [0, -0.155, 0.295],
+    stamp: ({ talk }) => (talk ? ["####", "#oo#", ".##."] : ["#..#", ".##."]),
+    colors: { "#": GOAT.mouth, o: GOAT.tongue },
+  },
+];
+// Where he can look, as [turn, nod].
+const BILLY_LOOKS = { ahead: [0.2, 0.13], board: [0.72, 0.02], down: [0.42, 0.5], side: [-0.3, 0.13] };
+const BILLY_TURN = 0.2;
+
+/* Billy at `scale` pixels per metre, on a w x h canvas with his waist at the
+   bottom. Pieces are drawn when first needed, then kept. */
+const createBilly = ({ w, h, scale, waist, light }) => {
+  const kept = {};
+  const keep = (key, make) => (kept[key] = kept[key] || make());
+  const origin = [w / 2, h + waist * scale];
+  const neck = [
+    Math.round(origin[0] + BILLY_NECK[2] * Math.sin(BILLY_TURN) * scale),
+    Math.round(origin[1] - BILLY_NECK[1] * scale),
+  ];
+  const body = (pose) =>
+    keep(pose, () =>
+      drawFigure(billyBody(pose), {
+        ...{ w, h, scale, origin, light },
+        turn: BILLY_TURN,
+        casters: [egg(BILLY_NECK, [0.19, 0.2, 0.2])],
+      })
+    );
+  const head = (look, [turn, nod] = BILLY_LOOKS[look]) =>
+    keep(look, () => {
+      const drawn = drawFigure(billyHead(), { w, h, scale, origin: neck, light, turn, nod });
+      return { ...drawn, marks: BILLY_MARKS.map((m) => ({ ...m, at: drawn.spot(m.p, 0.04) })) };
+    });
+  return {
+    w,
+    h,
+    /* Everything he may need later, one piece per call. */
+    warmUp: () => {
+      const pose = Object.keys(BILLY_ARMS).find((k) => !kept[k]);
+      const look = !pose && Object.keys(BILLY_LOOKS).find((k) => !kept[k]);
+      if (pose) body(pose);
+      if (look) head(look);
+    },
+    /* Calls put(x, y, color) for each of his pixels. `lift` raises his head. */
+    draw: ({ pose = "lean", look = "ahead", lift = 0, ...face }, put) => {
+      const paint = ({ pixels }, up) => pixels.forEach((c, o) => c && put(o % w, Math.floor(o / w) - up, c));
+      paint(body(pose), 0);
+      const top = head(look);
+      paint(top, lift);
+      for (const { at, stamp, colors } of top.marks) {
+        if (!at) continue;
+        const rows = stamp(face);
+        rows.forEach((row, j) =>
+          [...row].forEach((ch, i) => {
+            const x = at[0] + i - (row.length >> 1);
+            const y = at[1] + j - (rows.length >> 1);
+            if (ch !== "." && top.pixels[y * w + x]) put(x, y - lift, hexColor(colors[ch]));
+          })
+        );
+      }
+    },
+  };
+};
+
 /* What the rest of the app needs to know about a wall. `meters` is how wide
    the climbable face is, `grid` the scene's size in pixels, and `face` its
    climbable area as 0-1 fractions: the left/right edges at the top and
@@ -10583,8 +10922,454 @@ const getScene = (def) => {
   return scene;
 };
 
+/* ---------------------------- LIVING SHOP --------------------------- */
+/* Billy's shop: the featured set hangs on the pegboard, the day's holds sit
+   in the counter, and Billy stands in between. Runs on the same engine as the
+   walls, with the pegboard as its board. */
+const SHOP_VIEW = {
+  width: 240,
+  height: 308,
+  camera: { y: 1.5, z: 6.4, f: 500, horizon: 150 },
+  board: { w: 1.72, len: 1.62, y: 1.18, lean: 0 },
+  holdCells: 52, // holds hang larger here than on a wall
+};
+const SHOP = {
+  boardX: 0.5, // the middle of the pegboard
+  counter: { x: 1.11, top: 1, back: 1.1, front: 1.62 }, // x: half its width
+  shelves: [0.585, 0.17], // where the goods stand, top shelf first
+  tags: [0.515, 0.083], // the price tags below them
+  perShelf: 5,
+  billy: [-0.7, 0.62], // x, z
+};
+/* World to shop pixels. */
+const shopPixel = ([x, y, z]) => {
+  const { width, camera } = SHOP_VIEW;
+  const k = camera.f / (camera.z - z);
+  return [width / 2 + x * k, camera.horizon - (y - camera.y) * k];
+};
+/* Where the nth hold stands in the counter, and how much room it has. */
+const shopSlot = (n) => {
+  const { counter, shelves, tags, perShelf } = SHOP;
+  const row = Math.floor(n / perShelf);
+  const wide = (counter.x * 2 - 0.12) / perShelf;
+  const x = -counter.x + 0.06 + wide * ((n % perShelf) + 0.5);
+  return {
+    foot: shopPixel([x, shelves[row], 1.42]).map(Math.round),
+    tag: shopPixel([x, tags[row], counter.front]).map(Math.round),
+    room: [30, 25],
+  };
+};
+
+/* "BILLY'S", as lit tubes. */
+const NEON_SIGN = [
+  "######...######..##......##......##..##...##.....#####..",
+  "##...##....##....##......##......##..##...##....##...##.",
+  "##...##....##....##......##......##..##...##....##......",
+  "######.....##....##......##.......####...........#####..",
+  "##...##....##....##......##........##................##.",
+  "##...##....##....##......##........##...........##...##.",
+  "######...######..######..######....##............#####..",
+];
+/* 3x5 characters for price tags and notes. */
+const TINY = {
+  0: "111101101101111",
+  1: "010110010010111",
+  2: "111001111100111",
+  3: "111001111001111",
+  4: "101101111001001",
+  5: "111100111001111",
+  6: "111100111101111",
+  7: "111001001001001",
+  8: "111101111101111",
+  9: "111101111001111",
+  S: "111100111001111",
+  O: "111101101101111",
+  L: "100100100100111",
+  D: "110101101101110",
+};
+const tinyText = (text, put) =>
+  [...text].forEach((ch, n) =>
+    [...TINY[ch]].forEach((bit, i) => bit === "1" && put(n * 4 + (i % 3), Math.floor(i / 3)))
+  );
+
+const createShop = () =>
+  createScene(SHOP_VIEW, (kit) => {
+    const { W, H, CAM, BOARD, part, quad, box, beam, project } = kit;
+    const P = hexColors({
+      plank: "#6a4260",
+      plankB: "#5f3a58",
+      gap: "#3c2440",
+      wood: "#b5764a",
+      woodB: "#a4683f",
+      woodD: "#7c4a34",
+      top: "#d79a5c",
+      topB: "#c98b50",
+      peg: "#e2c79a",
+      hole: "#b39468",
+      floor: "#5b4a6a",
+      floorB: "#524262",
+      inside: "#4a3560",
+      black: "#1b1730",
+      rope: "#ff8a3c",
+      ropeB: "#ffd05a",
+      cream: "#f2e6cf",
+      teal: "#2fb5a8",
+      pink: "#ff4d8d",
+      gold: "#ffcf4d",
+      plant: "#5fae52",
+      plantB: "#3f8a4c",
+      pot: "#d4663c",
+      shade: "#2fa39a",
+      purple: "#6a45b8",
+      hill: "#3b3a7a",
+      hillB: "#1d2450",
+      red: "#e5484d",
+    });
+    const PLAIN = "woodD black rope ropeB cream teal pink gold plant plantB pot shade purple inside".split(" ");
+    const materials = {
+      wall: (x) => {
+        const plank = (x + 9) / 0.2;
+        if (plank % 1 < 0.07) return P.gap;
+        return hash(Math.floor(plank)) > 0.5 ? P.plank : P.plankB;
+      },
+      wood: (x, y, z) => (noise(x * 2 + z * 3, y * 14) > 0.55 ? P.woodB : P.wood),
+      top: (x, y, z) => (noise(x * 2.5, z * 22) > 0.55 ? P.topB : P.top),
+      peg: (x, y) => (((x + 9) / 0.1) % 1 < 0.24 && ((y + 9) / 0.1) % 1 < 0.24 ? P.hole : P.peg),
+      floor: (x, y, z) => ((Math.floor(x / 0.4) + Math.floor(z / 0.4)) % 2 ? P.floor : P.floorB),
+      ...Object.fromEntries(PLAIN.map((name) => [name, () => P[name]])),
+    };
+
+    const { boardX, counter, perShelf } = SHOP;
+    const WINDOW = { x0: -1.24, x1: -0.6, y0: 1.86, y1: 2.5 };
+    const LAMP = { x: -0.72, y: 2.72, z: 1 };
+    const SIGN = [boardX, 2.95, 0.12];
+    const MUG = [-0.02, counter.top, 1.38];
+
+    const build = () => {
+      part();
+      quad([-3, 0, 3], [3, 0, 3], [3, 0, 0], [-3, 0, 0], "floor");
+      // back wall, around the window
+      const { x0, x1, y0, y1 } = WINDOW;
+      const wall = (a, b, c, d) => quad([a, c, 0], [b, c, 0], [b, d, 0], [a, d, 0], "wall");
+      part();
+      wall(-3, x0, 0, 4);
+      wall(x1, 3, 0, 4);
+      wall(x0, x1, 0, y0);
+      wall(x0, x1, y1, 4);
+      const mid = (x0 + x1) / 2;
+      box(x0 - 0.05, x1 + 0.05, y0 - 0.06, y0, -0.02, 0.05, "wood");
+      box(x0 - 0.05, x1 + 0.05, y1, y1 + 0.05, -0.02, 0.05, "wood");
+      box(x0 - 0.05, x0, y0, y1, -0.02, 0.05, "wood");
+      box(x1, x1 + 0.05, y0, y1, -0.02, 0.05, "wood");
+      box(mid - 0.015, mid + 0.015, y0, y1, -0.02, 0.05, "wood");
+      box(x0, x1, 2.17, 2.2, -0.02, 0.05, "wood");
+      box(x0 - 0.09, x1 + 0.09, y0 - 0.1, y0 - 0.06, 0, 0.16, "wood");
+      // a plant on the sill
+      const pot = [-1.13, 1.8, 0.09];
+      beam(pot, [pot[0], 1.92, 0.09], 0.05, "pot", 0.065);
+      for (let i = 0; i < 9; i++) {
+        const a = i * 2.4;
+        const tip = [pot[0] + Math.cos(a) * 0.1, 1.99 + 0.045 * (i % 3), 0.1 + Math.sin(a) * 0.05];
+        beam([pot[0], 1.92, 0.09], tip, 0.018, i % 2 ? "plant" : "plantB", 0.008);
+      }
+      // the pegboard and its frame
+      const [left, right] = [boardX - BOARD.w / 2, boardX + BOARD.w / 2];
+      const [low, high] = [BOARD.y, BOARD.y + BOARD.len];
+      part();
+      const above = high + 0.03; // tucked behind the frame
+      quad([left, low, 0.05], [right, low, 0.05], [right, above, 0.05], [left, above, 0.05], "peg", { board: true });
+      box(left - 0.06, right + 0.06, low - 0.06, low, 0, 0.1, "wood");
+      box(left - 0.06, right + 0.06, high, high + 0.06, 0, 0.1, "wood");
+      box(left - 0.06, left, low, high, 0, 0.1, "wood");
+      box(right, right + 0.06, low, high, 0, 0.1, "wood");
+      // roof beams
+      box(-3, 3, 3.1, 3.24, 0, 0.3, "woodD");
+      // ropes on pegs
+      const coil = (x, y, main, fleck) => {
+        const at = (n, ring) => {
+          const a = (n / 14) * 2 * Math.PI;
+          const r = 0.1 + ring * 0.017;
+          return [x + Math.cos(a) * r * 0.72, y - 0.16 + Math.sin(a) * r * 1.6, 0.07 + ring * 0.022];
+        };
+        for (let ring = 0; ring < 3; ring++)
+          for (let n = 0; n < 14; n++) beam(at(n, ring), at(n + 1, ring), 0.014, (n + ring) % 4 ? main : fleck);
+        beam([x - 0.07, y - 0.05, 0.13], [x + 0.07, y - 0.05, 0.13], 0.025, fleck);
+      };
+      coil(-1.22, 1.62, "rope", "ropeB");
+      coil(-0.98, 1.62, "teal", "cream");
+      // the counter, with shelves you can see into
+      const { x, top, back, front } = counter;
+      box(-x - 0.06, x + 0.06, top - 0.07, top, back - 0.04, front + 0.05, "top");
+      box(-x - 0.04, x + 0.04, top - 0.11, top - 0.07, back, front + 0.03, "woodD");
+      part();
+      const rear = back + 0.12;
+      quad([-x, 0, rear], [x, 0, rear], [x, top - 0.1, rear], [-x, top - 0.1, rear], "inside");
+      box(-x, x, 0.03, 0.135, back, front, "wood");
+      box(-x, x, 0.48, 0.55, back, front, "wood");
+      for (const side of [-x, x - 0.04]) box(side, side + 0.04, 0.1, top - 0.1, back, front, "wood");
+      // the till
+      box(0.7, 1.04, top, top + 0.04, 1.2, 1.5, "purple");
+      box(0.73, 1.01, top + 0.04, top + 0.15, 1.22, 1.42, "pink");
+      for (let i = 0; i < 8; i++) {
+        const [kx, ky] = [0.765 + (i % 4) * 0.06, top + 0.06 + (i >> 2) * 0.045];
+        box(kx, kx + 0.035, ky, ky + 0.025, 1.42, 1.435, i % 4 === 3 ? "gold" : "cream");
+      }
+      box(0.78, 0.96, top + 0.15, top + 0.26, 1.24, 1.3, "purple");
+      box(0.8, 0.94, top + 0.175, top + 0.235, 1.3, 1.305, "teal", { glow: "till" });
+      // a bucket of chalk with a brush in it, and Billy's mug
+      beam([0.44, top, 1.35], [0.44, top + 0.17, 1.35], 0.075, "teal", 0.088);
+      box(0.36, 0.52, top + 0.165, top + 0.185, 1.27, 1.43, "cream");
+      beam([0.46, top + 0.17, 1.35], [0.53, top + 0.33, 1.33], 0.012, "woodD");
+      box(MUG[0] - 0.05, MUG[0] + 0.05, top, top + 0.12, 1.33, 1.43, "cream");
+      box(MUG[0] - 0.052, MUG[0] + 0.052, top + 0.04, top + 0.075, 1.33, 1.435, "pink");
+      box(MUG[0] + 0.05, MUG[0] + 0.085, top + 0.03, top + 0.09, 1.37, 1.39, "cream");
+      // the lamp over Billy
+      beam([LAMP.x, 2.86, LAMP.z], [LAMP.x, LAMP.y, LAMP.z], 0.04, "shade", 0.13);
+      beam([LAMP.x, 3.4, LAMP.z], [LAMP.x, 2.86, LAMP.z], 0.008, "black");
+    };
+
+    const lamps = [
+      { p: [0.5, 2.7, 1.35], aim: [0.5, 1.75, 0], power: 1.02, inner: 0.8, outer: 1.35, falloff: 0.1 },
+      { p: [LAMP.x, 2.7, 1], aim: [-0.62, 1, 1], power: 1.6, inner: 0.6, outer: 1.2, falloff: 0.12 },
+    ];
+    // hour, sky at the top and bottom of the window, light in the room
+    const DAY = [
+      [0, "#0b1236", "#2b2f6b", [0.36, 0.33, 0.5]],
+      [5.5, "#2a2f6b", "#c96f7c", [0.38, 0.35, 0.5]],
+      [7, "#6fa2da", "#ffd59a", [0.52, 0.48, 0.54]],
+      [12, "#5fb0ea", "#cdeaf5", [0.6, 0.57, 0.6]],
+      [16.5, "#6ba6df", "#ffdf9e", [0.56, 0.52, 0.56]],
+      [18.2, "#5a4a9a", "#ff8a5c", [0.45, 0.4, 0.52]],
+      [19.5, "#141a4a", "#4a3f86", [0.37, 0.34, 0.5]],
+      [24, "#0b1236", "#2b2f6b", [0.36, 0.33, 0.5]],
+    ].map(([h, top, low, amb]) => [h, hexColor(top), hexColor(low), amb]);
+    const timeOfDay = (h) => {
+      const [top, low, amb] = atHour(DAY, h);
+      return { ...daylight(h), col: [0, 0, 0], top, low, amb };
+    };
+    const NEON = [1, 0.24, 0.52];
+    const extraLight = (p, n, T, out) => {
+      // pink from the sign
+      const [dx, dy, dz] = sub(SIGN, p);
+      const g = 0.13 / (0.1 + dx * dx * 0.35 + dy * dy + dz * dz);
+      for (let i = 0; i < 3; i++) out[i] += NEON[i] * g;
+      // a light strip above each shelf
+      const { x, top, back, front } = counter;
+      if (p[1] < top - 0.08 && p[2] > back && p[2] < front - 0.01 && Math.abs(p[0]) < x - 0.03) {
+        const k = 0.95 - 1.3 * ((p[1] > 0.52 ? 0.9 : 0.49) - p[1]);
+        for (let i = 0; i < 3; i++) out[i] += k * [1, 0.8, 0.6][i];
+      }
+      // and a little from our side, so fronts aren't black
+      if (p[2] > 1) for (let i = 0; i < 3; i++) out[i] += 0.34 * Math.max(0, n[2]);
+    };
+
+    /* ---- movement ---- */
+    const drawWindow = (f, T, t) => {
+      const [x0, y0] = project([WINDOW.x0, WINDOW.y1, 0]);
+      const [x1, y1] = project([WINDOW.x1, WINDOW.y0, 0]);
+      for (let y = Math.floor(y0); y <= y1; y++) {
+        for (let x = Math.floor(x0); x <= x1; x++) {
+          if (!f.isSky(y * W + x)) continue;
+          const v = (y - y0) / (y1 - y0);
+          const peaks = 0.62 - 0.3 * noise(x * 0.13 + 3, 1) - 0.12 * noise(x * 0.4, 2);
+          const hills = 0.86 - 0.25 * noise(x * 0.09 + 8, 5);
+          let c = mix3(T.top, T.low, Math.round(v * 7) / 7);
+          if (v > hills) c = mix3(T.low, P.hillB, 0.85);
+          else if (v > peaks + 0.07) c = mix3(T.low, P.hill, 0.62);
+          else if (v > peaks) c = mix3(mix3(T.low, P.hill, 0.62), [1, 1, 1], 0.35); // snow
+          else if (T.night > 0.3 && hash(x, y) > 0.965)
+            c = mix3(c, [1, 0.95, 0.85], T.night * (0.7 + 0.3 * Math.sin(t * 2 + x * 7 + y)));
+          else if (T.day && noise((x + t * 0.4) * 0.12, y * 0.3) > 0.66) c = mix3(c, [1, 1, 1], 0.45);
+          f.pixel(x, y, c);
+        }
+      }
+    };
+    const drawSign = (f, t, wind) => {
+      // It buzzes and dips for a moment now and then.
+      const a = t % 23;
+      const on = wind && a < 0.9 && Math.sin(a * 40) > 0.2 ? 0.35 : 1;
+      const [cx, cy] = project(SIGN);
+      const [left, top] = [Math.round(cx) - NEON_SIGN[0].length, Math.round(cy) - NEON_SIGN.length];
+      const lit = (x, y) => NEON_SIGN[y >> 1]?.[x >> 1] === "#";
+      f.halo(SIGN, 58, NEON, 0.14 * on);
+      for (let y = -1; y <= NEON_SIGN.length * 2; y++) {
+        for (let x = -1; x <= NEON_SIGN[0].length * 2; x++) {
+          if (lit(x, y)) f.pixel(left + x, top + y, mix3(NEON, [1, 0.86, 0.92], on));
+          else if (lit(x - 1, y) || lit(x + 1, y) || lit(x, y - 1) || lit(x, y + 1))
+            f.pixel(left + x, top + y, NEON, 0.75 * on);
+        }
+      }
+    };
+    /* Corner marks around what's picked. */
+    const drawCorners = (f, x0, y0, x1, y1, long) => {
+      for (const [x, y, dx, dy] of [
+        [x0, y0, 1, 1],
+        [x1, y0, -1, 1],
+        [x0, y1, 1, -1],
+        [x1, y1, -1, -1],
+      ])
+        for (let k = 0; k < long; k++) {
+          f.pixel(x + dx * k, y, P.gold);
+          f.pixel(x, y + dy * k, P.gold);
+        }
+    };
+    const drawTag = (f, [cx, cy], text, edge, paper = P.cream) => {
+      const w = text.length * 4 + 3;
+      const [left, top] = [cx - (w >> 1), cy - 3];
+      for (let y = 0; y < 7; y++)
+        for (let x = 0; x < w; x++) f.pixel(left + x, top + y, x === 0 || x === w - 1 ? edge : paper);
+      tinyText(text, (x, y) => f.pixel(left + 2 + x, top + 1 + y, P.black));
+    };
+    const drawGoods = (f, { goods, picked }, t) => {
+      goods.forEach(({ id, render, price, color, sold }, n) => {
+        const { foot, tag } = shopSlot(n);
+        if (sold) drawTag(f, tag, "SOLD", P.red, P.red);
+        else drawTag(f, tag, String(price), color);
+        if (sold || !render) return;
+        const { w, h, data } = render;
+        const [left, top] = [foot[0] - (w >> 1), foot[1] - h];
+        for (let x = 2; x < w - 2; x++) f.pixel(left + x, foot[1], P.woodD);
+        for (let o = 0; o < w * h; o++) {
+          const i = o * 4;
+          if (data[i + 3]) f.pixel(left + (o % w), top + Math.floor(o / w), [data[i], data[i + 1], data[i + 2]].map((v) => v / 255));
+        }
+        if (picked === id) drawCorners(f, left - 3, top - 3, left + w + 2, foot[1] + 1, 5 - (t % 1 < 0.5 ? 0 : 1));
+      });
+    };
+    /* What hangs on the board once the set is gone. */
+    const drawNote = (f) => {
+      const [cx, cy] = project([boardX, BOARD.y + BOARD.len * 0.55, 0.05]).map(Math.round);
+      for (let y = -11; y <= 11; y++)
+        for (let x = -26; x <= 26; x++)
+          f.pixel(cx + x, cy + y, Math.abs(y) === 11 || Math.abs(x) === 26 ? mix3(P.cream, P.woodD, 0.4) : P.cream);
+      f.pixel(cx, cy - 9, P.red);
+      tinyText("SOLD", (x, y) => {
+        for (let i = 0; i < 9; i++) f.pixel(cx - 22 + x * 3 + (i % 3), cy - 6 + y * 3 + Math.floor(i / 3), P.red);
+      });
+    };
+
+    const scale = CAM.f / (CAM.z - SHOP.billy[1]);
+    const billy = createBilly({ w: 104, h: 104, scale: scale * 1.075, waist: 0.52, light: [0.35, 0.85, 0.6] });
+    const [billyX] = project([SHOP.billy[0], 0, SHOP.billy[1]]);
+    const [, counterY] = project([0, counter.top, counter.back - 0.04]);
+    const behindCounter = (x, y) => [
+      (x + 0.5 - W / 2) / scale,
+      CAM.y - (y + 0.5 - CAM.horizon) / scale,
+      SHOP.billy[1],
+    ];
+    const drawBilly = (f, { mood, look, since, talking }, t, wind) => {
+      // On his own he blinks, breathes, and glances about.
+      const glance = t % 19;
+      const idle = wind && glance > 15 ? (glance > 17 ? "side" : "board") : "ahead";
+      const pose = mood === "cheer" && since < 1.8 ? "cheer" : mood === "present" ? "present" : "lean";
+      const left = Math.round(billyX - billy.w / 2);
+      const floor = Math.ceil(counterY);
+      const hop = pose === "cheer" && wind ? Math.round(2 * Math.abs(Math.sin(since * 9))) : 0;
+      billy.draw(
+        {
+          pose,
+          look: look && since < 5 ? look : idle,
+          lift: wind && Math.sin(t * 1.9) > 0.2 ? 1 : 0,
+          blink: wind > 0 && (t % 4.3 < 0.15 || (t + 2) % 11.7 < 0.15),
+          talk: talking && wind > 0 && Math.floor(t * 7) % 2 === 0,
+        },
+        // The counter and what's on it hide the rest of him.
+        (x, y, c) => f.point(behindCounter(left + x, floor + 9 - billy.h + y - hop), c)
+      );
+      billy.warmUp();
+    };
+    const drawSteam = (f, t) => {
+      for (let i = 0; i < 5; i++) {
+        const a = (t * 0.35 + i / 5) % 1;
+        const p = [MUG[0] + 0.018 * Math.sin(a * 9 + i), counter.top + 0.14 + a * 0.2, MUG[2]];
+        f.point(p, [1, 0.95, 0.9], 0.45 * (1 - a));
+      }
+    };
+
+    const animate = (f, T, t, wind, show) => {
+      drawWindow(f, T, t);
+      drawSign(f, t, wind);
+      f.halo([LAMP.x, 2.68, LAMP.z], 26, [1, 0.85, 0.5], 0.3);
+      for (let i = -3; i <= 3; i++) f.point([LAMP.x + i * 0.012, 2.705, 1.14], [1, 0.95, 0.75]);
+      if (!show) return;
+      if (show.setSold) drawNote(f);
+      drawBilly(f, show, t, wind);
+      if (wind) drawSteam(f, t);
+      drawGoods(f, show, t);
+      if (show.picked === "set") {
+        const [x0, y0] = project([boardX - BOARD.w / 2, BOARD.y + BOARD.len, 0.1]).map(Math.round);
+        const [x1, y1] = project([boardX + BOARD.w / 2, BOARD.y, 0.1]).map(Math.round);
+        drawCorners(f, x0 + 2, y0 + 2, x1 - 3, y1 - 3, 9 - (t % 1 < 0.5 ? 0 : 1));
+      }
+    };
+
+    return {
+      ...{ materials, build, timeOfDay, animate, lamps, extraLight },
+      glow: () => [0.45, 1, 0.85, 0.9],
+      skyFill: 0.18,
+      bounce: 0,
+      shades: 60,
+      lampSkips: ["shade", "black", "woodD"],
+    };
+  });
+const SHOP_DEF = {
+  key: "shop",
+  create: createShop,
+  grid: [SHOP_VIEW.width, SHOP_VIEW.height],
+  aspect: `${SHOP_VIEW.width} / ${SHOP_VIEW.height}`,
+};
+
+const BIGGEST_HUNG_PX = 58;
+/* Hangs a set on the pegboard: in rows, at their sizes next to each other,
+   as big as fits. Returns renders for the scene. */
+const hangSet = (set) => {
+  const { board, camera } = SHOP_VIEW;
+  const perMetre = camera.f / camera.z;
+  const room = [board.w * perMetre - 6, board.len * perMetre - 10];
+  const GAP = 6;
+  const inRows = (zoom) => {
+    const rows = [];
+    let across = Infinity;
+    for (const { id } of set.holds) {
+      const model = HOLD_MODELS[id];
+      const metres = (model.cm / 100) * zoom;
+      const w = metres * perMetre;
+      const h = (w * model.mesh.height) / model.mesh.width;
+      if (across + w > room[0]) {
+        rows.push({ holds: [], w: -GAP, h: 0 });
+        across = 0;
+      }
+      const row = rows.at(-1);
+      row.holds.push({ id, model, metres, w });
+      row.w += w + GAP;
+      row.h = Math.max(row.h, h);
+      across += w + GAP;
+    }
+    return { rows, tall: rows.reduce((sum, r) => sum + r.h + GAP, -GAP) };
+  };
+  const widest = Math.max(...set.holds.map(({ id }) => HOLD_MODELS[id].cm / 100)) * perMetre;
+  let zoom = BIGGEST_HUNG_PX / widest;
+  while (zoom > 0.2 && inRows(zoom).tall > room[1]) zoom *= 0.96;
+  const { rows, tall } = inRows(zoom);
+  const spare = (room[1] - tall) / (rows.length + 1);
+  const scene = getScene(SHOP_DEF);
+  const middle = shopPixel([SHOP.boardX, 0, 0])[0];
+  let y = shopPixel([0, board.y + board.len, 0])[1] + 5 + spare;
+  return rows.flatMap((row) => {
+    const gap = GAP + Math.min(8, (room[0] - row.w) / (row.holds.length + 1));
+    let x = middle - (row.w + (gap - GAP) * (row.holds.length - 1)) / 2;
+    const cy = Math.round(y + row.h / 2);
+    y += row.h + GAP + spare;
+    return row.holds.map(({ id, model, metres, w }) => {
+      const cx = Math.round(x + w / 2);
+      x += w + gap;
+      return scene.renderModelHold(model, id, metres, cx, cy, 0);
+    });
+  });
+};
+
 /* Shows a wall with its holds and keeps it moving, stretched to fill its parent. `floating` is the hold
-   being dragged, if any. */
+   being dragged, if any, and `show` whatever else the scene needs to know. */
 const SCENE_FRAME_MS = 83; // 12 a second suits pixel art and spares the battery
 const SCENE_MAX_REST_MS = 250;
 const RELIGHT_HOURS = 0.04;
@@ -10592,14 +11377,14 @@ const localHour = () => {
   const now = new Date();
   return now.getHours() + now.getMinutes() / 60;
 };
-function LivingWall({ def, renders, outline = {}, floating }) {
+function LivingWall({ def, renders, outline = {}, floating, show }) {
   const canvasRef = useRef(null);
   const state = useRef({ holds: null, time: null, job: null, latest: null });
-  state.current.latest = { renders, outline, floating };
+  state.current.latest = { renders, outline, floating, show };
 
   const refresh = (animate) => {
     const s = state.current;
-    const { renders, outline, floating } = s.latest;
+    const { renders, outline, floating, show } = s.latest;
     const scene = getScene(def);
     const holds = renders.filter((r) => r !== floating);
     const hour = localHour();
@@ -10623,7 +11408,7 @@ function LivingWall({ def, renders, outline = {}, floating }) {
     }
     if (moved || animate) {
       const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      scene.drawFrame(s.time, calm ? 30 : 30 + performance.now() / 1000, calm ? 0 : 0.6);
+      scene.drawFrame(s.time, calm ? 30 : 30 + performance.now() / 1000, calm ? 0 : 0.6, show);
     }
     s.holds = holds;
     const ctx = canvasRef.current.getContext("2d");
@@ -11311,12 +12096,211 @@ function WallTab({ data, persist, trainingLevel }) {
 }
 
 /* ------------------------------ SHOP -------------------------------- */
-/* Two-part daily hold shop: 10 single listings (see generateShop) plus
-   one featured HOLD_SETS bundle. Each listing is limited stock for the
-   day — buying it marks it sold until tomorrow's refresh. */
+/* Billy's shop: 10 single holds in the counter (see generateShop) and one
+   featured HOLD_SETS bundle on the pegboard. Tap something and Billy has an
+   opinion about it. Everything is limited stock: once bought, it's gone
+   until tomorrow's refresh. */
+const BILLY_ON_HOLDS = [
+  [/giant/i, ["Took two goats to hang that one.", "Big. Your tape measure called. It's scared."]],
+  [/slick/i, ["Polished smooth. Like my uncle's head.", "Zero friction. Think happy thoughts."]],
+  [/chip/i, ["Feet go on that. Or hands, if you're me.", "Tiny. I've stood on smaller. With all four."]],
+  [/pocket|slot/i, ["Pick your best finger. Be nice to it.", "Deep enough to trust. Mostly."]],
+  [/crimp|edge/i, ["Small. Sharp. Builds character.", "Half-crimp it. Your tendons have opinions."]],
+  [/pinch|fin|tufa/i, ["Squeeze. Then squeeze more. That's the lesson.", "Good for the thumbs. I wouldn't know."]],
+  [/jug|rail|lip/i, ["A jug. No shame in it. Some, but not a lot.", "Hold on to that and you can have a chat up there."]],
+  [
+    /sloper|dune|stone|pebble|egg|ball|dish|knob|nub/i,
+    ["Good eye. It looks friendly. It is not friendly.", "Nothing to grip. You just have to believe."],
+  ],
+];
+const BILLY_SMALL_TALK = [
+  "My cousins climb dams. For the salt. Look it up.",
+  "Shoes? I was born with mine.",
+  "Rest days are for humans.",
+  "Never take beta from a sheep.",
+  "I flashed a cliff this morning. For breakfast.",
+  "Brush your holds. I'm not your mother.",
+  "Got doubles? Sell them in your inventory, on Profile.",
+  "New stock every day. I carry it down the mountain myself.",
+];
+const BILLY_SOLD = ["Sold! Tighten the bolt. Then tighten it again.", "Yours. Treat it better than your skin.", "Good pick. I nearly ate that one."];
+const pickLine = (lines) => lines[Math.floor(Math.random() * lines.length)];
+const billyGreeting = ({ set, setSold, isGift, hour }) => {
+  if (setSold || !set) return "Back again? The board's bare, but look in the counter.";
+  if (isGift) return `First set's on the house. ${set.name}. Don't tell the others.`;
+  if (hour < 5) return `Can't sleep? Me neither. ${set.name} is on the board.`;
+  if (hour < 11) return `Morning! Kettle's on. ${set.name} just came in.`;
+  if (hour < 18) return `Come in, come in. ${set.name} is on the board today.`;
+  return `Still open. ${set.name} is on the board tonight.`;
+};
+const billyOnHold = (listing) => {
+  if (!HOLD_MODELS[listing.holdId]) return "Never seen one like it. You made that yourself?";
+  const known = BILLY_ON_HOLDS.find(([name]) => name.test(listing.name));
+  return pickLine(known ? known[1] : ["Funny shape, that. Holds just fine.", "Hang it anywhere. Then fall off it."]);
+};
+
+const SPEECH_MS = 32; // per letter
+const isCalm = () => !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+/* Billy's face and what he's saying, typed out letter by letter. */
+const PORTRAIT_SIZE = 64;
+let portrait = null;
+function BillySpeech({ text, at, onTap }) {
+  const canvasRef = useRef(null);
+  const [now, setNow] = useState(at);
+  const typed = isCalm() ? text.length : Math.max(0, Math.floor((now - at) / SPEECH_MS));
+  const talking = typed < text.length;
+
+  useEffect(() => {
+    if (!talking) return;
+    const timer = setInterval(() => setNow(performance.now()), SPEECH_MS * 2);
+    return () => clearInterval(timer);
+  }, [at, talking]);
+
+  const open = talking && Math.floor(typed / 4) % 2 === 0;
+  useEffect(() => {
+    portrait =
+      portrait ||
+      createBilly({ w: PORTRAIT_SIZE, h: PORTRAIT_SIZE, scale: 86, waist: 0.86, light: [-0.5, 0.75, 0.62] });
+    const image = new ImageData(PORTRAIT_SIZE, PORTRAIT_SIZE);
+    portrait.draw({ look: "side", talk: open }, (x, y, c) => {
+      if (x < 0 || y < 0 || x >= PORTRAIT_SIZE || y >= PORTRAIT_SIZE) return;
+      image.data.set([...c.map((v) => v * 255), 255], (y * PORTRAIT_SIZE + x) * 4);
+    });
+    canvasRef.current.getContext("2d").putImageData(image, 0, 0);
+  }, [open]);
+
+  return (
+    <button
+      onClick={onTap}
+      aria-label={`Billy says: ${text}`}
+      style={{
+        display: "flex",
+        gap: 12,
+        width: "100%",
+        boxSizing: "border-box",
+        padding: 10,
+        marginBottom: 12,
+        textAlign: "left",
+        background: C.bgDeep,
+        border: `3px solid ${C.bone}`,
+        cursor: "pointer",
+      }}
+    >
+      <canvas
+        ref={canvasRef}
+        width={PORTRAIT_SIZE}
+        height={PORTRAIT_SIZE}
+        style={{ width: 72, height: 72, flexShrink: 0, background: C.panelHi, imageRendering: "pixelated" }}
+      />
+      <span style={{ flex: 1, minHeight: 74 }}>
+        <span style={{ display: "block", fontFamily: "'Press Start 2P', monospace", fontSize: 8, color: C.gold, marginBottom: 6 }}>
+          BILLY
+        </span>
+        <span style={{ fontFamily: "'VT323', monospace", fontSize: 19, lineHeight: 1, color: C.bone }}>
+          {text.slice(0, typed)}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+/* A see-through button over something in the shop, given its corners in shop pixels. */
+const ShopSpot = ({ label, box: [x0, y0, x1, y1], onTap }) => {
+  const { width, height } = SHOP_VIEW;
+  return (
+    <button
+      aria-label={label}
+      onClick={onTap}
+      style={{
+        position: "absolute",
+        left: `${(x0 / width) * 100}%`,
+        top: `${(y0 / height) * 100}%`,
+        width: `${((x1 - x0) / width) * 100}%`,
+        height: `${((y1 - y0) / height) * 100}%`,
+        background: "transparent",
+        border: "none",
+        padding: 0,
+        cursor: "pointer",
+        WebkitTapHighlightColor: "transparent",
+      }}
+    />
+  );
+};
+
+/* A single hold's picture, sized to fit its place in the counter. */
+const goodsPicture = (listing, [w, h]) => {
+  const model = holdModel({ itemId: listing.holdId, color: listing.color });
+  if (model) return modelPicture(model, w, h);
+  // An uploaded picture.
+  const sprite = spriteCache.get(listing.image)?.sprite;
+  if (!sprite) return null;
+  const k = Math.min(1, w / sprite.w, h / sprite.h);
+  const [sw, sh] = [Math.max(1, Math.round(sprite.w * k)), Math.max(1, Math.round(sprite.h * k))];
+  const data = new Uint8ClampedArray(sw * sh * 4);
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < sw; x++) {
+      const from = (Math.floor((y + 0.5) / k) * sprite.w + Math.floor((x + 0.5) / k)) * 4;
+      if (sprite.data[from + 3] > 127) data.set(sprite.data.subarray(from, from + 4), (y * sw + x) * 4);
+    }
+  }
+  return { w: sw, h: sh, data };
+};
+
 function ShopTab({ data, persist }) {
   const coins = data.coins ?? 50;
   const shop = data.shop;
+  const singles = shop?.singles || [];
+  const set = HOLD_SETS[shop?.setId];
+  const setSold = !!shop?.setBought;
+  const isGift = shop?.setId === GIFT_SET && giftPending(data);
+  const setPrice = isGift ? 0 : set ? RARITY_BUY_PRICE[set.rarity] * set.holds.length : 0;
+
+  // What's picked: "set", a listing's id, or nothing.
+  const [picked, setPicked] = useState("set");
+  const [speech, setSpeech] = useState(null);
+  // Billy's side of it. The scene reads this every frame.
+  const stage = useRef({ mood: null, look: null, at: 0, until: 0 });
+  const say = (text, mood = null, look = null) => {
+    const at = performance.now();
+    stage.current = { mood, look, at, until: at + text.length * SPEECH_MS };
+    setSpeech({ text, at });
+  };
+
+  // The scene takes a moment to build, so the page gets to appear before it.
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setReady(true), 50);
+    return () => clearTimeout(timer);
+  }, []);
+  const open = ready && !!shop;
+  // The shop wants the whole screen, so bring it up to just below the tabs.
+  const panelRef = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    const top = panelRef.current.getBoundingClientRect().top + window.scrollY - 56;
+    window.scrollTo({ top, behavior: isCalm() ? "auto" : "smooth" });
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const greeting = billyGreeting({ set, setSold, isGift, hour: localHour() });
+    if (setSold || !set) setPicked(null);
+    say(greeting, setSold ? null : "present");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, shop?.date]);
+
+  const uploads = useSprites(singles.filter((l) => !HOLD_MODELS[l.holdId] && l.image).map((l) => l.image));
+  const renders = useMemo(() => (open && set && !setSold ? hangSet(set) : []), [open, set, setSold]);
+  const goods = useMemo(
+    () => (open ? singles.slice(0, SHOP.shelves.length * SHOP.perShelf) : []).map((listing, n) => ({
+      id: listing.id,
+      render: goodsPicture(listing, shopSlot(n).room),
+      price: RARITY_BUY_PRICE[listing.rarity],
+      color: hexColor(RARITY[listing.rarity].color),
+    })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [open, shop?.singles, uploads]
+  );
 
   if (!shop) {
     return (
@@ -11328,8 +12312,44 @@ function ShopTab({ data, persist }) {
     );
   }
 
+  const isSold = (id) => shop.boughtSingleIds.includes(id);
+  const show = {
+    picked,
+    setSold,
+    goods: goods.map((g) => ({ ...g, sold: isSold(g.id) })),
+    get mood() {
+      return stage.current.mood;
+    },
+    get look() {
+      return stage.current.look;
+    },
+    get since() {
+      return (performance.now() - stage.current.at) / 1000;
+    },
+    get talking() {
+      return performance.now() < stage.current.until;
+    },
+  };
+
+  const short = (price) => `You're ${price - coins} coins short. Sell me your doubles, from the inventory on Profile.`;
+  const pickSet = () => {
+    if (!set) return;
+    setPicked("set");
+    if (setSold) say("The board's empty. That was you, remember?", null, "board");
+    else if (coins < setPrice) say(short(setPrice), "present");
+    else if (isGift) say("All of it. Free. I'm in a good mood.", "present", "board");
+    else say(`${set.name}. All ${set.holds.length}, or none. I don't split families.`, "present", "board");
+  };
+  const pickSingle = (listing) => {
+    setPicked(listing.id);
+    if (isSold(listing.id)) say("Gone. New stock tomorrow.", null, "down");
+    else if (coins < RARITY_BUY_PRICE[listing.rarity]) say(short(RARITY_BUY_PRICE[listing.rarity]), null, "down");
+    else say(billyOnHold(listing), null, "down");
+  };
+  const chat = () => say(pickLine(BILLY_SMALL_TALK.filter((line) => line !== speech?.text)));
+
   const buySingle = (listing) => {
-    if (shop.boughtSingleIds.includes(listing.id) || coins < RARITY_BUY_PRICE[listing.rarity]) return;
+    if (isSold(listing.id) || coins < RARITY_BUY_PRICE[listing.rarity]) return;
     const price = RARITY_BUY_PRICE[listing.rarity];
     const newItem = {
       id: uid(),
@@ -11352,14 +12372,11 @@ function ShopTab({ data, persist }) {
       shop: { ...prev.shop, boughtSingleIds: [...prev.shop.boughtSingleIds, listing.id] },
     }));
     playJingle(BUY_JINGLE);
+    say(pickLine(BILLY_SOLD), "cheer");
   };
 
-  const set = HOLD_SETS[shop.setId];
-  const isGift = shop.setId === GIFT_SET && giftPending(data);
-  const setPrice = isGift ? 0 : set ? RARITY_BUY_PRICE[set.rarity] * set.holds.length : 0;
-
   const buySet = () => {
-    if (!set || shop.setBought || coins < setPrice) return;
+    if (!set || setSold || coins < setPrice) return;
     const newItems = set.holds.map((hold) => ({
       id: uid(),
       tier: "shop",
@@ -11381,178 +12398,115 @@ function ShopTab({ data, persist }) {
       ...(isGift ? { claimedGifts: [...(prev.claimedGifts || []), GIFT_SET] } : {}),
     }));
     playJingle(BUY_JINGLE);
+    say(isGift ? "Enjoy. The next one costs." : "The whole lot! You'll need a bigger wall.", "cheer");
   };
 
+  const listing = singles.find((l) => l.id === picked);
+  const offer =
+    picked === "set" && set
+      ? {
+          name: set.name,
+          note: `${set.holds.length} ${RARITY[set.rarity].label} HOLDS`,
+          rarity: set.rarity,
+          sold: setSold,
+          price: setPrice,
+          buy: buySet,
+        }
+      : listing && {
+          name: listing.name,
+          note: RARITY[listing.rarity].label,
+          rarity: listing.rarity,
+          sold: isSold(listing.id),
+          price: RARITY_BUY_PRICE[listing.rarity],
+          buy: () => buySingle(listing),
+        };
+
+  const { board } = SHOP_VIEW;
+  const boardBox = [
+    ...shopPixel([SHOP.boardX - board.w / 2, board.y + board.len, 0]),
+    ...shopPixel([SHOP.boardX + board.w / 2, board.y, 0]),
+  ];
+  const slotWide = shopSlot(1).tag[0] - shopSlot(0).tag[0];
+
   return (
-    <div>
+    <div ref={panelRef}>
       <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.gold}>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "baseline",
-            marginBottom: 8,
-          }}
-        >
-          <span style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 12, color: C.gold }}>
-            SHOP
-          </span>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 10 }}>
+          <span style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 12, color: C.gold }}>SHOP</span>
           <span style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 12, color: C.gold }}>
             <CoinIcon /> {coins}
           </span>
         </div>
-        <div style={{ fontFamily: "'VT323', monospace", fontSize: 14, color: C.boneDim }}>
-          Fresh holds every day. Sell duplicate items from your inventory (Profile) for coins, then
-          spend them here.
-        </div>
-      </Panel>
 
-      {set && (
-        <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.magenta}>
-          <div
-            style={{
-              fontFamily: "'Press Start 2P', monospace",
-              fontSize: 10,
-              color: C.magenta,
-              marginBottom: 10,
-            }}
-          >
-            FEATURED SET
-          </div>
-          <div style={{ display: "flex", justifyContent: "center", marginBottom: 10 }}>
-            <img
-              src={set.previewImage}
-              alt={set.name}
-              style={{ maxWidth: "100%", imageRendering: "pixelated" }}
-            />
-          </div>
-          <div
-            style={{
-              fontFamily: "'VT323', monospace",
-              fontSize: 18,
-              color: C.bone,
-              textAlign: "center",
-            }}
-          >
-            {set.name}
-          </div>
-          <div
-            style={{
-              fontFamily: "'VT323', monospace",
-              fontSize: 14,
-              color: RARITY[set.rarity].color,
-              textAlign: "center",
-              marginBottom: 10,
-            }}
-          >
-            {set.holds.length} {RARITY[set.rarity].label} HOLDS
-          </div>
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              gap: 6,
-              justifyContent: "center",
-              marginBottom: 12,
-            }}
-          >
-            {set.holds.map((hold) => (
-              <div
-                key={hold.id}
-                style={{
-                  width: 44,
-                  height: 44,
-                  border: `2px solid ${RARITY[set.rarity].color}`,
-                  background: C.bgDeep,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <img
-                  src={hold.image}
-                  alt={hold.name}
-                  style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain", imageRendering: "pixelated" }}
-                />
-              </div>
-            ))}
-          </div>
-          <Btn onClick={buySet} color={C.magenta} disabled={shop.setBought || coins < setPrice} full>
-            {shop.setBought ? (
-              "Sold — back tomorrow"
-            ) : isGift ? (
-              "Free gift: take the set"
-            ) : (
-              <>
-                Buy full set — <CoinIcon /> {setPrice}
-              </>
-            )}
-          </Btn>
-        </Panel>
-      )}
-
-      <Panel style={{ padding: 14 }}>
         <div
           style={{
-            fontFamily: "'Press Start 2P', monospace",
-            fontSize: 10,
-            color: C.cyan,
-            marginBottom: 10,
+            position: "relative",
+            width: "100%",
+            aspectRatio: SHOP_DEF.aspect,
+            border: `2px solid ${C.panelHi}`,
+            boxSizing: "border-box",
+            background: C.bgDeep,
+            marginBottom: 12,
           }}
         >
-          TODAY'S HOLDS
-        </div>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-          {shop.singles.map((listing) => {
-            const bought = shop.boughtSingleIds.includes(listing.id);
-            const price = RARITY_BUY_PRICE[listing.rarity];
-            return (
-              <div key={listing.id} style={{ width: 92, textAlign: "center" }}>
-                <div
-                  style={{
-                    width: 60,
-                    height: 60,
-                    margin: "0 auto 6px",
-                    border: `2px solid ${RARITY[listing.rarity].color}`,
-                    background: C.bgDeep,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    opacity: bought ? 0.35 : 1,
-                  }}
-                >
-                  <img
-                    src={listing.image}
-                    alt={listing.name}
-                    style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain", imageRendering: "pixelated" }}
+          {open && (
+            <>
+              <LivingWall def={SHOP_DEF} renders={renders} show={show} />
+              <ShopSpot
+                label={set ? `Featured set: ${set.name}${setSold ? ", sold" : ""}` : "Pegboard"}
+                box={boardBox}
+                onTap={pickSet}
+              />
+              <ShopSpot label="Talk to Billy" box={[14, 112, 100, 196]} onTap={chat} />
+              {singles.slice(0, goods.length).map((l, n) => {
+                const { foot, tag } = shopSlot(n);
+                return (
+                  <ShopSpot
+                    key={l.id}
+                    label={`${l.name}, ${isSold(l.id) ? "sold" : `${RARITY_BUY_PRICE[l.rarity]} coins`}`}
+                    box={[tag[0] - slotWide / 2, foot[1] - 30, tag[0] + slotWide / 2, tag[1] + 5]}
+                    onTap={() => pickSingle(l)}
                   />
-                </div>
-                <div
-                  style={{
-                    fontFamily: "'VT323', monospace",
-                    fontSize: 12,
-                    color: RARITY[listing.rarity].color,
-                    marginBottom: 4,
-                  }}
-                >
-                  {RARITY[listing.rarity].label}
-                </div>
-                <div style={{ fontFamily: "'VT323', monospace", fontSize: 14, lineHeight: 1, height: 28, color: C.bone, marginBottom: 4 }}>
-                  {listing.name}
-                </div>
-                <Btn small onClick={() => buySingle(listing)} color={C.cyan} disabled={bought || coins < price} full>
-                  {bought ? (
-                    "SOLD"
-                  ) : (
-                    <>
-                      <CoinIcon size={11} /> {price}
-                    </>
-                  )}
-                </Btn>
-              </div>
-            );
-          })}
+                );
+              })}
+            </>
+          )}
         </div>
+
+        <BillySpeech text={speech?.text || ""} at={speech?.at || 0} onTap={chat} />
+
+        {offer ? (
+          <>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, marginBottom: 8 }}>
+              <span style={{ fontFamily: "'VT323', monospace", fontSize: 22, lineHeight: 1, color: C.bone }}>{offer.name}</span>
+              <span
+                style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 8, whiteSpace: "nowrap", color: RARITY[offer.rarity].color }}
+              >
+                {offer.note}
+              </span>
+            </div>
+            <Btn
+              onClick={offer.buy}
+              color={picked === "set" ? C.magenta : C.cyan}
+              disabled={offer.sold || coins < offer.price}
+              full
+            >
+              {offer.sold ? (
+                "Sold — back tomorrow"
+              ) : picked === "set" && isGift ? (
+                "Free gift: take the set"
+              ) : (
+                <>
+                  {picked === "set" ? "Buy full set" : "Buy"} — <CoinIcon /> {offer.price}
+                </>
+              )}
+            </Btn>
+          </>
+        ) : (
+          <div style={{ fontFamily: "'VT323', monospace", fontSize: 18, color: C.boneDim }}>
+            Tap a hold in the counter to see what it costs.
+          </div>
+        )}
       </Panel>
     </div>
   );
