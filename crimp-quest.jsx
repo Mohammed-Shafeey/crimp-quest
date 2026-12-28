@@ -5274,6 +5274,34 @@ function TimerTab() {
     };
   }, [running, left, phase, rep, set, reps, sets, work, rest, betweenSets, beep]);
 
+  // Keeps the screen on while the timer runs. The browser drops the lock
+  // whenever the app is hidden, so it's requested again on return. Where
+  // wake lock is missing or refused (old browsers, low battery) the timer
+  // just runs without it.
+  useEffect(() => {
+    if (!running || !navigator.wakeLock) return;
+    let lock = null;
+    let stopped = false;
+    const acquire = async () => {
+      if (document.hidden || (lock && !lock.released)) return;
+      try {
+        const next = await navigator.wakeLock.request("screen");
+        // The timer may have stopped while the request was pending.
+        if (stopped) next.release().catch(() => {});
+        else lock = next;
+      } catch {
+        /* refused — screen may sleep as usual */
+      }
+    };
+    acquire();
+    document.addEventListener("visibilitychange", acquire);
+    return () => {
+      stopped = true;
+      document.removeEventListener("visibilitychange", acquire);
+      if (lock) lock.release().catch(() => {});
+    };
+  }, [running]);
+
   const phaseColor =
     phase === "grace"
       ? C.red

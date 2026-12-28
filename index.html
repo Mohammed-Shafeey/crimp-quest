@@ -4507,6 +4507,29 @@ function TimerTab() {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [running, left, phase, rep, set, reps, sets, work, rest, betweenSets, beep]);
+  useEffect(() => {
+    if (!running || !navigator.wakeLock) return;
+    let lock = null;
+    let stopped = false;
+    const acquire = async () => {
+      if (document.hidden || lock && !lock.released) return;
+      try {
+        const next = await navigator.wakeLock.request("screen");
+        if (stopped) next.release().catch(() => {
+        });
+        else lock = next;
+      } catch {
+      }
+    };
+    acquire();
+    document.addEventListener("visibilitychange", acquire);
+    return () => {
+      stopped = true;
+      document.removeEventListener("visibilitychange", acquire);
+      if (lock) lock.release().catch(() => {
+      });
+    };
+  }, [running]);
   const phaseColor = phase === "grace" ? C.red : phase === "hang" ? C.magenta : phase === "rest" ? C.cyan : phase === "setrest" ? C.gold : C.boneDim;
   const phaseLabel = phase === "grace" ? "GET READY" : phase === "hang" ? "HANG" : phase === "rest" ? "REST" : phase === "setrest" ? "SET REST" : phase === "done" ? "DONE" : "READY";
   const phaseTotal = phase === "grace" ? GRACE_SECONDS : phase === "hang" ? work : phase === "rest" ? rest : phase === "setrest" ? betweenSets : 0;
