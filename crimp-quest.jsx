@@ -229,7 +229,9 @@ const CHEST_TIERS = {
   daily: {
     key: "daily",
     label: "COMMON CHEST",
-    image: "data:image/png;base64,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",
+    get image() {
+      return chestPicture("daily");
+    },
     color: C.cyan,
     weights: [
       ["common", 60],
@@ -240,7 +242,9 @@ const CHEST_TIERS = {
   standard: {
     key: "standard",
     label: "GOLD CHEST",
-    image: "data:image/png;base64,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",
+    get image() {
+      return chestPicture("standard");
+    },
     color: C.gold,
     weights: [
       ["common", 52],
@@ -252,7 +256,9 @@ const CHEST_TIERS = {
   rankup: {
     key: "rankup",
     label: "MYTHICAL CHEST",
-    image: "data:image/png;base64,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",
+    get image() {
+      return chestPicture("rankup");
+    },
     color: C.magenta,
     weights: [
       ["rare", 50],
@@ -263,7 +269,9 @@ const CHEST_TIERS = {
   holdbox: {
     key: "holdbox",
     label: "MYSTERY HOLD BOX",
-    image: "data:image/png;base64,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",
+    get image() {
+      return chestPicture("holdbox");
+    },
     color: C.green,
     weights: [
       ["common", 55],
@@ -5263,6 +5271,10 @@ function Shell({ children }) {
         @keyframes cqspin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
         .cq-pop { animation: cqpop 0.4s cubic-bezier(0.34, 1.56, 0.64, 1); }
         @keyframes cqpop { 0% { transform: scale(0.2); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+        .cq-loot { animation: cqloot 0.55s cubic-bezier(0.2, 1.2, 0.4, 1); }
+        @keyframes cqloot { 0% { transform: translateY(42vh) scale(0.1); } 65% { transform: translateY(-16px) scale(1.12); } 100% { transform: none; } }
+        .cq-loot-text { animation: cqloottext 0.25s 0.4s ease-out backwards; }
+        @keyframes cqloottext { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
         .cq-toast-in { animation: cqtoastin 0.3s ease-out; }
         @keyframes cqtoastin { from { transform: translateY(20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
         .cq-toast-out { animation: cqtoastout 0.4s ease-in forwards; }
@@ -5270,7 +5282,7 @@ function Shell({ children }) {
         @media (prefers-reduced-motion: reduce) {
           .cq-blink { animation: none; }
           .cq-rays { animation: none; }
-          .cq-pop { animation: none; }
+          .cq-pop, .cq-loot, .cq-loot-text { animation: none; }
           .cq-toast-in { animation: none; }
           .cq-toast-out { animation: none; }
         }
@@ -5645,6 +5657,7 @@ const lookBasis = (d) => {
   const s = normalize(cross([0, 1, 0], d));
   return [s, cross(d, s), d];
 };
+const STILL_ROWS = 16; // rows of the still picture made in one step
 const SHADES = 42; // screen colors come in this many shades per channel
 
 const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells = HOLD_CELLS }, describe) => {
@@ -5756,7 +5769,7 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
   const makeSurface = () => [new Float32Array(W * H * 3), new Float32Array(W * H * 3), new Float32Array(W * H * 3)];
   const baseSurface = makeSurface();
   const surface = makeSurface();
-  const drawStill = () => {
+  const drawStill = function* () {
     const gTri = new Int32Array(SW * SH).fill(-1);
     tris.forEach((t, i) => {
       rasterize(...projectSample(t.a), ...projectSample(t.b), ...projectSample(t.c), SW, SH, (k, z) => {
@@ -5767,6 +5780,7 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
       });
     });
     for (let y = 0; y < H; y++) {
+      if (y % STILL_ROWS === 0) yield;
       for (let x = 0; x < W; x++) {
         const seen = [];
         for (let j = 0; j < SS; j++) {
@@ -6257,9 +6271,16 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
       );
   };
 
-  drawStill();
-  lamps.forEach(drawLampMap);
-  return { width: W, height: H, timeOfDay, lightStill, lightInSteps, drawFrame, present, renderModelHold };
+  /* Everything that only has to be done once, in steps. The scene can't be
+     used before it's through; getScene sees to that. */
+  const prepare = (function* () {
+    yield* drawStill();
+    for (const lamp of lamps) {
+      drawLampMap(lamp);
+      yield;
+    }
+  })();
+  return { prepare, width: W, height: H, timeOfDay, lightStill, lightInSteps, drawFrame, present, renderModelHold };
 };
 
 /* The sun and moon's path, shared by every wall that has a sky. `dir` points
@@ -11336,12 +11357,185 @@ const LIVING_WALLS = {
    only the latest couple are kept. */
 const SCENES_KEPT = 2;
 const scenes = new Map();
-const getScene = (def) => {
+const getScene = (def, unfinished = false) => {
   const scene = scenes.get(def.key) || def.create();
+  if (!unfinished) for (const _ of scene.prepare);
   scenes.delete(def.key);
   scenes.set(def.key, scene);
   if (scenes.size > SCENES_KEPT) scenes.delete(scenes.keys().next().value);
   return scene;
+};
+
+/* ------------------------------ CHESTS ------------------------------ */
+/* The four chests as 3D shapes, half a metre or so wide, standing on the
+   ground with their front toward +z. `open` is how far the lid is up, 0-1. */
+const roundBox = (c, [w, h, d], r) =>
+  solid(c, Math.hypot(w, h, d), (x, y, z) => {
+    const [a, b, e] = [Math.abs(x - c[0]) - w + r, Math.abs(y - c[1]) - h + r, Math.abs(z - c[2]) - d + r];
+    return Math.hypot(Math.max(a, 0), Math.max(b, 0), Math.max(e, 0)) + Math.min(Math.max(a, b, e), 0) - r;
+  });
+/* A shape turned by `angle` around a line along x or z: a lid on its hinge. */
+const hinged = (shape, [hx, hy, hz], angle, along = "x") => {
+  const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+  const inside =
+    along === "x"
+      ? (x, y, z) => [x, hy + (y - hy) * cos + (z - hz) * sin, hz + (z - hz) * cos - (y - hy) * sin]
+      : (x, y, z) => [hx + (x - hx) * cos - (y - hy) * sin, hy + (y - hy) * cos + (x - hx) * sin, z];
+  const [, cy, cz] = shape.c;
+  const c =
+    along === "x"
+      ? [shape.c[0], hy + (cy - hy) * cos - (cz - hz) * sin, hz + (cz - hz) * cos + (cy - hy) * sin]
+      : [hx + (shape.c[0] - hx) * cos + (cy - hy) * sin, hy + (cy - hy) * cos - (shape.c[0] - hx) * sin, cz];
+  return { shape: solid(c, shape.r, (x, y, z) => shape.d(...inside(x, y, z))), inside };
+};
+
+const CHEST = { half: 0.31, deep: 0.21, tall: 0.27, lid: 0.165 };
+/* wood and its seams, metal with its rivets, and what hangs on the front. */
+const CHEST_STYLES = {
+  daily: { wood: ["#8a5230", "#7a4628"], seam: "#4a2a1c", metal: "#b9c6d8", rivet: "#eef4fb", dark: "#74839c", clip: "#3a8fe0" },
+  standard: { wood: ["#5b3524", "#4d2c1f"], seam: "#2c1814", metal: "#f2b51f", rivet: "#fff0a0", dark: "#b0720f", clip: "#e5343a", studs: true },
+  rankup: { wood: ["#7a3fc0", "#6a33ab"], seam: "#3d1b6e", metal: "#e08a2c", rivet: "#ffe08a", dark: "#94501a", clip: "#ff4d8d", gems: true },
+};
+const chestShape = (style, open, inner) => {
+  const { wood, seam, metal, rivet, dark, clip, studs, gems } = style;
+  const { half, deep, tall, lid } = CHEST;
+  // Metal along the edges and in two bands round the chest, planks between.
+  const bands = (x, along) => {
+    const edge = half - Math.abs(x);
+    const band = Math.abs(Math.abs(x) - 0.125);
+    if (edge < 0.045 || band < 0.022) {
+      const rivets = (((along + 9) / 0.068) % 1) - 0.5;
+      const off = edge < 0.045 ? edge - 0.022 : band;
+      return Math.hypot(rivets * 0.068, off) < 0.011 ? rivet : metal;
+    }
+    return null;
+  };
+  const planks = (x, along, width) => {
+    const plank = (along + 9) / width;
+    if (plank % 1 < 0.13) return seam;
+    return noise(x * 9 + Math.floor(plank) * 5, along * 40) > 0.55 ? wood[1] : wood[0];
+  };
+  const base = roundBox([0, tall / 2, 0], [half, tall / 2, deep], 0.014);
+  const hollow = roundBox([0, tall / 2 + 0.06, 0], [half - 0.035, tall / 2 + 0.03, deep - 0.035], 0.01);
+  const box = solid(base.c, base.r, (x, y, z) => Math.max(base.d(x, y, z), -hollow.d(x, y, z)));
+  const boxPaint = (x, y, z) => {
+    if (hollow.d(x, y, z) < 0.006) return inner;
+    if (y > tall - 0.045 || y < 0.04) return Math.abs(y - (y < 0.04 ? 0.04 : tall - 0.045)) < 0.006 ? dark : metal;
+    if (Math.abs(x) > half - 0.004) return Math.abs(z) > deep - 0.04 ? metal : planks(z, y, 0.066);
+    return bands(x, y) || planks(x, y, 0.066);
+  };
+  // The lid: half a barrel, hollow underneath, hinged at the back.
+  const barrel = (x, y, z, k) => (Math.hypot(z / (deep - k), (y - tall) / (lid - k)) - 1) * (lid - k);
+  const shut = solid([0, tall + lid / 2, 0], half + 0.12, (x, y, z) =>
+    Math.max(Math.max(barrel(x, y, z, 0), -barrel(x, y, z, 0.03), Math.abs(x) - half, tall + 0.004 - y), Math.min(0, Math.abs(x) - half + 0.03)) * 0.85
+  );
+  const ends = solid([0, tall + lid / 2, 0], half + 0.12, (x, y, z) => Math.max(barrel(x, y, z, 0), half - 0.03 - Math.abs(x), Math.abs(x) - half, tall + 0.004 - y) * 0.85);
+  const hinge = [0, tall, -deep];
+  const angle = -open * 1.75;
+  const top = hinged(shut, hinge, angle);
+  const sides = hinged(ends, hinge, angle);
+  const lidPaint = (px, py, pz) => {
+    const [x, y, z] = top.inside(px, py, pz);
+    if (barrel(x, y, z, 0.03) < 0.012 && Math.abs(x) < half - 0.028) return inner;
+    if (y < tall + 0.036) return y > tall + 0.03 ? dark : metal;
+    if (Math.abs(x) > half - 0.004) return barrel(x, y, z, 0) > -0.032 ? metal : planks(z, y, 0.06);
+    const round = Math.atan2(z / deep, (y - tall) / lid) * 0.19;
+    return bands(x, round) || planks(x, round, 0.075);
+  };
+  const groups = [
+    { parts: [[box, boxPaint]] },
+    { parts: [[top.shape, lidPaint], [sides.shape, lidPaint]] },
+  ];
+  // the lock plate, and a carabiner through it that drops off when it opens
+  const plate = roundBox([0, tall - 0.035, deep + 0.008], [0.042, 0.048, 0.012], 0.008);
+  groups.push({ parts: [[plate, (x, y) => (Math.hypot(x, y - tall + 0.03) < 0.011 ? "#1b1730" : metal)]] });
+  if (open < 0.05) {
+    const c = [0, tall - 0.075, deep + 0.034];
+    const ring = solid(c, 0.08, (x, y, z) => {
+      const [u, v] = [x - c[0], y - c[1]];
+      const oval = Math.hypot(u, Math.max(0, Math.abs(v) - 0.026)) - 0.03;
+      return Math.hypot(oval, z - c[2]) - 0.0095;
+    });
+    groups.push({ parts: [[ring, (x, y) => (x > 0.015 && Math.abs(y - c[1]) < 0.024 ? "#f4f6fb" : clip)]] });
+  }
+  for (const s of [-1, 1]) for (const e of [-1, 1]) groups.push({ parts: [[egg([s * (half - 0.03), 0.004, e * (deep - 0.03)], [0.036, 0.026, 0.036]), studs || gems ? metal : dark]] });
+  const onLid = (at, r, color) => {
+    const piece = hinged(egg(at, r), hinge, angle);
+    groups.push({ parts: [[piece.shape, color]] });
+  };
+  if (studs) onLid([0, tall + 0.075, deep * 0.93], [0.03, 0.03, 0.014], "#e5343a");
+  if (gems) {
+    onLid([0, tall + 0.08, deep * 0.93], [0.036, 0.044, 0.018], "#ff4d9a");
+    for (const s of [-1, 1]) {
+      onLid([s * 0.218, tall + 0.1, deep * 0.84], [0.022, 0.022, 0.014], "#3de0e0");
+      onLid([s * 0.125, tall + lid, 0], [0.026, 0.03, 0.026], "#ffc53d");
+      groups.push({ parts: [[egg([s * 0.218, 0.13, deep + 0.004], [0.024, 0.03, 0.012]), "#ff4d9a"]] });
+    }
+  }
+  return groups;
+};
+/* A cardboard box with four flaps, and holds in it. */
+const HOLD_BOX = { half: 0.27, deep: 0.21, tall: 0.27 };
+const holdBoxShape = (open, inner) => {
+  const { half, deep, tall } = HOLD_BOX;
+  const [card, cardB, edge, tape] = ["#c98f55", "#bd824a", "#e6b57c", "#eadfc4"];
+  const paper = (x, y, z) => {
+    if (z > deep - 0.004) {
+      // a jug and an up arrow, printed on the front
+      const [u, v] = [x - 0.12, y - 0.12];
+      if (Math.hypot(u, v) < 0.05 && Math.hypot(u, v) > 0.02 && !(v > 0.012 && Math.abs(u) < 0.03)) return "#7a4a2c";
+      if (Math.abs(x + 0.15) < 0.01 && Math.abs(y - 0.105) < 0.045) return "#7a4a2c";
+      if (y > 0.13 && y < 0.17 && Math.abs(x + 0.15) < (0.17 - y) * 0.8) return "#7a4a2c";
+    }
+    return noise(x * 8 + z * 7, y * 3) > 0.52 ? card : cardB;
+  };
+  const base = roundBox([0, tall / 2, 0], [half, tall / 2, deep], 0.006);
+  const hollow = roundBox([0, tall / 2 + 0.06, 0], [half - 0.014, tall / 2 + 0.03, deep - 0.014], 0.004);
+  const box = solid(base.c, base.r, (x, y, z) => Math.max(base.d(x, y, z), -hollow.d(x, y, z)));
+  const groups = [{ parts: [[box, (x, y, z) => (hollow.d(x, y, z) < 0.004 ? inner : y > tall - 0.008 ? edge : paper(x, y, z))]] }];
+  const flap = (s, along) => {
+    const [w, d] = along === "x" ? [half, deep / 2] : [half / 2, deep];
+    const c = along === "x" ? [0, tall + 0.004, s * (deep - d)] : [s * (half - w), tall + 0.004, 0];
+    const lift = open * (along === "x" ? 2.5 : 2.25);
+    const hinge = along === "x" ? [0, tall, s * deep] : [s * half, tall, 0];
+    const { shape, inside } = hinged(roundBox(c, [w, 0.006, d], 0.003), hinge, s * lift, along);
+    const paint = (px, py, pz) => {
+      const [x, y, z] = inside(px, py, pz);
+      if (open < 0.05 && Math.abs(z) < 0.028) return tape;
+      return y < tall + 0.001 ? edge : paper(x, 0.2 + z, 0);
+    };
+    groups.push({ parts: [[shape, paint]] });
+  };
+  if (open >= 0.05) for (const s of [-1, 1]) flap(s, "z");
+  for (const s of [-1, 1]) flap(s, "x");
+  if (open > 0.3)
+    [
+      [-0.14, 0.03, "#e5343a", 0.075], [0.02, 0.07, "#3a8fe0", 0.08], [0.16, 0.02, "#5fae52", 0.07], [-0.06, -0.09, "#ffc53d", 0.075],
+      [0.1, -0.1, "#ff7a2a", 0.075], [-0.18, -0.1, "#8a5cd6", 0.06], [0.2, -0.12, "#e5343a", 0.05], [-0.03, 0.14, "#2fb5a8", 0.06],
+    ].forEach(([x, z, color, r], i) => {
+      const y = tall + 0.02 * (i % 3);
+      groups.push({ parts: [[egg([x, y, z], [r, r * 0.62, r * 0.8], i), (px, py, pz) => (Math.hypot(px - x, pz - z - 0.01) < 0.012 ? "#1b1730" : color)]] });
+    });
+  return groups;
+};
+
+const CHEST_LOOK = { turn: -0.55, nod: -0.42, light: [-0.5, 0.75, 0.62] };
+/* A chest drawn at `scale` pixels per metre, its foot at the bottom middle.
+   `glow` colors the inside. */
+const drawChestModel = (key, { w, h, scale, open = 0, glow = "#2a1a2e" }) => {
+  const groups = key === "holdbox" ? holdBoxShape(open, glow) : chestShape(CHEST_STYLES[key], open, glow);
+  return drawFigure(groups, { w, h, scale, origin: [w / 2, h - Math.round(0.14 * scale)], ...CHEST_LOOK });
+};
+/* The picture used all over the app, cropped to the chest. */
+const chestPictures = {};
+const chestPicture = (key) => {
+  if (!chestPictures[key]) {
+    const { w, h, pixels } = drawChestModel(key, { w: 72, h: 64, scale: 82, open: key === "holdbox" ? 1 : 0 });
+    const data = new Uint8ClampedArray(w * h * 4);
+    pixels.forEach((c, o) => c && data.set([...c.map((v) => v * 255), 255], o * 4));
+    chestPictures[key] = renderToUrl(trimRender({ left: 0, top: 0, w, h, data }));
+  }
+  return chestPictures[key];
 };
 
 /* ------------------------------- ROOMS ------------------------------ */
@@ -12107,9 +12301,11 @@ const outdoorTint = (T) => {
 /* The sky over an outdoor scene, repainted a few rows at a time: it's most
    of the screen, and clouds are slow. `far(x, y, T, color)` can put distant land
    in front of it. */
-const SKY_PARTS = 8; // frames to repaint it all
+const SKY_PARTS = 16; // frames to repaint it all
+const SKY_CELL = 2; // clouds come in squares of this many pixels
 const createSky = ({ W, H }, far) => {
   const sky = new Float32Array(W * H * 3);
+  const cloud = new Float32Array(Math.ceil(W / SKY_CELL));
   let frame = 0;
   let lit = null;
   return (f, T, t, orb) => {
@@ -12120,9 +12316,15 @@ const createSky = ({ W, H }, far) => {
     const cloudLit = mix3(T.low, [1, 1, 1], 0.6 * (1 - T.night));
     const cloudDim = mix3(T.top, T.low, 0.6);
     for (let y = 0; y < H; y++) {
-      if (!all && (y + frame) % SKY_PARTS) continue;
+      if (!all && (Math.floor(y / SKY_CELL) + frame) % SKY_PARTS) continue;
+      const cloudY = y - (y % SKY_CELL);
       const up = clamp(y / base);
       const band = mix3(T.top, T.low, Math.round(Math.pow(up, 1.35) * 16) / 16);
+      if (y === cloudY)
+        for (let i = 0; i < cloud.length; i++) {
+          const drift = i * SKY_CELL + t * 0.7;
+          cloud[i] = noise(drift * 0.016, y * 0.045 + 3) * 0.62 + noise(drift * 0.05, y * 0.12 + 9) * 0.28 + noise(drift * 0.16, y * 0.3) * 0.1;
+        }
       for (let x = 0; x < W; x++) {
         const o = y * W + x;
         if (!f.isSky(o)) continue;
@@ -12138,8 +12340,7 @@ const createSky = ({ W, H }, far) => {
             if (r < 26) c = mix3(c, [0.8, 0.85, 1], 0.12);
             if (r < 10) c = Math.hypot(x - orb[0] + 4, y - orb[1] - 2) < 8 ? c : [0.97, 0.96, 0.86];
           }
-          const drift = x + t * 0.7;
-          const n = noise(drift * 0.016, y * 0.045 + 3) * 0.62 + noise(drift * 0.05, y * 0.12 + 9) * 0.28 + noise(drift * 0.16, y * 0.3) * 0.1;
+          const n = cloud[Math.floor(x / SKY_CELL)];
           const edge = 0.58 + 0.1 * up;
           if (n > edge) c = mix3(c, n > edge + 0.07 ? cloudLit : cloudDim, 0.85 - 0.6 * T.night);
         }
@@ -12839,15 +13040,28 @@ const createBeach = () =>
     };
     const sky = createSky(kit, (x, y, T, band) => (y < HZ ? null : band)); // the sea covers the rest
 
-    /* The sea, from the horizon to the waterline. */
+    /* The sea, from the horizon to the waterline. A third of its rows are
+       worked out each frame, the rest are as they were. */
+    const SEA_ROWS = 78;
+    const SEA_PARTS = 3;
+    const water = new Float32Array(SEA_ROWS * W * 3);
+    const wet = new Uint8Array(SEA_ROWS * W);
+    let seaFrame = 0;
+    let seaLit = null;
     const drawSea = (f, T, t) => {
+      const all = T !== seaLit;
+      seaLit = T;
+      seaFrame++;
       const light = T.amb.map((v, i) => clamp(v * 1.05 + T.col[i] * 0.5));
       const glare = T.day ? mix3([1, 0.96, 0.8], T.low, 0.35) : [0.75, 0.82, 1];
-      for (let y = HZ; y < HZ + 78; y++) {
+      for (let y = HZ; y < HZ + SEA_ROWS; y++) {
+        if (!all && (y + seaFrame) % SEA_PARTS) continue;
         const d = (CAM.f * (CAM.y - SEA)) / (y + 0.5 - HZ); // metres off
         const z = CAM.z - d;
         const near = smoothstep(26, 8, d);
         for (let x = 0; x < W; x++) {
+          const o = (y - HZ) * W + x;
+          wet[o] = 0;
           const wx = ((x + 0.5 - W / 2) * d) / CAM.f;
           // the waterline comes and goes
           const edge = SHORE + 0.62 + 0.3 * Math.sin(t * 0.55) + 0.22 * Math.sin(wx * 1.7 + t * 0.4) + 0.12 * noise(wx * 4, t * 0.3);
@@ -12867,9 +13081,11 @@ const createBeach = () =>
           const wave = Math.floor(waves);
           if (foam < 0.12 + 0.1 * noise(wx * 6, t)) c = mix3(P.foam.map((v, i) => v * light[i]), P.foam, 0.35);
           else if (z > SHORE - 9 && waves - wave < 0.1 && noise(wx * 1.1, wave * 5) > 0.45) c = P.foam.map((v, i) => v * light[i]);
-          f.pixel(x, y, c);
+          wet[o] = 1;
+          water.set(c, o * 3);
         }
       }
+      for (let o = 0; o < wet.length; o++) if (wet[o]) for (let i = 0; i < 3; i++) f.frame[(HZ * W + o) * 3 + i] = water[o * 3 + i];
     };
     const FRONDS = Array.from({ length: 11 }, (_, i) => {
       const a = (i / 11) * 2 * Math.PI + 0.3;
@@ -12931,13 +13147,250 @@ const createBeach = () =>
     };
   });
 
-/* `unlockLevel` is a training level, as with the walls. */
+/* ---- a climbing gym ---- */
+/* A flat piece of climbing wall between four corners (bottom left, bottom
+   right, top right, top left). `at(u, v, off)` is a point on it, in metres
+   from its bottom left corner, and `uv` goes the other way. */
+const wallFacet = (corners) => {
+  const [a, b, , d] = corners;
+  const right = normalize(sub(b, a));
+  const lean = sub(d, a);
+  const up = normalize(lean.map((v, i) => v - dot(lean, right) * right[i]));
+  const out = cross(right, up);
+  return {
+    corners,
+    axes: [right, up, out],
+    at: (u, v, off = 0) => a.map((p, i) => p + right[i] * u + up[i] * v + out[i] * off),
+    uv: (x, y, z) => {
+      const p = sub([x, y, z], a);
+      return [dot(p, right), dot(p, up)];
+    },
+  };
+};
+const GYM_MESHES = {};
+/* Bolts one of HOLD_SHAPES onto a facet. */
+const boltOn = ({ tri, part }, facet, [shape, u, v, cm, mat, turn = 0]) => {
+  const { points, triangles, width, height } = (GYM_MESHES[shape] = GYM_MESHES[shape] || meshFromHeight(HOLD_SHAPES[shape], 15));
+  const k = cm / 100 / Math.max(width, height);
+  const [cos, sin] = [Math.cos(turn) * k, Math.sin(turn) * k];
+  const at = (i) => {
+    const [x, y, z] = points.subarray(i * 3, i * 3 + 3);
+    return facet.at(u + x * cos - y * sin, v + x * sin + y * cos, z * k + 0.004);
+  };
+  part();
+  for (let i = 0; i < triangles.length; i += 3) tri(at(triangles[i]), at(triangles[i + 1]), at(triangles[i + 2]), mat);
+};
+
+const createGym = () =>
+  createScene(HOME_VIEW, (kit) => {
+    const { part, quad, box, beam } = kit;
+    const back = -4.2;
+    const P = hexColors({
+      cream: "#e6dcc8", creamB: "#dccfb8", navy: "#33427e", navyB: "#2c3a70", coral: "#f0694f", mint: "#3fb3a2", sun: "#f5b83a",
+      kick: "#2a2540", brick: "#7d4a48", brickB: "#6f4042", mortar: "#4d3038", mat: "#3d5aa8", matB: "#36509a", seam: "#22305f",
+      strip: "#f5b83a", steel: "#4b5068", black: "#1b1730", board: "#2b2838", boardB: "#26232f", wood: "#b5764a", woodD: "#7c4a34",
+      white: "#f2ede2", red: "#e5343a", blue: "#2f86dc", green: "#46b058", yellow: "#ffc53d", pink: "#ff4d8d", orange: "#ff8330", purple: "#9a5fe0",
+      grip: "#d8cfc0", bottle: "#3de0e0", chalk: "#fbf8f0", lampOn: "#fff0c4",
+    });
+    const PLAIN = "kick steel black wood woodD white red blue green yellow pink orange purple grip bottle chalk lampOn coral navy strip".split(" ");
+
+    // The walls, from the left round to the right, on a dark kickboard.
+    const low = 0.32;
+    const foot = [[-1.72, -0.9], [-1.42, -3.1], [0.1, -3.55], [1.05, -3.1], [2.1, -3.3]];
+    const head = [[-1.02, 3.2, -0.75], [-0.86, 3.35, -2.75], [0.2, 3.35, -3.25], [1.1, 3.0, -2.75], [2.1, 3.0, -2.95]];
+    const facets = [0, 1, 2, 3].map((i) => wallFacet([[foot[i][0], low, foot[i][1]], [foot[i + 1][0], low, foot[i + 1][1]], head[i + 1], head[i]]));
+    // Bolt holes, sheet joints, and what's painted on: `paint(u, v)` may
+    // give another color.
+    const plywood = (facet, tone, toneB, paint) => (x, y, z) => {
+      const [u, v] = facet.uv(x, y, z);
+      if ((u + 9) % 1.22 < 0.014 || (v + 9.4) % 1.22 < 0.014) return mix3(tone, P.black, 0.35);
+      const own = paint(u, v) || (noise(u * 2, v * 5) > 0.55 ? toneB : tone);
+      const [bu, bv] = [((u + 9) % 0.2) - 0.1, ((v + 9) % 0.2) - 0.1];
+      return Math.hypot(bu, bv) < 0.013 ? mix3(own, P.black, 0.45) : own;
+    };
+    // The light board, tilted out over the mats on the right.
+    const led = wallFacet([[0.66, 0.34, -2.35], [1.62, 0.34, -1.8], [1.62, 2.56, -1.15], [0.66, 2.56, -1.7]]);
+    const [ledW, ledH] = [1.1, 2.3];
+    const GRID = [];
+    for (let row = 0; row < 11; row++)
+      for (let col = 0; col < 6; col++)
+        GRID.push([0.1 + col * 0.18 + (row % 2) * 0.045 - 0.02, 0.18 + row * 0.195]);
+
+    const materials = {
+      mat: (x, y, z) => {
+        if (Math.abs(((x + 9.65) % 1.3) - 0.65) > 0.642 || (z + 9) % 1.6 < 0.022) return P.seam;
+        return noise(x * 1.7 + 4, z * 2.3 + 7) > 0.55 ? P.matB : P.mat;
+      },
+      brick: (x, y) => {
+        const row = Math.floor(y / 0.09);
+        if ((y / 0.09) % 1 < 0.14 || ((x + 9 + (row % 2) * 0.12) / 0.24) % 1 < 0.06) return P.mortar;
+        return hash(row, Math.floor((x + 9 + (row % 2) * 0.12) / 0.24)) > 0.5 ? P.brick : P.brickB;
+      },
+      wall0: plywood(facets[0], P.navy, P.navyB, (u, v) => (Math.abs(v - 0.5 - u * 0.75) < 0.17 ? P.coral : Math.abs(v - 0.98 - u * 0.75) < 0.07 ? P.sun : null)),
+      wall1: plywood(facets[1], P.cream, P.creamB, (u, v) => (Math.hypot(u - 0.1, v - 2.55) < 0.62 ? P.coral : v < 0.5 - u * 0.3 ? P.mint : null)),
+      wall2: plywood(facets[2], P.mint, P.mint, (u, v) => (v > 1.5 + u * 0.9 ? P.navy : null)),
+      wall3: plywood(facets[3], P.cream, P.creamB, (u, v) => (v > 2.1 - u * 0.4 ? P.sun : null)),
+      led: (x, y, z) => {
+        const [u, v] = led.uv(x, y, z);
+        return Math.abs(u - 0.55) < 0.008 || Math.abs(v - 1.15) < 0.008 ? P.black : noise(u * 4, v * 4) > 0.5 ? P.board : P.boardB;
+      },
+      ...Object.fromEntries(PLAIN.map((name) => [name, () => P[name]])),
+    };
+
+    const WINDOW = { x0: -1.5, x1: 1.5, y0: 3.5, y1: 4.2, z: back };
+    const LAMPS = [[-0.7, 2.86, -1.5], [0.12, 2.86, -1.5], [0.94, 2.86, -1.5]];
+    // Routes, one color each: [shape, across, up, cm, color, turn]
+    const ROUTES = [
+      [ // left, up the overhang
+        ["jug", 0.35, 0.62, 26, "yellow"], ["crescent", 0.72, 1.05, 30, "yellow", 0.4], ["sloper", 0.42, 1.52, 30, "yellow"], ["pinch", 0.86, 1.86, 24, "yellow", 0.3], ["bucket", 0.6, 2.3, 26, "yellow"], ["jug", 0.95, 2.72, 28, "yellow"],
+        ["wedge", 1.3, 0.45, 34, "pink"], ["crimp", 1.18, 0.92, 24, "pink", 0.2], ["twin", 1.5, 1.38, 32, "pink"], ["pocket", 1.25, 1.88, 26, "pink"], ["sloper", 1.62, 2.28, 34, "pink"], ["jug", 1.36, 2.72, 26, "pink"],
+        ["chip", 0.95, 0.3, 15, "white"], ["chip", 1.72, 0.85, 14, "white", 1], ["crimp", 1.8, 1.75, 20, "white"],
+      ],
+      [
+        ["jug", 0.2, 0.75, 24, "blue"], ["wedge", 0.42, 1.2, 32, "blue", 0.5], ["pinch", 0.18, 1.72, 24, "blue"], ["crescent", 0.5, 2.15, 30, "blue"], ["bucket", 0.24, 2.62, 24, "blue"],
+        ["sloper", 0.8, 0.5, 34, "red"], ["crimp", 0.72, 2.5, 22, "red"], ["twin", 1.02, 2.72, 28, "red"], ["jug", 1.35, 2.5, 24, "red"],
+      ],
+      [
+        ["sloper", 0.3, 2.3, 32, "orange"], ["jug", 0.7, 2.62, 26, "orange"], ["wedge", 0.55, 1.4, 34, "yellow"], ["pocket", 0.3, 0.8, 24, "orange"],
+      ],
+      [
+        ["crescent", 0.32, 2.35, 30, "purple"], ["jug", 0.62, 1.9, 24, "purple"], ["sloper", 0.28, 1.4, 32, "green"], ["bucket", 0.6, 2.62, 24, "green"], ["twin", 0.55, 0.9, 30, "purple"],
+      ],
+    ];
+
+    const build = () => {
+      part();
+      quad([-2.6, 0, 3.4], [2.6, 0, 3.4], [2.6, 0, back], [-2.6, 0, back], "mat");
+      part();
+      quad([-2.6, 0, back], [2.6, 0, back], [2.6, WINDOW.y0, back], [-2.6, WINDOW.y0, back], "brick");
+      for (const s of [-1, 1]) quad([s * 2.6, WINDOW.y0, back], [s * WINDOW.x1, WINDOW.y0, back], [s * WINDOW.x1, 5, back], [s * 2.6, 5, back], "brick");
+      quad([WINDOW.x0, WINDOW.y1, back], [WINDOW.x1, WINDOW.y1, back], [WINDOW.x1, 5, back], [WINDOW.x0, 5, back], "brick");
+      windowFrame(kit, { ...WINDOW, x1: 0 });
+      windowFrame(kit, { ...WINDOW, x0: 0 });
+
+      facets.forEach((facet, i) => {
+        part();
+        quad(...facet.corners, `wall${i}`);
+        part();
+        const [a, b] = facet.corners;
+        quad([a[0], 0, a[2]], [b[0], 0, b[2]], b, a, "kick");
+        beam(facet.corners[3], facet.corners[2], 0.035, "steel");
+        ROUTES[i].forEach((hold) => boltOn(kit, facet, hold));
+      });
+
+      // the light board, its frame and its holds
+      part();
+      quad(...led.corners, "led");
+      for (const [p, q] of [[0, 1], [1, 2], [2, 3], [3, 0]]) beam(led.corners[p], led.corners[q], 0.035, "steel");
+      const [, , tr, tl] = led.corners;
+      for (const c of [tl, tr]) beam(c, [c[0], c[1] - 0.05, c[2] - 1.5], 0.025, "steel");
+      GRID.forEach(([u, v], i) => {
+        if (u < ledW - 0.05) boltOn(kit, led, [["crimp", "jug", "chip", "pinch", "sloper", "wedge"][Math.floor(hash(i, 4) * 6)], u, v, 9 + 5 * hash(i, 5), i % 3 ? "grip" : "wood", hash(i, 6) * 1.6 - 0.8]);
+      });
+
+      // the lights on their rail
+      for (const dy of [0, 0.16]) beam([-2.4, 3.1 + dy, -1.55], [2.4, 3.1 + dy, -1.55], 0.018, "steel");
+      for (let i = 0; i < 16; i++) beam([-2.4 + i * 0.3, 3.1 + (i % 2) * 0.16, -1.55], [-2.1 + i * 0.3, 3.1 + ((i + 1) % 2) * 0.16, -1.55], 0.01, "steel");
+      for (const [x, y, z] of LAMPS) {
+        beam([x, y + 0.24, z - 0.05], [x, y + 0.12, z], 0.014, "black");
+        beam([x, y + 0.15, z], [x, y, z + 0.03], 0.05, "black", 0.085);
+        beam([x, y, z + 0.03], [x, y - 0.015, z + 0.032], 0.07, "lampOn", 0.07, { glow: "lamp" });
+      }
+
+      // weights, a chalk bucket and a brush by the left wall
+      const bell = (x, z, r, mat) => {
+        rock(kit, [x, r, z], [r, r, r * 0.95], 3, mat, 0.02);
+        beam([x - r * 0.62, r * 1.5, z], [x - r * 0.5, r * 2.35, z], 0.014, "steel");
+        beam([x + r * 0.62, r * 1.5, z], [x + r * 0.5, r * 2.35, z], 0.014, "steel");
+        beam([x - r * 0.55, r * 2.35, z], [x + r * 0.55, r * 2.35, z], 0.017, "steel");
+      };
+      bell(-0.98, -1.0, 0.11, "red");
+      bell(-1.16, -1.5, 0.09, "yellow");
+      const bucket = [-0.72, 0, -0.52];
+      beam(bucket, [bucket[0], 0.21, bucket[2]], 0.08, "navy", 0.1);
+      beam([bucket[0], 0.13, bucket[2]], [bucket[0], 0.17, bucket[2]], 0.095, "strip", 0.098);
+      rock(kit, [bucket[0], 0.205, bucket[2]], [0.09, 0.05, 0.09], 8, "chalk", 0.4);
+      beam([bucket[0] + 0.03, 0.2, bucket[2]], [bucket[0] + 0.13, 0.42, bucket[2]], 0.011, "wood");
+      box(bucket[0] + 0.1, bucket[0] + 0.17, 0.4, 0.45, bucket[2] - 0.02, bucket[2] + 0.02, "white");
+      // a bench under the light board, with a bottle on it
+      box(0.72, 1.6, 0.32, 0.37, -1.05, -0.72, "wood");
+      for (const x of [0.78, 1.45]) box(x, x + 0.05, 0, 0.32, -1.02, -0.75, "steel");
+      beam([0.84, 0.37, -0.9], [0.84, 0.55, -0.9], 0.032, "bottle");
+      beam([0.84, 0.55, -0.9], [0.84, 0.59, -0.9], 0.018, "black");
+    };
+
+    const lamps = [
+      { p: [-0.7, 3.5, 2.2], aim: [0.15, 0.5, -1.6], power: 1.05, inner: 0.6, outer: 1.2, falloff: 0.03, color: [1, 0.94, 0.84] },
+      { p: [0.1, 3.75, -0.6], aim: [-0.35, 1.1, -3.2], power: 0.72, inner: 0.8, outer: 1.5, falloff: 0.12, color: [1, 0.86, 0.66] },
+    ];
+    const extraLight = (p, n, T, out) => {
+      const [x, y, z] = sub([0, 3.8, back + 0.1], p);
+      const d2 = 1 + x * x + y * y + z * z;
+      const facing = Math.max(0, (n[0] * x + n[1] * y + n[2] * z) / Math.sqrt(d2)) * 0.6 + 0.4;
+      const w = ((T.day ? 1.7 : 0.3) * facing) / d2;
+      for (let i = 0; i < 3; i++) out[i] += T.low[i] * w;
+    };
+
+    /* What the light board shows: a new problem every few seconds, one hold
+       at a time from the bottom. */
+    const LED_COLORS = [hexColor("#46f07a"), hexColor("#4aa8ff"), hexColor("#ff5cc8")];
+    const problem = (n) => {
+      const rows = [0, 2, 3, 5, 6, 8, 10];
+      let col = 1 + Math.floor(hash(n, 1) * 4);
+      return rows.map((row, i) => {
+        col = Math.max(0, Math.min(5, col + Math.round((hash(n, i, 2) - 0.5) * 4)));
+        return [row * 6 + col, LED_COLORS[i < 2 ? 0 : i === rows.length - 1 ? 2 : 1]];
+      });
+    };
+    const climber = homeClimber();
+    let shown = false;
+    const animate = (f, T, t, wind, show) => {
+      drawWindowView(f, kit.project, WINDOW, T, t);
+      for (const p of LAMPS) f.halo([p[0], p[1], p[2] + 0.03], 17, [1, 0.8, 0.5], 0.2);
+      const turn = wind ? t / 7 : 3.9;
+      const lit = (turn % 1) * 9;
+      problem(Math.floor(turn)).forEach(([i, color], k) => {
+        if (lit < k * 0.5) return;
+        const [u, v] = GRID[i];
+        for (let a = 0; a < 22; a++) f.point(led.at(u + 0.085 * Math.cos(a * 0.286), v + 0.085 * Math.sin(a * 0.286), 0.05), color);
+        f.halo(led.at(u, v), 13, color, 0.45);
+      });
+      // chalk hanging in the light
+      for (let i = 0; i < 22; i++) {
+        const p = [-1.1 + 2.2 * hash(i, 1) + 0.12 * Math.sin(t * 0.3 + i), (2.9 * hash(i, 2) + 90 - t * 0.04) % 2.9, -2 + 2 * hash(i, 3)];
+        f.point(p, [1, 0.96, 0.88], 0.28 + 0.2 * Math.sin(t + i));
+      }
+      if (!show) return;
+      if (show.chest) drawChest(f, show.chest, HOME_CHEST, t, wind);
+      if (shown) climber(f, show, t, wind);
+      shown = true;
+    };
+    return {
+      ...{ materials, build, animate, lamps, extraLight },
+      timeOfDay: (h) => {
+        const T = roomTime(h);
+        return { ...T, amb: T.amb.map((v) => v * 0.62 + 0.03) };
+      },
+      glow: () => [1, 0.94, 0.76, 0.95],
+      skyFill: 0.2,
+      bounce: 0,
+      shades: 60,
+      lampSkips: ["lampOn", "steel", "black"],
+    };
+  });
+
+/* `unlockLevel` is a training level, as with the walls. Scenes with a
+   `rarity` instead turn up in chests, once (see findScene). */
 const HOME_SCENES = Object.fromEntries(
   [
     ["bedroom", "BEDROOM", 0, createBedroom],
-    ["hills", "GREEN HILLS", 4, createHills],
-    ["beach", "BEACH", 8, createBeach],
-  ].map(([key, label, unlockLevel, create]) => [key, { key, label, unlockLevel, create, grid: [HOME_VIEW.width, HOME_VIEW.height] }])
+    ["hills", "GREEN HILLS", 12, createHills],
+    ["beach", "BEACH", 27, createBeach],
+    ["gym", "CLIMBING GYM", "epic", createGym],
+  ].map(([key, label, unlock, create]) => [
+    key,
+    { key, label, create, ...(unlock in RARITY ? { rarity: unlock } : { unlockLevel: unlock }), grid: [HOME_VIEW.width, HOME_VIEW.height] },
+  ])
 );
 
 const BIGGEST_HUNG_PX = 58;
@@ -12993,6 +13446,7 @@ const hangSet = (set) => {
    being dragged, if any, and `show` whatever else the scene needs to know. */
 const SCENE_FRAME_MS = 83; // 12 a second suits pixel art and spares the battery
 const SCENE_MAX_REST_MS = 250;
+const BUILD_STEP_MS = 24;
 const RELIGHT_HOURS = 0.04;
 const localHour = () => {
   const now = new Date();
@@ -13006,6 +13460,12 @@ function LivingWall({ def, renders, outline = {}, floating, show }) {
   const refresh = (animate) => {
     const s = state.current;
     const { renders, outline, floating, show } = s.latest;
+    if (!s.time) {
+      // Built a little at a time, so the page can be used meanwhile.
+      const { prepare } = getScene(def, true);
+      const until = performance.now() + BUILD_STEP_MS;
+      while (!prepare.next().done) if (performance.now() > until) return false;
+    }
     const scene = getScene(def);
     const holds = renders.filter((r) => r !== floating);
     const hour = localHour();
@@ -13037,6 +13497,7 @@ function LivingWall({ def, renders, outline = {}, floating, show }) {
     const outlined = renders.map((r, i) => [r, outline[i] && [...outline[i], 255]]).filter(([, color]) => color);
     scene.present(s.time, floating, outlined, s.image.data);
     ctx.putImageData(s.image, 0, 0);
+    return true;
   };
 
   useEffect(() => {
@@ -13050,7 +13511,7 @@ function LivingWall({ def, renders, outline = {}, floating, show }) {
       handle = requestAnimationFrame(tick);
       if (!visible || ms < next) return;
       const start = performance.now();
-      refresh(true);
+      if (!refresh(true)) return;
       // Slow phones get fewer frames rather than a sluggish app.
       next = ms + Math.max(SCENE_FRAME_MS, Math.min(SCENE_MAX_REST_MS, (performance.now() - start) * 3));
     });
@@ -14668,124 +15129,304 @@ function LoadError({ rawSave, onRetry, onStartFresh }) {
 }
 
 /* -------------------------- LOOT REVEAL ----------------------------- */
-/* Full-screen chest-opening reveal — spinning rarity-colored sunburst
-   behind the item, tap anywhere to dismiss. Purely cosmetic; the loot
-   item itself is already persisted by the time this renders. */
+/* Opening a chest, full screen: it drops in, shakes while the light in its
+   seams climbs toward the item's rarity, then bursts open and the item flies
+   out. A merge spins the five items together instead. A tap skips ahead, and
+   the next one closes. Purely cosmetic: the item is already saved. */
+const LAND_SECONDS = 0.5;
+const SUSPENSE = { common: 0.8, rare: 1.3, epic: 1.9, legendary: 2.7 }; // seconds of shaking
+const LID_STEPS = [0, 0.1, 0.4, 0.75, 1];
+const LID_SECONDS = 0.3;
+const REVEAL_CHEST_PX = 104; // pixels per metre
+const REVEAL_PIXELS = 78000; // how many the whole screen is drawn in
+const REVEAL_FRAME_MS = 40;
 
-function LootReveal({ item, onClose }) {
+/* The chest with its lid at each step. They take a moment to draw, so that's
+   done one at a time, and they're kept. */
+const chestFrames = {};
+const nextChestFrame = (key) => {
+  const frames = (chestFrames[key] = chestFrames[key] || []);
+  if (frames.length < LID_STEPS.length)
+    frames.push(drawChestModel(key, { w: 92, h: 98, scale: REVEAL_CHEST_PX, open: LID_STEPS[frames.length], glow: "#fff0b8" }));
+  return frames;
+};
+
+function RevealStage({ item, chest, fused, open, onReady }) {
+  const canvasRef = useRef(null);
+  const latest = useRef({});
+  latest.current = { open, onReady };
+  const pictures = useSprites((fused || []).map((i) => i.image).filter(Boolean));
+  const parts = useMemo(() => (fused || []).map((i) => fitPicture(i.image, [34, 34])).filter(Boolean), [pictures]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
-    if (!item) return;
-    playJingle(RARITY_JINGLE[item.rarity] || RARITY_JINGLE.common);
-  }, [item]);
+    const canvas = canvasRef.current;
+    const { clientWidth, clientHeight } = canvas;
+    const cell = Math.max(2, Math.ceil(Math.sqrt((clientWidth * clientHeight) / REVEAL_PIXELS)));
+    const W = (canvas.width = Math.ceil(clientWidth / cell));
+    const H = (canvas.height = Math.ceil(clientHeight / cell));
+    const ctx = canvas.getContext("2d");
+    const image = ctx.createImageData(W, H);
+    const calm = isCalm();
+    const rank = RARITY_ORDER.indexOf(item.rarity);
+    const colors = RARITY_ORDER.map((r) => hexColor(RARITY[r].color));
+    const own = colors[rank];
+    const [cx, itemY] = [W / 2, H * REVEAL_ITEM_AT];
+    let floor = Math.round(H * 0.64); // the burst kicks the chest down, clear of the text
+    const backdrop = hexColor(C.bgDeep);
+    const suspense = SUSPENSE[item.rarity];
 
-  if (!item) return null;
+    const pixels = new Float32Array(W * H * 3);
+    const put = (x, y, c, a = 1) => {
+      x = Math.round(x);
+      y = Math.round(y);
+      if (x < 0 || y < 0 || x >= W || y >= H) return;
+      const i = (y * W + x) * 3;
+      for (let k = 0; k < 3; k++) pixels[i + k] += (c[k] - pixels[i + k]) * a;
+    };
+    const sparks = Array.from({ length: 36 + rank * 34 }, (_, i) => {
+      const angle = -Math.PI / 2 + (Math.random() - 0.5) * 2.5;
+      const speed = H * (0.35 + Math.random() * 0.75);
+      return {
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        life: 0.7 + Math.random() * 1.1,
+        size: Math.random() > 0.6 ? 2 : 1,
+        c: i % 3 ? own : i % 2 ? [1, 1, 1] : [1, 0.85, 0.4],
+      };
+    });
+    const dust = Array.from({ length: 22 }, () => [Math.random() < 0.5 ? -1 : 1, 0.3 + Math.random() * 0.7, Math.random()]);
+
+    /* Light behind everything: a glow round the item, turning rays, and the
+       beam out of the chest. In few steps, so it stays pixel art. */
+    const drawLight = (since, tease, level) => {
+      const c = since < 0 ? tease : own;
+      const burst = since < 0 ? 0 : clamp(since / 0.35);
+      const glowY = since < 0 ? floor - 22 : itemY;
+      const reach = since < 0 ? 46 + 34 * level : Math.min(W, H) * (0.42 + 0.16 * burst);
+      const turn = since * 0.22;
+      const flash = since < 0 ? 0 : clamp(1 - since / 0.28);
+      const [near, far] = [16, 16 + 52 * burst];
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) {
+          const [dx, dy] = [x + 0.5 - cx, y + 0.5 - glowY];
+          const d = Math.sqrt(dx * dx + dy * dy);
+          let a = d < reach ? (Math.ceil((1 - d / reach) * 5) / 5) * (since < 0 ? 0.1 + 0.35 * level : 0.5) : 0;
+          if (burst) {
+            const ray = (((Math.atan2(dy, dx) + turn) / (2 * Math.PI)) * 14 + 28) % 1;
+            if (ray < 0.42) a += 0.26 * burst * clamp(1.5 - d / (H * 0.42));
+            if (chest && y < floor - 20) {
+              const up = (floor - 20 - y) / (floor - 20 - itemY);
+              if (up < 1.05 && Math.abs(dx) < near + (far - near) * up * 0.6) a += 0.22 * burst * (1.1 - up);
+            }
+          }
+          a = Math.min(0.85, Math.round(a * 14) / 14);
+          const i = (y * W + x) * 3;
+          for (let k = 0; k < 3; k++) pixels[i + k] = backdrop[k] + (c[k] - backdrop[k]) * a + (1 - backdrop[k]) * flash * 0.8;
+        }
+    };
+    const drawFloor = (wide, a) => {
+      for (let y = -9; y <= 9; y++) for (let x = -wide; x <= wide; x++) if (Math.hypot(x / wide, y / 9) < 1) put(cx + x, floor - 6 + y, [0.03, 0.02, 0.08], a);
+    };
+    const drawModel = ({ w, h, pixels: model }, x0, y0) =>
+      model.forEach((c, o) => c && put(x0 + (o % w), y0 + Math.floor(o / w), c));
+
+    const start = performance.now();
+    let opened = calm ? -10 : null; // when it burst, in seconds
+    if (calm) latest.current.onReady();
+    let step = -1;
+    const draw = (ms) => {
+      const t = (ms - start) / 1000;
+      const frames = chest ? (calm ? Array.from(LID_STEPS, () => nextChestFrame(chest)).at(-1) : nextChestFrame(chest)) : LID_STEPS;
+      const ready = frames.length === LID_STEPS.length;
+      const waited = clamp((t - LAND_SECONDS) / suspense);
+      if (opened === null && ready && (waited >= 1 || latest.current.open)) {
+        opened = t;
+        latest.current.onReady();
+      }
+      const since = opened === null ? -1 : t - opened;
+      if (since >= 0) floor = Math.round(H * (0.84 - 0.2 * (1 - clamp(since / 0.22)) ** 2));
+      // The light climbs through the rarities, each with a jolt and a note.
+      const at = Math.min(rank, Math.floor(waited * (rank + 1)));
+      if (since < 0 && t > LAND_SECONDS && at !== step) {
+        step = at;
+        playTone(262 * Math.pow(1.335, at), 0.12, 0.04);
+      }
+      const jolt = since < 0 ? clamp(1 - ((waited * (rank + 1)) % 1) * 4) : 0;
+      drawLight(since, colors[Math.max(0, at)], t < LAND_SECONDS ? 0 : 0.25 + 0.75 * waited);
+
+      if (chest) {
+        const fall = clamp(t / LAND_SECONDS);
+        const bounce = fall < 0.62 ? 1 - (fall / 0.62) ** 2 : 0.1 * Math.sin(((fall - 0.62) / 0.38) * Math.PI);
+        const up = calm ? 0 : Math.round(bounce * floor);
+        drawFloor(Math.max(8, 52 - Math.round(up / 6)), 0.55 * (1 - clamp(up / floor)));
+        const force = since < 0 && t > LAND_SECONDS ? 0.6 + 1.8 * waited + 2.5 * jolt : 0;
+        const [sx, sy] = [Math.round(Math.sin(t * 47) * force), Math.round(Math.abs(Math.sin(t * 31)) * force)];
+        // the lid lifts a crack with every jolt, then flies open
+        const lid = since < 0 ? (jolt > 0.45 && step > 0 ? 1 : 0) : 1 + Math.floor(clamp(since / LID_SECONDS) * (LID_STEPS.length - 2));
+        const model = frames[Math.min(lid, frames.length - 1)];
+        drawModel(model, Math.round(cx - model.w / 2) + sx, floor - model.h - up - sy + 6);
+        const land = t - LAND_SECONDS * 0.62;
+        if (!calm && land > 0 && land < 0.6)
+          for (const [side, v, s] of dust) put(cx + side * (34 + 40 * v * Math.sqrt(land)), floor - 3 - 16 * s * land * v, [0.95, 0.93, 0.9], 0.7 * (1 - land / 0.6));
+      } else if (since < 0) {
+        // the five items circle in on each other
+        const near = 1 - waited * waited;
+        parts.forEach((picture, i) => {
+          const angle = (i / parts.length) * 2 * Math.PI + t * (2 + 9 * waited * waited);
+          const r = 8 + Math.min(W * 0.33, 62) * near;
+          const [px, py] = [cx + Math.cos(angle) * r - picture.w / 2, H * 0.45 + Math.sin(angle) * r * 0.8 - picture.h / 2];
+          for (let o = 0; o < picture.w * picture.h; o++)
+            if (picture.data[o * 4 + 3] > 127) put(px + (o % picture.w), py + Math.floor(o / picture.w), mix3([0, 1, 2].map((k) => picture.data[o * 4 + k] / 255), [1, 1, 1], waited ** 3));
+        });
+      }
+
+      if (since >= 0 && !calm) {
+        const from = chest ? floor - 40 : itemY;
+        for (const { vx, vy, life, size, c } of sparks) {
+          if (since > life) continue;
+          const [x, y] = [cx + vx * since * 0.55, from + vy * since * 0.8 + H * 0.62 * since * since];
+          for (let i = 0; i < size; i++) for (let j = 0; j < size; j++) put(x + i, y + j, c, clamp((life - since) * 3));
+        }
+        // a ring for the good ones, and a twinkle that stays for the best
+        const ring = since * H * 0.9;
+        if (rank > 1 && since < 0.6)
+          for (let a = 0; a < 400; a++) for (const d of [0, 1, 2]) put(cx + Math.cos(a / 63.7) * (ring + d), itemY + Math.sin(a / 63.7) * (ring + d), mix3(own, [1, 1, 1], 0.5), 0.8 * (1 - since / 0.6));
+        if (rank > 1)
+          for (let i = 0; i < rank * 8; i++) {
+            const life = (since * 0.6 + hash(i, 1)) % 1;
+            const round = Math.floor(since * 0.6 + hash(i, 1));
+            const [x, y] = [cx + (hash(i, round, 2) - 0.5) * W * 0.9, itemY + (hash(i, round, 3) - 0.5) * H * 0.42];
+            const shine = Math.sin(life * Math.PI) * clamp(since * 2);
+            put(x, y, [1, 1, 1], shine);
+            if (shine > 0.6) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) put(x + dx, y + dy, own, shine * 0.8);
+          }
+      }
+      for (let o = 0; o < W * H; o++) {
+        for (let k = 0; k < 3; k++) image.data[o * 4 + k] = pixels[o * 3 + k] * 255;
+        image.data[o * 4 + 3] = 255;
+      }
+      ctx.putImageData(image, 0, 0);
+    };
+
+    let next = 0;
+    let handle = requestAnimationFrame(function tick(ms) {
+      if (!calm) handle = requestAnimationFrame(tick);
+      if (ms < next) return;
+      const began = performance.now();
+      draw(Math.max(ms, start));
+      next = ms + Math.max(REVEAL_FRAME_MS, (performance.now() - began) * 1.6);
+    });
+    return () => cancelAnimationFrame(handle);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item, parts]);
+
+  return <canvas ref={canvasRef} aria-hidden="true" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", imageRendering: "pixelated" }} />;
+}
+
+const REVEAL_ITEM_AT = 0.25; // how far down the screen the item ends up
+/* `chest` is the tier it came out of, or `fused` the items merged into it.
+   `isNew` marks a first find, and `left` is how many more there are to open. */
+function LootReveal({ item, chest, fused, isNew, left, onNext, onClose }) {
+  const [open, setOpen] = useState(false);
+  const [shown, setShown] = useState(false);
+  const show = () => {
+    setShown(true);
+    playJingle(RARITY_JINGLE[item.rarity] || RARITY_JINGLE.common);
+  };
   const rarity = RARITY[item.rarity];
-  const color = rarity.color;
+  const { color } = rarity;
   const slotLabel = item.isPrefab
     ? "WALL PREFAB"
-    : GEAR_SLOTS.find((s) => s.key === item.slot)?.label || (item.slot || "").toUpperCase();
+    : { scene: "NEW MENU SCENE", wall: "WALL HOLD" }[item.slot] || GEAR_SLOTS.find((s) => s.key === item.slot)?.label || (item.slot || "").toUpperCase();
 
   return (
     <div
-      onClick={onClose}
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 200,
-        background: "rgba(12,10,28,0.92)",
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 20,
-        cursor: "pointer",
-      }}
+      role="dialog"
+      aria-label={shown ? `${rarity.label}: ${item.name || slotLabel}` : "Opening"}
+      onClick={() => (shown ? onClose() : setOpen(true))}
+      style={{ position: "fixed", inset: 0, zIndex: 200, background: C.bgDeep, cursor: "pointer", overflow: "hidden" }}
     >
-      <div
-        style={{
-          position: "relative",
-          width: 320,
-          height: 320,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <div
-          className="cq-rays"
-          style={{
-            position: "absolute",
-            inset: -80,
-            borderRadius: "50%",
-            background: `repeating-conic-gradient(${color}55 0deg 6deg, transparent 6deg 24deg)`,
-          }}
-        />
-        <div
-          style={{
-            position: "absolute",
-            inset: -25,
-            borderRadius: "50%",
-            background: `radial-gradient(circle, ${color}66 0%, transparent 70%)`,
-          }}
-        />
-        {item.image ? (
-          <img
-            src={item.image}
-            alt={item.name}
-            className="cq-pop"
-            style={{
-              position: "relative",
-              width: 260,
-              height: 260,
-              objectFit: "contain",
-              imageRendering: "pixelated",
-              filter: `drop-shadow(0 0 20px ${color})`,
-            }}
-          />
-        ) : (
-          <div
-            className="cq-pop"
-            style={{
-              position: "relative",
-              width: 140,
-              height: 140,
-              background: C.panelHi,
-              border: `4px solid ${color}`,
-            }}
-          />
+      <RevealStage item={item} chest={chest} fused={fused} open={open} onReady={show} />
+      {shown && (
+        <>
+          <div style={{ position: "absolute", left: 0, right: 0, top: `${REVEAL_ITEM_AT * 100}%`, height: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            {item.image ? (
+              <img
+                src={item.image}
+                alt={item.name}
+                className="cq-loot"
+                style={{ width: "min(200px, 30vh)", height: "min(200px, 30vh)", objectFit: "contain", imageRendering: "pixelated", filter: `drop-shadow(0 0 18px ${color})` }}
+              />
+            ) : (
+              <div className="cq-loot" style={{ width: 120, height: 120, background: C.panelHi, border: `4px solid ${color}` }} />
+            )}
+          </div>
+          <div className="cq-loot-text" style={{ position: "absolute", left: 16, right: 16, top: `calc(${REVEAL_ITEM_AT * 100}% + min(122px, 18vh))`, textAlign: "center" }}>
+            <div style={{ display: "inline-flex", gap: 8 }}>
+              <span style={{ ...pixelFont(10, C.bgDeep), padding: "7px 9px 5px 10px", background: color }}>{rarity.label}</span>
+              {isNew && <span style={{ ...pixelFont(10, C.bgDeep), padding: "7px 9px 5px 10px", background: C.green }}>NEW</span>}
+            </div>
+            <div style={{ ...pixelFont(15, C.bone), lineHeight: 1.4, marginTop: 14, textShadow: `3px 3px 0 ${C.bgDeep}` }}>{item.name || `${slotLabel} TOKEN`}</div>
+            <div style={{ ...textFont(19, C.bone), marginTop: 4, textShadow: `2px 2px 0 ${C.bgDeep}` }}>{slotLabel}</div>
+          </div>
+        </>
+      )}
+      <div style={{ position: "absolute", left: 16, right: 16, bottom: "max(18px, env(safe-area-inset-bottom))", textAlign: "center" }}>
+        {shown && left > 0 && (
+          <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: 360, margin: "0 auto 12px" }}>
+            <Btn onClick={onNext} color={color} full>
+              Open next ({left} left)
+            </Btn>
+          </div>
         )}
-      </div>
-
-      <div
-        style={{
-          fontFamily: "'Press Start 2P', monospace",
-          fontSize: 10,
-          color,
-          marginTop: 22,
-          letterSpacing: 1,
-        }}
-      >
-        {rarity.label}
-      </div>
-      <div
-        style={{
-          fontFamily: "'Press Start 2P', monospace",
-          fontSize: 14,
-          color: C.bone,
-          marginTop: 10,
-          textAlign: "center",
-        }}
-      >
-        {item.name || `${slotLabel} TOKEN`}
-      </div>
-      <div style={{ fontFamily: "'VT323', monospace", fontSize: 16, color: C.boneDim, marginTop: 4 }}>
-        {slotLabel}
-      </div>
-      <div style={{ fontFamily: "'VT323', monospace", fontSize: 14, color: C.boneDim, marginTop: 26 }}>
-        Tap anywhere to continue
+        <span style={textFont(17, C.boneDim)}>{shown ? "Tap anywhere to continue" : "Tap to skip"}</span>
       </div>
     </div>
   );
+}
+
+/* Now and then a chest holds a new scene for the main menu instead of an
+   item. Each is found once, and isn't an item: it can't be sold or merged. */
+const SCENE_CHANCE = { daily: 0.02, standard: 0.06, rankup: 0.12, holdbox: 0 };
+const findScene = (tier, data) => {
+  const missing = Object.values(HOME_SCENES).filter((s) => s.rarity && !(data.foundScenes || []).includes(s.key));
+  if (!missing.length || Math.random() >= SCENE_CHANCE[tier]) return null;
+  const { key, label, rarity } = missing[Math.floor(Math.random() * missing.length)];
+  return { id: uid(), slot: "scene", scene: key, name: label, rarity, image: SCENE_PICTURES[key] };
+};
+/* What's shown when one is found: too slow to render on the spot. */
+const SCENE_PICTURES = {
+  gym: "data:image/png;base64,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",
+};
+
+/* Opening chests, from any page. Returns `open(tier)`, `showMerged(item, from)`
+   for merges, and the reveal to render. */
+function useChests(data, bw, persist) {
+  const [reveal, setReveal] = useState(null);
+  const { byTier, bestTier } = chestsWaiting(data, bw);
+  const isNew = (item) => !!item.itemId && !(data.loot || []).some((i) => i.itemId === item.itemId && i.color === item.color);
+  const open = (tier) => {
+    if (byTier[tier] <= 0) return;
+    // Rolled once here (not inside persist's updater) so the reveal shows
+    // exactly the item that got saved, not a second independent roll.
+    const item = findScene(tier, data) || rollLoot(tier, data);
+    persist((prev) => ({
+      ...prev,
+      ...(item.slot === "scene"
+        ? { foundScenes: [...(prev.foundScenes || []), item.scene], homeScene: item.scene }
+        : { loot: [...(prev.loot || []), item] }),
+      openedChests: { ...prev.openedChests, [tier]: prev.openedChests[tier] + 1 },
+    }));
+    setReveal({ item, chest: tier, isNew: item.slot === "scene" || isNew(item) });
+  };
+  // More of the same first, then whatever else is waiting.
+  const nextTier = reveal?.chest && (byTier[reveal.chest] > 0 ? reveal.chest : bestTier);
+  const left = nextTier ? Object.values(byTier).reduce((a, b) => a + b) : 0;
+  return {
+    open,
+    showMerged: (item, fused) => setReveal({ item, fused, isNew: isNew(item) }),
+    reveal: reveal && <LootReveal key={reveal.item.id} {...reveal} left={left} onNext={() => open(nextTier)} onClose={() => setReveal(null)} />,
+  };
 }
 
 /* Small transient card at the bottom of the screen whenever Training XP
@@ -14866,7 +15507,7 @@ function XPToast({ toast, onDone }) {
   );
 }
 
-/* Full-screen level-up reveal — same sunburst treatment as LootReveal,
+/* Full-screen level-up reveal — a sunburst behind the number,
    fired when Training Level actually increases (not just XP gained).
    Shows the new level and the Gold Chest(s) it unlocks — Training Level
    is already the earn-rate for the standard chest tier (see CHEST_TIERS),
@@ -15508,7 +16149,7 @@ const MenuButton = ({ name, label, color, badge, onClick }) => (
 );
 
 function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) {
-  const isUnlocked = (key) => trainingLevel >= HOME_SCENES[key].unlockLevel;
+  const isUnlocked = (key) => (HOME_SCENES[key].rarity ? (data.foundScenes || []).includes(key) : trainingLevel >= HOME_SCENES[key].unlockLevel);
   const own = data.homeScene in HOME_SCENES && isUnlocked(data.homeScene) ? data.homeScene : HOME_ORDER[0];
   // A locked scene being looked at. It isn't saved.
   const [preview, setPreview] = useState(null);
@@ -15602,7 +16243,7 @@ function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) 
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", pointerEvents: "none" }}>
             <span style={{ pointerEvents: "auto" }}>{arrow(-1, "Previous scene")}</span>
             <span style={{ ...(preview ? { ...menuPanel, padding: "8px 10px" } : {}), ...pixelFont(8, C.gold) }}>
-              {preview && `${scene.label} · LEVEL ${scene.unlockLevel}`}
+              {preview && `${scene.label} · ${scene.rarity ? "IN CHESTS" : `LEVEL ${scene.unlockLevel}`}`}
             </span>
             <span style={{ pointerEvents: "auto" }}>{arrow(1, "Next scene")}</span>
           </div>
@@ -15708,19 +16349,8 @@ function ProfileTab({ data, bw, persist }) {
 
   const { byTier: unopenedByTier, bestTier, best: bestChest } = chestsWaiting(data, bw);
 
-  const [revealItem, setRevealItem] = useState(null);
-  const openChest = (tierKey) => {
-    if (unopenedByTier[tierKey] <= 0) return;
-    // Rolled once here (not inside persist's updater) so the reveal shows
-    // exactly the item that got saved, not a second independent roll.
-    const item = rollLoot(tierKey, data);
-    persist((prev) => ({
-      ...prev,
-      loot: [...(prev.loot || []), item],
-      openedChests: { ...prev.openedChests, [tierKey]: prev.openedChests[tierKey] + 1 },
-    }));
-    setRevealItem(item);
-  };
+  const { open: openChest, showMerged, reveal } = useChests(data, bw, persist);
+  const waiting = Object.values(unopenedByTier).reduce((a, b) => a + b, 0);
 
   const [confirmingReset, setConfirmingReset] = useState(false);
   const resetItems = () => {
@@ -15787,7 +16417,7 @@ function ProfileTab({ data, bw, persist }) {
     const removeIds = new Set(mergeSelectedItems.map((i) => i.id));
     const merged = rollMergeResult(mergeSelectedItems, data);
     persist((prev) => ({ ...prev, loot: [...(prev.loot || []).filter((i) => !removeIds.has(i.id)), merged] }));
-    setRevealItem(merged);
+    showMerged(merged, mergeSelectedItems);
     setMergeSelected([]);
     setMergeMode(false);
   };
@@ -15919,7 +16549,7 @@ function ProfileTab({ data, bw, persist }) {
 
       <div ref={chestsRef}>
         <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.gold}>
-          <PanelHead title="CHESTS" note={unopened ? `${unopened} waiting` : "all opened"} color={C.gold} />
+          <PanelHead title="CHESTS" note={waiting ? `${waiting} waiting` : "all opened"} color={C.gold} />
           <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6, marginBottom: 12 }}>
             {["daily", "standard", "rankup", "holdbox"].map((key) => {
               const tier = CHEST_TIERS[key];
@@ -16194,7 +16824,7 @@ function ProfileTab({ data, bw, persist }) {
         </div>
       </div>
 
-      <LootReveal item={revealItem} onClose={() => setRevealItem(null)} />
+      {reveal}
     </div>
   );
 }
