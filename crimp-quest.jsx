@@ -343,17 +343,6 @@ const WALL_DEFS = {
     light: { dir: [0.7, 0.4, 0.6], ambient: 0.12, tint: [0.96, 0.95, 1.1] },
   },
 };
-/* The backyard as a live 3D scene (see createYard). Its board sits almost
-   exactly where the original picture's does, so holds stay put when the
-   player switches between the two. */
-const LIVING_BACKYARD = {
-  ...WALL_DEFS.backyard,
-  living: true,
-  aspect: "240 / 131",
-  face: { top: 0.086, bottom: 0.856, topX: [0.256, 0.744], bottomX: [0.296, 0.704] },
-};
-const wallDefFor = (data, key) => (key === "backyard" && !data.classicBackyard ? LIVING_BACKYARD : WALL_DEFS[key]);
-
 const WALL_ORDER = ["backyard", "basement", "beachside", "mountaintop", "space"];
 
 const GEAR_CATALOG = {
@@ -3098,7 +3087,7 @@ const renderModelledHold = (item, def, x, y, rot) => {
   const model = HOLD_MODELS[item.itemId];
   if (modelCache.size >= MODEL_CACHE_SIZE) modelCache.clear();
   if (def.living) {
-    const render = getYard().renderModelHold(model, item.itemId, holdMeters(item), cx, cy, rot);
+    const render = getScene(def).renderModelHold(model, item.itemId, holdMeters(item), cx, cy, rot);
     modelCache.set(key, render);
     return render;
   }
@@ -3333,7 +3322,7 @@ const usePlacedHolds = (data, def) => {
 
 /* Wall art plus holds, stretched to fill its parent. */
 function WallView({ def, ...props }) {
-  return def.living ? <LivingWall def={def} {...props} /> : <PictureWall def={def} {...props} />;
+  return def.living ? <LivingWall key={def.key} def={def} {...props} /> : <PictureWall def={def} {...props} />;
 }
 
 function PictureWall({ def, renders, outline }) {
@@ -3350,330 +3339,199 @@ function PictureWall({ def, renders, outline }) {
   );
 }
 
-/* -------------------------- LIVING BACKYARD ------------------------- */
-/* The backyard wall as a real 3D scene, drawn as pixel art and lit for the
-   time of day: sun and shadows, floodlights and string lights after dark,
-   swaying leaves. Units are metres: x right, y up, z toward the camera.
+/* --------------------------- LIVING WALLS --------------------------- */
+/* Walls as real 3D scenes, drawn as pixel art and lit live. Units are
+   metres: x right, y up, z toward the camera, with the foot of the climbing
+   board at z = 0.
 
    Still things are drawn once into a buffer that remembers what each sample
-   is and where it is, then relit as the sun moves. Leaves, clouds and the
-   like are drawn on top every frame. Built the first time it's needed. */
-let yard = null;
-const getYard = () => (yard = yard || createYard());
-const createYard = () => {
-  const W = 240,
-    H = 131,
-    SS = 2,
-    SW = W * SS,
-    SH = H * SS;
-  const CAM = { y: 1.5, z: 6.9, f: 277, horizon: 66 };
-  const LEAN = (26 * Math.PI) / 180,
-    BOARD = { w: 2.44, len: 2.55, y: 0.35 };
-  const upB = [0, Math.cos(LEAN), Math.sin(LEAN)],
-    nB = [0, -Math.sin(LEAN), Math.cos(LEAN)];
+   is and where it is, then relit as the light changes. Whatever moves is
+   drawn on top every frame. createScene is the shared engine; each wall
+   passes a function that takes the drawing kit and describes its scene. */
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const mix3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const hash = (x, y = 0, z = 0) => {
+  const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453;
+  return s - Math.floor(s);
+};
+/* Smooth 0-1 noise. */
+const noise = (x, y) => {
+  const i = Math.floor(x),
+    j = Math.floor(y),
+    u = x - i,
+    v = y - j;
+  const s = (t) => t * t * (3 - 2 * t);
+  return lerp(lerp(hash(i, j), hash(i + 1, j), s(u)), lerp(hash(i, j + 1), hash(i + 1, j + 1), s(u)), s(v));
+};
+const hexColor = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+const hexColors = (colors) => Object.fromEntries(Object.entries(colors).map(([k, v]) => [k, hexColor(v)]));
+/* Repeatable random numbers, so a scene is the same every time it's built. */
+const seededRandom = (seed) => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+/* Looks up a time-of-day table: rows of [hour, ...values], 0 to 24, where a
+   value is a number or a color. */
+const atHour = (table, h) => {
+  let i = 0;
+  while (table[i + 1][0] < h) i++;
+  const [a, b] = [table[i], table[i + 1]];
+  const t = (h - a[0]) / (b[0] - a[0]);
+  return a.slice(1).map((v, k) => (Array.isArray(v) ? mix3(v, b[k + 1], t) : lerp(v, b[k + 1], t)));
+};
+
+const SCENE_SAMPLES = 2; // per axis, per pixel
+const LIGHT_STEPS = 9; // light comes in steps, so it reads as a limited palette
+const HOLD_CELLS = 26; // holds are ~10-25 px wide here, so a coarse mesh is plenty
+const LIGHT_ROWS = 12;
+const LAMP_MAP = 384;
+const SUN_MAP = 640;
+
+const stepLight = (l, steps = LIGHT_STEPS) => {
+  const m = Math.max(l[0], l[1], l[2], 1e-4);
+  const q = Math.max(1, Math.round(Math.sqrt(m) * steps)) / steps;
+  const k = (q * q) / m;
+  return [l[0] * k, l[1] * k, l[2] * k];
+};
+const lookBasis = (d) => {
+  const s = normalize(cross([0, 1, 0], d));
+  return [s, cross(d, s), d];
+};
+const SHADES = 42; // screen colors come in this many shades per channel
+
+const createScene = ({ width: W, height: H, camera: CAM, board: BOARD }, describe) => {
+  const SS = SCENE_SAMPLES;
+  const SW = W * SS;
+  const SH = H * SS;
+  const upB = [0, Math.cos(BOARD.lean), Math.sin(BOARD.lean)];
+  const nB = [0, -Math.sin(BOARD.lean), Math.cos(BOARD.lean)];
+  /* A point on the board: u across from its middle, v up it, o off it. */
   const onBoard = (u, v, o = 0) => [u, BOARD.y + upB[1] * v + nB[1] * o, upB[2] * v + nB[2] * o];
-
-  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  const mix = (a, b, t) => a + (b - a) * t;
-  const mix3 = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
-  const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
-  const hash = (x, y = 0, z = 0) => {
-    const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453;
-    return s - Math.floor(s);
-  };
-  const noise = (x, y) => {
-    const i = Math.floor(x),
-      j = Math.floor(y),
-      u = x - i,
-      v = y - j,
-      s = (t) => t * t * (3 - 2 * t);
-    return mix(mix(hash(i, j), hash(i + 1, j), s(u)), mix(hash(i, j + 1), hash(i + 1, j + 1), s(u)), s(v));
-  };
-  const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
-  let seed = 7;
-  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-
-  /* ---- materials: position in, colour out ---- */
-  const P = Object.fromEntries(
-    Object.entries({
-      grassA: "#7fa045",
-      grassB: "#67893b",
-      grassC: "#94b355",
-      soil: "#5a4032",
-      fenceA: "#8b7a66",
-      fenceB: "#7c6c5a",
-      gap: "#3f362d",
-      siding: "#ddd4c1",
-      sidingLine: "#b9af9c",
-      brick: "#b57f69",
-      brickLine: "#9a6a57",
-      roof: "#77706a",
-      roofB: "#69625d",
-      trim: "#efeae0",
-      glass: "#6f8ea6",
-      plyA: "#d9ab70",
-      plyB: "#cb9a61",
-      plyC: "#dfb47c",
-      seam: "#96683f",
-      timber: "#cf9c6c",
-      matA: "#2f6fc4",
-      matB: "#3a7dd4",
-      black: "#33323b",
-      paveA: "#b99e8a",
-      paveB: "#a98d79",
-      bark: "#4a392e",
-      metal: "#4a4a55",
-      lens: "#fff2c4",
-      post: "#6b5644",
-    }).map(([k, v]) => [k, hex(v)]),
-  );
-  const M = {
-    ground: (x, y, z) => {
-      if (z < -3.35 - 0.25 * noise(x * 1.4, 2)) return P.soil;
-      if (x < -1.95 - 0.55 * (z + 2.2) - 0.5 && z > -2.7)
-        return Math.floor(z * 4) % 2 && hash(Math.floor(x * 3 + Math.floor(z * 4) / 2)) > 0.1 ? P.paveA : P.paveB;
-      const n = noise(x * 1.3, z * 2.6) * 0.7 + noise(x * 5, z * 9) * 0.3;
-      return n > 0.62 ? P.grassC : n > 0.4 ? P.grassA : P.grassB;
-    },
-    fence: (x, y) => {
-      const c = x / 0.17,
-        k = c - Math.floor(c);
-      return k < 0.16 ? P.gap : y > 1.68 ? P.fenceB : hash(Math.floor(c)) > 0.5 ? P.fenceA : P.fenceB;
-    },
-    siding: (x, y) =>
-      y < 2.7 ? ((y / 0.16) % 1 < 0.25 ? P.brickLine : P.brick) : (y / 0.24) % 1 < 0.28 ? P.sidingLine : P.siding,
-    roof: (x, y, z) => ((y / 0.3) % 1 < 0.35 ? P.roofB : P.roof),
-    trim: () => P.trim,
-    glass: () => P.glass,
-    timber: () => P.timber,
-    bark: (x, y, z) => mix3(P.bark, P.post, noise(x * 14, y * 4) * 0.5),
-    metal: () => P.metal,
-    lens: () => P.lens,
-    post: () => P.post,
-    black: () => P.black,
-    mat: (x, y, z) =>
-      y < 0.13 || Math.abs(x) > 1.12 - Math.max(0, 0.14 - Math.min(z + 0.55, 1.9 - z)) * 1.2
-        ? P.black
-        : Math.abs(x) < 0.02
-          ? P.black
-          : noise(x * 1.5 + 4, z * 2) > 0.5
-            ? P.matA
-            : P.matB,
-    ply: (x, y, z) => {
-      const v = y < BOARD.y ? y - BOARD.y : (y - BOARD.y) / upB[1];
-      const row = Math.floor(v / 0.9),
-        col = x > 0 ? 1 : 0;
-      if (Math.abs(x) < 0.013 || (v > 0.1 && v - row * 0.9 < 0.024) || (v < 0 && v > -0.024)) return P.seam;
-      const g = noise(x * 1.7 + row * 9 + col * 5, v * 7 + col * 3);
-      return g > 0.72 ? P.plyB : g < 0.3 ? P.plyC : hash(row, col) > 0.55 ? P.plyC : P.plyA;
-    },
-  };
-  const MATS = Object.keys(M);
-
-  /* ---- geometry ---- */
-  const buildScene = () => {
-    const tris = []; // {a,b,c,n,mat,id,glow}
-    let id = 0;
-    const tri = (a, b, c, mat, o = {}) => {
-      let n = normalize(cross(sub(b, a), sub(c, a)));
-      if (dot(n, sub([0, CAM.y, CAM.z], a)) < 0) n = n.map((v) => -v);
-      tris.push({ a, b, c, n, mat, id: o.id ?? id, glow: o.glow || 0 });
-    };
-    const quad = (a, b, c, d, mat, o) => {
-      tri(a, b, c, mat, o);
-      tri(a, c, d, mat, o);
-    };
-    const box = (x0, x1, y0, y1, z0, z1, mat, o) => {
-      id++;
-      quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], mat, o);
-      quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], mat, o);
-      quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], mat, o);
-      quad([x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0], mat, o);
-      quad([x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], mat, o);
-    };
-    const beam = (p, q, r, mat, r2 = r) => {
-      id++;
-      const d = normalize(sub(q, p)),
-        s = normalize(cross(d, Math.abs(d[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0])),
-        t = cross(d, s);
-      const at = (c, k, i) => {
-        const e = [
-          [1, 1],
-          [1, -1],
-          [-1, -1],
-          [-1, 1],
-        ][i % 4];
-        return c.map((v, j) => v + k * (s[j] * e[0] + t[j] * e[1]));
-      };
-      for (let i = 0; i < 4; i++) quad(at(p, r, i), at(p, r, i + 1), at(q, r2, i + 1), at(q, r2, i), mat);
-    };
-    id++;
-    quad([-16, 0, 1.4], [16, 0, 1.4], [16, 0, -24], [-16, 0, -24], "ground");
-    box(-11, 11, 0, 1.8, -4.55, -4.5, "fence");
-    for (let x = -9.6; x < 10; x += 2.4) box(x, x + 0.13, 0, 1.92, -4.5, -4.42, "post");
-    // left house, seen along its side
-    const window3 = (x0, x1, y0, y1, z, glow) => {
-      box(x0 - 0.12, x1 + 0.12, y0 - 0.12, y1 + 0.12, z, z + 0.04, "trim");
-      box(x0, x1, y0, y1, z + 0.04, z + 0.07, "glass", { glow });
-    };
-    box(-14, -5.2, 0, 5.4, -16, -6.2, "siding");
-    id++;
-    quad([-4.8, 5.3, -5.8], [-4.8, 5.3, -16.4], [-9.6, 8.6, -16.4], [-9.6, 8.6, -5.8], "roof");
-    id++;
-    quad([-4.8, 5.3, -5.8], [-4.8, 5.3, -16.4], [-4.8, 5.05, -16.4], [-4.8, 5.05, -5.8], "trim");
-    for (const [z, y, g] of [
-      [-8.6, 3.4, 1],
-      [-12.6, 3.4, 0],
-      [-8.6, 0.9, 0],
-      [-12.6, 0.9, 2],
-    ]) {
-      box(-5.2, -5.16, y - 0.12, y + 1.42, z - 0.67, z + 0.67, "trim");
-      box(-5.16, -5.12, y, y + 1.3, z - 0.55, z + 0.55, "glass", { glow: g });
-    }
-    // house behind
-    box(-6.6, 5.6, 0, 5.2, -26, -19, "siding");
-    id++;
-    quad([-7.1, 5, -18.5], [6.1, 5, -18.5], [5, 7.6, -22.5], [-6, 7.6, -22.5], "roof");
-    id++;
-    quad([-7, 2.9, -17.6], [6, 2.9, -17.6], [5.8, 3.7, -19], [-6.8, 3.7, -19], "roof");
-    for (const x of [-6.1, 5]) box(x, x + 0.3, 0, 2.9, -18, -17.8, "post");
-    window3(-5.4, -4.2, 3.9, 5, -19, 1);
-    window3(-5.3, -4.4, 0.9, 2.4, -19, 2);
-    window3(4, 4.8, 0.9, 2.4, -19, 1);
-    // climbing wall
-    const h = BOARD.w / 2;
-    box(-h, h, 0.05, BOARD.y, -0.04, 0, "ply");
-    id++;
-    quad(onBoard(-h, 0), onBoard(h, 0), onBoard(h, BOARD.len), onBoard(-h, BOARD.len), "ply");
-    const boardId = id;
-    const cap = [onBoard(-h - 0.03, BOARD.len, 0.02), onBoard(h + 0.03, BOARD.len, 0.02)];
-    id++;
-    quad(cap[0], cap[1], [cap[1][0], cap[1][1] + 0.1, cap[1][2]], [cap[0][0], cap[0][1] + 0.1, cap[0][2]], "timber");
-    for (const s of [-1, 1]) {
-      id++;
-      quad(
-        onBoard(s * h, 0),
-        onBoard(s * h, BOARD.len),
-        onBoard(s * h, BOARD.len, -0.09),
-        onBoard(s * h, 0, -0.09),
-        "timber",
-      );
-      const X = s * (h + 0.05);
-      beam([X + s * 0.17, 0, 0.62], [X, 1.32, 0.36], 0.035, "timber");
-      beam([X + s * 0.17, 0.04, 0.62], [X, 0.04, -0.6], 0.035, "timber");
-      beam([X, 0, -0.5], [X, 2.2, 0.75], 0.04, "timber");
-    }
-    box(-1.25, 1.25, 0, 0.14, -0.55 + 0.6, 1.35, "mat");
-    // tree
-    const limbs = [
-      [[4.6, 0, -3.1], [4.3, 2.2, -3], 0.2, 0.15],
-      [[4.3, 2.2, -3], [3.6, 3.7, -2.8], 0.14, 0.09],
-      [[3.6, 3.7, -2.8], [2.4, 4.3, -2.5], 0.09, 0.05],
-      [[4.3, 2.2, -3], [5.1, 4, -2.8], 0.12, 0.08],
-      [[4.05, 2.8, -2.95], [3, 2.9, -2.6], 0.06, 0.03],
-    ];
-    limbs.forEach(([p, q, r, r2]) => beam(p, q, r, "bark", r2));
-    // floodlights
-    for (const L of LAMPS) {
-      const [x, , z] = L.p,
-        s = Math.sign(x);
-      box(x - 0.03, x + 0.03, 0, 0.3, z - 0.03, z + 0.03, "metal");
-      beam([x - 0.13 * 1, 0.02, z], [x + 0.13, 0.02, z], 0.02, "metal");
-      beam([x - s * 0.02, 0.36, z + 0.03], [x + s * 0.05, 0.31, z + 0.1], 0.115, "metal");
-      beam([x - s * 0.025, 0.365, z + 0.02], [x - s * 0.045, 0.38, z], 0.095, "lens", 0.095);
-    }
-    for (const s of [-1, 1]) beam([s * 4.35, 0, -4.35], [s * 4.35, 2.75, -4.35], 0.045, "post");
-    return { tris, boardId };
-  };
-  const LAMPS = [{ p: [-2.05, 0.4, 0.95] }, { p: [2.05, 0.4, 0.95] }];
-
-  /* ---- foliage: loose leaves, each with a rest place and a colour ---- */
-  const LEAVES = [];
-  const GREENS = ["#2f5a2c", "#3c6f31", "#4f8a3a", "#6da548", "#27492a"].map(hex);
-  const clump = (cx, cy, cz, rx, ry, rz, n, size, sway, tones) => {
-    for (let i = 0; i < n; i++) {
-      const a = rnd() * 6.283,
-        b = Math.acos(2 * rnd() - 1),
-        r = Math.pow(rnd(), 0.4);
-      const d = [Math.sin(b) * Math.cos(a), Math.cos(b), Math.sin(b) * Math.sin(a)];
-      LEAVES.push({
-        p: [cx + d[0] * rx * r, Math.max(0.04, cy + d[1] * ry * r), cz + d[2] * rz * r],
-        n: normalize([d[0] + rnd() - 0.5, d[1] + 0.5, d[2] + 0.5]),
-        s: size * (0.6 + rnd() * 0.8),
-        a: rnd() * 6.283,
-        sway,
-        c: GREENS[tones[Math.floor(rnd() * tones.length)]],
-      });
-    }
-  };
-  [
-    [4.6, 4.3, -3, 1.5, 1, 1.1, 420],
-    [3, 4.4, -2.6, 1.2, 0.7, 0.9, 330],
-    [5.3, 3.1, -2.7, 0.9, 0.9, 0.8, 230],
-    [3.1, 3.15, -2.6, 0.75, 0.45, 0.6, 170],
-    [3.9, 3.7, -2.4, 0.9, 0.6, 0.7, 190],
-  ].forEach((c) => clump(...c, 0.13, 1, [0, 1, 1, 2, 4]));
-  [
-    [-4.3, 0.55, -3.3, 0.85, 0.65, 0.5, 260, [1, 2, 3]],
-    [-2.7, 0.5, -3.7, 0.65, 0.6, 0.4, 170, [0, 1, 4]],
-    [-3.4, 0.3, -2.9, 0.5, 0.35, 0.3, 100, [2, 3]],
-    [2.8, 0.4, -3.6, 0.7, 0.45, 0.4, 170, [1, 2, 0]],
-    [4, 0.35, -3.2, 0.5, 0.4, 0.35, 120, [2, 3]],
-    [4.9, 0.45, -3.4, 0.7, 0.5, 0.4, 150, [0, 1, 2]],
-  ].forEach(([x, y, z, a, b, c, n, t]) => clump(x, y, z, a, b, c, n, 0.1, 0.35, t));
-  // trees past the fence
-  [
-    [6.2, 2.7, -9, 1.6, 1.5, 1, 260],
-    [8, 3, -8, 1.8, 2, 1, 240],
-  ].forEach((c) => clump(...c, 0.24, 0.5, [2, 3, 3]));
-
-  /* ---- drawing triangles ---- */
+  /* World to wall pixels. The third value is 1 / distance: bigger is nearer. */
   const project = (p) => {
     const k = CAM.f / (CAM.z - p[2]);
     return [W / 2 + p[0] * k, CAM.horizon - (p[1] - CAM.y) * k, 1 / (CAM.z - p[2])];
   };
-  const S3 = (p) => {
+  const projectSample = (p) => {
     const q = project(p);
     return [q[0] * SS, q[1] * SS, q[2]];
   };
+  const worldAt = (x, y, inv) => {
+    const d = 1 / inv;
+    return [(((x + 0.5) / SS - W / 2) * d) / CAM.f, CAM.y - (((y + 0.5) / SS - CAM.horizon) * d) / CAM.f, CAM.z - d];
+  };
 
-  let scene, gTri, gInv, gAlb, baseDepth, pick;
-  const setup = () => {
-    scene = buildScene();
-    gTri = new Int32Array(SW * SH).fill(-1);
-    gInv = new Float32Array(SW * SH);
-    gAlb = new Float32Array(SW * SH * 3);
-    scene.tris.forEach((t, i) => {
-      rasterize(...S3(t.a), ...S3(t.b), ...S3(t.c), SW, SH, (k, z) => {
+  /* ---- geometry ---- */
+  const tris = [];
+  let part = 0;
+  const kit = { W, H, CAM, BOARD, onBoard, project };
+  kit.tri = (a, b, c, mat, o = {}) => {
+    let n = normalize(cross(sub(b, a), sub(c, a)));
+    if (dot(n, sub([0, CAM.y, CAM.z], a)) < 0) n = n.map((v) => -v);
+    tris.push({ a, b, c, n, mat, id: part, glow: o.glow, board: !!o.board, holes: !!o.holes });
+  };
+  /* Starts a new object. Edges between objects are kept crisp. */
+  kit.part = () => ++part;
+  kit.quad = (a, b, c, d, mat, o) => {
+    kit.tri(a, b, c, mat, o);
+    kit.tri(a, c, d, mat, o);
+  };
+  kit.box = (x0, x1, y0, y1, z0, z1, mat, o) => {
+    kit.part();
+    kit.quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], mat, o);
+    kit.quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], mat, o);
+    kit.quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], mat, o);
+    kit.quad([x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0], mat, o);
+    kit.quad([x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], mat, o);
+  };
+  /* A square bar from p to q, `r` thick at p and `r2` at q (half-widths). */
+  kit.beam = (p, q, r, mat, r2 = r, o) => {
+    kit.part();
+    const d = normalize(sub(q, p));
+    const s = normalize(cross(d, Math.abs(d[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0]));
+    const t = cross(d, s);
+    const at = (c, k, i) => {
+      const e = [
+        [1, 1],
+        [1, -1],
+        [-1, -1],
+        [-1, 1],
+      ][i % 4];
+      return c.map((v, j) => v + k * (s[j] * e[0] + t[j] * e[1]));
+    };
+    for (let i = 0; i < 4; i++) kit.quad(at(p, r, i), at(p, r, i + 1), at(q, r2, i + 1), at(q, r2, i), mat, o);
+  };
+  /* The climbing face itself. */
+  kit.boardFace = (mat) => {
+    kit.part();
+    const h = BOARD.w / 2;
+    kit.quad(onBoard(-h, 0), onBoard(h, 0), onBoard(h, BOARD.len), onBoard(-h, BOARD.len), mat, {
+      board: true,
+      holes: true,
+    });
+  };
+
+  /* What a wall may provide; see createBackyard for a full example. */
+  const {
+    materials, // name -> (x, y, z) => color
+    build, // () => adds geometry with the kit
+    timeOfDay, // hour -> T. The engine reads T.dir, T.col (sun or moon) and T.amb
+    animate, // (f, T, t, wind) => draws sky and movement; see `f` below
+    lamps = [], // up to 2-3 shadow-casting spotlights
+    sunArea = { center: [0, 1.5, -2], radius: 8.5 }, // what the sun's shadows cover
+    leaves = [], // loose moving flakes: { p, n, s, a, sway, c }
+    bolts = [], // [u, v] of the bolt holes on the board
+    glow = () => null, // (tag, T) => [r, g, b, amount] for surfaces that light up
+    extraLight, // (p, n, T, out) => adds soft light without shadows
+    skyFill = 0.22, // how much more light upward faces get
+    bounce = 0.42, // sunlight bounced off the ground
+    lampSkips = [], // materials that cast no lamp shadow
+    lightSteps = LIGHT_STEPS, // more for plain boards, where each step shows
+    shades = SHADES, // more for dark grays, which would otherwise pick up a tint
+  } = describe(kit);
+  const shadeBytes = Uint8ClampedArray.from({ length: shades + 1 }, (_, i) => (i / shades) * 255);
+  for (const L of lamps) {
+    L.color = L.color || [1, 0.86, 0.6];
+    L.power = L.power || 1.75;
+    L.inner = L.inner || 0.62;
+    L.outer = L.outer || 1.15;
+    L.falloff = L.falloff || 0.16;
+    L.on = L.on || (() => 1);
+  }
+
+  /* ---- the still picture's buffers ---- */
+  build();
+  const gInv = new Float32Array(SW * SH);
+  const pick = new Array(W * H).fill(null);
+  const baseDepth = new Float32Array(W * H);
+  /* Per pixel: where the surface is, which way it faces, its own color. */
+  const makeSurface = () => [new Float32Array(W * H * 3), new Float32Array(W * H * 3), new Float32Array(W * H * 3)];
+  const baseSurface = makeSurface();
+  const surface = makeSurface();
+  const drawStill = () => {
+    const gTri = new Int32Array(SW * SH).fill(-1);
+    tris.forEach((t, i) => {
+      rasterize(...projectSample(t.a), ...projectSample(t.b), ...projectSample(t.c), SW, SH, (k, z) => {
         if (z > gInv[k]) {
           gInv[k] = z;
           gTri[k] = i;
         }
       });
     });
-    baseDepth = new Float32Array(W * H);
-    // One object per pixel keeps edges crisp: `pick` lists the samples of
-    // whichever object covers most of each pixel.
-    pick = new Array(W * H).fill(null);
-    for (let y = 0; y < H; y++)
+    for (let y = 0; y < H; y++) {
       for (let x = 0; x < W; x++) {
         const seen = [];
-        for (let j = 0; j < SS; j++)
+        for (let j = 0; j < SS; j++) {
           for (let i = 0; i < SS; i++) {
-            const sx = x * SS + i,
-              sy = y * SS + j,
-              k = sy * SW + sx;
+            const k = (y * SS + j) * SW + x * SS + i;
             if (gTri[k] < 0) continue;
-            const t = scene.tris[gTri[k]],
-              p = worldAt(sx, sy, gInv[k]);
-            gAlb.set(M[t.mat](...p), k * 3);
-            seen.push({ k, p, t });
+            seen.push({ p: worldAt(x * SS + i, y * SS + j, gInv[k]), z: gInv[k], t: tris[gTri[k]] });
           }
+        }
         if (seen.length * 2 < SS * SS) continue;
-        let best = 0,
-          most = 0;
+        // One object per pixel: whichever covers most of it.
+        let best = 0;
+        let most = 0;
         for (const q of seen) {
           const c = seen.filter((v) => v.t.id === q.t.id).length;
           if (c > most) {
@@ -3682,290 +3540,202 @@ const createYard = () => {
           }
         }
         const o = y * W + x;
-        pick[o] = seen.filter((q) => q.t.id === best);
-        baseDepth[o] = Math.max(...pick[o].map((q) => gInv[q.k]));
+        let list = seen.filter((q) => q.t.id === best);
+        const color = [0, 0, 0];
+        for (const q of list) {
+          const c = materials[q.t.mat](q.p[0], q.p[1], q.p[2]);
+          for (let i = 0; i < 3; i++) color[i] += c[i] / list.length;
+        }
+        baseDepth[o] = Math.max(...list.map((q) => q.z));
+        // Light barely changes across one flat pixel, so one sample will do.
+        if (list.every((q) => q.t.n === list[0].t.n || dot(q.t.n, list[0].t.n) > 0.999)) {
+          const mid = [0, 1, 2].map((i) => list.reduce((sum, q) => sum + q.p[i], 0) / list.length);
+          list = [{ p: mid, t: list[0].t }];
+        }
+        pick[o] = list;
+        baseSurface[0].set(list[0].p, o * 3);
+        baseSurface[1].set(list[0].t.n, o * 3);
+        baseSurface[2].set(color, o * 3);
       }
-    LAMPS.forEach((L) => {
-      L.base = lampMap(L);
-      L.map = L.base.slice();
-    });
-  };
-  const worldAt = (x, y, inv) => {
-    const d = 1 / inv;
-    return [(((x + 0.5) / SS - W / 2) * d) / CAM.f, CAM.y - (((y + 0.5) / SS - CAM.horizon) * d) / CAM.f, CAM.z - d];
+    }
   };
 
   /* ---- shadows: the scene as each light sees it ---- */
-  const basis = (d) => {
-    const s = normalize(cross([0, 1, 0], d));
-    return [s, cross(d, s), d];
-  };
   const leafQuad = (l, off = [0, 0, 0]) => {
-    const s = normalize(cross(l.n, [Math.cos(l.a), 0.3, Math.sin(l.a)])),
-      t = cross(l.n, s),
-      r = l.s / 2,
-      p = [l.p[0] + off[0], l.p[1] + off[1], l.p[2] + off[2]];
+    const s = normalize(cross(l.n, [Math.cos(l.a), 0.3, Math.sin(l.a)]));
+    const t = cross(l.n, s);
+    const r = l.s / 2;
     return [
       [1, 0.2],
       [-0.2, 1],
       [-1, -0.2],
       [0.2, -1],
-    ].map(([i, j]) => [
-      p[0] + r * (s[0] * i + t[0] * j),
-      p[1] + r * (s[1] * i + t[1] * j),
-      p[2] + r * (s[2] * i + t[2] * j),
-    ]);
+    ].map(([i, j]) => [0, 1, 2].map((k) => l.p[k] + off[k] + r * (s[k] * i + t[k] * j)));
   };
-  const SM = 640,
-    SUN_R = 8.5,
-    sunMap = { base: new Float32Array(SM * SM), z: new Float32Array(SM * SM), b: null };
+  const sun = { base: new Float32Array(SUN_MAP * SUN_MAP), z: new Float32Array(SUN_MAP * SUN_MAP), b: null };
+  const sunAt = (p) => {
+    const q = sub(p, sunArea.center);
+    const k = SUN_MAP / 2 / sunArea.radius;
+    return [dot(q, sun.b[0]) * k + SUN_MAP / 2, dot(q, sun.b[1]) * k + SUN_MAP / 2, dot(q, sun.b[2])];
+  };
+  const keepNearest = (map) => (k, z) => {
+    if (z > map[k]) map[k] = z;
+  };
   const drawSunMap = (dir) => {
-    sunMap.base.fill(-1e9);
-    const b = (sunMap.b = basis(dir));
-    const at = (sunMap.at = (p) => {
-      const q = [p[0], p[1] - 1.5, p[2] + 2];
-      return [((dot(q, b[0]) / SUN_R + 1) * SM) / 2, ((dot(q, b[1]) / SUN_R + 1) * SM) / 2, dot(q, b[2])];
-    });
-    const put = (p, q, r) =>
-      rasterize(...at(p), ...at(q), ...at(r), SM, SM, (k, z) => {
-        if (z > sunMap.base[k]) sunMap.base[k] = z;
-      });
-    scene.tris.forEach((t) => put(t.a, t.b, t.c));
-    LEAVES.forEach((l) => {
+    sun.base.fill(-1e9);
+    sun.b = lookBasis(dir);
+    const keep = keepNearest(sun.base);
+    const put = (a, b, c) => rasterize(...sunAt(a), ...sunAt(b), ...sunAt(c), SUN_MAP, SUN_MAP, keep);
+    tris.forEach((t) => put(t.a, t.b, t.c));
+    leaves.forEach((l) => {
       const q = leafQuad(l);
       put(q[0], q[1], q[2]);
       put(q[0], q[2], q[3]);
     });
   };
   const inSun = (p, n) => {
-    const b = sunMap.b,
-      q = [p[0] + n[0] * 0.03, p[1] - 1.5 + n[1] * 0.03, p[2] + 2 + n[2] * 0.03];
-    const x = Math.floor(((dot(q, b[0]) / SUN_R + 1) * SM) / 2),
-      y = Math.floor(((dot(q, b[1]) / SUN_R + 1) * SM) / 2);
-    if (x < 0 || y < 0 || x >= SM || y >= SM) return 1;
-    return sunMap.z[y * SM + x] > dot(q, b[2]) + 0.035 ? 0 : 1;
+    const q = sunAt([p[0] + n[0] * 0.03, p[1] + n[1] * 0.03, p[2] + n[2] * 0.03]);
+    const x = Math.floor(q[0]);
+    const y = Math.floor(q[1]);
+    if (x < 0 || y < 0 || x >= SUN_MAP || y >= SUN_MAP) return true;
+    return sun.z[y * SUN_MAP + x] <= q[2] + 0.035;
   };
-  const LM = 384,
-    LF = LM * 0.42;
-  const lampMap = (L) => {
-    const z = new Float32Array(LM * LM),
-      b = (L.b = basis(normalize(sub(L.p, [-L.p[0] * 0.12, 1.75, 0.45]))));
-    const at = (p) => {
-      const q = sub(p, L.p),
-        d = -dot(q, b[2]);
-      return d < 0.25 ? null : [LM / 2 + (dot(q, b[0]) / d) * LF, LM / 2 + (dot(q, b[1]) / d) * LF, 1 / d];
+  const LF = LAMP_MAP * 0.42;
+  const drawLampMap = (L) => {
+    const b = lookBasis(normalize(sub(L.p, L.aim)));
+    L.at = (p) => {
+      const q = sub(p, L.p);
+      const d = -dot(q, b[2]);
+      return d < 0.25 ? null : [LAMP_MAP / 2 + (dot(q, b[0]) / d) * LF, LAMP_MAP / 2 + (dot(q, b[1]) / d) * LF, 1 / d];
     };
-    L.at = at;
-    scene.tris.forEach((t) => {
-      if (t.mat === "metal" || t.mat === "lens" || t.mat === "timber") return;
-      const p = at(t.a),
-        q = at(t.b),
-        r = at(t.c);
-      if (p && q && r)
-        rasterize(...p, ...q, ...r, LM, LM, (k, v) => {
-          if (v > z[k]) z[k] = v;
-        });
+    L.base = new Float32Array(LAMP_MAP * LAMP_MAP);
+    L.map = new Float32Array(LAMP_MAP * LAMP_MAP);
+    const keep = keepNearest(L.base);
+    tris.forEach((t) => {
+      if (lampSkips.includes(t.mat)) return;
+      const [p, q, r] = [L.at(t.a), L.at(t.b), L.at(t.c)];
+      if (p && q && r) rasterize(...p, ...q, ...r, LAMP_MAP, LAMP_MAP, keep);
     });
-    return z;
   };
   const fromLamp = (L, p, n) => {
-    const d = sub(L.p, p),
-      r = Math.hypot(...d),
-      facing = (n[0] * d[0] + n[1] * d[1] + n[2] * d[2]) / r;
+    const d = sub(L.p, p);
+    const r = Math.hypot(d[0], d[1], d[2]);
+    const facing = dot(n, d) / r;
     if (facing <= 0) return 0;
     const q = L.at([p[0] + n[0] * 0.02, p[1] + n[1] * 0.02, p[2] + n[2] * 0.02]);
     if (!q) return 0;
-    const cone = 1 - smoothstep(0.62, 1.15, Math.hypot(q[0] - LM / 2, q[1] - LM / 2) / LF);
+    const cone = 1 - smoothstep(L.inner, L.outer, Math.hypot(q[0] - LAMP_MAP / 2, q[1] - LAMP_MAP / 2) / LF);
     if (cone <= 0) return 0;
-    const x = Math.floor(q[0]),
-      y = Math.floor(q[1]);
-    if (x >= 0 && y >= 0 && x < LM && y < LM && 1 / L.map[y * LM + x] < 1 / q[2] - 0.03) return 0;
-    return (cone * Math.pow(facing, 0.7) * 1.75) / (1 + 0.16 * r * r);
+    const x = Math.floor(q[0]);
+    const y = Math.floor(q[1]);
+    if (x >= 0 && y >= 0 && x < LAMP_MAP && y < LAMP_MAP && 1 / L.map[y * LAMP_MAP + x] < 1 / q[2] - 0.03) return 0;
+    return (cone * Math.pow(facing, 0.7) * L.power) / (1 + L.falloff * r * r);
   };
 
-  /* ---- time of day ---- */
-  const DAY = [
-    [0, "#0a1030", "#1d2856", [0.17, 0.21, 0.38]],
-    [4.8, "#0c1336", "#26305f", [0.18, 0.22, 0.39]],
-    [5.7, "#33417f", "#d9826a", [0.36, 0.34, 0.47]],
-    [6.5, "#6a8fcb", "#ffc46b", [0.55, 0.47, 0.45]],
-    [7.8, "#74afe6", "#ffe7ae", [0.62, 0.58, 0.54]],
-    [9.5, "#62a9e8", "#cfe9f5", [0.64, 0.67, 0.7]],
-    [15.5, "#62a9e8", "#d3e9f2", [0.64, 0.67, 0.7]],
-    [17, "#6f9fd8", "#ffd591", [0.6, 0.55, 0.5]],
-    [18, "#5b5fa3", "#ff8a4c", [0.46, 0.37, 0.42]],
-    [18.9, "#2a2a63", "#a7526f", [0.28, 0.25, 0.4]],
-    [20, "#0d1438", "#28305f", [0.18, 0.22, 0.39]],
-    [24, "#0a1030", "#1d2856", [0.17, 0.21, 0.38]],
-  ].map(([t, a, b, c]) => ({ t, top: hex(a), low: hex(b), amb: c }));
-  const RISE = 6,
-    SET = 18.2;
-  const timeOfDay = (h) => {
-    let i = 0;
-    while (DAY[i + 1].t < h) i++;
-    const a = DAY[i],
-      b = DAY[i + 1],
-      t = (h - a.t) / (b.t - a.t);
-    const up = (h - RISE) / (SET - RISE),
-      day = up > 0 && up < 1,
-      m = day ? up : ((h - SET + 24) % 24) / (24 - SET + RISE);
-    const ang = Math.PI * clamp(m, 0.04, 0.96),
-      el = Math.sin(ang);
-    const dir = normalize([-Math.cos(ang) * 1.05, 0.12 + el * 0.95, 0.62]);
-    const edge = clamp(Math.min(m, 1 - m) / 0.06);
-    const col = day
-      ? mix3([1.0, 0.5, 0.22], [0.72, 0.68, 0.58], smoothstep(0.05, 0.6, el)).map((v) => v * edge)
-      : [0.1, 0.13, 0.22].map((v) => v * edge);
-    const lamps = h < 12 ? 1 - smoothstep(5.6, 6.3, h) : smoothstep(17.8, 18.5, h);
-    return {
-      h,
-      top: mix3(a.top, b.top, t),
-      low: mix3(a.low, b.low, t),
-      amb: mix3(a.amb, b.amb, t),
-      dir,
-      col,
-      lamps,
-      day,
-      m,
-      night: h < 12 ? 1 - smoothstep(4.8, 6, h) : smoothstep(18.4, 20, h),
-    };
-  };
-
-  const LAMP_COL = [1.0, 0.86, 0.6];
+  /* Light arriving at a point: sky, bounce, sun, lamps. */
   const lit = (p, n, T) => {
-    const k = 0.78 + 0.22 * n[1],
-      b = 0.42 * (0.55 - 0.45 * n[1]) * (T.day ? 1 : 0.3);
-    // sky light from above, plus sunlight bounced up off the ground
+    const k = 1 - skyFill + skyFill * n[1];
+    const b = bounce * (0.55 - 0.45 * n[1]) * (T.day === false ? 0.3 : 1);
     const out = [T.amb[0] * k + T.col[0] * b, T.amb[1] * k + T.col[1] * b, T.amb[2] * k + T.col[2] * b * 0.85];
     const s = dot(n, T.dir);
     if (s > 0 && inSun(p, n)) for (let i = 0; i < 3; i++) out[i] += T.col[i] * s;
-    if (T.lamps > 0) {
-      let v = 0;
-      for (const L of LAMPS) v += fromLamp(L, p, n);
-      for (let i = 0; i < 3; i++) out[i] += LAMP_COL[i] * v * T.lamps;
-      let g = 0;
-      for (const b of STRING_GLOW) {
-        const d = sub(b, p),
-          r2 = dot(d, d);
-        g += (0.24 * (0.4 + 0.6 * Math.max(0, dot(n, d) / Math.sqrt(r2)))) / (0.35 + r2);
-      }
-      out[0] += g * T.lamps;
-      out[1] += g * 0.66 * T.lamps;
-      out[2] += g * 0.28 * T.lamps;
+    for (const L of lamps) {
+      if (L.level <= 0) continue;
+      const v = fromLamp(L, p, n) * L.level;
+      for (let i = 0; i < 3; i++) out[i] += L.color[i] * v;
     }
+    if (extraLight) extraLight(p, n, T, out);
     return out;
   };
-  /* Steps the light instead of blending it, so it reads as a limited palette. */
-  const STEPS = 9;
-  const step = (l) => {
-    const m = Math.max(l[0], l[1], l[2], 1e-4),
-      q = Math.max(1, Math.round(Math.sqrt(m) * STEPS)) / STEPS,
-      k = (q * q) / m;
-    return [l[0] * k, l[1] * k, l[2] * k];
-  };
-
-  const strand = (a, b, n, sag) =>
-    Array.from({ length: n }, (_, i) => {
-      const t = (i + 0.5) / n,
-        p = mix3(a, b, t);
-      p[1] -= sag * 4 * t * (1 - t);
-      return p;
-    });
-  const STRANDS = [-1, 1].map((s) => [[s * 1.27, 2.7, 1.13], [s * 4.35, 2.72, -4.35], 11, 0.4]);
-  const BULBS = STRANDS.flatMap((s) => strand(...s));
-  const WIRES = STRANDS.flatMap(([a, b, n, sag]) => strand(a, b, 90, sag));
-  const STRING_GLOW = BULBS.filter((_, i) => i % 3 === 1);
 
   /* ---- holds ----
-   A hold in the scene keeps, for every sample it covers, where that is and
-   which way it faces, so it can be lit like everything else. */
-  const HOLD_CELLS = 26; // holds are ~10-25 px wide here, so a coarse mesh is plenty
-  const sceneMeshes = {};
+     A hold in the scene keeps, for every sample it covers, where that is and
+     which way it faces, so it can be lit like everything else. */
+  const meshes = {};
+  /* Where the line of sight through a sample meets the board's plane, `out` off it. */
   const boardHit = (sx, sy, out) => {
-    // Where the line of sight through this sample meets the board's plane, `out` metres off it.
-    const d = [(sx / SS - W / 2) / CAM.f, -(sy / SS - CAM.horizon) / CAM.f, -1],
-      eye = [0, CAM.y, CAM.z];
+    const d = [(sx / SS - W / 2) / CAM.f, -(sy / SS - CAM.horizon) / CAM.f, -1];
+    const eye = [0, CAM.y, CAM.z];
     const k = dot(sub(onBoard(0, 0, out), eye), nB) / dot(d, nB);
     return [d[0] * k, eye[1] + d[1] * k, eye[2] - k];
   };
   /* Draws a 3D hold centred on pixel (cx, cy). Same result shape as renderHold. */
   const renderModelHold = (model, id, metres, cx, cy, rot) => {
-    const mesh = (sceneMeshes[id] = sceneMeshes[id] || meshFromHeight(model.height, HOLD_CELLS)),
-      k = metres / mesh.width;
-    const c = boardHit((cx + 0.5) * SS, (cy + 0.5) * SS, 0),
-      cos = Math.cos((rot * Math.PI) / 180),
-      sin = Math.sin((rot * Math.PI) / 180);
-    const n = mesh.points.length / 3,
-      world = [],
-      flat = [],
-      used = new Uint8Array(n);
+    const mesh = (meshes[id] = meshes[id] || meshFromHeight(model.height, HOLD_CELLS));
+    const k = metres / mesh.width;
+    const c = boardHit((cx + 0.5) * SS, (cy + 0.5) * SS, 0);
+    const cos = Math.cos((rot * Math.PI) / 180);
+    const sin = Math.sin((rot * Math.PI) / 180);
+    const count = mesh.points.length / 3;
+    const world = [];
+    const flat = [];
+    const used = new Uint8Array(count);
     mesh.triangles.forEach((i) => (used[i] = 1));
     let x0 = Infinity,
       y0 = Infinity,
       x1 = -Infinity,
       y1 = -Infinity;
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < count; i++) {
       if (!used[i]) continue;
-      const mx = mesh.points[i * 3] * k,
-        my = mesh.points[i * 3 + 1] * k,
-        mz = mesh.points[i * 3 + 2] * k + 0.002;
-      const u = mx * cos + my * sin,
-        v = my * cos - mx * sin;
+      const mx = mesh.points[i * 3] * k;
+      const my = mesh.points[i * 3 + 1] * k;
+      const mz = mesh.points[i * 3 + 2] * k + 0.002;
+      const u = mx * cos + my * sin;
+      const v = my * cos - mx * sin;
       world[i] = [c[0] + u, c[1] + upB[1] * v + nB[1] * mz, c[2] + upB[2] * v + nB[2] * mz];
-      const q = (flat[i] = S3(world[i]));
+      const q = (flat[i] = projectSample(world[i]));
       x0 = Math.min(x0, q[0]);
       x1 = Math.max(x1, q[0]);
       y0 = Math.min(y0, q[1]);
       y1 = Math.max(y1, q[1]);
     }
-    const left = Math.floor(x0 / SS),
-      top = Math.floor(y0 / SS),
-      w = Math.ceil(x1 / SS) - left,
-      h = Math.ceil(y1 / SS) - top,
-      sw = w * SS,
-      sh = h * SS;
-    const inv = new Float32Array(sw * sh),
-      face = new Int32Array(sw * sh).fill(-1),
-      normals = [],
-      tris = [];
+    const left = Math.floor(x0 / SS);
+    const top = Math.floor(y0 / SS);
+    const w = Math.ceil(x1 / SS) - left;
+    const h = Math.ceil(y1 / SS) - top;
+    const sw = w * SS;
+    const sh = h * SS;
+    const inv = new Float32Array(sw * sh);
+    const face = new Int32Array(sw * sh).fill(-1);
+    const normals = [];
+    const holdTris = [];
+    const local = (q) => [q[0] - left * SS, q[1] - top * SS, q[2]];
     for (let t = 0; t < mesh.triangles.length; t += 3) {
-      const [a, b, d] = [mesh.triangles[t], mesh.triangles[t + 1], mesh.triangles[t + 2]],
-        A = world[a],
-        B = world[b],
-        C3 = world[d];
-      let m = normalize(cross(sub(B, A), sub(C3, A)));
-      if (dot(m, nB) < 0) m = m.map((v) => -v);
-      const f = normals.push(m) - 1;
-      tris.push([A, B, C3]);
-      const at = (q) => [q[0] - left * SS, q[1] - top * SS, q[2]];
-      rasterize(...at(flat[a]), ...at(flat[b]), ...at(flat[d]), sw, sh, (o, z) => {
+      const [i, j, l] = [mesh.triangles[t], mesh.triangles[t + 1], mesh.triangles[t + 2]];
+      let n = normalize(cross(sub(world[j], world[i]), sub(world[l], world[i])));
+      if (dot(n, nB) < 0) n = n.map((v) => -v);
+      const f = normals.push(n) - 1;
+      holdTris.push([world[i], world[j], world[l]]);
+      rasterize(...local(flat[i]), ...local(flat[j]), ...local(flat[l]), sw, sh, (o, z) => {
         if (z > inv[o]) {
           inv[o] = z;
           face[o] = f;
         }
       });
     }
-    const data = new Uint8ClampedArray(w * h * 4),
-      samples = new Array(w * h),
-      color = model.ramp[4];
-    for (let y = 0; y < h; y++)
+    const data = new Uint8ClampedArray(w * h * 4);
+    const samples = new Array(w * h);
+    for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const list = [];
-        for (let j = 0; j < SS; j++)
+        for (let j = 0; j < SS; j++) {
           for (let i = 0; i < SS; i++) {
             const o = (y * SS + j) * sw + x * SS + i;
-            if (face[o] >= 0)
-              list.push({ p: worldAt(left * SS + x * SS + i, top * SS + y * SS + j, inv[o]), n: normals[face[o]] });
+            if (face[o] < 0) continue;
+            list.push({ p: worldAt((left + x) * SS + i, (top + y) * SS + j, inv[o]), n: normals[face[o]] });
           }
+        }
         if (list.length * 2 < SS * SS) continue;
-        data.set([...color, 255], (y * w + x) * 4);
+        data.set([...model.ramp[4], 255], (y * w + x) * 4);
         samples[y * w + x] = list;
       }
+    }
     const cut = trimRender({ left, top, w, h, data, shadow: null });
     const kept = Array.from(
       { length: cut.w * cut.h },
-      (_, i) => samples[(Math.floor(i / cut.w) + cut.top - top) * w + (i % cut.w) + cut.left - left],
+      (_, i) => samples[(Math.floor(i / cut.w) + cut.top - top) * w + (i % cut.w) + cut.left - left]
     );
+    const thin = (Math.min(mesh.width, mesh.height) * k * CAM.f) / (CAM.z - c[2]) < THIN_HOLD_PX;
     return {
       left: cut.left,
       top: cut.top,
@@ -3973,9 +3743,9 @@ const createYard = () => {
       h: cut.h,
       data: cut.data,
       samples: kept,
-      tris,
+      tris: holdTris,
       modelled: true,
-      thin: (Math.min(mesh.width, mesh.height) * k * CAM.f) / (CAM.z - c[2]) < THIN_HOLD_PX,
+      thin,
     };
   };
   /* Flat art gets a place in the scene too: a cut-out standing off the board. */
@@ -3984,28 +3754,28 @@ const createYard = () => {
     r.samples = new Array(r.w * r.h);
     r.tris = [];
     const out = r.w > 40 ? 0.12 : 0.045;
-    for (let y = 0; y < r.h; y++)
+    for (let y = 0; y < r.h; y++) {
       for (let x = 0; x < r.w; x++) {
         if (!r.data[(y * r.w + x) * 4 + 3]) continue;
-        const X = (r.left + x) * SS,
-          Y = (r.top + y) * SS;
+        const X = (r.left + x) * SS;
+        const Y = (r.top + y) * SS;
         r.samples[y * r.w + x] = [{ p: boardHit(X + SS / 2, Y + SS / 2, out), n: nB }];
-        const a = boardHit(X, Y, out),
-          b = boardHit(X + SS, Y, out),
-          c = boardHit(X + SS, Y + SS, out),
-          d = boardHit(X, Y + SS, out);
+        const [a, b] = [boardHit(X, Y, out), boardHit(X + SS, Y, out)];
+        const [c, d] = [boardHit(X + SS, Y + SS, out), boardHit(X, Y + SS, out)];
         r.tris.push([a, b, c], [a, c, d]);
       }
+    }
     return r;
   };
+  /* Calls each(pixel, lit color, sample, own color) for a hold's pixels. */
   const holdPixels = (r, T, each) => {
     const has = (x, y) => x >= 0 && y >= 0 && x < r.w && y < r.h && r.samples[y * r.w + x];
-    for (let y = 0; y < r.h; y++)
+    for (let y = 0; y < r.h; y++) {
       for (let x = 0; x < r.w; x++) {
-        const list = r.samples[y * r.w + x],
-          X = r.left + x,
-          Y = r.top + y,
-          o = (y * r.w + x) * 4;
+        const list = r.samples[y * r.w + x];
+        const X = r.left + x;
+        const Y = r.top + y;
+        const o = (y * r.w + x) * 4;
         if (!list || X < 0 || Y < 0 || X >= W || Y >= H) continue;
         const L = [0, 0, 0];
         for (const q of list) {
@@ -4013,218 +3783,182 @@ const createYard = () => {
           for (let i = 0; i < 3; i++) L[i] += l[i] / list.length;
         }
         let edge = 1;
-        if (r.modelled && !(has(x, y + 1) && has(x, y - 1) && has(x + 1, y) && has(x - 1, y)))
+        if (r.modelled && !(has(x, y + 1) && has(x, y - 1) && has(x + 1, y) && has(x - 1, y))) {
           edge = has(x, y + 1) ? (r.thin ? 1 : 0.68) : r.thin ? 0.6 : 0.42;
+        }
+        const own = [0, 1, 2].map((i) => (r.data[o + i] / 255) * edge);
         each(
           Y * W + X,
-          step(L).map((v, i) => (v * edge * r.data[o + i]) / 255),
-          list[0].p,
+          stepLight(L, lightSteps).map((v, i) => v * own[i]),
+          list[0],
+          own
         );
       }
+    }
   };
 
-  /* Everything that stands still, lit for one moment. With `boardOnly`, the
-   rest of the yard is kept: moving a hold can't change it. */
-  const still = new Float32Array(W * H * 3),
-    lowDepth = new Float32Array(W * H);
-  const HOLES = [];
-  for (let v = 0.09; v < BOARD.len; v += 0.127)
-    for (let u = -1.14; u < 1.2; u += 0.127) {
-      const q = project(onBoard(u, v));
-      HOLES.push(Math.floor(q[1]) * W + Math.floor(q[0]));
-    }
-  const lightStill = (T, holds, boardOnly) => {
+  /* ---- everything that stands still, lit for one moment ----
+     With `boardOnly`, the rest of the scene is kept: moving a hold can't
+     change it. Done a few rows at a time, so the clock moving on never
+     freezes the app. */
+  const still = new Float32Array(W * H * 3);
+  const draft = new Float32Array(W * H * 3); // the next `still`, shown only once complete
+  const depthStill = new Float32Array(W * H);
+  const boltPixels = bolts.map(([u, v]) => {
+    const q = project(onBoard(u, v));
+    return Math.floor(q[1]) * W + Math.floor(q[0]);
+  });
+  function* lightInSteps(T, holds, boardOnly) {
+    lamps.forEach((L) => (L.level = L.on(T)));
+    draft.set(still);
     if (!boardOnly) drawSunMap(T.dir);
-    sunMap.z.set(sunMap.base);
-    LAMPS.forEach((L) => L.map.set(L.base));
-    const keep = (map) => (k, z) => {
-      if (z > map[k]) map[k] = z;
-    };
-    const onSun = keep(sunMap.z),
-      onLamp = LAMPS.map((L) => keep(L.map));
+    sun.z.set(sun.base);
+    lamps.forEach((L) => L.map.set(L.base));
+    const onSun = keepNearest(sun.z);
+    const onLamp = lamps.map((L) => keepNearest(L.map));
     holds.forEach((r) =>
       placeFlat(r).tris.forEach(([a, b, c]) => {
-        rasterize(...sunMap.at(a), ...sunMap.at(b), ...sunMap.at(c), SM, SM, onSun);
-        LAMPS.forEach((L, i) => {
-          const p = L.at(a),
-            q = L.at(b),
-            s = L.at(c);
-          if (p && q && s) rasterize(...p, ...q, ...s, LM, LM, onLamp[i]);
+        rasterize(...sunAt(a), ...sunAt(b), ...sunAt(c), SUN_MAP, SUN_MAP, onSun);
+        lamps.forEach((L, i) => {
+          if (L.level <= 0) return;
+          const [p, q, s] = [L.at(a), L.at(b), L.at(c)];
+          if (p && q && s) rasterize(...p, ...q, ...s, LAMP_MAP, LAMP_MAP, onLamp[i]);
         });
-      }),
+      })
     );
-    const evening = T.h > 23 || T.h < 5 ? 0 : T.night;
-    lowDepth.set(baseDepth);
+    yield;
     for (let o = 0; o < W * H; o++) {
-      if (!pick[o] || (boardOnly && pick[o][0].t.mat !== "ply")) continue;
-      const L = [0, 0, 0],
-        A = [0, 0, 0],
-        n = pick[o].length,
-        { glow, mat } = pick[o][0].t;
-      for (const { k, p, t } of pick[o]) {
+      if (o % (W * LIGHT_ROWS) === 0) yield;
+      const list = pick[o];
+      if (!list || (boardOnly && !list[0].t.board)) continue;
+      const L = [0, 0, 0];
+      for (const { p, t } of list) {
         const l = lit(p, t.n, T);
-        for (let i = 0; i < 3; i++) {
-          L[i] += l[i] / n;
-          A[i] += gAlb[k * 3 + i] / n;
-        }
+        for (let i = 0; i < 3; i++) L[i] += l[i] / list.length;
       }
-      let c = step(L).map((v, i) => v * A[i]);
-      if (glow) c = mix3(c, [1, 0.78, 0.4], 0.92 * (glow === 1 ? evening : T.night * 0.85));
-      if (mat === "lens") c = mix3(c, [1, 0.97, 0.82], T.lamps);
-      still.set(c, o * 3);
+      let c = stepLight(L, lightSteps).map((v, i) => v * baseSurface[2][o * 3 + i]);
+      const g = list[0].t.glow && glow(list[0].t.glow, T);
+      if (g) c = mix3(c, g, g[3]);
+      draft.set(c, o * 3);
     }
-    for (const o of HOLES)
-      if (pick[o] && pick[o][0].t.id === scene.boardId) for (let i = 0; i < 3; i++) still[o * 3 + i] *= 0.3;
+    yield;
+    depthStill.set(baseDepth);
+    surface.forEach((s, i) => s.set(baseSurface[i]));
+    for (const o of boltPixels) {
+      if (!pick[o] || !pick[o][0].t.holes) continue;
+      for (let i = 0; i < 3; i++) {
+        draft[o * 3 + i] *= 0.3;
+        surface[2][o * 3 + i] *= 0.3;
+      }
+    }
     holds.forEach((r) =>
-      holdPixels(r, T, (o, c, p) => {
-        still.set(c, o * 3);
-        lowDepth[o] = Math.max(lowDepth[o], 1 / (CAM.z - p[2]));
-      }),
+      holdPixels(r, T, (o, c, q, own) => {
+        draft.set(c, o * 3);
+        depthStill[o] = Math.max(depthStill[o], 1 / (CAM.z - q.p[2]));
+        surface[0].set(q.p, o * 3);
+        surface[1].set(q.n, o * 3);
+        surface[2].set(own, o * 3);
+      })
     );
-    if (!boardOnly)
-      LEAVES.forEach((l) => {
-        l.lit = step(lit(l.p, l.n, T)).map((v, i) => v * l.c[i]);
-      });
+    still.set(draft);
+    if (!boardOnly) leaves.forEach((l) => (l.lit = stepLight(lit(l.p, l.n, T), lightSteps).map((v, i) => v * l.c[i])));
+  }
+  const lightStill = (T, holds, boardOnly) => {
+    for (const _ of lightInSteps(T, holds, boardOnly));
   };
 
-  /* ---- one frame ---- */
-  const frame = new Float32Array(W * H * 3),
-    depth = new Float32Array(W * H);
-  const FALL = Array.from({ length: 16 }, (_, i) => ({
-    s: hash(i, 3),
-    x: 2.2 + hash(i) * 3.2,
-    z: -3.4 + hash(i, 1) * 3.6,
-    c: i % 4 ? (i % 3 ? hex("#8fae45") : hex("#c9a23a")) : hex("#5f8a3a"),
-  }));
+  /* ---- one frame ----
+     `f` is what a wall's animate() draws with. Colors are 0-1. */
+  const frame = new Float32Array(W * H * 3);
+  const depth = new Float32Array(W * H);
+  const f = {
+    W,
+    H,
+    frame,
+    project,
+    /* True where nothing solid stands, so the sky shows. */
+    isSky: (o) => !pick[o],
+    /* True where nothing at all has been drawn in front yet. */
+    isClear: (o) => !pick[o] && depth[o] === 0,
+    /* Paints one pixel, no depth check. */
+    pixel: (x, y, c, a = 1) => {
+      if (x < 0 || y < 0 || x >= W || y >= H) return;
+      const o = (y * W + x) * 3;
+      for (let i = 0; i < 3; i++) frame[o + i] = lerp(frame[o + i], c[i], a);
+    },
+    /* Paints the pixel a world point lands on, unless something hides it. */
+    point: (p, c, a = 1) => {
+      const q = project(p);
+      const x = Math.floor(q[0]);
+      const y = Math.floor(q[1]);
+      if (x < 0 || y < 0 || x >= W || y >= H || q[2] < depth[y * W + x]) return;
+      f.pixel(x, y, c, a);
+    },
+    /* Whether a world point can be seen. */
+    visible: (p) => {
+      const q = project(p);
+      const x = Math.floor(q[0]);
+      const y = Math.floor(q[1]);
+      return x >= 0 && y >= 0 && x < W && y < H && q[2] >= depth[y * W + x];
+    },
+    /* A soft stepped halo, `r` pixels wide, added over everything. */
+    halo: (p, r, c, a) => {
+      const q = project(p);
+      for (let y = Math.max(0, Math.floor(q[1] - r)); y <= Math.min(H - 1, q[1] + r); y++) {
+        for (let x = Math.max(0, Math.floor(q[0] - r)); x <= Math.min(W - 1, q[0] + r); x++) {
+          const d = Math.hypot(x + 0.5 - q[0], y + 0.5 - q[1]) / r;
+          if (d >= 1) continue;
+          const k = (a * Math.ceil((1 - d) * 3)) / 3;
+          for (let i = 0; i < 3; i++) frame[(y * W + x) * 3 + i] += c[i] * k;
+        }
+      }
+    },
+    /* Fills a world-space triangle, hidden by whatever is in front. */
+    tri: (a, b, c, color) => {
+      rasterize(...project(a), ...project(b), ...project(c), W, H, (o, z) => {
+        if (z <= depth[o]) return;
+        depth[o] = z;
+        frame.set(color, o * 3);
+      });
+    },
+    /* Adds moving light to solid surfaces, holds included, without shadows:
+       fn(x, y, z, nx, ny, nz) returns a color or null. Cheap enough for one
+       or two passes a frame. */
+    addLight: (fn) => {
+      const [pos, nrm, own] = surface;
+      for (let o = 0; o < W * H; o++) {
+        if (!pick[o]) continue;
+        const i = o * 3;
+        const l = fn(pos[i], pos[i + 1], pos[i + 2], nrm[i], nrm[i + 1], nrm[i + 2]);
+        if (!l) continue;
+        for (let k = 0; k < 3; k++) frame[i + k] += own[i + k] * l[k];
+      }
+    },
+    drawLeaves: (offset) => {
+      for (const l of leaves) {
+        const q = leafQuad(l, offset(l));
+        f.tri(q[0], q[1], q[2], l.lit);
+        f.tri(q[0], q[2], q[3], l.lit);
+      }
+    },
+  };
   const drawFrame = (T, t, wind) => {
-    const dot1 = (p, c, a = 1) => {
-      const q = project(p),
-        x = Math.floor(q[0]),
-        y = Math.floor(q[1]),
-        o = y * W + x;
-      if (x < 0 || y < 0 || x >= W || y >= H || q[2] < depth[o]) return;
-      for (let i = 0; i < 3; i++) frame[o * 3 + i] = mix(frame[o * 3 + i], c[i], a);
-    };
     frame.set(still);
-    depth.set(lowDepth);
-    const drift = t * 0.35 * (0.4 + wind),
-      sunX = 120 - Math.cos(Math.PI * T.m) * 150,
-      sunY = 72 - Math.sin(Math.PI * T.m) * 66;
-    const cloudLit = mix3(T.low, [1, 1, 1], 0.55 * (1 - T.night)),
-      cloudDim = mix3(T.top, T.low, 0.55);
-    for (let y = 0; y < 90; y++)
-      for (let x = 0; x < W; x++) {
-        const o = y * W + x;
-        if (pick[o]) continue;
-        let c = mix3(T.top, T.low, Math.round(Math.pow(clamp(y / 62), 1.2) * 12) / 12);
-        const r = Math.hypot(x - sunX, y - sunY);
-        if (T.day) {
-          if (r < 26) c = mix3(c, [1, 0.9, 0.62], r < 14 ? 0.4 : 0.2);
-          if (r < 6) c = [1, 0.97, 0.8];
-        } else {
-          if (T.night > 0.3 && hash(x, y) > 0.985)
-            c = mix3(c, [1, 1, 1], T.night * (0.45 + 0.4 * Math.sin(t * 2 + x * 7 + y)));
-          if (r < 5.5) c = Math.hypot(x - sunX + 2.4, y - sunY - 1) < 4.6 ? c : [0.95, 0.95, 0.85];
-        }
-        const n = noise((x + drift) * 0.035, y * 0.11) * 0.65 + noise((x + drift) * 0.1, y * 0.26 + 9) * 0.35;
-        if (n > 0.6) c = mix3(c, n > 0.68 ? cloudLit : cloudDim, 0.8 - 0.55 * T.night);
-        frame.set(c, o * 3);
-      }
-    for (const w of WIRES)
-      dot1(
-        w,
-        P.gap.map((v) => v * T.amb[0]),
-        0.7,
-      );
-    // leaves
-    const gust = wind * (0.55 + 0.45 * Math.sin(t * 0.6) * Math.sin(t * 0.23 + 1));
-    for (const l of LEAVES) {
-      const k = l.sway * gust,
-        ph = t * 2.1 - l.p[0] * 0.9 + l.p[1] * 0.4,
-        off = [k * (0.1 * Math.sin(ph) + 0.035 * Math.sin(t * 6 + l.a * 3)), k * 0.035 * Math.sin(ph * 1.7 + l.a), 0];
-      const q = leafQuad(l, off).map(project),
-        put = (o, z) => {
-          if (z > depth[o]) {
-            depth[o] = z;
-            frame[o * 3] = l.lit[0];
-            frame[o * 3 + 1] = l.lit[1];
-            frame[o * 3 + 2] = l.lit[2];
-          }
-        };
-      rasterize(...q[0], ...q[1], ...q[2], W, H, put);
-      rasterize(...q[0], ...q[2], ...q[3], W, H, put);
-    }
-    if (wind > 0)
-      for (const f of FALL) {
-        const life = 13,
-          a = (t * (0.7 + 0.5 * wind) + f.s * life * 3) % life,
-          y = Math.max(0.02, 3.5 - a * 0.42),
-          air = y > 0.02 ? a : 3.48 / 0.42;
-        const p = [f.x - air * 0.32 * wind + 0.18 * Math.sin(air * 2.2 + f.s * 9), y, f.z + 0.12 * Math.cos(air * 1.7)];
-        const c = f.c.map((v, i) => v * Math.min(1.1, T.amb[i] * 1.2 + T.col[i] * 0.4 + T.lamps * 0.25));
-        dot1(p, c);
-        if (Math.sin(air * 5 + f.s * 6) > 0) dot1([p[0] + 0.03, p[1] + 0.01, p[2]], c);
-      }
-    // birds by day, moths round the lamps by night
-    if (T.day)
-      for (let i = 0; i < 3; i++) {
-        const x = ((t * 9 + i * 7) % 420) - 60,
-          y = 16 + i * 3 + Math.sin(t + i) * 2,
-          up = Math.sin(t * 9 + i) > 0 ? 1 : 0;
-        for (const [dx, dy] of [
-          [0, 0],
-          [-1, -up],
-          [1, -up],
-        ]) {
-          const X = Math.floor(x + dx),
-            Y = Math.floor(y + dy);
-          if (X >= 0 && X < W && !pick[Y * W + X] && depth[Y * W + X] === 0)
-            frame.set([0.2, 0.2, 0.28], (Y * W + X) * 3);
-        }
-      }
-    if (T.lamps > 0) {
-      const glow = (p, r, c, a) => {
-        const q = project(p);
-        for (let y = Math.floor(q[1] - r); y <= q[1] + r; y++)
-          for (let x = Math.floor(q[0] - r); x <= q[0] + r; x++) {
-            if (x < 0 || y < 0 || x >= W || y >= H) continue;
-            const d = Math.hypot(x + 0.5 - q[0], y + 0.5 - q[1]) / r;
-            if (d < 1) {
-              const k = (a * Math.ceil((1 - d) * 3)) / 3;
-              for (let i = 0; i < 3; i++) frame[(y * W + x) * 3 + i] += c[i] * k;
-            }
-          }
-      };
-      BULBS.forEach((b, i) => {
-        const p = [b[0] + 0.03 * wind * Math.sin(t * 1.6 + i), b[1] - 0.05, b[2]];
-        dot1(p, [1, 0.9, 0.6], T.lamps);
-        if (project(p)[2] >= depth[Math.floor(project(p)[1]) * W + Math.floor(project(p)[0])])
-          glow(p, 4, [1, 0.6, 0.22], 0.2 * T.lamps);
-      });
-      LAMPS.forEach((L, k) => {
-        glow([L.p[0], 0.38, L.p[2]], 9, [1, 0.85, 0.55], 0.3 * T.lamps);
-        for (let i = 0; i < 3; i++) {
-          const a = t * (2.2 + i * 0.7) + i * 2 + k;
-          dot1(
-            [L.p[0] - Math.sign(L.p[0]) * 0.15 + 0.24 * Math.sin(a), 0.62 + 0.18 * Math.cos(a * 1.3), L.p[2]],
-            [1, 0.96, 0.8],
-            T.lamps * 0.9,
-          );
-        }
-      });
-    } else for (const b of BULBS) dot1([b[0], b[1] - 0.05, b[2]], [0.85, 0.82, 0.72]);
+    depth.set(depthStill);
+    animate(f, T, t, wind);
   };
 
   /* Puts the last frame on screen, with outlines and the hold being dragged
-   (which is lit but casts no shadow until it's let go). */
+     (which is lit but casts no shadow until it's let go). */
   const present = (T, floating, outlined, out) => {
-    const byte = (v) => (Math.round(clamp(v) * 42) / 42) * 255;
-    for (let i = 0; i < W * H; i++) {
-      out[i * 4] = byte(frame[i * 3]);
-      out[i * 4 + 1] = byte(frame[i * 3 + 1]);
-      out[i * 4 + 2] = byte(frame[i * 3 + 2]);
-      out[i * 4 + 3] = 255;
+    for (let i = 0, o = 0; i < frame.length; o++) {
+      if ((o & 3) === 3) out[o] = 255;
+      else {
+        const v = frame[i++];
+        out[o] = v <= 0 ? 0 : v >= 1 ? 255 : shadeBytes[(v * shades + 0.5) | 0];
+      }
     }
+    out[out.length - 1] = 255;
     outlined.forEach(([r, color]) => {
       const put = (x, y) => {
         if (x >= 0 && y >= 0 && x < W && y < H && !isSolid(r, x, y)) out.set(color, (y * W + x) * 4);
@@ -4236,16 +3970,3951 @@ const createYard = () => {
         put(x, y - 1);
       });
     });
-    if (floating) holdPixels(placeFlat(floating), T, (o, c) => out.set(c.map(byte), o * 4));
+    if (floating)
+      holdPixels(placeFlat(floating), T, (o, c) =>
+        out.set(
+          c.map((v) => shadeBytes[Math.round(clamp(v) * shades)]),
+          o * 4
+        )
+      );
   };
 
-  setup();
-  return { width: W, height: H, timeOfDay, lightStill, drawFrame, present, renderModelHold };
+  drawStill();
+  lamps.forEach(drawLampMap);
+  return { width: W, height: H, timeOfDay, lightStill, lightInSteps, drawFrame, present, renderModelHold };
 };
 
-/* Shows the living backyard and keeps it moving. `floating` is the hold
+/* The sun and moon's path, shared by every wall that has a sky. `dir` points
+   at whichever is up, `m` is how far across the sky it is (0-1), `lamps` and
+   `night` fade in after sunset. */
+const SUNRISE = 6;
+const SUNSET = 18.2;
+const daylight = (h) => {
+  const up = (h - SUNRISE) / (SUNSET - SUNRISE);
+  const day = up > 0 && up < 1;
+  const m = day ? up : ((h - SUNSET + 24) % 24) / (24 - SUNSET + SUNRISE);
+  const angle = Math.PI * clamp(m, 0.04, 0.96);
+  const height = Math.sin(angle);
+  const edge = clamp(Math.min(m, 1 - m) / 0.06);
+  const color = day ? mix3([1.0, 0.5, 0.22], [0.72, 0.68, 0.58], smoothstep(0.05, 0.6, height)) : [0.1, 0.13, 0.22];
+  return {
+    h,
+    day,
+    m,
+    dir: normalize([-Math.cos(angle) * 1.05, 0.12 + height * 0.95, 0.62]),
+    col: color.map((v) => v * edge),
+    lamps: h < 12 ? 1 - smoothstep(5.6, 6.3, h) : smoothstep(17.8, 18.5, h),
+    night: h < 12 ? 1 - smoothstep(4.8, 6, h) : smoothstep(18.4, 20, h),
+  };
+};
+
+/* -------------------------- LIVING BACKYARD ------------------------- */
+/* Sun and shadows by day, floodlights and string lights after dark, and a
+   tree that sways and drops leaves. */
+const BACKYARD_VIEW = {
+  width: 240,
+  height: 131,
+  camera: { y: 1.5, z: 6.9, f: 277, horizon: 66 },
+  board: { w: 2.44, len: 2.55, y: 0.35, lean: (26 * Math.PI) / 180 },
+};
+const createBackyard = () =>
+  createScene(BACKYARD_VIEW, (kit) => {
+    const { W, H, BOARD, onBoard, project, part, quad, box, beam, boardFace } = kit;
+    const rnd = seededRandom(7);
+    /* ---- materials: position in, color out ---- */
+    const P = Object.fromEntries(
+      Object.entries({
+        grassA: "#7fa045",
+        grassB: "#67893b",
+        grassC: "#94b355",
+        soil: "#5a4032",
+        fenceA: "#8b7a66",
+        fenceB: "#7c6c5a",
+        gap: "#3f362d",
+        siding: "#ddd4c1",
+        sidingLine: "#b9af9c",
+        brick: "#b57f69",
+        brickLine: "#9a6a57",
+        roof: "#77706a",
+        roofB: "#69625d",
+        trim: "#efeae0",
+        glass: "#6f8ea6",
+        plyA: "#d9ab70",
+        plyB: "#cb9a61",
+        plyC: "#dfb47c",
+        seam: "#96683f",
+        timber: "#cf9c6c",
+        matA: "#2f6fc4",
+        matB: "#3a7dd4",
+        black: "#33323b",
+        paveA: "#b99e8a",
+        paveB: "#a98d79",
+        bark: "#4a392e",
+        metal: "#4a4a55",
+        lens: "#fff2c4",
+        post: "#6b5644",
+      }).map(([k, v]) => [k, hexColor(v)])
+    );
+    const materials = {
+      ground: (x, y, z) => {
+        if (z < -3.35 - 0.25 * noise(x * 1.4, 2)) return P.soil;
+        if (x < -1.95 - 0.55 * (z + 2.2) - 0.5 && z > -2.7)
+          return Math.floor(z * 4) % 2 && hash(Math.floor(x * 3 + Math.floor(z * 4) / 2)) > 0.1 ? P.paveA : P.paveB;
+        const n = noise(x * 1.3, z * 2.6) * 0.7 + noise(x * 5, z * 9) * 0.3;
+        return n > 0.62 ? P.grassC : n > 0.4 ? P.grassA : P.grassB;
+      },
+      fence: (x, y) => {
+        const c = x / 0.17,
+          k = c - Math.floor(c);
+        return k < 0.16 ? P.gap : y > 1.68 ? P.fenceB : hash(Math.floor(c)) > 0.5 ? P.fenceA : P.fenceB;
+      },
+      siding: (x, y) =>
+        y < 2.7 ? ((y / 0.16) % 1 < 0.25 ? P.brickLine : P.brick) : (y / 0.24) % 1 < 0.28 ? P.sidingLine : P.siding,
+      roof: (x, y, z) => ((y / 0.3) % 1 < 0.35 ? P.roofB : P.roof),
+      trim: () => P.trim,
+      glass: () => P.glass,
+      timber: () => P.timber,
+      bark: (x, y, z) => mix3(P.bark, P.post, noise(x * 14, y * 4) * 0.5),
+      metal: () => P.metal,
+      lens: () => P.lens,
+      post: () => P.post,
+      black: () => P.black,
+      mat: (x, y, z) =>
+        y < 0.13 || Math.abs(x) > 1.12 - Math.max(0, 0.14 - Math.min(z + 0.55, 1.9 - z)) * 1.2
+          ? P.black
+          : Math.abs(x) < 0.02
+            ? P.black
+            : noise(x * 1.5 + 4, z * 2) > 0.5
+              ? P.matA
+              : P.matB,
+      ply: (x, y, z) => {
+        const v = y < BOARD.y ? y - BOARD.y : (y - BOARD.y) / Math.cos(BOARD.lean);
+        const row = Math.floor(v / 0.9),
+          col = x > 0 ? 1 : 0;
+        if (Math.abs(x) < 0.013 || (v > 0.1 && v - row * 0.9 < 0.024) || (v < 0 && v > -0.024)) return P.seam;
+        const g = noise(x * 1.7 + row * 9 + col * 5, v * 7 + col * 3);
+        return g > 0.72 ? P.plyB : g < 0.3 ? P.plyC : hash(row, col) > 0.55 ? P.plyC : P.plyA;
+      },
+    };
+
+    const LAMPS = [-1, 1].map((s) => ({ p: [s * 2.05, 0.4, 0.95], aim: [-s * 0.246, 1.75, 0.45], on: (T) => T.lamps }));
+
+    const build = () => {
+      part();
+      quad([-16, 0, 1.4], [16, 0, 1.4], [16, 0, -24], [-16, 0, -24], "ground");
+      box(-11, 11, 0, 1.8, -4.55, -4.5, "fence");
+      for (let x = -9.6; x < 10; x += 2.4) box(x, x + 0.13, 0, 1.92, -4.5, -4.42, "post");
+      // left house, seen along its side
+      const window3 = (x0, x1, y0, y1, z, glow) => {
+        box(x0 - 0.12, x1 + 0.12, y0 - 0.12, y1 + 0.12, z, z + 0.04, "trim");
+        box(x0, x1, y0, y1, z + 0.04, z + 0.07, "glass", { glow });
+      };
+      box(-14, -5.2, 0, 5.4, -16, -6.2, "siding");
+      part();
+      quad([-4.8, 5.3, -5.8], [-4.8, 5.3, -16.4], [-9.6, 8.6, -16.4], [-9.6, 8.6, -5.8], "roof");
+      part();
+      quad([-4.8, 5.3, -5.8], [-4.8, 5.3, -16.4], [-4.8, 5.05, -16.4], [-4.8, 5.05, -5.8], "trim");
+      for (const [z, y, g] of [
+        [-8.6, 3.4, "evening"],
+        [-12.6, 3.4],
+        [-8.6, 0.9],
+        [-12.6, 0.9, "late"],
+      ]) {
+        box(-5.2, -5.16, y - 0.12, y + 1.42, z - 0.67, z + 0.67, "trim");
+        box(-5.16, -5.12, y, y + 1.3, z - 0.55, z + 0.55, "glass", { glow: g });
+      }
+      // house behind
+      box(-6.6, 5.6, 0, 5.2, -26, -19, "siding");
+      part();
+      quad([-7.1, 5, -18.5], [6.1, 5, -18.5], [5, 7.6, -22.5], [-6, 7.6, -22.5], "roof");
+      part();
+      quad([-7, 2.9, -17.6], [6, 2.9, -17.6], [5.8, 3.7, -19], [-6.8, 3.7, -19], "roof");
+      for (const x of [-6.1, 5]) box(x, x + 0.3, 0, 2.9, -18, -17.8, "post");
+      window3(-5.4, -4.2, 3.9, 5, -19, "evening");
+      window3(-5.3, -4.4, 0.9, 2.4, -19, "late");
+      window3(4, 4.8, 0.9, 2.4, -19, "evening");
+      // climbing wall
+      const h = BOARD.w / 2;
+      box(-h, h, 0.05, BOARD.y, -0.04, 0, "ply", { board: true });
+      boardFace("ply");
+      const cap = [onBoard(-h - 0.03, BOARD.len, 0.02), onBoard(h + 0.03, BOARD.len, 0.02)];
+      part();
+      quad(cap[0], cap[1], [cap[1][0], cap[1][1] + 0.1, cap[1][2]], [cap[0][0], cap[0][1] + 0.1, cap[0][2]], "timber");
+      for (const s of [-1, 1]) {
+        part();
+        quad(
+          onBoard(s * h, 0),
+          onBoard(s * h, BOARD.len),
+          onBoard(s * h, BOARD.len, -0.09),
+          onBoard(s * h, 0, -0.09),
+          "timber"
+        );
+        const X = s * (h + 0.05);
+        beam([X + s * 0.17, 0, 0.62], [X, 1.32, 0.36], 0.035, "timber");
+        beam([X + s * 0.17, 0.04, 0.62], [X, 0.04, -0.6], 0.035, "timber");
+        beam([X, 0, -0.5], [X, 2.2, 0.75], 0.04, "timber");
+      }
+      box(-1.25, 1.25, 0, 0.14, -0.55 + 0.6, 1.35, "mat");
+      // tree
+      const limbs = [
+        [[4.6, 0, -3.1], [4.3, 2.2, -3], 0.2, 0.15],
+        [[4.3, 2.2, -3], [3.6, 3.7, -2.8], 0.14, 0.09],
+        [[3.6, 3.7, -2.8], [2.4, 4.3, -2.5], 0.09, 0.05],
+        [[4.3, 2.2, -3], [5.1, 4, -2.8], 0.12, 0.08],
+        [[4.05, 2.8, -2.95], [3, 2.9, -2.6], 0.06, 0.03],
+      ];
+      limbs.forEach(([p, q, r, r2]) => beam(p, q, r, "bark", r2));
+      // floodlights
+      for (const L of LAMPS) {
+        const [x, , z] = L.p,
+          s = Math.sign(x);
+        box(x - 0.03, x + 0.03, 0, 0.3, z - 0.03, z + 0.03, "metal");
+        beam([x - 0.13 * 1, 0.02, z], [x + 0.13, 0.02, z], 0.02, "metal");
+        beam([x - s * 0.02, 0.36, z + 0.03], [x + s * 0.05, 0.31, z + 0.1], 0.115, "metal");
+        beam([x - s * 0.025, 0.365, z + 0.02], [x - s * 0.045, 0.38, z], 0.095, "lens", 0.095, { glow: "lens" });
+      }
+      for (const s of [-1, 1]) beam([s * 4.35, 0, -4.35], [s * 4.35, 2.75, -4.35], 0.045, "post");
+    };
+
+    /* ---- foliage: loose leaves, each with a rest place and a color ---- */
+    const LEAVES = [];
+    const GREENS = ["#2f5a2c", "#3c6f31", "#4f8a3a", "#6da548", "#27492a"].map(hexColor);
+    const clump = (cx, cy, cz, rx, ry, rz, n, size, sway, tones) => {
+      for (let i = 0; i < n; i++) {
+        const a = rnd() * 6.283,
+          b = Math.acos(2 * rnd() - 1),
+          r = Math.pow(rnd(), 0.4);
+        const d = [Math.sin(b) * Math.cos(a), Math.cos(b), Math.sin(b) * Math.sin(a)];
+        LEAVES.push({
+          p: [cx + d[0] * rx * r, Math.max(0.04, cy + d[1] * ry * r), cz + d[2] * rz * r],
+          n: normalize([d[0] + rnd() - 0.5, d[1] + 0.5, d[2] + 0.5]),
+          s: size * (0.6 + rnd() * 0.8),
+          a: rnd() * 6.283,
+          sway,
+          c: GREENS[tones[Math.floor(rnd() * tones.length)]],
+        });
+      }
+    };
+    [
+      [4.6, 4.3, -3, 1.5, 1, 1.1, 420],
+      [3, 4.4, -2.6, 1.2, 0.7, 0.9, 330],
+      [5.3, 3.1, -2.7, 0.9, 0.9, 0.8, 230],
+      [3.1, 3.15, -2.6, 0.75, 0.45, 0.6, 170],
+      [3.9, 3.7, -2.4, 0.9, 0.6, 0.7, 190],
+    ].forEach((c) => clump(...c, 0.13, 1, [0, 1, 1, 2, 4]));
+    [
+      [-4.3, 0.55, -3.3, 0.85, 0.65, 0.5, 260, [1, 2, 3]],
+      [-2.7, 0.5, -3.7, 0.65, 0.6, 0.4, 170, [0, 1, 4]],
+      [-3.4, 0.3, -2.9, 0.5, 0.35, 0.3, 100, [2, 3]],
+      [2.8, 0.4, -3.6, 0.7, 0.45, 0.4, 170, [1, 2, 0]],
+      [4, 0.35, -3.2, 0.5, 0.4, 0.35, 120, [2, 3]],
+      [4.9, 0.45, -3.4, 0.7, 0.5, 0.4, 150, [0, 1, 2]],
+    ].forEach(([x, y, z, a, b, c, n, t]) => clump(x, y, z, a, b, c, n, 0.1, 0.35, t));
+    // trees past the fence
+    [
+      [6.2, 2.7, -9, 1.6, 1.5, 1, 260],
+      [8, 3, -8, 1.8, 2, 1, 240],
+    ].forEach((c) => clump(...c, 0.24, 0.5, [2, 3, 3]));
+
+    /* ---- string lights ---- */
+    const strand = (a, b, n, sag) =>
+      Array.from({ length: n }, (_, i) => {
+        const t = (i + 0.5) / n,
+          p = mix3(a, b, t);
+        p[1] -= sag * 4 * t * (1 - t);
+        return p;
+      });
+    const STRANDS = [-1, 1].map((s) => [[s * 1.27, 2.7, 1.13], [s * 4.35, 2.72, -4.35], 11, 0.4]);
+    const BULBS = STRANDS.flatMap((s) => strand(...s));
+    const WIRES = STRANDS.flatMap(([a, b, n, sag]) => strand(a, b, 90, sag));
+    const STRING_GLOW = BULBS.filter((_, i) => i % 3 === 1);
+
+    const BOLTS = [];
+    for (let v = 0.09; v < BOARD.len; v += 0.127) for (let u = -1.14; u < 1.2; u += 0.127) BOLTS.push([u, v]);
+
+    /* ---- time of day: hour, sky top, sky low, light ---- */
+    const DAY = [
+      [0, "#0a1030", "#1d2856", [0.17, 0.21, 0.38]],
+      [4.8, "#0c1336", "#26305f", [0.18, 0.22, 0.39]],
+      [5.7, "#33417f", "#d9826a", [0.36, 0.34, 0.47]],
+      [6.5, "#6a8fcb", "#ffc46b", [0.55, 0.47, 0.45]],
+      [7.8, "#74afe6", "#ffe7ae", [0.62, 0.58, 0.54]],
+      [9.5, "#62a9e8", "#cfe9f5", [0.64, 0.67, 0.7]],
+      [15.5, "#62a9e8", "#d3e9f2", [0.64, 0.67, 0.7]],
+      [17, "#6f9fd8", "#ffd591", [0.6, 0.55, 0.5]],
+      [18, "#5b5fa3", "#ff8a4c", [0.46, 0.37, 0.42]],
+      [18.9, "#2a2a63", "#a7526f", [0.28, 0.25, 0.4]],
+      [20, "#0d1438", "#28305f", [0.18, 0.22, 0.39]],
+      [24, "#0a1030", "#1d2856", [0.17, 0.21, 0.38]],
+    ].map(([h, top, low, light]) => [h, hexColor(top), hexColor(low), light]);
+
+    const timeOfDay = (h) => {
+      const [top, low, amb] = atHour(DAY, h);
+      return { ...daylight(h), top, low, amb };
+    };
+
+    /* ---- movement ---- */
+    const FALL = Array.from({ length: 16 }, (_, i) => ({
+      s: hash(i, 3),
+      x: 2.2 + hash(i) * 3.2,
+      z: -3.4 + hash(i, 1) * 3.6,
+      c: i % 4 ? (i % 3 ? hexColor("#8fae45") : hexColor("#c9a23a")) : hexColor("#5f8a3a"),
+    }));
+    const animate = (f, T, t, wind) => {
+      const drift = t * 0.35 * (0.4 + wind),
+        sunX = 120 - Math.cos(Math.PI * T.m) * 150,
+        sunY = 72 - Math.sin(Math.PI * T.m) * 66;
+      const cloudLit = mix3(T.low, [1, 1, 1], 0.55 * (1 - T.night)),
+        cloudDim = mix3(T.top, T.low, 0.55);
+      for (let y = 0; y < 90; y++)
+        for (let x = 0; x < W; x++) {
+          const o = y * W + x;
+          if (!f.isSky(o)) continue;
+          let c = mix3(T.top, T.low, Math.round(Math.pow(clamp(y / 62), 1.2) * 12) / 12);
+          const r = Math.hypot(x - sunX, y - sunY);
+          if (T.day) {
+            if (r < 26) c = mix3(c, [1, 0.9, 0.62], r < 14 ? 0.4 : 0.2);
+            if (r < 6) c = [1, 0.97, 0.8];
+          } else {
+            if (T.night > 0.3 && hash(x, y) > 0.985)
+              c = mix3(c, [1, 1, 1], T.night * (0.45 + 0.4 * Math.sin(t * 2 + x * 7 + y)));
+            if (r < 5.5) c = Math.hypot(x - sunX + 2.4, y - sunY - 1) < 4.6 ? c : [0.95, 0.95, 0.85];
+          }
+          const n = noise((x + drift) * 0.035, y * 0.11) * 0.65 + noise((x + drift) * 0.1, y * 0.26 + 9) * 0.35;
+          if (n > 0.6) c = mix3(c, n > 0.68 ? cloudLit : cloudDim, 0.8 - 0.55 * T.night);
+          f.pixel(x, y, c);
+        }
+      for (const w of WIRES)
+        f.point(
+          w,
+          P.gap.map((v) => v * T.amb[0]),
+          0.7
+        );
+      // leaves
+      const gust = wind * (0.55 + 0.45 * Math.sin(t * 0.6) * Math.sin(t * 0.23 + 1));
+      f.drawLeaves((l) => {
+        const k = l.sway * gust;
+        const phase = t * 2.1 - l.p[0] * 0.9 + l.p[1] * 0.4;
+        return [
+          k * (0.1 * Math.sin(phase) + 0.035 * Math.sin(t * 6 + l.a * 3)),
+          k * 0.035 * Math.sin(phase * 1.7 + l.a),
+          0,
+        ];
+      });
+      if (wind > 0)
+        for (const leaf of FALL) {
+          const life = 13,
+            a = (t * (0.7 + 0.5 * wind) + leaf.s * life * 3) % life,
+            y = Math.max(0.02, 3.5 - a * 0.42),
+            air = y > 0.02 ? a : 3.48 / 0.42;
+          const p = [
+            leaf.x - air * 0.32 * wind + 0.18 * Math.sin(air * 2.2 + leaf.s * 9),
+            y,
+            leaf.z + 0.12 * Math.cos(air * 1.7),
+          ];
+          const c = leaf.c.map((v, i) => v * Math.min(1.1, T.amb[i] * 1.2 + T.col[i] * 0.4 + T.lamps * 0.25));
+          f.point(p, c);
+          if (Math.sin(air * 5 + leaf.s * 6) > 0) f.point([p[0] + 0.03, p[1] + 0.01, p[2]], c);
+        }
+      // birds by day, moths round the lamps by night
+      if (T.day)
+        for (let i = 0; i < 3; i++) {
+          const x = ((t * 9 + i * 7) % 420) - 60,
+            y = 16 + i * 3 + Math.sin(t + i) * 2,
+            up = Math.sin(t * 9 + i) > 0 ? 1 : 0;
+          for (const [dx, dy] of [
+            [0, 0],
+            [-1, -up],
+            [1, -up],
+          ]) {
+            const X = Math.floor(x + dx),
+              Y = Math.floor(y + dy);
+            if (X >= 0 && X < W && f.isClear(Y * W + X)) f.pixel(X, Y, [0.2, 0.2, 0.28]);
+          }
+        }
+      if (T.lamps > 0) {
+        BULBS.forEach((b, i) => {
+          const p = [b[0] + 0.03 * wind * Math.sin(t * 1.6 + i), b[1] - 0.05, b[2]];
+          f.point(p, [1, 0.9, 0.6], T.lamps);
+          if (f.visible(p)) f.halo(p, 4, [1, 0.6, 0.22], 0.2 * T.lamps);
+        });
+        LAMPS.forEach((L, k) => {
+          f.halo([L.p[0], 0.38, L.p[2]], 9, [1, 0.85, 0.55], 0.3 * T.lamps);
+          for (let i = 0; i < 3; i++) {
+            const a = t * (2.2 + i * 0.7) + i * 2 + k;
+            f.point(
+              [L.p[0] - Math.sign(L.p[0]) * 0.15 + 0.24 * Math.sin(a), 0.62 + 0.18 * Math.cos(a * 1.3), L.p[2]],
+              [1, 0.96, 0.8],
+              T.lamps * 0.9
+            );
+          }
+        });
+      } else for (const b of BULBS) f.point([b[0], b[1] - 0.05, b[2]], [0.85, 0.82, 0.72]);
+    };
+
+    return {
+      materials,
+      build,
+      timeOfDay,
+      animate,
+      lamps: LAMPS,
+      lampSkips: ["metal", "lens", "timber"],
+      leaves: LEAVES,
+      bolts: BOLTS,
+      glow: (tag, T) => {
+        if (tag === "lens") return [1, 0.97, 0.82, T.lamps];
+        const amount = tag === "late" ? T.night * 0.85 : T.h > 23 || T.h < 5 ? 0 : T.night;
+        return [1, 0.78, 0.4, 0.92 * amount];
+      },
+      extraLight: (p, n, T, out) => {
+        if (T.lamps <= 0) return;
+        let g = 0;
+        for (const b of STRING_GLOW) {
+          const d = sub(b, p);
+          const r2 = dot(d, d);
+          g += (0.24 * (0.4 + 0.6 * Math.max(0, dot(n, d) / Math.sqrt(r2)))) / (0.35 + r2);
+        }
+        out[0] += g * T.lamps;
+        out[1] += g * 0.66 * T.lamps;
+        out[2] += g * 0.28 * T.lamps;
+      },
+    };
+  });
+
+/* -------------------------- LIVING BASEMENT ------------------------- */
+/* A garage gym. Sunlight only gets in where there is an opening: high windows
+   on the left in the morning, the half-open garage door in the evening. Work
+   lights take over at night. Lamps, slings and rings sway, dust drifts through
+   the sunbeams, and now and then a car or a cat goes by. */
+const BASEMENT_VIEW = {
+  width: 348,
+  height: 185,
+  camera: { y: 1.6, z: 8.91, f: 359.4, horizon: 118.7 },
+  board: { w: 4.88, len: 3.67, y: 0.3, lean: (22 * Math.PI) / 180 },
+};
+const createBasement = () =>
+  createScene(BASEMENT_VIEW, (kit) => {
+    const { W, H, CAM, BOARD, onBoard, project, part, quad, box, beam, boardFace } = kit;
+    /* ---- the room and its openings ---- */
+    const ROOM = { left: -6.2, right: 7.4, back: -6.5, front: 7.7, top: 4.3 };
+    const DOOR = { x0: 3.9, x1: 7, open: 2.35, top: 3 };
+    // The nearer window is out of the picture, but its sun lands on the board.
+    const WINDOWS = [
+      { z0: -6.1, z1: -4.2, y0: 2.5, y1: 3.55 },
+      { z0: 1.9, z1: 5.6, y0: 2.6, y1: 3.75 },
+    ];
+    // the middle of each opening, and how much sky it lets in
+    const OPENINGS = [
+      [ROOM.left, 3, -5.1, 0.6],
+      [ROOM.left, 3.1, 3.7, 1.1],
+      [5.45, 1.2, ROOM.back, 1],
+    ];
+    const HALF = BOARD.w / 2;
+
+    /* ---- materials: position in, color out ---- */
+    const P = hexColors({
+      cream: "#f8efda",
+      creamB: "#f3e9d2",
+      seam: "#b9b2a0",
+      nut: "#d5cbb4",
+      orange: "#c96f2a",
+      orangeB: "#b55f22",
+      orangeC: "#8f4517",
+      brown: "#6e3315",
+      brownB: "#5e2a10",
+      steel: "#3d4657",
+      steelB: "#2c3443",
+      black: "#14171f",
+      slate: "#46505f",
+      slateB: "#3b4452",
+      joist: "#2a3140",
+      block: "#9a999a",
+      blockB: "#8e8e91",
+      mortar: "#77787d",
+      paint: "#566477",
+      paintLine: "#475466",
+      concrete: "#98918a",
+      concreteB: "#8b857f",
+      crack: "#6b6865",
+      matA: "#175a9c",
+      matB: "#144f8a",
+      matC: "#5d6168",
+      matD: "#54585f",
+      matEdge: "#123f6d",
+      door: "#a9a49a",
+      doorLine: "#7d7a74",
+      trim: "#d8d2c4",
+      drive: "#7d7872",
+      road: "#3d3f47",
+      lawn: "#5c7c36",
+      lawnB: "#4d6c2f",
+      siding: "#a3937c",
+      sidingB: "#8a7b66",
+      roof: "#6b5a55",
+      glass: "#6f8ea6",
+      tube: "#dfe8ea",
+      lens: "#fff0c8",
+      red: "#c4322b",
+      yellow: "#e2a41f",
+      green: "#6fa524",
+      blue: "#2b78c0",
+      wood: "#9a7448",
+      enamel: "#33604f",
+    });
+    const pixelOf = (p) => {
+      const q = project(p);
+      return Math.floor(q[1]) * W + Math.floor(q[0]);
+    };
+    // The bolt holes are faint dashes in the original, so they are painted on, not drilled.
+    const NUTS = new Set();
+    for (let v = 0.5; v < BOARD.len - 0.05; v += 0.2033)
+      for (let i = 0; i < 24; i++) {
+        const o = pixelOf(onBoard((i - 11.5) * 0.2033, v));
+        NUTS.add(o).add(o + 1);
+      }
+    /* Timber grain: long streaks that run with the piece. `across` is how far over it. */
+    const grain = (across, along) => {
+      const streak = Math.floor(across / 0.055);
+      const n = hash(streak, 4) * 0.6 + noise(along * 0.7 + streak * 7, streak) * 0.4;
+      return n > 0.64 ? P.orangeC : n > 0.36 ? P.orange : P.orangeB;
+    };
+    const plain = (name) => () => P[name];
+    const materials = {
+      cream: (x, y, z) => {
+        const v = (y - BOARD.y) / Math.cos(BOARD.lean);
+        const nearSeam = (a, b) => Math.abs(a - b) < 0.012;
+        if ([-1.22, 0, 1.22].some((u) => nearSeam(x, u)) || [0.36, 1.58, 2.8].some((s) => nearSeam(v, s)))
+          return P.seam;
+        if (NUTS.has(pixelOf([x, y, z]))) return P.nut;
+        return noise(x * 1.1 + 3, v * 4) > 0.62 ? P.creamB : P.cream;
+      },
+      orange: (x, y) => grain(Math.abs(x) - 0.256 * y, y),
+      plank: (x, y, z) => grain(y < 3.565 ? x : y, z),
+      brown: (x, y, z) => (noise(x * 9, y * 1.2 + z) > 0.55 ? P.brownB : P.brown),
+      // Painted dark to shoulder height, bare block above.
+      wall: (x, y, z) => {
+        const along = z < ROOM.back + 0.02 ? x : z;
+        const row = Math.floor(y / 0.2);
+        const col = (along + (row % 2) * 0.2) / 0.4;
+        const line = y / 0.2 - row < 0.2 || col - Math.floor(col) < 0.1;
+        if (y < 1.4) return line ? P.paintLine : P.paint;
+        return line ? P.mortar : hash(row, Math.floor(col)) > 0.6 ? P.blockB : P.block;
+      },
+      ceiling: (x, y, z) =>
+        ((z + 20) / 1.2) % 1 < 0.04 ? P.black : Math.floor((x + 20) / 1.12) % 2 ? P.slate : P.slateB,
+      floor: (x, y, z) => {
+        if (Math.abs(((x + 30.2) % 2.4) - 1.2) < 0.02 || Math.abs(((z + 20) % 2.2) - 1.1) < 0.03) return P.crack;
+        return noise(x * 1.3, z * 1.6) > 0.55 ? P.concreteB : P.concrete;
+      },
+      pad: (x, y) => {
+        if (y < 0.24) return P.matEdge;
+        if (Math.abs(Math.abs(x) - 1.22) < 0.02) return P.black;
+        const worn = noise(x * 1.6 + 4, y * 9) > 0.5;
+        return Math.abs(x) < 1.22 ? (worn ? P.matC : P.matD) : worn ? P.matA : P.matB;
+      },
+      tile: (x, y, z) => {
+        const seam = Math.abs(((x + 20) % 1) - 0.5) < 0.015 || Math.abs(((z + 20.9) % 1) - 0.5) < 0.02;
+        return seam ? P.matEdge : noise(x * 2, z * 3) > 0.5 ? P.matA : P.matB;
+      },
+      garage: (x, y) => ((y - DOOR.open) % 0.33 < 0.05 ? P.doorLine : P.door),
+      ground: (x, y, z) => {
+        if (z > -14 && x > DOOR.x0 - 0.6 && x < DOOR.x1 + 1.6) return P.drive;
+        if (z < -14 && z > -20.5) return Math.abs(z + 17.3) < 0.15 && (x + 40) % 3 < 1.6 ? P.trim : P.road;
+        return noise(x * 1.2, z * 1.4) > 0.5 ? P.lawn : P.lawnB;
+      },
+      stairs: (x, y) => ((y / 0.24) % 1 < 0.2 ? P.brown : P.black),
+      siding: (x, y) => ((y / 0.45) % 1 < 0.25 ? P.sidingB : P.siding),
+      ...Object.fromEntries(
+        "steel steelB black joist trim roof glass tube lens red yellow green blue wood enamel matEdge"
+          .split(" ")
+          .map((name) => [name, plain(name)])
+      ),
+    };
+
+    /* ---- lamps ---- */
+    // Work lights clamped to the ends of the timber beams, just above the picture.
+    const WORK = [-1, 1].map((s) => ({
+      p: [s * 2.8, 2.9, 4.3],
+      aim: [0, 1.55, 0.5],
+      power: 1.22,
+      inner: 0.7,
+      outer: 1.12,
+      falloff: 0.07,
+      color: [1, 0.92, 0.8],
+      on: (T) => T.work,
+    }));
+    const PENDANTS = [
+      { x: -4.35, z: -0.9, y: 3.5, k: 0 },
+      { x: 4.4, z: -0.9, y: 3.5, k: 2 },
+    ];
+    const TUBES = [-1, 1].map((s) => ({ x: s * 1.45, y: 4.12, z: 0.35 }));
+    const CLOCK = { x: 0, y: 3.99, z: 0.95 };
+    const FAN = { x: 6.3, y: 3.62, z: ROOM.back + 0.1, r: 0.4 };
+
+    const build = () => {
+      const { left, right, back, front, top } = ROOM;
+      // The shell. Walls overlap a little at the corners so no sun leaks in.
+      part();
+      quad([left - 0.2, 0, front], [right + 0.2, 0, front], [right + 0.2, 0, back], [left - 0.2, 0, back], "floor");
+      part();
+      quad(
+        [left - 0.3, top, front],
+        [right + 0.3, top, front],
+        [right + 0.3, top, back - 0.3],
+        [left - 0.3, top, back - 0.3],
+        "ceiling"
+      );
+      part();
+      quad([right, 0, front], [right, 0, back - 0.1], [right, top, back - 0.1], [right, top, front], "wall");
+      const backWall = (x0, x1, y0, y1) => quad([x0, y0, back], [x1, y0, back], [x1, y1, back], [x0, y1, back], "wall");
+      part();
+      backWall(left - 0.1, DOOR.x0, 0, top);
+      backWall(DOOR.x0, DOOR.x1, DOOR.top, top);
+      backWall(DOOR.x1, right + 0.1, 0, top);
+      const leftWall = (z0, z1, y0, y1) => quad([left, y0, z0], [left, y0, z1], [left, y1, z1], [left, y1, z0], "wall");
+      part();
+      let from = back - 0.1;
+      for (const w of WINDOWS) {
+        leftWall(from, w.z0, 0, top);
+        leftWall(w.z0, w.z1, 0, w.y0);
+        leftWall(w.z0, w.z1, w.y1, top);
+        from = w.z1;
+      }
+      leftWall(from, front, 0, top);
+      for (const { z0, z1, y0, y1 } of WINDOWS) {
+        const x = [left - 0.04, left + 0.05];
+        box(...x, y0 - 0.08, y0, z0 - 0.08, z1 + 0.08, "trim");
+        box(...x, y1, y1 + 0.08, z0 - 0.08, z1 + 0.08, "trim");
+        const panes = Math.round((z1 - z0) / 0.95);
+        for (let i = 0; i <= panes; i++) {
+          const z = lerp(z0, z1, i / panes);
+          box(...x, y0, y1, z - 0.045, z + 0.045, "trim");
+        }
+      }
+
+      // overhead: joists, a pipe run and the timber beams that carry the board
+      for (let x = -5.6; x < right; x += 1.12) box(x - 0.05, x + 0.05, top - 0.17, top, back, 0.15, "joist");
+      box(left, right, top - 0.17, top, 0.15, 0.22, "steelB");
+      beam([left, 4.02, -2.2], [right, 4.02, -2.2], 0.05, "steel");
+      beam([left, 3.96, -4.6], [right, 3.96, -4.6], 0.08, "steelB");
+      for (const s of [-1, 1]) {
+        const x = [s * 2.52, s * 3.06].sort((a, b) => a - b);
+        box(...x, 3.56, 3.96, 0.9, 4, "plank");
+        box(s * 2.58 - 0.07, s * 2.58 + 0.07, 3.3, top, 1.16, 1.3, "steelB");
+        // outer frame: a splayed timber leg with a plywood web behind it
+        const foot = [s * 2.58, 0.06, 0.1];
+        const head = [s * 3.46, 3.5, 0.5];
+        part();
+        const web = [onBoard(s * HALF, 0, -0.08), onBoard(s * HALF, 3.1, -0.08), [s * 3.3, 3.3, 0.42], foot];
+        quad(...web, "brown");
+        beam(foot, head, 0.075, "orange");
+        beam([s * 3.38, 3.3, 0.5], onBoard(s * 2.5, 3.0, -0.1), 0.045, "steelB");
+        beam([s * 2.93, 1.7, 0.27], onBoard(s * 2.46, 1.75, -0.02), 0.05, "steel");
+      }
+      for (const { x, y, z } of TUBES) {
+        box(x - 0.72, x + 0.72, y + 0.05, y + 0.13, z - 0.12, z + 0.12, "trim");
+        beam([x - 0.66, y, z + 0.02], [x + 0.66, y, z + 0.02], 0.032, "tube", 0.032, { glow: "tube" });
+      }
+      box(CLOCK.x - 0.36, CLOCK.x + 0.36, CLOCK.y - 0.14, CLOCK.y + 0.14, CLOCK.z - 0.08, CLOCK.z, "black");
+      for (const s of [-1, 1]) beam([s * 0.28, 4.1, 0.9], [s * 0.28, 4.3, 0.9], 0.015, "steel");
+
+      // climbing wall, with a dark backing that shows as its outline
+      part();
+      const edge = HALF + 0.035;
+      const backing = [
+        [-edge, -0.02],
+        [edge, -0.02],
+        [edge, BOARD.len + 0.035],
+        [-edge, BOARD.len + 0.035],
+      ];
+      quad(...backing.map(([u, v]) => onBoard(u, v, -0.03)), "black", { board: true });
+      boardFace("cream");
+      box(-HALF, HALF, 0.02, BOARD.y - 0.02, -0.08, -0.03, "steelB");
+
+      // mats
+      box(-2.62, 2.62, 0, 0.27, 0.06, 1.7, "pad");
+      for (const s of [-1, 1]) box(...[s * 2.75, s * 5.75].sort((a, b) => a - b), 0, 0.05, -1.4, 1.6, "tile");
+
+      // the way out, back left, and pegs for slings
+      box(-5.98, -4.92, 0, 2.13, back, back + 0.05, "steelB");
+      box(-5.9, -5, 0, 2.05, back + 0.05, back + 0.07, "stairs", { glow: "stairs" });
+      box(left, left + 0.06, 2.12, 2.24, -6.2, -4.1, "wood");
+      // a crash pad on its side, a rope bag and a few loose holds
+      box(-4.75, -3.6, 0, 0.95, -6.3, -6.05, "blue");
+      box(-4.75, -3.6, 0.4, 0.5, -6.05, -6.03, "matEdge");
+      beam([-5.5, 0, -5.3], [-5.5, 0.36, -5.3], 0.2, "red", 0.12);
+      [
+        [-3.45, -1.9, "yellow"],
+        [-3.2, -2.3, "green"],
+        [3.5, -2.1, "blue"],
+        [3.75, -1.8, "red"],
+        [4.05, -2.2, "yellow"],
+      ].forEach(([x, z, mat]) => beam([x, 0, z], [x + 0.04, 0.12, z], 0.1, mat, 0.05));
+
+      // garage door: the lower half is rolled up out of the way
+      box(DOOR.x0 - 0.1, DOOR.x0, 0, DOOR.top + 0.1, back, back + 0.08, "trim");
+      box(DOOR.x1, DOOR.x1 + 0.1, 0, DOOR.top + 0.1, back, back + 0.08, "trim");
+      box(DOOR.x0 - 0.1, DOOR.x1 + 0.1, DOOR.top, DOOR.top + 0.1, back, back + 0.08, "trim");
+      box(DOOR.x0, DOOR.x1, DOOR.open, DOOR.top, back - 0.02, back + 0.03, "garage");
+      box(DOOR.x0, DOOR.x1, DOOR.open - 0.05, DOOR.open, back - 0.02, back + 0.04, "black");
+      const { x: fx, y: fy, r } = FAN;
+      box(fx - r - 0.08, fx + r + 0.08, fy - r - 0.08, fy + r + 0.08, back, back + 0.05, "steelB");
+
+      // shelf of spare holds
+      const S = { x0: 4.55, x1: 5.3, z0: -2.6, z1: -2.2 };
+      for (const x of [S.x0, S.x1])
+        for (const z of [S.z0, S.z1]) box(x - 0.025, x + 0.025, 0, 2.15, z - 0.02, z + 0.02, "steel");
+      const colors = ["green", "yellow", "red", "blue", "orange"];
+      [0.25, 0.85, 1.45, 2.05].forEach((y, row) => {
+        box(S.x0, S.x1, y, y + 0.04, S.z0, S.z1, "wood");
+        for (let i = 0; i < 4; i++) {
+          const x = S.x0 + 0.11 + i * 0.18;
+          const tall = 0.13 + 0.16 * hash(i, row);
+          beam([x, y + 0.04, -2.35], [x, y + 0.04 + tall, -2.35], 0.075, colors[(i * 2 + row * 3) % 5], 0.045);
+        }
+      });
+
+      // outside
+      part();
+      quad([-14, -0.02, back - 0.05], [40, -0.02, back - 0.05], [40, -0.02, -60], [-14, -0.02, -60], "ground");
+      box(6.5, 15.4, 0, 3.1, -36, -29, "siding");
+      part();
+      quad([6, 3, -28.6], [15.9, 3, -28.6], [14, 5.2, -32], [7.5, 5.2, -32], "roof");
+      box(13, 14.2, 0.95, 2.1, -29, -28.95, "glass", { glow: "house" });
+      box(9.4, 10.4, 0, 2.1, -29, -28.95, "roof");
+      box(11.6, 12.4, 0.95, 2.1, -29, -28.95, "glass", { glow: "house" });
+    };
+
+    // a garden tree across the street
+    const rnd = seededRandom(11);
+    const LEAVES = Array.from({ length: 150 }, () => {
+      const a = rnd() * 6.283;
+      const r = Math.sqrt(rnd());
+      return {
+        p: [15.4 + Math.cos(a) * r * 1.5, 2.6 + Math.sin(a) * r * 1.5, -24 + rnd()],
+        n: normalize([rnd() - 0.5, 0.6, 0.7]),
+        s: 0.5,
+        a: rnd() * 6.283,
+        sway: 1,
+        c: rnd() > 0.5 ? P.lawn : P.lawnB,
+      };
+    });
+
+    /* ---- time of day ---- */
+    // hour, sky top, sky low, daylight outside, light in the room
+    const DAY = [
+      [0, "#0a1030", "#1d2856", [0.15, 0.19, 0.34], [0.17, 0.18, 0.27]],
+      [4.8, "#0c1336", "#26305f", [0.16, 0.2, 0.35], [0.17, 0.18, 0.27]],
+      [5.7, "#33417f", "#d9826a", [0.36, 0.34, 0.47], [0.2, 0.19, 0.26]],
+      [6.5, "#6a8fcb", "#ffc46b", [0.62, 0.52, 0.48], [0.36, 0.32, 0.34]],
+      [8, "#74afe6", "#ffe7ae", [0.75, 0.7, 0.64], [0.45, 0.43, 0.43]],
+      [10, "#62a9e8", "#cfe9f5", [0.85, 0.88, 0.9], [0.5, 0.49, 0.51]],
+      [15.5, "#62a9e8", "#d3e9f2", [0.85, 0.88, 0.9], [0.5, 0.49, 0.51]],
+      [17, "#6f9fd8", "#ffd591", [0.72, 0.62, 0.52], [0.44, 0.39, 0.38]],
+      [18, "#5b5fa3", "#ff8a4c", [0.52, 0.4, 0.42], [0.31, 0.26, 0.32]],
+      [18.9, "#2a2a63", "#a7526f", [0.27, 0.24, 0.38], [0.2, 0.19, 0.28]],
+      [20, "#0d1438", "#28305f", [0.16, 0.2, 0.35], [0.17, 0.18, 0.27]],
+      [24, "#0a1030", "#1d2856", [0.15, 0.19, 0.34], [0.17, 0.18, 0.27]],
+    ].map(([h, top, low, ...light]) => [h, hexColor(top), hexColor(low), ...light]);
+    // hour, compass angle of the sun (0 is behind the viewer, 90 left, 180 ahead), height, in degrees
+    const SUN_PATH = [
+      [0, 52, 4],
+      [6, 52, 4],
+      [7, 57, 8],
+      [8.5, 62, 14],
+      [10, 67, 22],
+      [11, 78, 34],
+      [12.2, 105, 48],
+      [13.5, 140, 50],
+      [15, 163, 42],
+      [16.5, 180, 27],
+      [18.2, 200, 6],
+      [24, 200, 6],
+    ];
+    const timeOfDay = (h) => {
+      const [top, low, outside, amb] = atHour(DAY, h);
+      const base = daylight(h);
+      const moon = [88 + 100 * base.m, 14 + 30 * Math.sin(Math.PI * base.m)];
+      const [turn, rise] = (base.day ? atHour(SUN_PATH, h) : moon).map((d) => (d * Math.PI) / 180);
+      return {
+        ...base,
+        dir: [-Math.sin(turn) * Math.cos(rise), Math.sin(rise), Math.cos(turn) * Math.cos(rise)],
+        col: base.col.map((v) => v * (base.day ? lerp(1.4, 2.4, smoothstep(15, 17, h)) : 1.6)),
+        top,
+        low,
+        amb,
+        outside,
+        work: lerp(0.56, 0.86, base.lamps), // the room is dim, so some lamps stay on all day
+        warm: lerp(0.45, 1, base.lamps),
+      };
+    };
+    /* Whether direct sun reaches a point in the room, through any opening. */
+    const inBeam = (p, d) => {
+      if (d[0] < 0) {
+        const k = (ROOM.left - p[0]) / d[0];
+        const y = p[1] + d[1] * k;
+        const z = p[2] + d[2] * k;
+        if (k > 0 && WINDOWS.some((w) => z > w.z0 && z < w.z1 && y > w.y0 && y < w.y1)) return true;
+      }
+      if (d[2] >= 0) return false;
+      const k = (ROOM.back - p[2]) / d[2];
+      const x = p[0] + d[0] * k;
+      return k > 0 && x > DOOR.x0 && x < DOOR.x1 && p[1] + d[1] * k < DOOR.open;
+    };
+
+    /* ---- movement ---- */
+    const tubeLight = (x, y, z, ny, tubes = TUBES) => {
+      let g = 0;
+      for (const q of tubes)
+        g += (0.3 + 0.3 * Math.abs(ny)) / (0.4 + 1.6 * ((x - q.x) ** 2 * 0.4 + (y - q.y) ** 2 + (z - q.z) ** 2));
+      return g;
+    };
+    // The left tube dips softly a couple of times about twice a minute.
+    const tubeDip = (t, wind) => {
+      const a = t % 31;
+      if (!wind || a > 1.5) return 0;
+      return a < 0.35 || (a > 0.8 && a < 1.3) ? 0.5 : 0.2;
+    };
+    // hung things: where from, how long, color, how wide a loop
+    const SLINGS = [
+      [-4.35, 1.15, "red", 0.12],
+      [-4.65, 0.8, "yellow", 0.1],
+      [-4.95, 1.3, "blue", 0.14],
+      [-5.3, 0.9, "green", 0.1],
+      [-5.6, 1.2, "yellow", 0.13],
+      [-5.95, 1, "red", 0.1],
+    ];
+    const RINGS = [-4.95, -4.5];
+    const MOTES = Array.from({ length: 170 }, (_, i) => [hash(i), hash(i, 1), hash(i, 2), hash(i, 3)]);
+    const DIGITS = {
+      0: "111101101101111",
+      1: "010110010010111",
+      2: "111001111100111",
+      3: "111001111001111",
+      4: "101101111001001",
+      5: "111100111001111",
+      6: "111100111101111",
+      7: "111001001001001",
+      8: "111101111101111",
+      9: "111101111001111",
+    };
+    // # fur, w white fur, o eyes
+    const CAT_BODY = [
+      "............#.#.",
+      "#...........###.",
+      "#...........#o#w",
+      ".#.#########w##.",
+      "..##########ww..",
+      "..##########w...",
+    ];
+    const CAT_STEPS = [
+      ["..##......##....", ".#..#....#..#...", ".w...w..w....w.."],
+      ["..##......##....", "..##......##....", "..ww......ww...."],
+    ];
+    const CAT_SIT = [
+      "......#.#.",
+      "......###.",
+      "......o#o.",
+      "......#w#.",
+      ".....###..",
+      "....###w..",
+      "...####w..",
+      "...#####..",
+      "#..#####..",
+      ".#####ww..",
+    ];
+
+    /* Sunbeams hang in the dusty air. When the time changes they are worked out
+       again a band of rows at a time, so no single frame takes long. */
+    const SHAFT_W = W / 2;
+    const SHAFT_H = Math.ceil(H / 2);
+    const SHAFT_BAND = 24;
+    const shaft = new Uint8Array(SHAFT_W * SHAFT_H);
+    let shaftHour = -1;
+    let shaftRow = 0;
+    let shaftLeft = 0; // rows still to do
+    const findShafts = (f, T) => {
+      if (shaftHour !== T.h) shaftLeft = SHAFT_H;
+      shaftHour = T.h;
+      const { f: zoom, y: eye, z, horizon } = CAM;
+      for (let done = 0; done < SHAFT_BAND && shaftLeft > 0; done++) {
+        const sy = (horizon - shaftRow * 2 - 1) / zoom;
+        for (let i = 0; i < SHAFT_W; i++) {
+          const sx = (i * 2 + 1 - W / 2) / zoom;
+          let n = 0;
+          for (let d = 5.4; d < 15.4; d += 0.8) {
+            const p = [sx * d, eye + sy * d, z - d];
+            if (!inBeam(p, T.dir)) continue;
+            if (!f.visible(p)) break;
+            n++;
+          }
+          shaft[shaftRow * SHAFT_W + i] = Math.min(3, Math.ceil(n / 2));
+        }
+        shaftRow = (shaftRow + 1) % SHAFT_H;
+        shaftLeft--;
+      }
+    };
+
+    const drawSky = (f, T, t, wind) => {
+      const drift = t * 0.35 * (0.4 + wind);
+      for (let y = 50; y < 122; y++)
+        for (let x = 0; x < W; x++) {
+          if (x === 40) x = 240; // no openings behind the board
+          if (!f.isSky(y * W + x)) continue;
+          let c = mix3(T.top, T.low, Math.round(clamp((y - 55) / 62) * 8) / 8);
+          if (T.night > 0.3 && hash(x, y) > 0.97)
+            c = mix3(c, [1, 1, 1], T.night * (0.5 + 0.3 * Math.sin(t * 2 + x * 7 + y)));
+          const n = noise((x + drift) * 0.09, y * 0.2);
+          if (n > 0.62) c = mix3(c, n > 0.74 ? mix3(T.low, [1, 1, 1], 0.5) : T.low, 0.7 - 0.5 * T.night);
+          f.pixel(x, y, c);
+        }
+      // grass at the foot of the window, which sits at ground level
+      for (let x = 0; x < 32; x++) {
+        const foot = 98 - x * 0.05;
+        const tall = 3 + hash(x) * 6 + Math.sin(t * 1.7 + x * 0.6) * wind;
+        for (let y = Math.floor(foot - tall); y < foot; y++)
+          if (f.isSky(y * W + x))
+            f.pixel(
+              x,
+              y,
+              (hash(x, 5) > 0.5 ? P.lawn : P.lawnB).map((v, i) => v * T.outside[i])
+            );
+      }
+    };
+
+    /* A car on the street: where it is, or null. */
+    const carAt = (t) => {
+      const a = (t + 14) % 43;
+      if (a > 6.5) return null;
+      const way = Math.floor((t + 14) / 43) % 2 ? 1 : -1;
+      return { x: 10 + way * (a - 3.25) * 9, z: -17.4 + way * 1.4, way };
+    };
+    const drawCar = (f, T, { x, z, way }) => {
+      const shade = (c, k = 1) => c.map((v, i) => v * k * (T.outside[i] + T.col[i] * 0.15));
+      const slab = (x0, x1, y0, y1, c) => {
+        f.tri([x + way * x0, y0, z], [x + way * x1, y0, z], [x + way * x1, y1, z], c);
+        f.tri([x + way * x0, y0, z], [x + way * x1, y1, z], [x + way * x0, y1, z], c);
+      };
+      slab(-2, 2, 0.35, 0.95, shade(P.red));
+      slab(-1.3, 0.8, 0.95, 1.45, shade(P.red, 0.8));
+      for (const [a, b] of [
+        [-1.15, -0.3],
+        [-0.15, 0.65],
+      ]) {
+        f.tri([x + way * a, 1, z + 0.01], [x + way * b, 1, z + 0.01], [x + way * b, 1.36, z + 0.01], shade(P.glass));
+        f.tri([x + way * a, 1, z + 0.01], [x + way * b, 1.36, z + 0.01], [x + way * a, 1.36, z + 0.01], shade(P.glass));
+      }
+      for (const w of [-1.3, 1.3]) slab(w - 0.3, w + 0.3, 0.03, 0.55, P.black);
+      if (T.lamps <= 0) return;
+      const lamp = [x + way * 2.05, 0.7, z + 0.05];
+      f.point(lamp, [1, 0.97, 0.8], T.lamps);
+      if (f.visible(lamp)) f.halo(lamp, 9, [1, 0.9, 0.65], 0.45 * T.lamps);
+      f.point([x - way * 1.98, 0.7, z + 0.05], [1, 0.15, 0.1], T.lamps);
+    };
+    /* The house cat: crosses the room behind the board, stopping for a look around. */
+    const drawCat = (f, T, t) => {
+      const a = (t + 32) % 67;
+      const walked = a < 2.4 ? a : a < 8 ? 2.4 : a - 5.6;
+      if (walked > 16) return;
+      const sitting = a >= 2.4 && a < 8;
+      const rows = sitting ? CAT_SIT : [...CAT_BODY, ...CAT_STEPS[Math.floor(a * 5) % 2]];
+      const x = -5.9 + walked * 0.75;
+      const px = 1 / 31.8;
+      const light = [0, 1, 2].map((i) => T.amb[i] + 0.4 * T.warm);
+      const colors = { "#": P.joist.map((v, i) => v * light[i]), w: P.trim.map((v, i) => v * light[i]) };
+      colors.o = sitting && t % 3 < 0.2 ? colors["#"] : [0.72, 0.9, 0.3];
+      rows.forEach((row, j) =>
+        [...row].forEach((c, i) => {
+          if (c === ".") return;
+          const tail = sitting && i === 0 && Math.sin(t * 2.4) > 0 ? 1 : 0;
+          f.point([x + i * px, (rows.length - j + tail) * px, -2.4], colors[c]);
+        })
+      );
+    };
+
+    const animate = (f, T, t, wind) => {
+      findShafts(f, T);
+      drawSky(f, T, t, wind);
+      f.drawLeaves((l) => [wind * 0.12 * Math.sin(t * 1.8 + l.a), 0, 0]);
+      const car = wind > 0 && carAt(t);
+      if (car) drawCar(f, T, car);
+
+      // the fan turns slowly in front of daylight
+      const { x: fx, y: fy, z: fz, r } = FAN;
+      const rim = (a, k, dz) => [fx + Math.cos(a) * r * k, fy + Math.sin(a) * r * k, fz + dz];
+      for (let i = 0; i < 12; i++)
+        f.tri([fx, fy, fz], rim(i * 0.5236, 1, 0), rim((i + 1) * 0.5236, 1, 0), mix3(T.top, T.low, 0.6));
+      for (let i = 0; i < 4; i++) {
+        const a = i * 1.5708 - t * 1.3;
+        f.tri([fx, fy, fz + 0.03], rim(a, 0.95, 0.03), rim(a + 0.75, 0.95, 0.03), mix3(P.black, T.amb, 0.25));
+      }
+
+      /* ---- light that moves ---- */
+      const bulbs = PENDANTS.map((q) => {
+        const a = wind * (0.2 * Math.sin(t * 1.5 + q.k) + 0.05 * Math.sin(t * 0.37 + q.k));
+        const b = wind * 0.1 * Math.sin(t * 1.23 + q.k * 2);
+        const len = ROOM.top - q.y;
+        return {
+          top: [q.x, ROOM.top, q.z],
+          p: [q.x + Math.sin(a) * len, q.y + (1 - Math.cos(a)) * len, q.z + b * len],
+          a,
+        };
+      });
+      const dip = tubeDip(t, wind);
+      const beamOn = car && T.lamps > 0;
+      f.addLight((x, y, z, nx, ny, nz) => {
+        if (z < ROOM.back - 0.01) return null;
+        let warm = 0;
+        for (const { p, a } of bulbs) {
+          const dx = p[0] - x;
+          if (dx > 4 || dx < -4) continue;
+          const dy = p[1] - y;
+          const dz = p[2] - z;
+          const rr = dx * dx + dy * dy + dz * dz;
+          const d = Math.sqrt(rr);
+          const facing = (nx * dx + ny * dy + nz * dz) / d;
+          // the shade throws a cone straight down its own axis
+          const down = (dy * Math.cos(a) - dx * Math.sin(a)) / d;
+          if (facing > 0 && down > 0.2) warm += ((down > 0.45 ? 3 : 1.8) * facing) / (1 + 0.07 * rr);
+        }
+        warm = (Math.round(warm * T.warm * 12) / 12) * 0.95;
+        let cool = dip && y > 3.7 ? -dip * tubeLight(x, y, z, ny, [TUBES[0]]) : 0;
+        if (beamOn) {
+          // headlights come in through the garage door and nowhere else
+          const dx = car.x - x;
+          const dz = car.z - z;
+          const k = (ROOM.back - z) / dz;
+          const hx = x + dx * k;
+          const hy = y + (0.7 - y) * k;
+          if (hx > DOOR.x0 && hx < DOOR.x1 && hy < DOOR.open && nx * dx + ny * (0.7 - y) + nz * dz > -0.2)
+            cool += 0.35 * T.lamps;
+        }
+        return warm || cool ? [warm + cool, warm * 0.76 + cool, warm * 0.44 + cool] : null;
+      });
+
+      /* ---- sunbeams and dust ---- */
+      const haze = T.day ? 0.06 : 0.03;
+      for (let i = 0; i < shaft.length; i++) {
+        if (!shaft[i]) continue;
+        const x = (i % SHAFT_W) * 2;
+        const y = Math.floor(i / SHAFT_W) * 2;
+        for (let j = 0; j < 4; j++) {
+          const o = ((y + (j >> 1)) * W + x + (j & 1)) * 3;
+          if (o < f.frame.length) for (let k = 0; k < 3; k++) f.frame[o + k] += T.col[k] * haze * shaft[i];
+        }
+      }
+      MOTES.forEach(([a, b, c, d], i) => {
+        const x = -6 + ((a + t * 0.004 * (0.5 + b)) % 1) * 13;
+        const y = 0.2 + ((b + t * 0.006 * (d - 0.35) + 1) % 1) * 3.7;
+        const p = [x + 0.12 * Math.sin(t * 0.4 + i), y, -5.8 + c * 8.5];
+        if (inBeam(p, T.dir)) f.point(p, [1, 0.95, 0.8], (T.day ? 0.45 : 0.2) + 0.25 * Math.sin(t * 0.9 + i));
+        else if (T.lamps > 0 && Math.abs(Math.abs(x) - 4.4) < 1 && y < 3.4) f.point(p, [1, 0.85, 0.55], 0.4 * T.lamps);
+      });
+
+      /* ---- things on cords ---- */
+      const dim = (c, k = 1) => c.map((v, i) => v * k * (T.amb[i] * 1.5 + 0.45 * T.warm));
+      const line = (p, q, c) => {
+        const [a, b] = [project(p), project(q)];
+        const n = Math.max(1, Math.ceil(Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]))));
+        for (let i = 0; i <= n; i++) f.point(mix3(p, q, i / n), c);
+      };
+      SLINGS.forEach(([z, len, color, wide], i) => {
+        const s = wind * 0.09 * Math.sin(t * 1.1 + i * 1.3);
+        const at = (k, side) => [
+          ROOM.left + 0.12,
+          2.12 - len * k,
+          z + side * wide * Math.sin(Math.min(1, k * 1.3) * 2.4) + s * k,
+        ];
+        for (let k = 0; k < 8; k++) {
+          line(at(k / 8, -1), at((k + 1) / 8, -1), dim(P[color], 0.75));
+          line(at(k / 8, 1), at((k + 1) / 8, 1), dim(P[color]));
+        }
+        const end = at(1, 0);
+        line(end, [end[0], end[1] - 0.13, end[2]], dim(P.trim, 0.8));
+      });
+      RINGS.forEach((x, i) => {
+        const a = wind * 0.07 * Math.sin(t * 0.95 + i * 0.7);
+        const hang = [x + Math.sin(a) * 2.3, 2.05, -2.6];
+        line([x, ROOM.top, -2.6], hang, dim(P.yellow));
+        for (let k = 0; k < 16; k++) {
+          const b = (k / 16) * 6.283;
+          f.point([hang[0] + Math.cos(b) * 0.11, hang[1] - 0.11 + Math.sin(b) * 0.11, -2.59], dim(P.wood, 1.25));
+        }
+      });
+      bulbs.forEach(({ top, p, a }) => {
+        line(top, p, P.black);
+        const tilt = (u, v) => [
+          p[0] + u * Math.cos(a) + v * Math.sin(a),
+          p[1] + v * Math.cos(a) - u * Math.sin(a),
+          p[2],
+        ];
+        const shade = dim(P.enamel, 1.1);
+        f.tri(tilt(-0.27, 0), tilt(0.27, 0), tilt(0.06, 0.2), shade);
+        f.tri(tilt(-0.27, 0), tilt(0.06, 0.2), tilt(-0.06, 0.2), shade);
+        const lit = mix3(P.lens, [1, 0.78, 0.42], 0.25);
+        f.tri(tilt(-0.17, 0), tilt(0.17, 0), tilt(0, -0.09), lit);
+        f.halo(tilt(0, -0.06), 13, [1, 0.62, 0.26], 0.32 * T.warm);
+      });
+      if (dip) {
+        const q = TUBES[0];
+        for (let x = -0.64; x < 0.65; x += 0.02) f.point([q.x + x, q.y, q.z + 0.06], P.steel, dip);
+      }
+
+      // gym clock
+      const hour = Math.floor(T.h) % 12 || 12;
+      const minute = Math.floor((T.h % 1) * 60 + 1e-6);
+      const text = `${hour < 10 ? " " : ""}${hour}${String(minute).padStart(2, "0")}`;
+      const q = project([CLOCK.x, CLOCK.y, CLOCK.z]);
+      const [cx, cy] = [Math.round(q[0]) - 9, Math.round(q[1]) - 2];
+      const led = [1, 0.2, 0.12];
+      [...text].forEach((c, i) => {
+        if (c === " ") return;
+        [...DIGITS[c]].forEach((on, k) => {
+          if (on === "1") f.pixel(cx + i * 4 + (i > 1 ? 3 : 0) + (k % 3), cy + Math.floor(k / 3), led);
+        });
+      });
+      if (!wind || t % 2 < 1) for (const y of [1, 3]) f.pixel(cx + 8, cy + y, led);
+      if (wind > 0) drawCat(f, T, t);
+    };
+
+    return {
+      materials,
+      build,
+      timeOfDay,
+      animate,
+      lamps: WORK,
+      sunArea: { center: [0.5, 2, 0], radius: 9 },
+      leaves: LEAVES,
+      lightSteps: 20,
+      skyFill: 0.3,
+      bounce: 0.03,
+      glow: (tag, T) => {
+        if (tag === "tube") return [0.9, 1, 1, 1];
+        if (tag === "stairs") return [0.45, 0.24, 0.1, 0.2 * T.night];
+        return [1, 0.78, 0.4, T.h > 23.5 || T.h < 5 ? 0 : 0.9 * T.night];
+      },
+      extraLight: (p, n, T, out) => {
+        if (p[2] < ROOM.back - 0.03) {
+          // a porch light over the garage door comes on after dark
+          const porch = T.lamps / (1 + 0.05 * ((p[0] - 5.5) ** 2 + (p[2] - ROOM.back) ** 2));
+          for (let i = 0; i < 3; i++) out[i] += T.outside[i] - T.amb[i] + [0.8, 0.62, 0.36][i] * porch;
+          return;
+        }
+        // soft daylight from the sky side of each opening
+        let g = 0;
+        for (const [x, y, z, k] of OPENINGS) {
+          const d = [x - p[0], y - p[1], z - p[2]];
+          const rr = dot(d, d);
+          g += (k * Math.max(0, dot(n, d) / Math.sqrt(rr) + 0.1)) / (1 + 0.2 * rr);
+        }
+        // lamplight coming back up off the mats, so the foot of the board isn't gloomy
+        const low = p[2] > -0.2 && p[1] > 0.28 && Math.abs(p[0]) < 3 ? 0.3 * T.work * clamp(1 - p[1] / 2.4) : 0;
+        out[0] += low;
+        out[1] += low * 0.9;
+        out[2] += low * 0.76;
+        const tube = tubeLight(p[0], p[1], p[2], n[1]);
+        for (let i = 0; i < 3; i++) out[i] += T.outside[i] * g + tube;
+      },
+    };
+  });
+
+/* -------------------------- LIVING BEACHSIDE ------------------------- */
+/* A gym hall on the seafront. The sun rises over the promenade on the right
+   and sets into the sea on the left, throwing the shadows of the window
+   frames across the polished floor. After dark the spotlights take over, and
+   the promenade, a lighthouse and passing ships light up outside. */
+const BEACHSIDE_VIEW = {
+  width: 312,
+  height: 170,
+  camera: { y: 1.6, z: 9.32, f: 373.4, horizon: 94.1 },
+  board: { w: 4.88, len: 3.27, y: 0.3, lean: (28 * Math.PI) / 180 },
+};
+const createBeachside = () =>
+  createScene(BEACHSIDE_VIEW, (kit) => {
+    const { W, H, CAM, BOARD, onBoard, project, part, quad, box, beam, boardFace } = kit;
+    const HZ = CAM.horizon;
+    const P = hexColors({
+      floorA: "#b4b3b0",
+      floorB: "#a5a4a2",
+      floorC: "#c2c1bd",
+      joint: "#75726f",
+      frame: "#75818c",
+      frameDark: "#5d666f",
+      steel: "#56636f",
+      steelBlue: "#7d91a5",
+      bolt: "#2a313a",
+      concrete: "#8a8175",
+      concreteB: "#7a7268",
+      stain: "#645d55",
+      ceiling: "#4b4a4a",
+      seam: "#1c2022",
+      edge: "#2a2f32",
+      mat: "#a9b1ba",
+      matTop: "#c3cad1",
+      wood: "#b98a58",
+      woodB: "#a67848",
+      black: "#2b2d33",
+      red: "#c2463c",
+      blue: "#3f7fb5",
+      lens: "#fff0cc",
+    });
+    /* ---- the board: dark sheets, no two quite the same grey ---- */
+    const ROWS = [0.22, 0.96, 1.73, 2.5]; // seams up the board
+    const TONES = [
+      [0.84, 0.96, 0.9, 0.84],
+      [0.78, 0.84, 0.92, 0.76],
+      [0.8, 1.04, 1.1, 0.86],
+      [0.84, 1.28, 1.34, 0.96],
+      [0.74, 1.12, 1.18, 1.04],
+    ];
+    const CHARCOAL = hexColor("#3c4450");
+    const FLOOR = new Set(); // pixels of polished floor, noted as they are drawn
+    const materials = {
+      floor: (x, y, z) => {
+        const q = project([x, y, z]);
+        FLOOR.add(Math.floor(q[1]) * W + Math.floor(q[0]));
+        const u = x / 1.62 + 0.5;
+        const v = z / 2.1 + 0.32;
+        if (Math.abs(u - Math.round(u)) < 0.013 || Math.abs(v - Math.round(v)) < 0.014) return P.joint;
+        const n = noise(x * 0.8 + 7, z * 1.5) + 0.07 * hash(Math.round(u), Math.round(v));
+        return n > 0.64 ? P.floorC : n > 0.42 ? P.floorA : P.floorB;
+      },
+      frame: () => P.frame,
+      frameDark: () => P.frameDark,
+      steel: () => P.steel,
+      steelBlue: () => P.steelBlue,
+      bolt: () => P.bolt,
+      ceiling: () => P.ceiling,
+      concrete: (x, y) => {
+        if (Math.abs(((x + 30.6) % 2.44) - 1.22) < 0.02) return P.stain;
+        const n = noise(x * 5, y * 0.7) * 0.6 + noise(x * 1.3 + 3, y * 3) * 0.4;
+        return n > 0.66 ? P.stain : n > 0.45 ? P.concreteB : P.concrete;
+      },
+      panel: (x, y) => {
+        const v = y < BOARD.y ? y - BOARD.y : (y - BOARD.y) / Math.cos(BOARD.lean);
+        if (v < 0) return v > -0.024 || Math.abs(x % 1.22) < 0.012 ? P.seam : CHARCOAL.map((c) => c * 0.82);
+        const row = ROWS.filter((r) => r < v).length;
+        const col = clamp(Math.floor(x / 1.22) + 2, 0, 3);
+        if (ROWS.some((r) => Math.abs(v - r) < 0.011)) return P.seam;
+        if (Math.abs(x) < 0.013 || Math.abs(Math.abs(x) - 1.22) < 0.012) return P.seam;
+        // the odd offcut let into the top corner, as in the original
+        if (row === 4 && Math.abs(x - 1.78) < 0.011) return P.seam;
+        const tone = row === 4 && col === 3 && x < 1.78 ? TONES[3][3] * 1.12 : TONES[row][col];
+        const worn = noise(x * 1.6 + row * 5, v * 2.4 + col * 7) > 0.66 ? 1.06 : 1;
+        return CHARCOAL.map((c) => c * tone * worn);
+      },
+      edge: () => P.edge,
+      mat: (x, y) => (Math.abs((y % 0.3) - 0.15) < 0.015 ? P.joint : P.mat),
+      matTop: () => P.matTop,
+      wood: (x) => (noise(x * 3, 2) > 0.5 ? P.wood : P.woodB),
+      black: () => P.black,
+      red: () => P.red,
+      blue: () => P.blue,
+      lens: () => P.lens,
+    };
+
+    /* ---- lamps: two ceiling spots, and the last sun of the day ----
+       The spots stay on low by day, so holds always have a shape. The board
+       faces away from the sea, so the evening sun reaches it through the side
+       windows, off screen on the left. */
+    const LAMPS = [-1, 1].map((s) => ({
+      p: [s * 2.3, 3.7, 6.2],
+      aim: [s * 1.25, 1.75, 0.8],
+      color: [1, 0.92, 0.79],
+      power: 1.4,
+      falloff: 0.02,
+      inner: 0.1,
+      outer: 1.15,
+      on: (T) => Math.max(0.42 * T.daytime, T.lamps),
+    }));
+    const EVENING = {
+      p: [-8, 2.7, 5.2],
+      aim: [0, 1.6, 0.8],
+      color: [1, 0.52, 0.27],
+      power: 1.05,
+      falloff: 0.0001,
+      on: (T) => T.golden,
+    };
+
+    const WIN = { z: -4.4, top: 4.39, step: 0.93 };
+    const FLOOR_CORNERS = [
+      [-14, 0, 5],
+      [14, 0, 5],
+      [14, 0, WIN.z],
+      [-14, 0, WIN.z],
+    ];
+    const build = () => {
+      const h = BOARD.w / 2;
+      part();
+      quad(...FLOOR_CORNERS, "floor");
+      // window wall, all the way behind the board so the sun finds every pane
+      for (let i = -14; i <= 14; i++) {
+        const x = (i + 0.24) * WIN.step + (i < 0 ? 0.18 : 0);
+        box(x - 0.04, x + 0.04, 0, WIN.top, WIN.z - 0.08, WIN.z + 0.05, "frame");
+      }
+      box(-14, 14, 2.23, 2.5, WIN.z - 0.1, WIN.z + 0.12, "frameDark");
+      box(-14, 14, 2.5, 2.54, WIN.z - 0.1, WIN.z + 0.16, "frame");
+      box(-14, 14, 0, 0.08, WIN.z - 0.08, WIN.z + 0.06, "frameDark");
+      box(-14, 14, WIN.top - 0.05, WIN.top + 0.03, WIN.z - 0.08, WIN.z + 0.1, "frame");
+      box(-14, 14, WIN.top, 4.94, WIN.z - 0.1, WIN.z, "concrete");
+      box(-14, 14, 4.94, 5.3, WIN.z - 0.1, WIN.z + 0.2, "steel");
+      part();
+      quad([-14, 5.3, WIN.z], [14, 5.3, WIN.z], [14, 5.3, 8], [-14, 5.3, 8], "ceiling");
+      // steel columns and braces carrying the board
+      for (const s of [-1, 1]) {
+        box(s * 1.72 - 0.1, s * 1.72 + 0.1, 0, 5.3, -1.1, -1, "steelBlue");
+        box(s * 1.72 - 0.03, s * 1.72 + 0.03, 0, 5.3, -1, -0.98, "bolt");
+        box(s * 2.12 - 0.05, s * 2.12 + 0.05, 0, 5.3, -2.1, -2, "concrete");
+        beam([s * 1.72, 3.55, -0.9], [s * 2.25, 4.35, -0.9], 0.04, "steel");
+      }
+      box(4.85, 9, 2.36, 2.42, -3.3, -2.9, "steelBlue");
+      box(4.85, 9, 2.42, 2.7, -3.12, -3.08, "steel");
+      box(4.85, 9, 2.7, 2.76, -3.3, -2.9, "steelBlue");
+      for (const y of [2.48, 2.62]) box(4.9, 4.94, y, y + 0.04, -3.08, -3.06, "frame");
+      // climbing wall
+      box(-h, h, 0, BOARD.y, -0.06, 0, "panel", { board: true });
+      boardFace("panel");
+      for (const s of [-1, 1]) {
+        part();
+        quad(
+          onBoard(s * h, 0),
+          onBoard(s * h, BOARD.len),
+          onBoard(s * h, BOARD.len, -0.12),
+          onBoard(s * h, 0, -0.12),
+          "edge"
+        );
+        beam([s * 2.2, 0, -1.6], onBoard(s * 2.2, 2.6, -0.14), 0.04, "steel");
+      }
+      part();
+      quad(
+        onBoard(-h, BOARD.len),
+        onBoard(h, BOARD.len),
+        onBoard(h, BOARD.len, -0.12),
+        onBoard(-h, BOARD.len, -0.12),
+        "edge"
+      );
+      // side window bars: never seen, only their shadows in the evening
+      for (let z = 2.7; z < 4.6; z += 0.36) box(-5.52, -5.48, 0, 4.4, z, z + 0.045, "frame");
+      box(-5.52, -5.48, 2.3, 2.38, 2.6, 4.6, "frame");
+      // folded mats, bench, and what climbers leave lying about
+      for (const [x, y, z] of [
+        [-4.02, 0, -1.7],
+        [-4.38, 0.3, -1.8],
+      ]) {
+        box(-6.4, x, y, y + 0.3, z - 1, z, "mat");
+        part();
+        quad([-6.4, y + 0.302, z], [x, y + 0.302, z], [x, y + 0.302, z - 1], [-6.4, y + 0.302, z - 1], "matTop");
+      }
+      box(3.15, 4.5, 0.38, 0.44, -0.8, -0.45, "wood");
+      for (const x of [3.3, 4.3]) box(x, x + 0.05, 0, 0.38, -0.75, -0.5, "black");
+      box(3.24, 3.42, 0.44, 0.62, -0.75, -0.57, "red");
+      box(3.74, 3.8, 0.44, 0.65, -0.7, -0.64, "blue");
+      // track lights over the board
+      for (const u of [-0.95, 0, 0.95]) {
+        box(u - 0.015, u + 0.015, 3.62, 4.2, 0.6, 0.63, "bolt");
+        box(u - 0.07, u + 0.07, 3.46, 3.64, 0.55, 0.7, "black");
+        box(u - 0.05, u + 0.05, 3.43, 3.5, 0.7, 0.72, "lens", { glow: "lens" });
+      }
+    };
+
+    const BOLTS = [];
+    for (let v = 0.1; v < BOARD.len - 0.04; v += 0.122) {
+      if (ROWS.some((r) => Math.abs(r - v) < 0.03)) continue;
+      for (let i = -20; i < 20; i++) BOLTS.push([(i + 0.5) * 0.122, v]);
+    }
+
+    /* ---- time of day: hour, sky top, sky middle, sky low, light outside, light inside ---- */
+    const DAY = [
+      [0, "#070c26", "#0f1a40", "#1f2f5c", [0.15, 0.19, 0.34], [0.2, 0.23, 0.36]],
+      [4.6, "#0a1130", "#1a2650", "#35436f", [0.17, 0.21, 0.36], [0.21, 0.24, 0.37]],
+      [5.6, "#2f3d7a", "#8a6a98", "#f0957a", [0.42, 0.38, 0.5], [0.36, 0.35, 0.46]],
+      [6.4, "#5a86c8", "#f0c3a0", "#ffcf72", [0.85, 0.7, 0.6], [0.52, 0.47, 0.48]],
+      [7.8, "#5ea3e0", "#aed4ee", "#ffeec0", [0.98, 0.92, 0.82], [0.6, 0.6, 0.6]],
+      [9.5, "#4f9fe2", "#8fc8ee", "#d8eef6", [1, 1, 1], [0.64, 0.66, 0.69]],
+      [15, "#4f9fe2", "#8fc8ee", "#d8eef6", [1, 1, 1], [0.64, 0.66, 0.69]],
+      [16.6, "#5b98d6", "#b8cfdc", "#ffe0a0", [1, 0.9, 0.74], [0.58, 0.55, 0.53]],
+      [17.7, "#4c5fae", "#f08a68", "#ffc054", [0.86, 0.6, 0.48], [0.46, 0.37, 0.4]],
+      [18.3, "#363a82", "#d45870", "#ff8a3c", [0.58, 0.4, 0.44], [0.36, 0.29, 0.38]],
+      [19.1, "#161c4e", "#4a3a78", "#b0587a", [0.28, 0.26, 0.42], [0.25, 0.24, 0.37]],
+      [20.2, "#090f2c", "#131f48", "#28386a", [0.16, 0.2, 0.35], [0.2, 0.23, 0.36]],
+      [24, "#070c26", "#0f1a40", "#1f2f5c", [0.15, 0.19, 0.34], [0.2, 0.23, 0.36]],
+    ].map(([h, top, mid, low, out, amb]) => [h, hexColor(top), hexColor(mid), hexColor(low), out, amb]);
+
+    const timeOfDay = (h) => {
+      // Low sun skims the floor so flatly that it would shadow itself in specks.
+      // By now it is drawn, so sinking it only takes it out of the shadow maps.
+      for (const p of FLOOR_CORNERS) p[1] = -0.3;
+      const [top, mid, low, out, amb] = atHour(DAY, h);
+      const T = { ...daylight(h), top, mid, low, out, amb };
+      const c = Math.cos(Math.PI * T.m);
+      const s = Math.sin(Math.PI * T.m);
+      // Where the sun or moon stands in the windows. The moon keeps to the sea.
+      // Both start and end below the horizon, so neither pops in or out.
+      const sunk = 7 - 8 * clamp(s / 0.045);
+      T.orb = T.day
+        ? [W / 2 + c * (c > 0 ? 143 : 128), HZ + sunk - s * 150]
+        : [34 - T.m * 14, HZ + sunk - 5 * clamp(s * 6) - s * 46];
+      // Its light comes in from right there, so the window bars' shadows fan out
+      // from under it. Low sun is lifted a little, or they would never end.
+      const aside = (T.orb[0] - W / 2) / CAM.f;
+      T.dir = normalize([aside, T.day ? 0.21 + s * 1.15 : 0.4 + s * 0.4, -1]);
+      T.dusk = T.day ? 1 - smoothstep(0.12, 0.6, s) : 0;
+      if (T.day) {
+        // Kept strong right up to the horizon, to flood the room.
+        const strength = (1 + T.dusk * 1.5) * clamp(Math.min(T.m, 1 - T.m) / 0.02);
+        T.col = mix3([0.78, 0.74, 0.65], [1, 0.52, 0.22], T.dusk).map((v) => v * strength);
+      } else T.col = T.col.map((v) => v * 1.6);
+      T.golden = smoothstep(15.6, 17.2, h) * (1 - smoothstep(17.9, 18.4, h));
+      T.daytime = 1 - T.night;
+      return T;
+    };
+
+    /* ---- outside, painted flat: it is too far off for depth to matter ---- */
+    const EYE = 4.6; // metres from the beach up to the camera
+    const K = CAM.f * EYE;
+    const VX = 364; // the promenade runs off to a point past the right edge
+    /* A spot on the shore road: `m` is which strip, `d` how far off. */
+    const onShore = (m, d) => [VX - K / d / m, HZ + K / d];
+    const metres = (m, d) => (m * CAM.f) / d;
+    const S = hexColors({
+      deep: "#2a7590",
+      sea: "#4495ab",
+      light: "#7dbcc6",
+      shallow: "#8fd0c4",
+      foam: "#f4f8f4",
+      sand: "#e2c48f",
+      sandB: "#d3b27c",
+      wet: "#b7966a",
+      path: "#c9a392",
+      pathB: "#bb9382",
+      plaza: "#d2c4ae",
+      hedge: "#5e8a3c",
+      hedgeB: "#46702f",
+      rail: "#efe7d8",
+      railB: "#8d8073",
+      land: "#6f8f6c",
+      landB: "#4f7558",
+      house: "#e6d9c4",
+      stone: "#8b8f8f",
+      wall: "#767b84",
+      awningA: "#d8574a",
+      awningB: "#f3ead9",
+      trunk: "#7b6148",
+      frond: "#4d8a3f",
+      frondB: "#2f6334",
+      gold: "#f0b548",
+      white: "#ffffff",
+      hull: "#33475c",
+      rust: "#a5473c",
+      skin: "#d39a72",
+      dark: "#2c2f3a",
+      whale: "#2f4658",
+    });
+    const WARM = [1, 0.74, 0.4];
+    const POSTS = [70, 85, 107].map((d) => ({ base: onShore(0.247, d), tall: metres(6.6, d) }));
+    const LIGHTHOUSE = { x: 277, y: 84 };
+
+    /* Land that never moves: own color, and how much lamplight falls on it. */
+    const landAt = (x, y) => {
+      const dy = y + 0.5 - HZ;
+      const right = x > W / 2;
+      if (!right) return null;
+      // headland and breakwater on the horizon
+      const hill = x < 283 ? 0 : 2 + 5 * noise(x * 0.16, 4) * smoothstep(282, 296, x);
+      if (dy < 0) {
+        if (y > HZ - hill) {
+          if (x % 7 < 2 && hill > 3 && y > HZ - 3) return [S.house, x % 7 < 1 && hash(x) > 0.3 ? "window" : 0];
+          return [noise(x * 0.7, y * 0.7) > 0.5 ? S.land : S.landB, 0];
+        }
+        if (y > HZ - 2 && x > 264 && x < 284) return [S.stone, 0];
+        return null;
+      }
+      const m = dy / (VX - x);
+      if (dy < 1.6 && x > 262) return [S.stone.map((v) => v * 0.8), 0];
+      if (dy < 4 && x > 297 - dy * 3) return [S.sand, 0];
+      if (m < 0.215) return null;
+      // café on the corner of the plaza
+      if (x > 299 && y > 121) {
+        if (y < 123) return [S.stone, 0];
+        if (y < 127) return [Math.floor(x / 2) % 2 ? S.awningA : S.awningB, 0.5];
+        if (y > 128 && y < 134 && x > 301 && x !== 306) return [S.dark, "window"];
+        return [S.wall, 0.4];
+      }
+      const pool = POSTS.reduce(
+        (sum, p) => sum + Math.max(0, 1 - Math.hypot((x - p.base[0]) / 13, (y - p.base[1]) / 5)),
+        0
+      );
+      const lamp = Math.ceil(clamp(pool) * 4) / 4;
+      if (m < 0.247) return [noise(x * 0.5, y * 1.3) > 0.55 ? S.sandB : S.sand, lamp * 0.7];
+      if (m < 0.305) return [(Math.floor((K / dy) * 0.25) + (m > 0.276 ? 1 : 0)) % 2 ? S.path : S.pathB, lamp];
+      if (m < 0.345) {
+        const gap = Math.floor((K / dy) * 0.12) % 4 === 0;
+        return gap ? [S.plaza, lamp * 0.7] : [noise(x * 0.9, y * 0.9) > 0.5 ? S.hedge : S.hedgeB, lamp * 0.6];
+      }
+      return [S.plaza, lamp * 0.4];
+    };
+
+    /* The polish on the floor: which pixels each floor pixel mirrors. Rows are
+       averaged in threes, so the image is soft, as it is on worn concrete. */
+    const mirror = [];
+    const lookAtFloor = () => {
+      const back = HZ + (CAM.y * CAM.f) / (CAM.z - WIN.z);
+      const front = HZ + (CAM.y * CAM.f) / CAM.z;
+      const wideAt = (BOARD.w / 2) * (CAM.f / CAM.z);
+      for (const o of FLOOR) {
+        const x = o % W;
+        const y = Math.floor(o / W);
+        const board = Math.abs(x + 0.5 - W / 2) < wideAt && y > front;
+        // The windows' image is squeezed, so the horizon and the sun fit in it.
+        const row = board ? 2 * front - y - 1 : back - (y - back) * 2.1;
+        mirror.push({
+          o: o * 3,
+          from: [-1, 0, 1].map((k) => (Math.floor(clamp(row + k * (board ? 1 : 3), 0, H - 1)) * W + x) * 3),
+          a: board ? 0.35 : 0.4 - 0.16 * ((y - back) / (H - back)),
+        });
+      }
+    };
+
+    let view = null; // the pixels seen through the glass, found on the first frame
+    const lookOutside = (f) => {
+      lookAtFloor();
+      view = [];
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          if (!f.isSky(y * W + x)) continue;
+          const dy = y + 0.5 - HZ;
+          const land = landAt(x, y);
+          view.push({
+            x,
+            y,
+            dy,
+            o: y * W + x,
+            land,
+            sky: dy < 0 && !land,
+            far: Math.log(Math.max(0.5, dy)) * 5,
+            c: [0, 0, 0],
+          });
+        }
+      }
+    };
+
+    /* ---- sky: clouds are slow, so it is worked out four times a second ---- */
+    const cloud = (x, y) =>
+      noise(x * 0.045, y * 0.075) * 0.62 + noise(x * 0.13, y * 0.2 + 9) * 0.28 + noise(x * 0.33, y * 0.4) * 0.1;
+    let skyKey = "";
+    const paintSky = (T, t, wind) => {
+      const key = T.h + "/" + Math.floor(t * 4);
+      if (key === skyKey) return;
+      skyKey = key;
+      const [ox, oy] = T.orb;
+      const drift = t * (0.5 + wind) * 0.6;
+      const white = mix3(mix3(T.low, [1, 1, 1], 0.6 * T.daytime), T.mid, T.night * 0.6);
+      const shade = mix3(T.mid, T.low, 0.45).map((v) => v * (0.92 - 0.1 * T.night));
+      for (const q of view) {
+        if (!q.sky) continue;
+        const { x, y } = q;
+        const k = Math.round(clamp((y - 12) / (HZ - 14)) * 14) / 14;
+        let c = k < 0.55 ? mix3(T.top, T.mid, k / 0.55) : mix3(T.mid, T.low, (k - 0.55) / 0.45);
+        const r = Math.hypot(x + 0.5 - ox, y + 0.5 - oy);
+        const sun = mix3([1, 0.72, 0.3], [1, 0.95, 0.75], smoothstep(4, 60, HZ - oy));
+        if (T.day) {
+          if (r < 34) c = mix3(c, sun, r < 11 ? 0.55 : r < 20 ? 0.32 : 0.16);
+          if (r < 6.6) c = mix3(sun, [1, 1, 0.9], r < 5 ? 0.75 : 0.35);
+        } else {
+          if (hash(x, y) > 0.984 && y < HZ - 6)
+            c = mix3(c, [1, 1, 1], T.night * (0.4 + 0.35 * Math.sin(t * 1.7 + x * 7 + y)));
+          if (r < 15) c = mix3(c, [0.6, 0.7, 0.95], (r < 9 ? 0.22 : 0.1) * T.night);
+          if (r < 5.2)
+            c =
+              hash(Math.floor((x - ox) / 2), Math.floor((y - oy) / 2)) > 0.75 ? [0.8, 0.82, 0.84] : [0.96, 0.96, 0.88];
+        }
+        const n = cloud(x + drift, y);
+        const cover = 0.565 + 0.05 * smoothstep(0.6, 1, k) + (r < 18 ? 0.05 : 0);
+        if (n > cover) {
+          const top = cloud(x + drift + (ox < x ? -2 : 2), y - 3) < cover - 0.01;
+          c = mix3(
+            c,
+            top ? white : n > cover + 0.09 ? shade : mix3(white, shade, 0.4),
+            (0.92 - 0.5 * T.night) * (r < 7 ? 0.45 : 1)
+          );
+        }
+        q.c = c;
+      }
+    };
+
+    /* ---- sea, ten times a second ---- */
+    const BREAKERS = 3;
+    const SHORE = 127;
+    const columns = Array.from({ length: W }, (_, x) => ({
+      swell: noise(x * 0.09, 3) * 3 - 1.5,
+      crest: Array.from({ length: BREAKERS }, (_, i) => noise(x * 0.16 + i * 9, i) * 2),
+      edge: noise(x * 0.09, 8) * 4,
+    }));
+    let seaKey = "";
+    const paintSea = (T, t) => {
+      const key = T.h + "/" + Math.floor(t * 10);
+      if (key === seaKey) return;
+      seaKey = key;
+      // Low sun turns the troughs the color of the high sky and the crests gold.
+      const dim = 0.55 + 0.45 * T.daytime;
+      const tint = (c, sky, k) => c.map((v, i) => lerp(v * T.out[i], sky[i] * dim, k + (0.68 - k) * T.dusk));
+      const deep = tint(S.deep, mix3(T.top, T.mid, 0.25), 0.14);
+      const sea = tint(S.sea, mix3(T.top, T.mid, 0.75), 0.2);
+      const light = tint(S.light, mix3(T.mid, T.low, 0.6), 0.4);
+      const shallow = tint(S.shallow, mix3(T.mid, T.low, 0.3), 0.18);
+      const foam = S.foam.map((v, i) => v * Math.min(1, T.out[i] * 1.15 + 0.06));
+      const [wet, sandA, sandB] = [S.wet, S.sand, S.sandB].map((c) => c.map((v, i) => v * T.out[i]));
+      const glitter = T.day ? mix3([1, 0.75, 0.35], [1, 1, 0.92], smoothstep(0.1, 0.5, T.dir[1])) : [0.82, 0.88, 1];
+      // the water's edge breathes in and out; crests start far off and grow
+      const edge = SHORE + 1.6 * Math.sin(t * 0.55);
+      const crests = Array.from({ length: BREAKERS }, (_, i) => {
+        const p = (t / 13 + i / BREAKERS) % 1;
+        return { row: K / lerp(92, 52, p), thick: Math.round(3.2 * smoothstep(0.12, 0.6, p)), i, p };
+      });
+      const shine = clamp((HZ + 6 - T.orb[1]) / 7) * (T.day ? 0.85 : 0.75);
+      const beat = Math.floor(t * 4);
+      const shift = t * 0.55;
+      for (const q of view) {
+        const { x, y, dy, land } = q;
+        if (q.sky || land) continue;
+        const left = x < W / 2;
+        const n = noise(x * (0.17 - dy * 0.0028) + Math.floor(q.far) * 3.7, q.far - shift);
+        let c = n > 0.66 ? light : n > 0.4 ? sea : deep;
+        if (dy < 1) c = mix3(sea, T.low, 0.45);
+        if (left && dy > 21 && n > 0.3) c = n > 0.6 ? mix3(light, shallow, 0.6) : shallow;
+        // sparkle under the sun or moon, wider the nearer it gets
+        const wide = 3 + dy * 0.32;
+        const off = Math.abs(x + 0.5 - T.orb[0]) / wide;
+        const spark = hash(x >> 1, y, beat + (y & 3));
+        if (off < 1.6 && spark > 0.35 + off * 0.42) c = mix3(c, glitter, shine);
+        else if (T.day && spark > 0.985) c = mix3(c, [1, 1, 1], 0.6);
+        if (left) {
+          const col = columns[x];
+          for (const w of crests) {
+            const e = Math.floor(dy - w.row - col.swell - col.crest[w.i]);
+            if (w.thick && e >= 0 && e < w.thick) c = foam;
+            else if (w.thick && e === w.thick) c = deep;
+            else if (e < 0 && e > -1 - w.thick * 1.6 && noise(x * 0.3 + w.i * 5, dy * 1.3 - w.row) > 0.63)
+              c = mix3(c, foam, 0.7);
+          }
+          const e = Math.floor(y - edge - col.edge);
+          if (e === 0) c = foam;
+          else if (e > 0) c = y < SHORE + 4 ? wet : noise(x * 0.4, y) > 0.6 ? sandB : sandA;
+        } else {
+          const m = dy / (VX - x) + 0.004 * Math.sin(t * 0.7 + x * 0.12);
+          const roll = (t / 7) % 1;
+          if (m > 0.211 || (dy > 7 && Math.abs(m - 0.17 - 0.04 * roll) < 0.0035)) c = foam;
+          else if (m > 0.18) c = shallow;
+        }
+        q.c = c;
+      }
+    };
+
+    let landKey = null;
+    const paintLand = (T) => {
+      if (landKey === T.h) return;
+      landKey = T.h;
+      for (const q of view) {
+        if (!q.land) continue;
+        const [c, lamp] = q.land;
+        if (lamp === "window")
+          q.c = mix3(
+            c.map((v, i) => v * T.out[i]),
+            [1, 0.8, 0.45],
+            T.lamps * 0.95
+          );
+        else q.c = c.map((v, i) => v * Math.min(1.1, T.out[i] + WARM[i] * lamp * T.lamps * 0.95));
+        // far things take on the sky's color
+        if (q.dy < 1.6) q.c = mix3(q.c, T.low, 0.3);
+      }
+    };
+
+    const PALMS = [
+      { x: 302, y: 119, tall: 73, size: 17, lean: -7, id: 0 },
+      { x: 258, y: 129, tall: 47, size: 14, lean: 2, id: 1 },
+    ];
+    /* Going up, level and coming down, nose to the left. */
+    const DOLPHIN = [
+      ["##......", ".###....", ".-####..", "..-####.", "....-###", "......##"],
+      ["...#.....", ".######..", "#########", ".----..##"],
+      ["....###..", "..#####.#", ".####-.##", "###-.....", "#........"],
+    ];
+    const WALKERS = Array.from({ length: 9 }, (_, i) => ({
+      m: 0.257 + 0.04 * hash(i, 5),
+      way: i % 2 ? 1 : -1,
+      speed: i % 4 === 3 ? 3.1 : 0.9 + 0.5 * hash(i, 2),
+      from: hash(i, 7),
+      shirt: ["#d8483f", "#3f78c0", "#f0c04a", "#f2f0e8", "#4a9b6a", "#8a5bb0"].map(hexColor)[i % 6],
+      late: i < 3,
+    }));
+
+    const animate = (f, T, t, wind) => {
+      if (!view) lookOutside(f);
+      const shade = (c) => c.map((v, i) => v * T.out[i]);
+      const put = (x, y, c, a = 1) => {
+        const X = Math.floor(x);
+        const Y = Math.floor(y);
+        if (X >= 0 && Y >= 0 && X < W && Y < H && f.isClear(Y * W + X)) f.pixel(X, Y, c, a);
+      };
+      const block = (x, y, w, h, c, a) => {
+        for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) put(x + i, y + j, c, a);
+      };
+      /* Someone on foot, `h` pixels tall, standing at (x, y). */
+      const person = (x, y, h, shirt, step) => {
+        const w = h > 11 ? 3 : h > 6 ? 2 : 1;
+        const leg = Math.round(h * 0.42);
+        const top = Math.round(y - h);
+        const X = Math.round(x);
+        const swing = Math.sin(step) > 0 ? 1 : 0;
+        for (let j = 0; j < leg; j++) {
+          put(X + (swing && j < leg / 2 ? -1 : 0), y - 1 - j, shade(S.dark));
+          if (w > 1) put(X + w - 1 + (swing && j < leg / 2 ? 1 : 0), y - 1 - j, shade(S.dark));
+        }
+        block(X, top + Math.max(1, w - 1), w, Math.round(y) - leg - top - Math.max(1, w - 1), shade(shirt));
+        block(X + (w > 2 ? 1 : 0), top, Math.max(1, w - 1), Math.max(1, w - 1), shade(S.skin));
+      };
+      const boat = (x, y, size, sail, way) => {
+        const sway = Math.round(Math.sin(t * 0.9 + size));
+        for (let j = 0; j < size; j++) {
+          const w = Math.round((size - j) * 0.55);
+          for (let i = 0; i < w; i++) put(x + way * (i + 1) + (j > size / 2 ? sway * wind : 0), y - 2 - j, sail, 1);
+          if (j < size * 0.7)
+            for (let i = 0; i < w * 0.6; i++)
+              put(
+                x - way * (i + 1),
+                y - 2 - j,
+                sail.map((v) => v * 0.82)
+              );
+          put(x, y - 2 - j, shade(S.dark));
+        }
+        for (let i = -Math.round(size * 0.5); i <= size * 0.6; i++) put(x + way * i, y - 1, shade(S.hull));
+        for (let i = 0; i < size; i += 2) put(x + Math.round(Math.sin(t * 2 + i)), y + i / 2, sail, 0.3);
+        if (T.lamps > 0) put(x, y - 3 - size, WARM, T.lamps);
+      };
+
+      paintSky(T, t, wind);
+      paintSea(T, t);
+      paintLand(T);
+      for (const q of view) if (f.isClear(q.o)) f.frame.set(q.c, q.o * 3);
+
+      /* ---- the far sea ---- */
+      const row = Math.floor(HZ);
+      // a cargo ship along the horizon, lit up after dark
+      const shipX = 90 - ((t * 0.9 + 40) % 170);
+      block(shipX, row - 2, 24, 2, shade(S.hull));
+      block(shipX + 1, row - 1, 22, 1, shade(S.rust));
+      for (let i = 0; i < 4; i++)
+        block(shipX + 7 + i * 4, row - 4 - (i % 2), 3, 2 + (i % 2), shade([S.awningA, S.sea, S.rail, S.hedge][i]));
+      block(shipX + 2, row - 7, 4, 5, shade(S.white));
+      if (T.lamps > 0) {
+        for (const [i, j] of [
+          [3, 6],
+          [5, 4],
+          [12, 6],
+          [22, 4],
+        ]) {
+          put(shipX + i, row - j, WARM, T.lamps);
+          put(shipX + i, row + 2 + (Math.floor(t * 2 + i) % 3), WARM, T.lamps * 0.45);
+        }
+        // fishing boats that stay out all night
+        for (const [x, y] of [
+          [6, 1],
+          [53, 2],
+          [270, 3],
+        ]) {
+          put(x, row + y, [1, 0.95, 0.75], T.lamps);
+          for (let i = 1; i < 6; i++)
+            if (hash(x, i, Math.floor(t * 3)) > 0.35) put(x, row + y + i, WARM, 0.4 * T.lamps);
+        }
+        // the headland's lights drawn out over the bay
+        for (let x = 285; x < W; x += 6)
+          for (let i = 0; i < 7; i++)
+            if (hash(x, i, Math.floor(t * 3)) > 0.45) put(x + (i % 2), row + 3 + i, WARM, T.lamps * (0.5 - i * 0.05));
+      }
+      const sail = shade(S.foam).map((v, i) => Math.min(1, v + T.low[i] * 0.12));
+      boat(76 - ((t * 0.75 + 46) % 104), row + 5, 11, sail, -1);
+      boat(((t * 0.42 + 60) % 130) - 40, row + 2, 6, mix3(sail, shade(S.awningA), 0.55), 1);
+      boat(267, row + 9 + Math.round(Math.sin(t * 0.8) * 0.6 * wind), 7, sail, 1);
+
+      /* ---- lighthouse ---- */
+      const L = LIGHTHOUSE;
+      for (let j = 0; j < 9; j++) block(L.x - 1, L.y + 1 + j, 3, 1, shade(j % 4 < 2 ? S.white : S.awningA));
+      block(L.x - 1, L.y, 3, 1, shade(S.dark));
+      put(L.x, L.y - 1, mix3(shade(S.white), [1, 0.95, 0.7], T.lamps));
+      put(L.x, L.y - 2, shade(S.awningA));
+      if (T.lamps > 0) {
+        const a = wind > 0 ? (t * 6.283) / 12 : 0.6;
+        const reach = Math.cos(a) * 60;
+        for (let i = 2; i < Math.abs(reach); i++) {
+          const x = L.x + Math.sign(reach) * i;
+          const w = Math.floor(i / 11);
+          for (let j = -w; j <= w; j++) put(x, L.y - 1 + j, [1, 0.94, 0.7], T.lamps * Math.max(0.05, 0.34 - i * 0.005));
+        }
+        f.halo([(L.x + 0.5 - W / 2) / CAM.f, CAM.y + (HZ - L.y + 0.5) / CAM.f, CAM.z - 1], 5, WARM, 0.22 * T.lamps);
+      }
+
+      /* ---- rare sights ---- */
+      // dolphins, three in a row, every 41 seconds
+      const leap = (t + 14) % 41;
+      if (leap < 8)
+        for (let i = 0; i < 3; i++) {
+          const since = leap - i * 0.6;
+          const hop = Math.floor(since / 2);
+          const a = (since - hop * 2) / 1.3;
+          if (since < 0 || a > 1 || hop > 2) continue;
+          const x = 34 - hop * 15 - a * 9 + i * 10;
+          const y = row + 13 - Math.sin(Math.PI * a) * 9;
+          DOLPHIN[a < 0.3 ? 0 : a < 0.7 ? 1 : 2].forEach((line, j) =>
+            [...line].forEach((ch, k) => {
+              if (ch !== "." && y + j < row + 13) put(x + k, y + j, shade(ch === "#" ? S.whale : S.light));
+            })
+          );
+          if (a < 0.25 || a > 0.75) block(x + (a > 0.5 ? 0 : 3), row + 12, 5, 1, shade(S.foam));
+        }
+      // a whale: back, blow, then the tail, every 97 seconds
+      const dive = (t + 40) % 97;
+      if (dive < 11) {
+        const [x, y] = [21, row + 9];
+        const up = Math.min(1, dive, 11 - dive);
+        if (dive < 6.5) {
+          for (let i = 0; i < 15; i++) {
+            const tall = Math.round(Math.sin((Math.PI * (i + 0.5)) / 15) * 4 * Math.min(up, 6.5 - dive));
+            block(x + i, y - tall, 1, tall, shade(i > 2 && i < 12 ? S.whale : S.dark));
+          }
+          if (dive > 1.5 && dive < 4.5) {
+            const tall = Math.min(9, (dive - 1.5) * 12);
+            for (let j = 0; j < tall; j++) {
+              put(x + 4, y - 4 - j, shade(S.white), 0.8);
+              if (j > 4)
+                for (const s of [-1, 1]) put(x + 4 + s * (j - 3), y - 4 - j + (j > 7 ? 3 : 0), shade(S.white), 0.8);
+            }
+          }
+        } else {
+          const tall = Math.round(clamp((dive - 6.5) * 1.6, 0, 1) * clamp((11 - dive) * 1.2) * 8);
+          for (let j = 0; j < tall; j++) block(x + 15, y - j, j < 3 ? 3 : 2, 1, shade(S.whale));
+          if (tall > 5)
+            for (let i = 1; i < 6; i++)
+              for (const s of [-1, 1]) block(x + 16 + s * i, y - tall - Math.floor(i / 2), 1, 2, shade(S.whale));
+        }
+        for (let i = -2; i < 19; i += 2) put(x + i + (Math.floor(t * 3) % 2), y, shade(S.foam), 0.8);
+      }
+      if (T.day) {
+        // a hot-air balloon drifting along the coast
+        const bx = 330 - ((t * 0.8 + 20) % 380);
+        const by = 42 + Math.sin(t * 0.21) * 4;
+        for (let j = -7; j < 9; j++) {
+          const w = j < 1 ? Math.sqrt(56 - j * j) : 7.4 - j * 0.72;
+          for (let i = -Math.floor(w); i <= w; i++) {
+            const stripe = Math.floor(((i / w) * 0.5 + 0.5) * 4.99);
+            const c = shade([S.awningA, S.gold, S.awningB, S.gold, S.awningA][stripe]);
+            put(bx + i, by + j, i > w * 0.45 ? c.map((v) => v * 0.8) : c);
+          }
+        }
+        for (const s of [-1, 1]) put(bx + s, by + 10, shade(S.dark));
+        block(bx - 1, by + 11, 3, 2, shade(S.trunk));
+      } else if (wind > 0 && T.night > 0.9) {
+        // some nights there are fireworks far down the coast
+        const show = (t + 60) % 170;
+        const n = Math.floor(show / 10);
+        const a = show - n * 10;
+        if (n < 5) {
+          const x = 281 + hash(n, 1) * 24;
+          const y = 28 + hash(n, 2) * 12;
+          const c = [hexColor("#ff8a5c"), hexColor("#ffd76a"), hexColor("#7fd4ff"), hexColor("#e58aff")][n % 4];
+          if (a < 1) put(x, lerp(HZ - 4, y, a), WARM, 0.8);
+          else if (a < 3.6)
+            for (let i = 0; i < 34; i++) {
+              const r = (i % 2 ? 12 : 7) * (1 - Math.exp(-(a - 1) * 2.2));
+              const g = i * 2.4;
+              const fall = (a - 1) * (a - 1) * 1.3;
+              put(x + Math.cos(g) * r, y + Math.sin(g) * r + fall, c, 0.95 * (1 - smoothstep(1.8, 3.6, a)));
+              put(
+                x + Math.cos(g) * r * 0.75,
+                y + Math.sin(g) * r * 0.75 + fall * 0.7,
+                c,
+                0.45 * (1 - smoothstep(1.4, 3, a))
+              );
+            }
+        }
+      }
+
+      /* ---- the promenade ---- */
+      // railing, one post every two metres
+      for (let x = 252; x < W; x++) {
+        const y = HZ + 0.247 * (VX - x);
+        const tall = metres(1.1, K / (y - HZ));
+        put(x, y - tall, shade(S.rail));
+        put(x, y - tall / 2, shade(S.railB), 0.7);
+        const d = K / (y - HZ);
+        if (Math.floor(d / 2.4) !== Math.floor(K / (0.247 * (VX - x - 1)) / 2.4))
+          block(x, y - tall, 1, Math.ceil(tall), shade(S.rail));
+      }
+      for (const w of WALKERS) {
+        if (T.night > 0.5 && !w.late) continue;
+        const along = (w.from * 90 + t * w.speed * (0.4 + wind)) % 90;
+        const d = w.way > 0 ? 58 + along : 148 - along;
+        const [x, y] = onShore(w.m, d);
+        person(x, y, metres(1.75, d), w.shirt, t * (4 + w.speed) + w.from * 9);
+      }
+      for (const p of POSTS) {
+        const [x, y] = p.base;
+        block(x, y - p.tall, 1, p.tall, shade(S.dark));
+        block(x - 1, y - p.tall, 3, 1, shade(S.dark));
+        block(x - 1, y - p.tall + 1, 3, 2, mix3(shade(S.rail), [1, 0.92, 0.66], T.lamps));
+        if (T.lamps > 0)
+          for (let j = -5; j <= 5; j++)
+            for (let i = -5; i <= 5; i++) {
+              const r = Math.hypot(i, j);
+              if (r < 5.4) put(x + i, y - p.tall + 1.5 + j, WARM, T.lamps * (r < 3 ? 0.3 : 0.13));
+            }
+      }
+      for (const p of PALMS) {
+        const gust = wind * (Math.sin(t * 0.9 + p.id) + 0.5 * Math.sin(t * 2.3 + p.id * 2));
+        const at = (k) => [p.x + p.lean * k * k + gust * 1.6 * k * k, p.y - p.tall * k];
+        for (let j = 0; j <= p.tall; j++) {
+          const [x, y] = at(j / p.tall);
+          block(x, y, j < p.tall * 0.3 ? 3 : 2, 1, shade(j % 4 ? S.trunk : S.dark));
+        }
+        const [cx, cy] = at(1);
+        for (let i = 0; i < 11; i++) {
+          const a = (i / 10) * 3.9 - 0.38 + 0.05 * gust * Math.sin(i * 2 + t * 1.3);
+          const len = p.size * (0.85 + 0.3 * hash(i, p.id));
+          for (let s = 0; s < len; s += 0.7) {
+            const k = s / len;
+            const x = cx + Math.cos(a) * s + gust * k * 1.5;
+            const y =
+              cy - Math.sin(a) * s * 0.75 + k * k * p.size * 0.72 + Math.sin(t * 3 + i + k * 2) * k * 0.7 * wind;
+            const c = shade(i % 3 ? S.frond : S.frondB);
+            put(x, y, c);
+            const hang = Math.round(3 * Math.sin(Math.PI * Math.min(1, k + 0.15)));
+            for (let j = 1; j <= hang; j++) if ((Math.floor(s) + j) % 2) put(x, y + j, shade(S.frondB));
+          }
+        }
+        block(cx - 1, cy + 1, 3, 2, shade(S.trunk));
+      }
+
+      /* ---- the beach below the left windows ---- */
+      if (T.daytime > 0.5) {
+        for (let j = 0; j < 4; j++)
+          for (let i = -j * 2; i <= j * 2; i++)
+            put(33 + i, 118 + j, shade(Math.floor((i / (j + 1) + 2) * 1.6) % 2 ? S.gold : S.awningA));
+        block(33, 122, 1, 14, shade(S.rail));
+        // someone walking the dog along the water
+        const x = ((t * 2.6 * (0.4 + wind) + 20) % 150) - 30;
+        person(x, 136, 14, S.awningB, t * 5);
+        const hop = Math.floor(t * 5) % 2;
+        block(x + 9, 131 - hop, 5, 2, shade(S.trunk));
+        block(x + 13, 129 - hop, 2, 2, shade(S.trunk));
+        put(x + 8, 130 - hop - (Math.floor(t * 7) % 2), shade(S.trunk));
+        for (const i of [9, 13]) block(x + i, 133 - hop, 1, 2, shade(S.trunk));
+      }
+      if (T.day)
+        for (let i = 0; i < 5; i++) {
+          const left = i < 3;
+          const far = i % 2;
+          const x = left ? 24 + 34 * Math.sin(t * (0.19 + i * 0.031) + i * 2) : 290 + 30 * Math.sin(t * 0.16 + i * 2);
+          const y = 40 + i * 9 + 8 * Math.sin(t * 0.27 + i * 1.7);
+          const glide = Math.sin(t * 0.5 + i) > 0.2;
+          const flap = glide ? 0 : Math.round(Math.sin(t * 7 + i * 2) * 1.4);
+          const span = far ? 2 : 4;
+          for (let k = -span; k <= span; k++) {
+            const w = Math.abs(k);
+            const lift = w < 2 ? 0 : flap * (w > 2 ? 1 : 0.5) + (glide && w === 2 ? 1 : 0);
+            put(x + k, y - lift, w === span ? shade(S.dark) : k ? shade(S.foam) : shade(S.rail).map((v) => v * 0.9));
+          }
+        }
+
+      /* ---- the glass, and the room mirrored in the floor ---- */
+      for (const q of view) {
+        const g = (q.x + q.y * 0.55) % 97;
+        if (g > 20 && g < 34 && g !== 29) f.pixel(q.x, q.y, T.low, f.isClear(q.o) ? 0.07 : 0);
+      }
+      for (const q of mirror) {
+        for (let k = 0; k < 3; k++) {
+          const seen = (f.frame[q.from[0] + k] + f.frame[q.from[1] + k] * 2 + f.frame[q.from[2] + k]) / 4;
+          f.frame[q.o + k] = lerp(f.frame[q.o + k], seen, q.a);
+        }
+      }
+      if (T.lamps > 0) for (const u of [-0.95, 0, 0.95]) f.halo([u, 3.46, 0.72], 8, [1, 0.8, 0.5], 0.25 * T.lamps);
+    };
+
+    /* Daylight pouring in low through the glass, strongest on the floor by it. */
+    const extraLight = (p, n, T, out) => {
+      const near = 1 / (1 + 0.16 * (p[2] - WIN.z) * (p[2] - WIN.z));
+      const k = (n[1] > 0.9 ? 0.4 : 0.12) * near * T.daytime;
+      for (let i = 0; i < 3; i++) out[i] += T.out[i] * k;
+    };
+
+    return {
+      materials,
+      build,
+      timeOfDay,
+      animate,
+      extraLight,
+      lamps: [...LAMPS, EVENING],
+      lampSkips: ["lens", "black", "bolt", "ceiling", "panel", "edge"],
+      sunArea: { center: [0, 1.4, -1.6], radius: 7 },
+      bolts: BOLTS,
+      bounce: 0.2,
+      lightSteps: 24,
+      shades: 126,
+      glow: (tag, T) => [1, 0.95, 0.78, Math.max(0.6, T.lamps)],
+    };
+  });
+
+/* ------------------------- LIVING MOUNTAIN TOP ----------------------- */
+/* A timber wall on a summit above a drifting sea of clouds. Prayer flags,
+   eagles and balloons by day; a campfire, a lit tent and aurora by night. */
+const MOUNTAINTOP_VIEW = {
+  width: 330,
+  height: 175,
+  camera: { y: 1.6, z: 7.29, f: 286, horizon: 90.8 },
+  board: { w: 4.88, len: 2.96, y: 0.45, lean: (30 * Math.PI) / 180 },
+};
+const createMountaintop = () =>
+  createScene(MOUNTAINTOP_VIEW, (kit) => {
+    const { W, H, CAM, BOARD, onBoard, project, part, tri, quad, box, beam, boardFace } = kit;
+    const half = BOARD.w / 2;
+
+    /* ---- materials: position in, color out ---- */
+    const P = hexColors({
+      wood: "#b5651a",
+      woodLight: "#c27425",
+      core: "#98500f",
+      coreLight: "#a35912",
+      seam: "#6b3407",
+      trim: "#cf8630",
+      plank: "#c57a28",
+      plankLight: "#d08a35",
+      post: "#7d3f0c",
+      rock: "#55575c",
+      rockDark: "#3f4147",
+      rockLight: "#6d6f73",
+      snow: "#e9f1f5",
+      iron: "#3b3d46",
+      lens: "#fff0c0",
+      tent: "#e0563a",
+      tentDark: "#b93f2c",
+      log: "#5a3a25",
+      stone: "#77787c",
+      rope: "#3a3340",
+    });
+    const COLUMNS = [0.141, 0.285, 0.5, 0.715, 0.859];
+    const materials = {
+      board: (x, y, z) => {
+        const u = x / BOARD.w + 0.5;
+        const v = (y - BOARD.y) / Math.cos(BOARD.lean) / BOARD.len;
+        if (COLUMNS.some((c) => Math.abs(u - c) < 0.0028) || Math.abs(v * 4 - Math.round(v * 4)) < 0.022) return P.seam;
+        const core = u > 0.285 && u < 0.715;
+        const grain = noise(x * 2.5 + Math.floor(u * 7) * 9, v * 46) * 0.7 + noise(x * 20, v * 60) * 0.3;
+        return grain > 0.56 ? (core ? P.coreLight : P.woodLight) : core ? P.core : P.wood;
+      },
+      deck: (x, y, z) => {
+        if (y < 0.36) return P.post;
+        const plank = (x + z * 0.05) / 0.61;
+        if (plank - Math.floor(plank) < 0.045 || Math.abs(z - 1.05) < 0.02) return P.seam;
+        return noise(x * 3 + Math.floor(plank) * 5, z * 14) > 0.5 ? P.plankLight : P.plank;
+      },
+      rock: (x, y, z) => {
+        const n = noise(x * 2.2 + 3, z * 2.2) * 0.6 + noise(x * 7, z * 7 + y * 5) * 0.4;
+        if (noise(x * 1.1 + 20, z * 1.4 + 8) + y * 0.25 > 0.78) return P.snow;
+        return n > 0.6 ? P.rockLight : n > 0.4 ? P.rock : P.rockDark;
+      },
+      tent: (x, y, z) => ((x * 3 + y) % 0.9 < 0.07 ? P.tentDark : P.tent),
+      ...Object.fromEntries(
+        ["trim", "post", "iron", "lens", "log", "stone", "rope", "snow", "tentDark"].map((k) => [k, () => P[k]])
+      ),
+    };
+
+    /* ---- the summit ---- */
+    const FIRE = [-3.05, 0.42, 0.95];
+    const TENT = [3.35, 0.35, 0.2];
+    const ground = (x, z) => {
+      const side = smoothstep(2.3, 3.4, Math.abs(x));
+      const crag = noise(x * 1.3 + 7, z * 1.3 + 2) * 0.5 + Math.abs(noise(x * 3 + 1, z * 3) - 0.5) * 0.5;
+      const cliff = smoothstep(-1.2, -3, z) * 2.4; // drops away behind the wall
+      const flat = Math.min(1, Math.hypot(x - FIRE[0], z - FIRE[2]) * 1.4, Math.hypot(x - TENT[0], z - TENT[2]) * 0.9);
+      return lerp(0.36, crag * 0.9 + 0.1, flat) * (0.18 + 0.82 * side) - cliff;
+    };
+    const LAMPS = [-1, 1].map((s) => ({
+      p: [s * 2.3, 0.78, 1.95],
+      aim: [s * 0.55, 1.95, 0.9],
+      color: [1, 0.9, 0.72],
+      power: 1.5,
+      inner: 0.7,
+      outer: 1.75,
+      falloff: 0.07,
+      on: (T) => T.lamps,
+    }));
+    const FLAG_LINES = [-1, 1].map((s) => [onBoard(s * half, BOARD.len + 0.08), [s * 4.3, 1.75, -0.9], 0.34]);
+    const hang = ([a, b, sag], t) => {
+      const p = mix3(a, b, t);
+      p[1] -= sag * 4 * t * (1 - t);
+      return p;
+    };
+    const build = () => {
+      part();
+      const step = 0.24;
+      for (let x = -6.6; x < 6.6; x += step) {
+        for (let z = -3.4; z < 3.2; z += step) {
+          const at = (i, j) => [x + i * step, ground(x + i * step, z + j * step), z + j * step];
+          quad(at(0, 0), at(1, 0), at(1, 1), at(0, 1), "rock");
+        }
+      }
+      boardFace("board");
+      part();
+      const [a, b] = [onBoard(-half - 0.05, BOARD.len, 0.03), onBoard(half + 0.05, BOARD.len, 0.03)];
+      quad(a, b, [b[0], b[1] + 0.13, b[2]], [a[0], a[1] + 0.13, a[2]], "trim");
+      for (const s of [-1, 1]) {
+        part();
+        quad(
+          onBoard(s * half, 0),
+          onBoard(s * half, BOARD.len),
+          onBoard(s * half, BOARD.len, -0.12),
+          onBoard(s * half, 0, -0.12),
+          "post"
+        );
+        const x = s * (half + 0.07);
+        beam([x + s * 0.12, 0.42, 1.15], onBoard(x, 1.05, -0.06), 0.045, "trim");
+        beam([x + s * 0.1, 0.42, 0.1], onBoard(x, 1.25, -0.06), 0.045, "post");
+        beam([s * 4.3, 0, -0.9], [s * 4.3, 1.85, -0.9], 0.04, "post");
+      }
+      box(-half, half, 0.32, 0.43, -0.1, 2.08, "deck", { board: true });
+      for (const x of [-2.36, -1.55, 1.55, 2.36]) box(x - 0.06, x + 0.06, -0.3, 0.34, 1.9, 2.02, "post");
+      for (const L of LAMPS) {
+        const [x, , z] = L.p;
+        const s = Math.sign(x);
+        box(x - 0.025, x + 0.025, 0.43, 0.7, z - 0.02, z + 0.02, "iron");
+        beam([x, 0.72, z + 0.02], [x + s * 0.04, 0.68, z + 0.08], 0.09, "iron");
+        beam([x, 0.73, z], [x - s * 0.02, 0.75, z - 0.03], 0.07, "lens", 0.07, { glow: "lamp" });
+      }
+      // tent: a ridge with two sloping sides and a door toward us
+      const [tx, ty, tz] = TENT;
+      const y = ground(tx, tz) - 0.05;
+      const [fl, fr, ft] = [
+        [tx - 0.62, y, tz + 0.75],
+        [tx + 0.62, y, tz + 0.75],
+        [tx, y + 0.98, tz + 0.6],
+      ];
+      const [bl, br, bt] = [
+        [tx - 0.62, y, tz - 0.9],
+        [tx + 0.62, y, tz - 0.9],
+        [tx, y + 0.9, tz - 0.8],
+      ];
+      part();
+      quad(fl, ft, bt, bl, "tent", { glow: "tent" });
+      quad(fr, ft, bt, br, "tent", { glow: "tent" });
+      part();
+      tri(fl, fr, ft, "tent", { glow: "tentFront" });
+      part();
+      const door = tz + 0.78;
+      tri([tx - 0.2, y, door], [tx + 0.2, y, door], [tx, y + 0.66, door - 0.09], "tentDark", { glow: "door" });
+      // fire ring
+      const [fx, , fz] = FIRE;
+      const fy = ground(fx, fz);
+      for (let i = 0; i < 8; i++) {
+        const r = (i / 8) * Math.PI * 2;
+        const [sx, sz] = [fx + Math.cos(r) * 0.27, fz + Math.sin(r) * 0.22];
+        box(sx - 0.07, sx + 0.07, fy - 0.1, fy + 0.09, sz - 0.06, sz + 0.06, "stone");
+      }
+      beam([fx - 0.2, fy + 0.05, fz], [fx + 0.18, fy + 0.13, fz + 0.05], 0.04, "log");
+      beam([fx + 0.2, fy + 0.05, fz], [fx - 0.14, fy + 0.15, fz + 0.03], 0.04, "log");
+      beam([fx - 0.75, fy + 0.1, fz - 0.45], [fx + 0.2, fy + 0.1, fz - 0.6], 0.1, "log");
+    };
+
+    /* ---- time of day: hour, sky top, sky low, light ---- */
+    const DAY = [
+      [0, "#070d2b", "#1b2a5c", [0.17, 0.21, 0.4]],
+      [4.6, "#0a1233", "#243064", [0.18, 0.22, 0.41]],
+      [5.6, "#2f3f86", "#e08a78", [0.36, 0.34, 0.48]],
+      [6.5, "#5f8fd6", "#ffc97e", [0.55, 0.48, 0.47]],
+      [7.8, "#5bb0e6", "#ffe9bd", [0.62, 0.59, 0.56]],
+      [9.5, "#4fb3e6", "#c4ebf6", [0.66, 0.69, 0.72]],
+      [15.5, "#4fb3e6", "#c9ecf5", [0.66, 0.69, 0.72]],
+      [17, "#5f9fdc", "#ffd79a", [0.6, 0.55, 0.52]],
+      [18, "#4f58a6", "#ff8f5c", [0.47, 0.38, 0.45]],
+      [18.9, "#232a68", "#b0587c", [0.29, 0.26, 0.42]],
+      [20, "#0b1335", "#26336a", [0.18, 0.22, 0.41]],
+      [24, "#070d2b", "#1b2a5c", [0.17, 0.21, 0.4]],
+    ].map(([h, top, low, light]) => [h, hexColor(top), hexColor(low), light]);
+    const timeOfDay = (h) => {
+      const [top, low, amb] = atHour(DAY, h);
+      const T = { ...daylight(h), top, low, amb };
+      // A sun further round to the front, so noon doesn't rake straight down the wall.
+      T.dir = normalize([T.dir[0], T.dir[1], T.dir[2] + 0.3]);
+      const tone = (color, a, c) => color.map((v, i) => v * (amb[i] * a + T.col[i] * c));
+      const moon = T.day ? 0 : 0.35;
+      // Clouds and far snow, from brightest to deepest shade. Haze ties them to the sky.
+      T.clouds = [
+        tone([1, 0.98, 0.95], 0.75, 0.85 + moon),
+        mix3(tone([0.9, 0.96, 1], 0.9, 0.35 + moon), low, 0.2),
+        mix3(tone([0.62, 0.78, 0.92], 0.95, 0.1), low, 0.12),
+        mix3(tone([0.32, 0.55, 0.78], 0.95, 0.05), top, 0.15),
+      ];
+      T.snowLit = tone([1, 0.98, 0.97], 0.7, 0.9 + moon);
+      T.snowShade = tone([0.62, 0.74, 0.95], 0.85, 0.05);
+      T.stoneLit = tone([0.5, 0.52, 0.6], 0.8, 0.5);
+      T.stoneShade = tone([0.27, 0.35, 0.52], 0.9, 0);
+      T.fire = T.lamps;
+      return T;
+    };
+
+    /* ---- the view: sky, peaks and a sea of clouds ----
+     Slow and costly, so it's kept in a layer and refreshed a few rows a
+     frame. */
+    const HORIZON = Math.round(CAM.horizon);
+    // Cloud banks, far to near. Each hides the feet of the peaks behind it.
+    const BANKS = Array.from({ length: 8 }, (_, i) => ({
+      y: HORIZON + 1 + Math.pow(i, 1.6) * 3.9,
+      rise: 2.5 + i * 2.1,
+      scale: 0.06 / (1 + i * 0.3),
+      speed: 0.3 + i * 0.34,
+      tops: new Float32Array(W),
+    }));
+    // [middle, top row, half-width at the horizon, bank in front, haze]
+    const PEAKS = [
+      [66, 78, 26, 1, 0.55],
+      [246, 76, 30, 1, 0.55],
+      [10, 79, 30, 1, 0.5],
+      [318, 77, 24, 1, 0.5],
+      [27, 57, 34, 2, 0.25],
+      [303, 49, 36, 2, 0.22],
+      [272, 74, 18, 2, 0.32],
+      [57, 75, 16, 2, 0.32],
+      [4, 106, 30, 5, 0.08],
+      [322, 112, 26, 5, 0.08],
+    ].map(([x, top, spread, bank, haze], i) => {
+      // Jagged edges, worked out once per row.
+      const rows = Array.from({ length: H }, (_, y) => {
+        const d = y - top;
+        if (d < 0) return null;
+        const w = (spread * Math.pow(d / 30, 0.86)) | 0;
+        const jag = (k) => (noise(d * 0.33 + k, i * 7) - 0.5) * Math.min(9, 2 + d * 0.3);
+        return [x - w - jag(3), x + w + jag(8), x + jag(20) + d * 0.12];
+      });
+      return { top, bank, haze, rows, i };
+    });
+    const layer = new Float32Array(W * H * 3);
+    const paintRow = (f, T, t, y) => {
+      const sunX = W / 2 - Math.cos(Math.PI * T.m) * W * 0.58;
+      const sunY = HORIZON - 4 - Math.sin(Math.PI * T.m) * 82;
+      const lightLeft = T.dir[0] < 0;
+      for (let x = 0; x < W; x++) {
+        const o = y * W + x;
+        if (!f.isSky(o)) continue;
+        let c = null;
+        for (let b = BANKS.length; b >= 0 && !c; b--) {
+          for (const m of PEAKS) {
+            if (m.bank !== b || !m.rows[y]) continue;
+            const [l, r, ridge] = m.rows[y];
+            if (x < l || x > r) continue;
+            const lit = x < ridge === lightLeft;
+            const deep = y - m.top;
+            const bare = noise(x * 0.17 + m.i * 5 + y * (lit ? -0.1 : 0.1), y * 0.2) + deep * 0.006 > 0.74;
+            c = mix3(bare ? (lit ? T.stoneLit : T.stoneShade) : lit ? T.snowLit : T.snowShade, T.low, m.haze);
+          }
+          if (c || !b) continue;
+          const { tops, rise, scale, speed } = BANKS[b - 1];
+          const deep = y - tops[x];
+          if (deep < 0) continue;
+          const n = noise((x + t * speed) * scale * 1.3 + 40, (y - tops[x] * 0.8) * 0.13 + b * 11);
+          const shade = deep / (rise * 1.7) + (n - 0.5) * 0.55;
+          c = T.clouds[shade < 0.26 ? 0 : shade < 0.6 ? 1 : shade < 1.1 ? 2 : 3];
+          if (b < 4) c = mix3(c, T.low, 0.42 - b * 0.1);
+        }
+        if (!c) {
+          c = mix3(T.top, T.low, Math.round(Math.pow(clamp(y / HORIZON), 1.5) * 13) / 13);
+          const r = Math.hypot(x - sunX, y - sunY);
+          if (T.day) {
+            if (r < 34) c = mix3(c, [1, 0.92, 0.68], r < 18 ? 0.4 : 0.2);
+            if (r < 7) c = [1, 0.98, 0.84];
+          } else {
+            const milky = noise(x * 0.05 + 3, y * 0.05 + x * 0.03) * smoothstep(26, 4, Math.abs(y - 62 + x * 0.16));
+            if (T.night > 0.3 && milky > 0.45)
+              c = mix3(c, [0.5, 0.52, 0.85], milky > 0.62 ? 0.26 * T.night : 0.14 * T.night);
+            if (r < 6.5 && Math.hypot(x - sunX + 2.8, y - sunY - 1.2) >= 5.4) c = [0.96, 0.96, 0.88];
+          }
+          const wisp = noise((x + t * 0.5) * 0.022, y * 0.13) * 0.68 + noise((x + t * 0.7) * 0.07, y * 0.3 + 9) * 0.32;
+          if (wisp > 0.61) c = mix3(c, wisp > 0.69 ? T.clouds[0] : T.clouds[1], 0.75 - 0.5 * T.night);
+        }
+        layer.set(c, o * 3);
+      }
+    };
+    let shown = null;
+    let shownAt = 0;
+    let turn = 0;
+    const REFRESH = 6;
+    const drawView = (f, T, t) => {
+      const all = shown !== T || Math.abs(t - shownAt) > 2;
+      for (const b of BANKS) {
+        const i = BANKS.indexOf(b);
+        for (let x = 0; x < W; x++) {
+          const u = (x + t * b.speed) * b.scale;
+          // Folding the noise gives round, billowing tops.
+          const puff = 1 - Math.abs(noise(u * 2.6, i * 13 + 5) * 2 - 1);
+          b.tops[x] = b.y - b.rise * (noise(u, i * 9) * 1.15 + puff * 0.42 - 0.35);
+        }
+      }
+      for (let y = all ? 0 : turn; y < H; y += all ? 1 : REFRESH) paintRow(f, T, t, y);
+      turn = (turn + 1) % REFRESH;
+      shown = T;
+      shownAt = t;
+      for (let o = 0; o < W * H; o++) {
+        if (!f.isSky(o)) continue;
+        f.frame[o * 3] = layer[o * 3];
+        f.frame[o * 3 + 1] = layer[o * 3 + 1];
+        f.frame[o * 3 + 2] = layer[o * 3 + 2];
+      }
+    };
+
+    /* ---- movement ---- */
+    // Only over open sky, so nothing crosses the wall or the summit.
+    const skyPixel = (f, x, y, c, a) => {
+      const [X, Y] = [Math.floor(x), Math.floor(y)];
+      if (X >= 0 && Y >= 0 && X < W && Y < H && f.isClear(Y * W + X)) f.pixel(X, Y, c, a);
+    };
+    const FLAG_COLORS = ["#3f7fd0", "#f1f1ea", "#d8453c", "#4fa35a", "#f0c23f"].map(hexColor);
+    const drawFlags = (f, T, t, wind) => {
+      const shine = [0, 1, 2].map((i) => Math.min(1.15, T.amb[i] + T.col[i] * 0.5 + T.lamps * 0.3));
+      FLAG_LINES.forEach((line, s) => {
+        for (let i = 0; i < 60; i++)
+          f.point(
+            hang(line, i / 60),
+            P.rope.map((v, k) => v * shine[k])
+          );
+        for (let i = 0; i < 9; i++) {
+          const [a, b] = [hang(line, (i + 0.25) / 9.2), hang(line, (i + 0.95) / 9.2)];
+          const phase = t * 5 - i * 1.1 + s;
+          const blow = wind * (0.12 + 0.1 * Math.sin(phase));
+          const drop = 0.2 - wind * 0.05 * Math.sin(phase + 1);
+          const [c, d] = [b, a].map((p) => [p[0] + blow, p[1] - drop, p[2] + 0.06 * Math.sin(phase)]);
+          const color = FLAG_COLORS[i % 5].map((v, k) => v * shine[k] * (Math.sin(phase) > 0 ? 1 : 0.8));
+          f.tri(a, b, c, color);
+          f.tri(a, c, d, color);
+        }
+      });
+    };
+    const EMBERS = Array.from({ length: 9 }, (_, i) => ({ s: hash(i, 5), r: hash(i, 9) - 0.5 }));
+    const FLAMES = ["#fff3b0", "#ffc24a", "#f57f22", "#c9401c"].map(hexColor);
+    const drawFire = (f, T, t, wind) => {
+      const [x, , z] = FIRE;
+      const y = ground(x, z) + 0.1;
+      const flicker = wind > 0 ? 0.86 + 0.14 * noise(t * 5, 3) : 0.93;
+      if (T.fire > 0) {
+        const glow = T.fire * flicker;
+        const from = [x, y + 0.35, z];
+        f.addLight((px, py, pz, nx, ny, nz) => {
+          const [dx, dy, dz] = [from[0] - px, from[1] - py, from[2] - pz];
+          const r2 = dx * dx + dy * dy + dz * dz;
+          if (r2 > 7) return null;
+          const facing = (nx * dx + ny * dy + nz * dz) / Math.sqrt(r2);
+          const v =
+            Math.round(((glow * (0.25 + 0.75 * Math.max(0, facing)) * 0.8) / (0.35 + r2 * 0.9)) * (1 - r2 / 7) * 7) / 7;
+          return v > 0 ? [v * 1.25, v * 0.62, v * 0.2] : null;
+        });
+        f.halo(from, 17, [1, 0.5, 0.16], 0.2 * glow);
+        const [fx, fy] = project([x, y + 0.02, z + 0.2]).map(Math.floor);
+        for (let dx = -6; dx <= 6; dx++) {
+          const tall = (17 - dx * dx * 0.42) * (0.55 + 0.75 * (wind > 0 ? noise(t * 3.5 + dx * 0.45, dx * 0.3) : 0.6));
+          for (let up = 0; up < tall; up++) {
+            const lean = Math.round(wind * 2.4 * Math.sin(t * 4 + up * 0.4) * (up / 14));
+            const heat = up / tall + Math.abs(dx) * 0.085;
+            f.pixel(fx + dx + lean, fy - up, FLAMES[heat < 0.42 ? 0 : heat < 0.74 ? 1 : heat < 1.05 ? 2 : 3], T.fire);
+          }
+        }
+        for (const e of EMBERS) {
+          const age = (t * 0.45 + e.s) % 1;
+          f.point(
+            [x + e.r * 0.4 + 0.3 * wind * age + 0.06 * Math.sin(t * 3 + e.s * 20), y + 0.3 + age * 1.5, z],
+            [1, 0.6, 0.2],
+            T.fire * (1 - age)
+          );
+        }
+      }
+      // A thread of smoke, also over the morning's cold ashes.
+      for (let i = 0; i < 22; i++) {
+        const age = (t * 0.09 + i / 22) % 1;
+        const drift = wind * age * age * 1.5 + 0.09 * Math.sin(age * 9 + t * 0.8);
+        const gray = [0, 1, 2].map((k) => 0.72 * (T.amb[k] + T.col[k] * 0.5));
+        f.point([x + drift, y + 0.35 + age * 2.4, z - 0.05], gray, 0.4 * (1 - age));
+      }
+    };
+    const FLAKES = Array.from({ length: 34 }, (_, i) => [hash(i, 1), hash(i, 2), 0.6 + hash(i, 3) * 0.8]);
+    const drawSnow = (f, T, t, wind) => {
+      // Powder blown in gusts across the summit; it thins out over the wall.
+      const gust = wind * smoothstep(0.35, 0.8, 0.5 + 0.5 * Math.sin(t * 0.21) * Math.sin(t * 0.083 + 2));
+      if (gust <= 0) return;
+      const white = [0, 1, 2].map((k) => Math.min(1, T.amb[k] * 1.1 + T.col[k] * 0.5 + T.lamps * 0.2));
+      for (const [a, b, s] of FLAKES) {
+        const x = ((a * W + t * 34 * s) % (W + 20)) - 10;
+        const y = H * (0.35 + b * 0.62) + 5 * Math.sin(t * s + a * 30) - (x / W) * 12;
+        const o = Math.floor(y) * W + Math.floor(x);
+        f.pixel(Math.floor(x), Math.floor(y), white, f.isSky(o) || y > 134 ? 0.9 * gust * 1.6 : 0.18);
+      }
+    };
+    const drawSpindrift = (f, T, t, wind) => {
+      // Snow streaming off the two big peaks.
+      for (const [x0, y0] of [
+        [27, 57],
+        [303, 49],
+      ]) {
+        for (let i = 0; i < 26; i++) {
+          const age = (t * 0.16 + i / 26) % 1;
+          const y = y0 + 1 - age * 4 + 2.4 * Math.sin(i * 2.4 + age * 5) * age;
+          skyPixel(f, x0 + age * 24, y, T.snowLit, wind * 1.1 * (1 - age));
+        }
+      }
+    };
+    /* Wing poses for the eagle, as [dx, dy] from its body: glide, up, down. */
+    const WINGS = [
+      [
+        [1, 0],
+        [2, -1],
+        [3, -1],
+        [4, -1],
+        [5, 0],
+      ],
+      [
+        [1, -1],
+        [2, -2],
+        [3, -3],
+        [4, -3],
+      ],
+      [
+        [1, 0],
+        [2, 1],
+        [3, 1],
+        [4, 2],
+      ],
+    ];
+    const drawEagle = (f, T, t) => {
+      const color = [0.24, 0.17, 0.14].map((v, i) => v * (0.5 + T.amb[i]));
+      for (const [cx, cy, rx, speed, start] of [
+        [40, 34, 52, 0.23, 0],
+        [296, 26, 46, -0.19, 2],
+      ]) {
+        const a = t * speed + start;
+        const [x, y] = [cx + Math.cos(a) * rx, cy + Math.sin(a) * 9 + Math.sin(a * 2.7) * 3];
+        const beat = (t * 0.17 + start) % 1 < 0.22; // glides, then a few beats
+        const pose = WINGS[beat ? 1 + (Math.floor(t * 5) % 2) : 0];
+        const ahead = -Math.sin(a) * speed > 0 ? 1 : -1;
+        skyPixel(f, x, y, color);
+        skyPixel(
+          f,
+          x + ahead,
+          y,
+          [0.95, 0.92, 0.85].map((v, i) => v * (0.4 + T.amb[i]))
+        );
+        skyPixel(f, x - ahead, y + 1, color);
+        for (const [dx, dy] of pose) for (const s of [-1, 1]) skyPixel(f, x + dx * s, y + dy, color);
+      }
+    };
+    const BALLOONS = [
+      ["#d8453c", "#f4e3c1", 97, 0, 30],
+      ["#3f8fd0", "#f0c23f", 131, 60, 46],
+    ].map(([a, b, ...rest]) => [hexColor(a), hexColor(b), ...rest]);
+    const drawBalloons = (f, T, t) => {
+      const lightAt = [0, 1, 2].map((k) => T.amb[k] * 0.8 + T.col[k] * 0.5);
+      for (const [a, b, period, start, row] of BALLOONS) {
+        const x = -14 + (((t + start) % period) / period) * (W + 28);
+        const y = row + 3 * Math.sin(t * 0.3 + start);
+        const burn = !T.day && Math.sin(t * 1.3 + start) > 0.2 ? 0.55 : 0;
+        for (let dy = -7; dy <= 7; dy++) {
+          const w = dy < 2 ? Math.sqrt(49 - dy * dy) : 6.7 - (dy - 1) * 0.85;
+          for (let dx = -Math.floor(w); dx <= w; dx++) {
+            const stripe = Math.abs(Math.floor((dx / (w + 0.5)) * 2.5 + 0.5)) % 2 ? a : b;
+            const side = dx / 7 > 0.35 === T.dir[0] < 0 ? 0.74 : 1;
+            skyPixel(
+              f,
+              x + dx,
+              y + dy,
+              mix3(
+                stripe.map((v, k) => v * lightAt[k] * side),
+                [1, 0.72, 0.36],
+                burn
+              )
+            );
+          }
+        }
+        for (const [dx, dy] of [
+          [-1, 9],
+          [0, 9],
+          [1, 9],
+          [-1, 10],
+          [0, 10],
+          [1, 10],
+        ])
+          skyPixel(
+            f,
+            x + dx,
+            y + dy + 1,
+            P.log.map((v, k) => v * lightAt[k] * 1.2)
+          );
+      }
+    };
+    const drawNight = (f, T, t, wind) => {
+      // Stars, over the open sky only: the layer below holds no stars.
+      for (let i = 0; i < 190; i++) {
+        const [x, y] = [Math.floor(hash(i, 1) * W), Math.floor(Math.pow(hash(i, 2), 1.4) * 84)];
+        if (PEAKS.some((m) => m.bank < 5 && m.rows[y] && x >= m.rows[y][0] && x <= m.rows[y][1])) continue;
+        const twinkle = 0.55 + 0.45 * Math.sin(t * (1 + hash(i, 4) * 2) + i);
+        skyPixel(
+          f,
+          x,
+          y,
+          hash(i, 3) > 0.8 ? [1, 0.85, 0.7] : [0.9, 0.95, 1],
+          T.night * (0.35 + 0.65 * twinkle) * (i % 5 ? 0.6 : 1)
+        );
+      }
+      // Aurora: curtains of light with a wavering lower hem.
+      const strength = T.night * (0.55 + 0.45 * Math.sin(t * 0.07 + T.h));
+      for (let x = 0; x < W; x++) {
+        const u = x * 0.02 + t * 0.03;
+        const hem = 46 + 13 * Math.sin(u * 1.7) + 6 * Math.sin(u * 4.3 + t * 0.1);
+        const ray = noise(x * 0.24 + t * 0.35, 2) * 0.6 + noise(x * 0.06 - t * 0.12, 7) * 0.7;
+        const tall = 13 + 22 * ray;
+        for (let y = Math.max(0, Math.floor(hem - tall)); y < hem; y++) {
+          const v = (y - hem + tall) / tall;
+          const a = strength * ray * (v > 0.94 ? 0.5 : v * v * 0.5);
+          if (a > 0.04)
+            skyPixel(
+              f,
+              x,
+              y,
+              v > 0.55 ? [0.25, 0.95, 0.6] : v > 0.25 ? [0.25, 0.7, 0.75] : [0.6, 0.35, 0.85],
+              Math.ceil(a * 9) / 9
+            );
+        }
+      }
+      // A shooting star now and then.
+      const age = (t % 23) / 0.9;
+      if (wind > 0 && age < 1) {
+        const n = Math.floor(t / 23);
+        const [x, y] = [hash(n, 1) * W, 6 + hash(n, 2) * 22];
+        for (let i = 0; i < 13; i++)
+          skyPixel(f, x + age * 46 - i * 1.6, y + age * 19 - i * 0.66, [1, 1, 0.95], T.night * (1 - i / 13));
+      }
+    };
+    const drawLightning = (f, T, t, wind) => {
+      // A storm far below, lighting one cloud bank from inside.
+      const cycle = 31;
+      const age = t % cycle;
+      if (wind <= 0 || age > 0.9 || T.night < 0.5) return;
+      const n = Math.floor(t / cycle);
+      const x = hash(n, 7) > 0.5 ? 18 + hash(n, 8) * 40 : 268 + hash(n, 8) * 44;
+      const y = HORIZON + 14 + hash(n, 9) * 22;
+      const power = 0.6 * Math.sin((age / 0.9) * Math.PI);
+      for (let dy = -14; dy <= 14; dy++) {
+        for (let dx = -30; dx <= 30; dx++) {
+          const r = Math.hypot(dx / 30, dy / 14) + (noise(dx * 0.2 + n, dy * 0.3) - 0.5) * 0.5;
+          if (r < 1) skyPixel(f, x + dx, y + dy, [0.72, 0.76, 1], (power * Math.ceil((1 - r) * 3)) / 3);
+        }
+      }
+    };
+    /* A mountain goat that wanders up onto the rocks at the right. */
+    const GOAT = [
+      "..#.....",
+      "..##....",
+      "#wWw....",
+      "WWww....",
+      "..wwwwww",
+      "..wWWWWw",
+      "..wwwwww",
+      "..w.w.w.",
+      "..#.#.#.",
+    ];
+    const drawGoat = (f, T, t) => {
+      const cycle = 67;
+      const age = (t + 30) % cycle;
+      if (age > 19) return;
+      const walk = age < 4 ? 1 - age / 4 : age > 15 ? (age - 15) / 4 : 0;
+      const moving = walk > 0;
+      const x = 3.15 + walk * 0.8;
+      const z = 1.05;
+      const [px, py] = project([x, ground(x, z) + 0.02, z]);
+      const nibble = !moving && Math.sin(age * 1.4) > 0.55 ? 1 : 0;
+      const turned = age > 15; // leaves the way it came
+      GOAT.forEach((row, r) => {
+        [...row].forEach((ch, i) => {
+          if (ch === ".") return;
+          if (r > 6 && moving && (i + Math.floor(t * 5)) % 4 === 0) return;
+          const own = ch === "#" ? [0.25, 0.22, 0.22] : ch === "W" ? [0.98, 0.96, 0.92] : [0.8, 0.78, 0.76];
+          const c = own.map((v, k) => v * Math.min(1, T.amb[k] + T.col[k] * 0.6 + T.lamps * 0.12));
+          f.pixel(Math.floor(px) + (turned ? 7 - i : i) - 4, Math.floor(py) - 7 + r + (r < 4 ? nibble : 0), c);
+        });
+      });
+    };
+
+    const animate = (f, T, t, wind) => {
+      drawView(f, T, t);
+      if (T.night > 0) drawNight(f, T, t, wind);
+      drawSpindrift(f, T, t, wind);
+      drawLightning(f, T, t, wind);
+      if (T.night < 0.6) drawEagle(f, T, t);
+      drawBalloons(f, T, t);
+      drawFlags(f, T, t, wind);
+      drawFire(f, T, t, wind);
+      drawGoat(f, T, t);
+      if (T.lamps > 0) for (const L of LAMPS) f.halo(L.p, 11, [1, 0.82, 0.5], 0.26 * T.lamps);
+      drawSnow(f, T, t, wind);
+    };
+
+    return {
+      materials,
+      build,
+      timeOfDay,
+      animate,
+      lamps: LAMPS,
+      lampSkips: ["iron", "lens", "trim"],
+      lightSteps: 18,
+      sunArea: { center: [0, 1.3, 0], radius: 6.5 },
+      glow: (tag, T) => {
+        if (tag === "lamp") return [1, 0.96, 0.8, T.lamps];
+        if (tag === "door") return [1, 0.9, 0.55, T.lamps];
+        return tag === "tentFront" ? [1, 0.6, 0.27, 0.85 * T.lamps] : [0.93, 0.42, 0.2, 0.7 * T.lamps];
+      },
+    };
+  });
+
+/* ---------------------------- LIVING SPACE --------------------------- */
+/* A white panel board on a moon, under a nebula. There is no day here: the
+   key light circles once in 24 h and passes behind the striped planet. Star
+   whales, mantas, jellyfish and wormholes come and go behind the board. */
+const SPACE_VIEW = {
+  width: 310,
+  height: 175,
+  camera: { y: 1.6, z: 7.59, f: 300.4, horizon: 86.1 },
+  board: { w: 4.88, len: 2.87, y: 0.45, lean: (30 * Math.PI) / 180 },
+};
+const createSpace = () =>
+  createScene(SPACE_VIEW, (kit) => {
+    const { W, H, CAM, BOARD, onBoard, project, part, tri, quad, box, beam, boardFace } = kit;
+    const TAU = Math.PI * 2;
+    const rnd = seededRandom(11);
+    const steps = (v, n) => Math.floor(clamp(v) * n) / n;
+    /* Time in held poses, `fps` a second, so motion looks hand-animated. */
+    const pose = (t, fps) => Math.floor(t * fps) / fps;
+    /* Repeating events: seconds since the current one began, and its number. */
+    const cycle = (t, period, offset) => {
+      const n = Math.floor((t + offset) / period);
+      return [t + offset - n * period, Math.max(0, n)];
+    };
+    /* 4 x 4 ordered dither, -0.5 to 0.5. */
+    const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => v / 16 - 0.47);
+    const dither = (x, y) => BAYER[(y & 3) * 4 + (x & 3)];
+
+    /* ---- the board's panel lines, one crisp pixel wide ----
+       Worked out per pixel row, because thin seams would blur otherwise. */
+    const HALF = BOARD.w / 2;
+    const DECK_Y = BOARD.y;
+    const DECK_Z = 1.8;
+    const sin = Math.sin(BOARD.lean);
+    const cos = Math.cos(BOARD.lean);
+    const SEAMS_UP = [
+      ...[-1.83, -1.7, -1.57, 1.57, 1.7, 1.83].map((u) => [u, 0, BOARD.len]),
+      [-0.99, 0, BOARD.len],
+      [0.99, 0, BOARD.len],
+      [-0.86, 0, 2.08],
+      [0.86, 0, 0.7],
+      [0, 0, BOARD.len],
+    ];
+    const SEAMS_ACROSS = [
+      [2.08, -0.99, 0.99],
+      [2.12, -HALF, -1.57],
+      [2.08, 1.57, HALF],
+      [0.79, -HALF, -1.57],
+      [0.79, 1.57, HALF],
+      [1.27, -0.86, 0],
+      [0.79, -0.86, 0],
+      [1.35, 0, 0.99],
+      [0.7, 0, 0.99],
+      [0.36, -0.86, -0.24],
+      [0.36, 0.24, 0.86],
+      [0.27, -0.2, 0.2],
+    ];
+    const ACROSS_ROWS = SEAMS_ACROSS.map(([v, a, b]) => [Math.floor(project(onBoard(0, v))[1]), v, a, b]);
+    const onSeam = (p) => {
+      const q = project(p);
+      const px = Math.floor(q[0]);
+      const py = Math.floor(q[1]);
+      const up = CAM.horizon - py - 0.5;
+      const v = (up * CAM.z - CAM.f * (BOARD.y - CAM.y)) / (CAM.f * cos + up * sin);
+      const k = CAM.f / (CAM.z - v * sin);
+      const u = (px + 0.5 - W / 2) / k;
+      if (SEAMS_UP.some(([s, a, b]) => v >= a && v <= b + 0.03 && Math.floor(W / 2 + s * k) === px)) return true;
+      if (ACROSS_ROWS.some(([row, , a, b]) => row === py && u >= a - 0.01 && u <= b + 0.01)) return true;
+      // the little notch at the foot of the middle panel
+      return Math.abs(Math.abs(u) - 0.22) < 0.03 && v > 0.26 && v < 0.37;
+    };
+    const onDeckSeam = (x, y, z) => {
+      const q = project([x, y, z]);
+      const px = Math.floor(q[0]);
+      const py = Math.floor(q[1]);
+      const k = (py + 0.5 - CAM.horizon) / (CAM.y - DECK_Y);
+      const u = Math.abs((px + 0.5 - W / 2) / k);
+      const row = (d) => Math.floor(project([0, DECK_Y, d])[1]) === py;
+      if ([0.56, 1.57, 1.7, 1.83].some((s) => Math.floor(s * k) === Math.floor(u * k))) return true;
+      return (row(0.32) || row(1.62)) && u > 0.56 && u < 1.57;
+    };
+
+    /* ---- materials: position in, color out ---- */
+    const P = hexColors({
+      blue: "#c4d7e6",
+      lilac: "#d9d3d5",
+      peach: "#ecdbce",
+      mint: "#cfeae7",
+      cream: "#f8eed7",
+      seam: "#5b82a6",
+      edge: "#5f86ae",
+      strut: "#7d93ab",
+      dark: "#23293f",
+      rockA: "#cbb8a8",
+      rockB: "#a19389",
+      rockC: "#756d74",
+      rockD: "#48475e",
+      crack: "#25273f",
+      cyan: "#2fa9c4",
+      cyanTip: "#a8f4ff",
+      cyanDark: "#1c5a94",
+      pink: "#c8479f",
+      pinkTip: "#ffc4ec",
+      pinkDark: "#6e2a86",
+      lens: "#eafcff",
+    });
+    /* The pearly tint of the panels, in flat patches with dithered edges. */
+    const pearl = (u, v, x, y) => {
+      const d = dither(x, y);
+      const s = u + d * 0.16 + Math.sin(v * 2.1) * 0.12;
+      if (Math.abs(v - 1.86 + d * 0.08) < 0.14 && Math.abs(s) < 1.45) return P.mint;
+      if (s > 1.5 + 0.5 * Math.sin(v * 1.6 + 0.4) && v < 1.9) return P.cream;
+      if (s < -1.55 - 0.4 * Math.sin(v * 1.7) && v < 1.5) return P.mint;
+      return s < -0.93 ? P.blue : s > 0.95 ? P.peach : P.lilac;
+    };
+    const pixelOf = (p) => project(p).map(Math.floor);
+    const CRATERS = [
+      [-4.3, -0.6, 0.62],
+      [-3.35, 0.75, 0.34],
+      [-5.6, -2.6, 0.8],
+      [4.1, -0.4, 0.7],
+      [3.3, 1.05, 0.32],
+      [5.5, -2.7, 0.75],
+      [-1.1, 2.05, 0.2],
+      [1.5, 2.1, 0.24],
+      [0.2, 2.15, 0.13],
+    ];
+    const materials = {
+      rock: (x, y, z) => {
+        const n = noise(x * 2.3 + 7, z * 2.1 + y * 3) * 0.6 + noise(x * 8, z * 6 + y * 9) * 0.4;
+        const crack = Math.abs(noise(x * 1.7 + z * 0.6, z * 1.3 + y * 4 + 3) - 0.5);
+        // bare dark rock in the deck's shade, as in a crater floor
+        const deep = z > 1 && Math.abs(x) < 2.9 ? 1 : 0;
+        if (crack < 0.024) return P.crack;
+        if (deep) return n > 0.62 ? P.rockC : n > 0.44 ? P.rockD : P.crack;
+        for (const [a, b, r] of CRATERS) {
+          const d = Math.hypot(x - a, z - b) / r;
+          if (d < 0.62) return P.rockD;
+          if (d > 0.88 && d < 1.12) return P.rockA;
+        }
+        return n > 0.63 ? P.rockA : n > 0.45 ? P.rockB : n > 0.3 ? P.rockC : P.rockD;
+      },
+      panel: (x, y, z) => {
+        const v = (y - BOARD.y) / cos;
+        const [px, py] = pixelOf([x, y, z]);
+        return onSeam([x, y, z]) ? P.seam : pearl(x, v, px, py);
+      },
+      deck: (x, y, z) => {
+        if (onDeckSeam(x, y, z)) return P.seam;
+        const [px, py] = pixelOf([x, y, z]);
+        const s = Math.abs(x) + dither(px, py) * 0.2;
+        return s < 0.62 ? P.lilac : z > 0.9 + 0.3 * Math.sin(x * 2) || s > 1.9 ? P.cream : x < 0 ? P.blue : P.peach;
+      },
+      cap: () => P.cream,
+      edge: () => P.edge,
+      strut: () => P.strut,
+      dark: () => P.dark,
+      lens: () => P.lens,
+      ...Object.fromEntries(
+        ["cyan", "cyanTip", "cyanDark", "pink", "pinkTip", "pinkDark"].map((name) => [name, () => P[name]])
+      ),
+    };
+
+    /* ---- the moon's surface ---- */
+    const groundAt = (x, z) => {
+      const ax = Math.abs(x);
+      const side = smoothstep(2.45, 4.6, ax);
+      const back = smoothstep(1.2, -4, z);
+      const fold = 1 - Math.abs(noise(x * 0.9 + 3, z * 0.8 + 5) * 2 - 1);
+      const crag = 1 - Math.abs(noise(x * 2.4 + 9, z * 1.9) * 2 - 1);
+      let y = side * (0.32 + 0.42 * back + 0.42 * fold + 0.24 * crag) + 0.07 * crag + 0.06 * noise(x * 5, z * 5) - 0.04;
+      for (const [a, b, r] of CRATERS) {
+        const d = Math.hypot(x - a, z - b) / r;
+        if (d < 1.5) y += r * (d < 1 ? 0.42 * d * d - 0.3 : 0.12 * smoothstep(1.5, 1, d));
+      }
+      return y - 0.5 * smoothstep(-6.5, -9, z);
+    };
+    const CRYSTALS = [
+      { at: [-3.05, 0.62], mat: "cyan", size: 0.5, n: 6 },
+      { at: [-4.5, -1.9], mat: "pink", size: 0.62, n: 6 },
+      { at: [3.12, 0.5], mat: "pink", size: 0.5, n: 6 },
+      { at: [4.2, -1], mat: "cyan", size: 0.6, n: 6 },
+      { at: [-1.75, 2.0], mat: "pink", size: 0.2, n: 4 },
+      { at: [0.95, 2.02], mat: "cyan", size: 0.18, n: 4 },
+    ].map((c, i) => ({
+      ...c,
+      p: [c.at[0], groundAt(...c.at) + c.size * 0.4, c.at[1]],
+      glow: c.mat === "cyan" ? [0.1, 0.5, 0.6] : [0.6, 0.14, 0.46],
+      phase: i * 1.7,
+    }));
+
+    const LAMPS = [-1, 1].map((s) => ({
+      p: [s * 2.3, 0.62, 1.95],
+      aim: [-s * 0.5, 1.75, 0.6],
+      color: [0.86, 0.95, 1],
+      power: 0.64,
+      falloff: 0.035,
+      inner: 1.3,
+      outer: 3.2,
+      on: (T) => T.lamps,
+    }));
+
+    const build = () => {
+      // Rows and columns widen with distance, so facets stay a few pixels big.
+      part();
+      const columns = 88;
+      const rows = [];
+      for (let d = 5.25; d < 17; d *= 1.026) rows.push(d);
+      const grid = rows.map((d, j) =>
+        Array.from({ length: columns + 1 }, (_, i) => {
+          const px = -40 + ((i + hash(i, j) * 0.6) * (W + 80)) / columns - W / 2;
+          const x = (px * d) / CAM.f;
+          const z = CAM.z - d - hash(j, i) * 0.04;
+          return [x, groundAt(x, z), z];
+        })
+      );
+      for (let j = 0; j + 1 < rows.length; j++)
+        for (let i = 0; i < columns; i++) quad(grid[j][i], grid[j][i + 1], grid[j + 1][i + 1], grid[j + 1][i], "rock");
+      for (const c of CRYSTALS)
+        for (let i = 0; i < c.n; i++) {
+          const a = (i / c.n) * TAU + c.phase;
+          const r = c.size * (i ? 0.28 : 0);
+          const foot = [c.at[0] + Math.cos(a) * r, 0, c.at[1] + Math.sin(a) * r * 0.7];
+          foot[1] = groundAt(foot[0], foot[2]) - 0.05;
+          const tall = c.size * (i ? 0.45 + 0.5 * hash(i, c.phase) : 1.15);
+          const tip = [foot[0] + Math.cos(a) * r * 1.1, foot[1] + tall, foot[2] + Math.sin(a) * r * 0.5];
+          const waist = mix3(foot, tip, 0.7);
+          // a lit left side, a dark right side and a bright point
+          const wide = c.size * (i ? 0.1 : 0.13);
+          const at = (p, dx, dz) => [p[0] + dx, p[1], p[2] + dz];
+          part();
+          quad(
+            at(foot, -wide, 0),
+            at(foot, wide * 0.1, wide),
+            at(waist, wide * 0.1, wide),
+            at(waist, -wide, 0),
+            c.mat,
+            { glow: c.mat }
+          );
+          tri(at(waist, -wide, 0), at(waist, wide * 0.1, wide), tip, `${c.mat}Tip`, { glow: c.mat });
+          part();
+          quad(
+            at(foot, wide * 0.1, wide),
+            at(foot, wide, 0),
+            at(waist, wide, 0),
+            at(waist, wide * 0.1, wide),
+            `${c.mat}Dark`,
+            { glow: `${c.mat}Dark` }
+          );
+          tri(at(waist, wide * 0.1, wide), at(waist, wide, 0), tip, c.mat, { glow: c.mat });
+        }
+      // landing deck
+      box(-HALF, HALF, DECK_Y - 0.03, DECK_Y, 0, DECK_Z, "deck");
+      box(-HALF, HALF, DECK_Y - 0.13, DECK_Y - 0.03, 0, DECK_Z - 0.01, "edge");
+      for (const s of [-1, 1]) {
+        box(s * 2.1 - 0.34, s * 2.1 + 0.34, DECK_Y - 0.1, DECK_Y - 0.06, DECK_Z - 0.01, DECK_Z, "cap");
+        box(s * 1.72 - 0.05, s * 1.72 + 0.05, 0.1, DECK_Y - 0.13, 1.6, 1.7, "edge");
+        box(s * 1.72 - 0.14, s * 1.72 + 0.14, 0, 0.1, 1.5, 1.8, "strut");
+        beam([s * 1.72, 0.12, 1.4], [s * 1.2, 0.4, 0.4], 0.04, "dark");
+      }
+      // climbing wall, with a white lip and struts behind
+      boardFace("panel");
+      box(-HALF, HALF, DECK_Y, DECK_Y + 0.03, 0, 0.03, "edge");
+      part();
+      quad(
+        onBoard(-HALF - 0.03, BOARD.len),
+        onBoard(HALF + 0.03, BOARD.len),
+        onBoard(HALF + 0.03, BOARD.len + 0.07),
+        onBoard(-HALF - 0.03, BOARD.len + 0.07),
+        "cap"
+      );
+      for (const s of [-1, 1]) {
+        part();
+        quad(
+          onBoard(s * HALF, 0),
+          onBoard(s * HALF, BOARD.len),
+          onBoard(s * HALF, BOARD.len, -0.14),
+          onBoard(s * HALF, 0, -0.14),
+          "edge"
+        );
+        beam([s * 2.62, 0.1, -1.1], [s * 2.4, 2.1, 0.8], 0.05, "strut");
+        // floodlight pods on the deck's corners
+        const [x, y] = LAMPS[0].p;
+        const X = -s * x;
+        box(X - 0.05, X + 0.05, DECK_Y, y - 0.05, 1.6, 1.7, "strut");
+        box(X - 0.11, X + 0.11, y - 0.07, y + 0.07, 1.6, 1.74, "edge");
+        box(X - 0.08, X + 0.08, y - 0.04, y + 0.05, 1.74, 1.76, "lens", { glow: "lens" });
+      }
+    };
+
+    /* ---- the light's day: hour, compass angle (0 = from behind the player,
+       180 = behind the board), height, light, sky fill, lamps, nebula tint,
+       and how much of it is warm ---- */
+    const DAY = [
+      [0, 185, 15, [0.6, 0.4, 0.78], [0.29, 0.28, 0.4], 1, [0.95, 0.8, 1.15], 0.62],
+      [2.2, 202, 16, [0.95, 0.34, 0.72], [0.33, 0.25, 0.39], 0.9, [1.2, 0.72, 1.1], 0.95],
+      [4.4, 250, 13, [0.18, 0.62, 0.66], [0.27, 0.33, 0.41], 0.7, [0.55, 1.15, 1.05], 0.15],
+      [5.7, 292, 12, [0.5, 0.58, 0.58], [0.36, 0.4, 0.48], 0.7, [0.7, 1.1, 1.05], 0.25],
+      [6.4, 310, 11, [0.86, 0.68, 0.6], [0.58, 0.59, 0.68], 0, [0.8, 1.05, 1.05], 0.35],
+      [8.5, 322, 13, [0.76, 0.76, 0.74], [0.56, 0.57, 0.64], 0, [0.95, 1, 1.05], 0.4],
+      [12, 360, 16, [0.68, 0.7, 0.74], [0.5, 0.52, 0.6], 0, [1, 1, 1], 0.45],
+      [15, 388, 13, [0.78, 0.7, 0.56], [0.48, 0.48, 0.56], 0, [1, 0.95, 1.05], 0.5],
+      [18, 404, 11, [0.78, 0.52, 0.38], [0.62, 0.55, 0.58], 0, [1.15, 0.85, 0.9], 0.8],
+      [19.5, 460, 12, [0.7, 0.34, 0.24], [0.35, 0.3, 0.42], 0.8, [1, 0.75, 1.05], 0.7],
+      [20.6, 516, 14, [0.5, 0.26, 0.16], [0.27, 0.28, 0.46], 1, [0.6, 0.62, 0.95], 0.35],
+      [21.8, 521, 14.5, [0.5, 0.26, 0.16], [0.27, 0.28, 0.46], 1, [0.6, 0.62, 0.95], 0.35],
+      [22.8, 532, 15.5, [0.8, 0.6, 0.6], [0.28, 0.28, 0.42], 1, [0.8, 0.74, 1.1], 0.5],
+      [24, 545, 15, [0.6, 0.4, 0.78], [0.29, 0.28, 0.4], 1, [0.95, 0.8, 1.15], 0.62],
+    ];
+    const timeOfDay = (h) => {
+      const [turn, height, col, amb, lampPower, tint, warm] = atHour(DAY, h);
+      const lampLevel = smoothstep(0.3, 0.6, lampPower); // they come on briskly
+      const a = (turn * Math.PI) / 180;
+      const e = (height * Math.PI) / 180;
+      return {
+        h,
+        day: lampLevel < 0.5,
+        dir: [Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)],
+        col,
+        amb,
+        lamps: lampLevel,
+        tint,
+        warm,
+        eclipse: smoothstep(19.9, 20.8, h) * (1 - smoothstep(21.9, 22.9, h)),
+      };
+    };
+
+    /* ---- sky, baked once: two nebula layers that slide past each other ---- */
+    const SKY_H = 118;
+    const NW = 512;
+    const LATTICE = Array.from({ length: 4096 }, () => rnd());
+    const softNoise = (x, y, wrap) => {
+      const i = Math.floor(x);
+      const j = Math.floor(y);
+      const s = (v) => v * v * (3 - 2 * v);
+      const at = (a, b) => LATTICE[((a % wrap) + (b & 63) * 64) & 4095];
+      const u = s(x - i);
+      return lerp(lerp(at(i, j), at(i + 1, j), u), lerp(at(i, j + 1), at(i + 1, j + 1), u), s(y - j));
+    };
+    const bakeClouds = (seed) => {
+      const out = new Float32Array(NW * SKY_H);
+      for (let y = 0; y < SKY_H; y++)
+        for (let x = 0; x < NW; x++) {
+          const bend = softNoise((x * 8) / NW, y * 0.03 + seed, 8) * 2.2;
+          let v = 0;
+          let a = 0.52;
+          for (let k = 8; k <= 64; k *= 2, a *= 0.52)
+            v += a * softNoise((x * k) / NW, (y * k) / 300 + bend * (k / 16) + seed, k);
+          out[y * NW + x] = v;
+        }
+      return out;
+    };
+    const CLOUDS = [bakeClouds(3), bakeClouds(29)];
+    const COOL = ["#03062a", "#07104a", "#0d2478", "#1450a4", "#2390c0", "#5ce0d8"].map(hexColor);
+    const HOT = ["#2a0f52", "#5a1a6e", "#9a2c74", "#d84c66", "#f58a52", "#ffd07a"].map(hexColor);
+    /* Where the nebula is always brightest: [x, y, reach, strength]. */
+    const HOT_SPOTS = [
+      [104, 5, 44, 0.55],
+      [288, 62, 34, 0.26],
+      [4, 26, 26, 0.24],
+    ];
+    const COOL_SPOTS = [
+      [14, 50, 40, 0.42],
+      [170, 4, 46, 0.18],
+      [300, 88, 24, 0.16],
+    ];
+    const spotAt = (spots, x, y) =>
+      spots.reduce((sum, [a, b, r, k]) => sum + k * Math.max(0, 1 - Math.hypot(x - a, (y - b) * 1.3) / r), 0);
+
+    /* ---- the planet: every pixel knows its latitude and longitude ---- */
+    const PLANET = { x: 266, y: -22, r: 80, tilt: 0.3 };
+    const RING = { tilt: 0.13, flat: 0.3, inner: 1.24, outer: 1.72 };
+    const BANDS = ["#f6e6cb", "#e9c79c", "#d29a6c", "#b27050", "#f0d3aa", "#8a4a3e", "#c98a5e", "#5f2f36"].map(
+      hexColor
+    );
+    const MAP_W = 256;
+    const MAP_H = 96;
+    const planetMap = Uint8Array.from({ length: MAP_W * MAP_H }, (_, i) => {
+      const x = i % MAP_W;
+      const y = Math.floor(i / MAP_W);
+      const swirl =
+        softNoise((x * 16) / MAP_W, y * 0.16, 16) - 0.5 + (softNoise((x * 32) / MAP_W, y * 0.4, 32) - 0.5) * 0.5;
+      const spot = Math.hypot((x - 90) / 20, (y - 60) / 8);
+      if (spot < 1) return spot < 0.45 ? 0 : spot < 0.75 ? 3 : 5;
+      const band = (y + swirl * 6 + Math.max(0, 1.6 - spot) * 6) * 0.19;
+      return [0, 1, 4, 2, 0, 3, 5, 2, 6, 1, 3, 7, 5, 2, 6, 3, 7, 5][Math.floor(band) % 18];
+    });
+    const RING_COLORS = ["#fbeed2", "#cdb6d4", "#8f80b4", "#e9d3d6", "#a893c6"].map(hexColor);
+
+    /* ---- the way across the sky ----
+       Travelers rise from behind the left hills, pass over the board and sink
+       behind the right hills. TRACK holds [x, y, outward x, outward y] every
+       pixel along; outward always points away from the board. */
+    const TRACK = (() => {
+      const pins = [
+        [12, 300],
+        [12, 210],
+        [13, 130],
+        [17, 82],
+        [29, 38],
+        [64, 14],
+        [118, 10],
+        [192, 10],
+        [246, 14],
+        [281, 38],
+        [293, 82],
+        [297, 130],
+        [298, 210],
+        [298, 300],
+      ];
+      const fine = [];
+      for (let i = 1; i + 2 < pins.length; i++)
+        for (let s = 0; s < 1; s += 0.005)
+          fine.push(
+            [0, 1].map((k) => {
+              const [a, b, c, d] = [pins[i - 1][k], pins[i][k], pins[i + 1][k], pins[i + 2][k]];
+              return b + 0.5 * s * (c - a + s * (2 * a - 5 * b + 4 * c - d + s * (3 * (b - c) + d - a)));
+            })
+          );
+      const even = [fine[0]];
+      for (const p of fine) {
+        const q = even[even.length - 1];
+        if (Math.hypot(p[0] - q[0], p[1] - q[1]) >= 1) even.push(p);
+      }
+      return even.map((p, i) => {
+        const a = even[Math.max(0, i - 7)];
+        const b = even[Math.min(even.length - 1, i + 7)];
+        const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        return [...p, (b[1] - a[1]) / l, (a[0] - b[0]) / l];
+      });
+    })();
+    const nearestOnTrack = (x, y) =>
+      TRACK.reduce(
+        (best, p, i) => (Math.hypot(p[0] - x, p[1] - y) < best[1] ? [i, Math.hypot(p[0] - x, p[1] - y)] : best),
+        [0, 1e9]
+      )[0];
+    /* A frame of reference for a creature whose nose is `s` along the track:
+       at(d, w) is the pixel d behind the nose and w outward. */
+    const follow = (s, way) => (d, w) => {
+      const along = clamp(s - way * d, 0, TRACK.length - 2);
+      const i = Math.floor(along);
+      const k = along - i;
+      const p = TRACK[i];
+      const q = TRACK[i + 1];
+      return [p[0] + (q[0] - p[0]) * k + p[2] * w, p[1] + (q[1] - p[1]) * k + p[3] * w];
+    };
+
+    /* ---- what the sky painters use; set up on the first frame ---- */
+    let f;
+    let open; // 1 where the sky shows
+    let skyPixels;
+    let planetPixels;
+    let ringPixels;
+    let stars;
+    let ridge; // the row where the rocks start, per column
+    const prepare = () => {
+      open = Uint8Array.from({ length: W * H }, (_, o) => (f.isSky(o) ? 1 : 0));
+      skyPixels = [];
+      planetPixels = [];
+      ringPixels = [];
+      ridge = Array.from({ length: W }, (_, x) => {
+        let y = H - 1;
+        while (y > 0 && open[y * W + x] === 0) y--;
+        while (y < H && open[y * W + x] === 1) y++;
+        return y;
+      });
+      const [pc, ps] = [Math.cos(PLANET.tilt), Math.sin(PLANET.tilt)];
+      const [rc, rs] = [Math.cos(RING.tilt), Math.sin(RING.tilt)];
+      for (let y = 0; y < SKY_H; y++)
+        for (let x = 0; x < W; x++) {
+          const o = y * W + x;
+          if (!open[o]) continue;
+          skyPixels.push({
+            o,
+            x,
+            y,
+            hot: spotAt(HOT_SPOTS, x, y),
+            cool: spotAt(COOL_SPOTS, x, y),
+            d: dither(x, y) * 0.09,
+          });
+          const dx = (x + 0.5 - PLANET.x) / PLANET.r;
+          const dy = (PLANET.y - y - 0.5) / PLANET.r;
+          const r = Math.hypot(dx, dy);
+          if (r < 1.22) {
+            const nz = Math.sqrt(Math.max(0, 1 - r * r));
+            const [e, n] = [dx * pc + dy * ps, dy * pc - dx * ps];
+            const row = Math.floor((0.5 - Math.asin(clamp(n, -1, 1)) / Math.PI) * (MAP_H - 1)) * MAP_W;
+            const column = ((Math.atan2(e, nz) / TAU) * MAP_W + MAP_W) % MAP_W;
+            const under = Math.hypot(dx * rc - (dy + 0.1) * rs, ((dy + 0.1) * rc + dx * rs) / RING.flat);
+            const shadow = dy < 0.1 && under > RING.inner && under < RING.outer ? 0.62 : 1;
+            planetPixels.push({ x, y, r, n: [dx, dy, nz], row, column, shadow, d: dither(x, y) * 0.16 });
+          }
+          const [a, b] = [dx * rc - dy * rs, (dy * rc + dx * rs) / RING.flat];
+          const q = Math.hypot(a, b);
+          if (q > RING.inner && q < RING.outer && (b < 0 || r > 1))
+            ringPixels.push({
+              x,
+              y,
+              q: (q - RING.inner) / (RING.outer - RING.inner),
+              a: Math.atan2(b, a),
+              n: [dx, dy, 0.3],
+            });
+        }
+      stars = skyPixels
+        .filter(({ o }) => hash(o, 5) > 0.972)
+        .map(({ x, y, o }) => ({ x, y, size: hash(o, 1), speed: 0.6 + hash(o, 2) * 1.8, tone: hash(o, 3) }));
+    };
+    /* Paints sky only: anything solid stays in front. */
+    const put = (x, y, c, a = 1) => {
+      const i = Math.floor(x);
+      const j = Math.floor(y);
+      if (i >= 0 && j >= 0 && i < W && j < H && open[j * W + i]) f.pixel(i, j, c, a);
+    };
+    const glowAt = (x, y, c, a) => {
+      const i = Math.floor(x);
+      const j = Math.floor(y);
+      if (i < 0 || j < 0 || i >= W || j >= H || !open[j * W + i]) return;
+      for (let k = 0; k < 3; k++) f.frame[(j * W + i) * 3 + k] += c[k] * a;
+    };
+    /* A filled polygon in the sky. */
+    const shape = (points, c, a = 1) => {
+      for (let i = 1; i + 1 < points.length; i++)
+        rasterize(...points[0], 0, ...points[i], 0, ...points[i + 1], 0, W, H, (o) => {
+          if (open[o]) f.pixel(o % W, Math.floor(o / W), c, a);
+        });
+    };
+    const line = (p, q, c) => {
+      const n = Math.ceil(Math.max(Math.abs(q[0] - p[0]), Math.abs(q[1] - p[1]), 1));
+      for (let i = 0; i <= n; i++) put(lerp(p[0], q[0], i / n), lerp(p[1], q[1], i / n), c);
+    };
+
+    /* ---- backdrop ---- */
+    const drawNebula = (T, t) => {
+      const [slow, fast] = [Math.floor(t * 0.7), Math.floor(t * 1.3)];
+      const cool = COOL.map((c) => c.map((v, i) => v * T.tint[i]));
+      const hot = HOT.map((c) => c.map((v, i) => v * lerp(1, T.tint[i], 0.6)));
+      const { frame } = f;
+      for (const p of skyPixels) {
+        const a = CLOUDS[0][p.y * NW + ((p.x + slow) & 511)];
+        const b = CLOUDS[1][p.y * NW + ((p.x - fast) & 511)];
+        const warmth = (a * 0.4 + b * 0.75 - 0.72 + T.warm * 0.16) * 2.6 + p.hot * (0.6 + T.warm) + p.d;
+        let c;
+        if (warmth > 0.12) c = hot[Math.min(5, Math.floor(warmth * 6.4))];
+        else c = cool[clamp(Math.floor((a * 0.85 + b * 0.3 - 0.38 + p.cool * 0.8 + p.d) * 8), 0, 5)];
+        frame.set(c, p.o * 3);
+      }
+      for (const s of stars) {
+        const k = 0.45 + 0.4 * Math.sin(pose(t, 5) * s.speed + s.tone * 40) + T.eclipse * 0.2;
+        const c = s.tone > 0.8 ? [1, 0.8, 0.65] : s.tone > 0.5 ? [0.7, 0.88, 1] : [1, 1, 1];
+        put(s.x, s.y, c, clamp(k));
+        if (s.size > 0.9)
+          for (const [i, j] of [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1],
+          ])
+            put(s.x + i, s.y + j, c, clamp(k - 0.35));
+      }
+    };
+    /* The star that lights the scene, in view when it passes behind. */
+    const drawKeyStar = (T, t) => {
+      if (T.dir[2] > -0.6) return;
+      const x = W / 2 - (CAM.f * T.dir[0]) / T.dir[2];
+      const y = CAM.horizon + (CAM.f * T.dir[1]) / T.dir[2];
+      const c = T.col.map((v) => v / Math.max(...T.col));
+      for (let j = -16; j <= 16; j++)
+        for (let i = -16; i <= 16; i++) {
+          const r = Math.hypot(i, j);
+          if (r < 3.4) put(x + i, y + j, r < 2.5 ? [1, 1, 0.95] : mix3(c, [1, 1, 1], 0.5));
+          else if (r < 15) glowAt(x + i, y + j, c, (Math.ceil((1 - r / 15) * 4) / 4) * 0.4);
+        }
+      const reach = 9 + Math.round(Math.sin(pose(t, 3) * 1.3));
+      for (let i = 4; i < reach; i++)
+        for (const [a, b] of [
+          [i, 0],
+          [-i, 0],
+          [0, i],
+          [0, -i],
+        ])
+          glowAt(x + a, y + b, [1, 1, 1], 0.5 * (1 - i / reach));
+    };
+    const shadeOf = (n, T, d) => steps(dot(n, T.dir) * 1.3 + d + 0.3, 6);
+    const NIGHT_SIDE = hexColor("#120a26");
+    const drawMoon = (T, t, front) => {
+      const a = (t / 92) * TAU + 2.6;
+      if (Math.sin(a) < 0 !== front) return;
+      const [i, j] = [Math.cos(a) * PLANET.r * 1.85, -Math.sin(a) * PLANET.r * 0.52];
+      const x = Math.round(PLANET.x + i);
+      const y = Math.round(PLANET.y + j + i * RING.tilt + 3);
+      for (let b = -5; b <= 5; b++)
+        for (let c = -5; c <= 5; c++) {
+          const r = Math.hypot(b, c) / 5.3;
+          if (r > 1) continue;
+          const k = shadeOf([c / 5.3, -b / 5.3, Math.sqrt(1 - r * r)], T, 0);
+          const crater = hash(Math.floor((c + 9) / 2), Math.floor((b + 9) / 2)) > 0.7;
+          put(x + c, y + b, mix3([0.16, 0.14, 0.28], crater ? [0.55, 0.62, 0.72] : [0.82, 0.88, 0.92], k));
+        }
+    };
+    const drawPlanet = (T, t) => {
+      const turn = t * 1.1;
+      const rim = mix3(
+        T.col.map((v) => v / Math.max(...T.col)),
+        [1, 0.62, 0.3],
+        T.eclipse
+      );
+      for (const p of planetPixels) {
+        if (p.r >= 1) {
+          // air, brightest on the side the light comes from
+          const k = T.eclipse * 0.75 + 0.35 * clamp(dot(p.n, T.dir) + 0.25);
+          glowAt(p.x, p.y, rim, k * (Math.ceil((1.22 - p.r) * 18 + p.d * 3) / 4) * 0.55);
+          continue;
+        }
+        const base = BANDS[planetMap[p.row + (Math.floor(p.column + turn) % MAP_W)]];
+        const light = shadeOf(p.n, T, p.d) * p.shadow;
+        let c = mix3(
+          mix3(NIGHT_SIDE, base, 0.14),
+          base.map((v, i) => v * (0.72 + 0.34 * rim[i])),
+          light
+        );
+        if (T.eclipse > 0)
+          c = mix3(
+            c,
+            base.map((v, i) => v * [0.3, 0.16, 0.24][i]),
+            T.eclipse * 0.7
+          );
+        if (p.r > 0.978) c = mix3(c, rim, Math.max(0.5 * light, T.eclipse));
+        put(p.x, p.y, c);
+      }
+      for (const p of ringPixels) {
+        if (p.q > 0.5 && p.q < 0.6) continue;
+        const grain = hash(Math.floor(p.q * 14), Math.floor(((p.a + t * 0.02) / TAU) * 200));
+        const c = RING_COLORS[Math.floor(p.q * 14) % 5];
+        const k = 0.45 + 0.55 * clamp(0.6 + T.dir[2] * 0.5 + T.eclipse * 0.4);
+        put(p.x, p.y, grain > 0.97 ? [1, 0.98, 0.9] : c.map((v, i) => v * k * lerp(1, rim[i], 0.4)), 0.9);
+      }
+    };
+
+    /* ---- creatures ----
+       Drawn in slices from nose to tail along the track, so they bend with it. */
+    const WHALE = {
+      ...hexColors({
+        rim: "#a5f0ff",
+        back: "#3a62cc",
+        side: "#2c479f",
+        low: "#223479",
+        belly: "#cfd6fb",
+        groove: "#8c9ae0",
+        mark: "#7dfcff",
+        fin: "#4d7fe0",
+        finDark: "#1d2c69",
+        eye: "#0a0d28",
+      }),
+      top: [
+        [0, 1.5],
+        [0.05, 4.5],
+        [0.16, 7.5],
+        [0.36, 8.5],
+        [0.6, 6.4],
+        [0.82, 3],
+        [0.95, 1.7],
+        [1, 1.6],
+      ],
+      bottom: [
+        [0, 1.5],
+        [0.04, 4],
+        [0.14, 7.6],
+        [0.3, 8.6],
+        [0.46, 6.6],
+        [0.64, 3.8],
+        [0.84, 1.9],
+        [1, 1.4],
+      ],
+    };
+    const drawWhale = (s, way, size, t) => {
+      const at = follow(s, way);
+      const long = 112 * size;
+      const p = pose(t, 6);
+      const wave = (d) => 1.8 * size * Math.sin(p * 1.5 - (d / long) * 4) * (d / long);
+      const spot = (d, w) => at(d, w + wave(d));
+      // the far fin and the tail go behind the body
+      const beat = Math.sin(p * 1.15);
+      const flap = Math.sin(p * 1.5 - 4.4);
+      const fin = (root, reach, lift, c) =>
+        shape(
+          [
+            spot(root, 1 * size),
+            spot(root + 9 * size, 2 * size),
+            spot(root + reach, lift),
+            spot(root + reach * 0.72, lift * 1.02),
+          ],
+          c
+        );
+      fin(33 * size, 25 * size, (10 + 7 * beat) * size, WHALE.finDark);
+      for (const [lift, c] of [
+        [10 + 4 * flap, WHALE.side],
+        [-9 + 5 * flap, WHALE.back],
+      ]) {
+        const root = long - 3 * size;
+        shape(
+          [
+            spot(root, 1.5 * size),
+            spot(root, -1.5 * size),
+            spot(root + 15 * size, lift * size),
+            spot(root + 8 * size, lift * 1.05 * size),
+          ],
+          c
+        );
+        line(spot(root + 1, (lift > 0 ? 1.5 : -1.5) * size), spot(root + 8 * size, lift * 1.05 * size), WHALE.rim);
+      }
+      for (let d = 0; d <= long; d += 0.5) {
+        const k = d / long;
+        const top = atHour(WHALE.top, k)[0] * size;
+        const low = atHour(WHALE.bottom, k)[0] * size;
+        for (let w = -low; w <= top; w += 0.5) {
+          let c = w > top * 0.45 ? WHALE.back : w > -low * 0.1 ? WHALE.side : WHALE.low;
+          const jaw = -low * (0.15 + 0.5 * clamp((k - 0.18) * 3));
+          if (w < jaw && k < 0.62) c = k < 0.42 && Math.floor((w + 40) / size) % 2 ? WHALE.groove : WHALE.belly;
+          if (w > top - 1) c = WHALE.rim;
+          // constellation markings, lit by a slow wave from nose to tail
+          const cell = hash(Math.floor(d / (5 * size)), Math.floor(w / (3 * size)), 4);
+          const inCell = d % (5 * size) < 1.6 && Math.abs(w) % (3 * size) < 1.4;
+          if (w > jaw + 1 && w < top - 1.5 && k > 0.2 && cell > 0.45 && inCell)
+            c = mix3(c, WHALE.mark, steps(0.75 + 0.5 * Math.sin(k * 9 - p * 1.8), 3));
+          put(...spot(d, w), c);
+        }
+      }
+      for (const [dd, ww, c] of [
+        [0, 0, WHALE.eye],
+        [1, 0, WHALE.eye],
+        [0, 1, WHALE.eye],
+        [1, 1, [1, 1, 1]],
+        [0, 2, WHALE.mark],
+        [1, 2, WHALE.mark],
+      ])
+        put(...spot(17 * size + dd, ww), c);
+      // a nub on the back, then the near fin sweeping up and down
+      shape([spot(68 * size, 5 * size), spot(76 * size, 4 * size), spot(77 * size, 9 * size)], WHALE.back);
+      const lift = (-7 - 12 * beat) * size;
+      const root = 31 * size;
+      const tip = spot(root + 27 * size, lift);
+      shape(
+        [spot(root, -2 * size), spot(root + 10 * size, -3 * size), tip, spot(root + 17 * size, lift * 0.95)],
+        WHALE.fin
+      );
+      line(spot(root, -2 * size), spot(root + 17 * size, lift * 0.95), WHALE.rim);
+      line(spot(root + 17 * size, lift * 0.95), tip, WHALE.rim);
+    };
+    /* Star dust shaken loose behind anything big. */
+    const drawWake = (s, way, from, c, t) => {
+      const at = follow(s, way);
+      for (let i = 0; i < 26; i++) {
+        const age = (t * 0.25 + hash(i, 8)) % 1;
+        const d = from + age * 70;
+        const w = (hash(i, 9) - 0.5) * (8 + age * 14);
+        if (age < 0.9) put(...at(d, w), c, steps(1.1 - age, 4) * (0.5 + 0.5 * Math.sin(t * 4 + i * 2)));
+      }
+    };
+    const MANTA = hexColors({
+      back: "#4b2a96",
+      wing: "#6f3cc4",
+      tip: "#a052e0",
+      rim: "#ff9be6",
+      mark: "#7ff5ff",
+      dark: "#28145c",
+    });
+    const drawManta = (s, way, size, t, late) => {
+      const at = follow(s, way);
+      const p = pose(t, 7) * 1.9 + late;
+      const long = 38 * size;
+      const flap = Math.sin(p);
+      const tail = (d) => Math.sin(p * 0.8 - d * 0.12) * 2.2 * clamp((d - long) / 20);
+      for (let d = long - 2; d < long + 46 * size; d += 0.5)
+        put(...at(d, tail(d)), Math.floor(d / 4) % 3 ? MANTA.wing : MANTA.rim);
+      for (const side of [-1, 1])
+        for (let i = 0; i < 8 * size; i += 0.5)
+          put(...at(-i, side * (3.2 * size - i * 0.12 * (1 + flap))), i > 5 * size ? MANTA.rim : MANTA.back);
+      for (let d = 0; d <= long; d += 0.5) {
+        const k = d / long;
+        // the wing: a long leading edge, then a scooped trailing one
+        const reach = k < 0.52 ? 0.2 + 0.8 * Math.pow(k / 0.52, 0.75) : Math.pow(1 - (k - 0.52) / 0.48, 1.7);
+        const half = Math.max(1.4, reach * (19 + 3.5 * flap)) * size;
+        for (let w = -half; w <= half; w += 0.5) {
+          const q = Math.abs(w) / half;
+          const sweep = d + Math.pow(Math.abs(w) / (20 * size), 2) * (7 - 5 * flap) * size;
+          let c = Math.abs(w) < 3.4 * size ? MANTA.back : q < 0.66 ? MANTA.wing : MANTA.tip;
+          if (Math.abs(w) < 0.8) c = MANTA.dark;
+          if (Math.abs(w) > half - 1.1) c = MANTA.rim;
+          const lane = Math.abs(Math.abs(w) - (5 + 9 * clamp(1 - Math.abs(k - 0.45) * 2.4)) * size) < 0.8;
+          if (lane && Math.floor(d) % 5 < 2 && k > 0.12 && k < 0.8)
+            c = mix3(MANTA.wing, MANTA.mark, steps(0.8 + 0.4 * Math.sin(p * 1.3 - k * 6), 3));
+          put(...at(sweep, w), c);
+        }
+      }
+      for (const side of [-1, 1]) put(...at(4 * size, side * 3.6 * size), [1, 1, 1]);
+    };
+
+    const JELLY = [
+      ["#ff8fd6", "#c44fb8", "#ffe3f7", "#7a2f9a"],
+      ["#7ff0ea", "#2fa3c8", "#eaffff", "#1e5fa0"],
+      ["#ffc27a", "#e0705a", "#fff3d0", "#96406e"],
+    ].map((c) => c.map(hexColor));
+    const drawJelly = (x, y, r, tone, t, late) => {
+      const [skin, shade, lit, trail] = JELLY[tone];
+      const beat = Math.sin(pose(t, 6) * 2.4 + late);
+      const wide = r * (1 + 0.16 * beat);
+      const tall = r * (1.05 - 0.18 * beat);
+      const count = Math.round(r * 0.9);
+      for (let i = 0; i < count; i++) {
+        const u = (i / (count - 1)) * 2 - 1;
+        const reach = r * (2.1 + 0.6 * hash(i, late));
+        for (let d = 0; d < reach; d++) {
+          const sway = Math.sin(d * 0.45 - pose(t, 6) * 2.4 + i * 1.3 + late) * (0.4 + d * 0.09);
+          put(x + u * wide * 0.72 + sway, y + d, Math.floor(d / 2 + i) % 3 ? trail : skin, d > reach * 0.7 ? 0.5 : 0.9);
+        }
+      }
+      for (let j = -Math.ceil(tall); j <= 1; j++) {
+        const half = wide * Math.sqrt(Math.max(0, 1 - Math.pow(j / (tall + 0.4), 2)));
+        for (let i = -Math.ceil(half); i <= half; i++) {
+          const edge = Math.abs(i) > half - 1.2 || j < -tall + 0.8;
+          let c = i < -half * 0.2 ? skin : shade;
+          if (edge) c = lit;
+          if (j === 1) c = (i + 40) % 2 ? lit : trail;
+          if (Math.abs(i) < wide * 0.3 && j > -tall * 0.62 && j < 0) c = lit;
+          put(x + i, y + j, c, edge || j === 1 ? 1 : 0.88);
+        }
+      }
+    };
+    const SCHOOL = [
+      [-3, 0, 8, 0],
+      [9, 22, 6, 1],
+      [-9, 34, 5, 2],
+      [2, 50, 7, 1],
+      [11, 66, 4.5, 0],
+      [-6, 74, 6, 0],
+    ];
+
+    /* ---- the shy local ---- */
+    const ALIEN = {
+      colors: hexColors({
+        g: "#8fe36c",
+        l: "#c8ff9a",
+        d: "#4a9a52",
+        k: "#1a1440",
+        w: "#ffffff",
+        p: "#ff8fb8",
+        s: "#4a9a52",
+      }),
+      art: [
+        "...s......s...",
+        "....s....s....",
+        "...gllllggg...",
+        "..glllggggggd.",
+        ".gkkkkggkkkkgd",
+        ".gkwkkggkwkkgd",
+        ".gkkkkggkkkkgd",
+        ".ggkkggggkkggd",
+        ".ppgggggggggpp",
+        "..dgggkkkgggd.",
+        "...ddggggggd..",
+        "....dggggd....",
+        "...ggggggggd..",
+        "..gggllllgggd.",
+        "..gggllllgggd.",
+      ],
+    };
+    const drawAlien = (x, a, long, t) => {
+      const ground = ridge[Math.round(x + 7)];
+      const rise = Math.min(a, long - a) * 9;
+      // peeks with its eyes first, waits, then comes up properly
+      const up = Math.round(a < 1.6 ? Math.min(rise, 7) : Math.min(14, 7 + (a - 1.6) * 14, rise * 1.6));
+      const top = ground - up;
+      const tone = 0.5 + 0.5 * Math.sin(t * 4);
+      const tilt = Math.floor(t * 2.5) % 2;
+      const blink = a % 2.7 > 2.5;
+      const look = Math.floor(a / 1.3) % 3;
+      ALIEN.art.forEach((row, j) =>
+        [...row].forEach((key, i) => {
+          if (key === ".") return;
+          let c = key;
+          if (blink && (key === "k" || key === "w") && j < 8) c = j === 6 ? "k" : "g";
+          else if (key === "w") c = look === 0 ? "w" : "k";
+          else if (key === "k" && look === 1 && j === 5 && row[i + 1] !== "k" && i !== 6) c = "w";
+          put(x + i, top + j, ALIEN.colors[c]);
+        })
+      );
+      for (const [i, s] of [
+        [2 + tilt, 1],
+        [11 - tilt, 2],
+      ]) {
+        put(x + i, top - 1, mix3(ALIEN.colors.p, [1, 1, 0.8], tone));
+        glowAt(x + i, top - 2, [1, 0.5, 0.7], 0.3 * tone * s * 0.7);
+      }
+      if (a > 3 && a < long - 1.5) {
+        // a wave hello
+        const wag = Math.floor(t * 4) % 2;
+        line([x + 13, top + 13], [x + 15 + wag, top + 8], ALIEN.colors.g);
+        for (const i of [0, 2]) put(x + 14 + wag + i, top + 6, ALIEN.colors.l);
+        put(x + 15 + wag, top + 7, ALIEN.colors.g);
+      }
+    };
+
+    /* ---- wormholes ---- */
+    const HOLES = [
+      { x: 23, y: 53, r: 17 },
+      { x: 290, y: 76, r: 15 },
+    ].map((h) => ({
+      ...h,
+      s: nearestOnTrack(h.x, h.y),
+      p: [(h.x - W / 2) / 26, CAM.y - (h.y - CAM.horizon) / 26, -2.6],
+    }));
+    const HOLE_COLORS = [
+      ["#0c0630", "#2c1a86", "#5a35d8", "#3f9cf0", "#8ff4ff", "#ffffff"],
+      ["#1a0428", "#5a1078", "#b02aa8", "#ff5fa8", "#ffc07a", "#fff6d8"],
+      ["#03140f", "#0a4a4a", "#0f8a70", "#4fdc7a", "#d2ff8a", "#ffffe8"],
+      ["#071a34", "#0d5a7c", "#1fb0a8", "#ffae42", "#ffe48a", "#ffffff"],
+    ].map((c) => c.map(hexColor));
+    const HOLE_LONG = 13.5;
+    /* Which wormhole is open, how wide, and what it is up to. */
+    const wormholeAt = (t) => {
+      const [a, n] = cycle(t, 37, 20);
+      if (a > HOLE_LONG) return null;
+      const wide = smoothstep(0, 1.8, a) * (1 - smoothstep(HOLE_LONG - 1.6, HOLE_LONG, a));
+      const kind = n % 4;
+      const side = (n + Math.floor(n / 4)) % 2;
+      return { a, kind, side, wide, ...HOLES[side], colors: HOLE_COLORS[kind] };
+    };
+    const drawWormhole = (h, t) => {
+      const R = h.r * h.wide;
+      if (R < 1) return;
+      const spin = pose(t, 10) * 2.6;
+      const out = R * 1.6;
+      for (let y = Math.floor(h.y - out); y <= h.y + out; y++)
+        for (let x = Math.floor(h.x - out); x <= h.x + out; x++) {
+          const dx = x + 0.5 - h.x;
+          const dy = (y + 0.5 - h.y) * 1.06;
+          const a = Math.atan2(dy, dx);
+          const r = Math.hypot(dx, dy) / (R * (1 + 0.035 * Math.sin(a * 5 + spin)));
+          if (r > 1.6) continue;
+          if (r > 1) {
+            glowAt(x, y, h.colors[3], Math.ceil((1.6 - r) * 5 + dither(x, y)) * 0.1 * h.wide);
+            continue;
+          }
+          // spiral arms, tighter and brighter toward the throat
+          const arm = Math.sin(a * 3 + Math.log(r + 0.12) * 5 + spin);
+          let v = 1.9 + arm * 1.5 + (1 - r) * 0.9 + dither(x, y) * 0.6;
+          if (r > 0.86) v = 4 + arm;
+          if (r < 0.2) v = 5;
+          put(x, y, h.colors[clamp(Math.round(v), 0, 5)]);
+        }
+      for (let i = 0; i < 12; i++) {
+        const k = (t * 0.33 + i / 12) % 1;
+        const a = i * 2.4 + k * 5;
+        put(h.x + Math.cos(a) * R * 1.8 * (1 - k), h.y + Math.sin(a) * R * 1.7 * (1 - k), h.colors[5], steps(k * 2, 3));
+      }
+    };
+    const EYE = hexColors({
+      white: "#fff3c4",
+      iris: "#ff8a2a",
+      ring: "#b8341f",
+      pupil: "#16061f",
+      lid: "#5b2a86",
+      crease: "#8a48bc",
+    });
+    const TENTACLE = hexColors({ skin: "#8a48bc", dark: "#4c2276", rim: "#d694ff", cup: "#ffb7d8" });
+    /* Something very large takes a look through. */
+    const drawVisitor = (h, t) => {
+      const grow = smoothstep(2.6, 5, h.a) * (1 - smoothstep(9.6, 11.2, h.a));
+      const p = pose(t, 7);
+      if (h.a > 2 && h.a < 11.4) {
+        const lids = smoothstep(2, 3, h.a) * (1 - smoothstep(10.6, 11.4, h.a)) * (h.a % 3.1 > 2.85 ? 0.15 : 1);
+        const look = [0, -1, -1, 1, 1, 0][Math.floor(h.a / 1.25) % 6] * 3;
+        const R = h.r * 0.74;
+        for (let y = -Math.ceil(R); y <= R; y++)
+          for (let x = -Math.ceil(R); x <= R; x++) {
+            const r = Math.hypot(x, y) / R;
+            if (r > 1) continue;
+            const slit = 0.74 * lids * Math.sqrt(1 - Math.pow(x / R, 2));
+            const iris = Math.hypot(x - look, y * 1.05) / R;
+            let c = EYE.white;
+            if (iris < 0.5) c = iris > 0.4 ? EYE.ring : EYE.iris;
+            if (iris < 0.44 && Math.abs(x - look) < 1.8) c = EYE.pupil;
+            if (x - look === -3 && y === -3) c = [1, 1, 1];
+            if (Math.abs(y / R) > slit) c = Math.abs(y / R) < slit + 0.14 ? EYE.crease : EYE.lid;
+            put(h.x + x, h.y + y, c);
+          }
+      }
+      if (grow <= 0) return;
+      for (let i = 0; i < 4; i++) {
+        let a = [2.5, 0.75, -2.3, -0.8][i] + 0.25 * Math.sin(p * 1.1 + i * 2);
+        let x = h.x + Math.cos(a) * h.r * 0.72;
+        let y = h.y + Math.sin(a) * h.r * 0.72;
+        const long = (25 + 5 * hash(i, 6)) * grow;
+        for (let d = 0; d < long; d += 0.5) {
+          const wide = 3.1 * (1 - d / (long + 3)) + 0.5;
+          a += 0.5 * (0.075 * (i % 2 ? -1 : 1) * (d / 14) + 0.09 * Math.sin(p * 1.6 - d * 0.22 + i));
+          x += Math.cos(a) * 0.5;
+          y += Math.sin(a) * 0.5;
+          for (let w = -wide; w <= wide; w += 0.5) {
+            let c = w < 0 ? TENTACLE.skin : TENTACLE.dark;
+            if (w < 1 - wide) c = TENTACLE.rim;
+            if (w > wide - 1.4 && Math.floor(d) % 3 === 0) c = TENTACLE.cup;
+            put(x - Math.sin(a) * w * (i % 2 ? 1 : -1), y + Math.cos(a) * w * (i % 2 ? 1 : -1), c);
+          }
+        }
+      }
+    };
+    const HOLD = ["#ff8a2c", "#ffb35c", "#c4521c"].map(hexColor);
+    const ROCK = ["#9a8f92", "#cfc2b8", "#565468"].map(hexColor);
+    /* Loose rocks, and a climbing hold somebody dropped, spiral in. */
+    const drawSwallowed = (h, t) => {
+      for (let i = 0; i < 6; i++) {
+        const k = (h.a - 1.6 - i * 1.1) / 4.6;
+        if (k <= 0 || k >= 1) continue;
+        const far = 62 * Math.pow(1 - k, 0.8);
+        const a = -1.57 + (h.side ? -0.5 : 0.5) + ((i % 3) - 1) * 0.35 + 5 * k * k; // from high up
+        const [x, y] = [h.x + Math.cos(a) * far, h.y + Math.sin(a) * far * 0.9];
+        const big = (i % 3 === 1 ? 7.5 : 4) * (1 - 0.75 * k * k);
+        const turn = pose(t, 8) * 1.6 + i;
+        const lump = (r, dx, dy) =>
+          Array.from({ length: 7 }, (_, j) => {
+            const b = turn + (j / 7) * TAU;
+            const q = r * (0.75 + 0.4 * hash(j, i));
+            return [x + dx + Math.cos(b) * q, y + dy + Math.sin(b) * q];
+          });
+        const [body, lit, dark] = i % 3 === 1 ? HOLD : ROCK;
+        shape(lump(big, 0, 0), dark);
+        shape(lump(big * 0.8, -0.6, -0.8), body);
+        shape(lump(big * 0.42, -1.2, -1.4), lit);
+        if (i % 3 === 1 && big > 3) put(x, y, [0.2, 0.1, 0.15]);
+      }
+    };
+    const SHIP = hexColors({
+      hull: "#f4f1ec",
+      shade: "#a9b6cc",
+      red: "#e8423c",
+      dark: "#8c2036",
+      glass: "#59d8f2",
+      fire: "#ffd25a",
+      ember: "#ff7a2c",
+    });
+    /* A little rocket, 17 px long, shot out along the track. */
+    const drawRocket = (h, t) => {
+      const go = h.a - 2.6;
+      if (go < 0) return;
+      const way = h.side ? -1 : 1;
+      const at = follow(h.s + way * (go * 16 + go * go * 5), way);
+      const hidden = Math.max(0, 1.2 - go) * 14; // still inside the throat
+      const flick = Math.floor(t * 12) % 3;
+      for (let d = 0; d < 17 - hidden; d += 0.5) {
+        const half = d < 5 ? Math.sqrt(d / 5) * 3.2 : 3.2 - Math.max(0, d - 12) * 0.25;
+        for (let w = -half; w <= half; w += 0.5) {
+          let c = w > 0.3 ? SHIP.hull : SHIP.shade;
+          if (d < 4) c = w > 0 ? SHIP.red : SHIP.dark;
+          if (Math.hypot(d - 8, w - 0.3) < 1.6) c = SHIP.glass;
+          put(...at(d, w), c);
+        }
+      }
+      if (hidden < 5)
+        for (const s of [-1, 1]) shape([at(10, s * 2.5), at(18, s * 6), at(16, s * 2)], s > 0 ? SHIP.red : SHIP.dark);
+      if (hidden > 0) return;
+      for (let d = 17; d < 25 + flick * 2; d += 0.5)
+        for (let w = -2; w <= 2; w += 0.5)
+          if (Math.abs(w) < 2.2 * (1 - (d - 17) / 14))
+            put(...at(d, w), d < 20 ? [1, 1, 0.85] : d < 23 ? SHIP.fire : SHIP.ember);
+      for (let i = 0; i < 14; i++) {
+        const d = 26 + i * 4 + (hash(i, Math.floor(t * 8)) - 0.5) * 3;
+        put(...at(d, (hash(i, 7) - 0.5) * (1 + i * 0.5)), i < 5 ? SHIP.ember : SHIP.shade, 1 - i / 15);
+      }
+    };
+    /* A shoal of glowing fish pours out and away. */
+    const drawShoal = (h, t) => {
+      const way = h.side ? -1 : 1;
+      for (let i = 0; i < 18; i++) {
+        const go = h.a - 2.2 - i * 0.24 - hash(i, 2) * 0.5;
+        if (go < 0) continue;
+        const at = follow(h.s + way * go * (34 + hash(i, 4) * 8), way);
+        const w =
+          Math.sin(go * 2.2 + i) * (2 + 5 * hash(i, 5)) * Math.min(1, go) + (hash(i, 6) - 0.5) * 9 * Math.min(1, go);
+        const c = JELLY[i % 3];
+        const flick = Math.floor(t * 8 + i) % 2 ? 1 : -1;
+        for (const [d, k, j] of [
+          [0, 0, 2],
+          [1, 0, 2],
+          [2, 0, 0],
+          [3, 0, 0],
+          [4, 0, 1],
+          [1, 1, 0],
+          [2, 1, 2],
+          [3, 1, 0],
+          [1, -1, 0],
+          [2, -1, 1],
+          [3, -1, 1],
+          [5, flick, 0],
+          [6, flick * 2, 2],
+          [6, 0, 0],
+        ])
+          put(...at(d, w + k), c[j]);
+      }
+    };
+
+    /* ---- small traffic ---- */
+    const drawTraffic = (t, wind) => {
+      if (wind > 0) {
+        const [a, n] = cycle(t, 7.7, 3);
+        if (a < 0.9) {
+          const from = [
+            [8, 8],
+            [70, 2],
+            [298, 58],
+            [150, 1],
+            [40, 4],
+          ][n % 5];
+          const [x, y] = [from[0] + a * 46, from[1] + a * 20];
+          for (let i = 0; i < 11; i++)
+            put(x - i * 1.0, y - i * 0.43, i < 2 ? [1, 1, 1] : [0.62, 0.86, 1], steps(1 - i / 11, 4) * (1 - a * 0.6));
+        }
+      }
+      // three freighters in line, high above the board
+      const [a, n] = cycle(t, 53, 8);
+      const way = n % 2 ? 1 : -1;
+      for (let i = 0; i < 3; i++) {
+        const x = Math.floor(W / 2 + way * (a * 13 - 190 - i * 17));
+        const y = 5 + i * 2;
+        for (let d = 0; d < 9; d++) put(x - way * d, y, d < 2 ? SHIP.glass : SHIP.shade);
+        for (let d = 3; d < 8; d++) put(x - way * d, y - 1, SHIP.hull);
+        for (let d = 2; d < 8; d++) put(x - way * d, y + 1, [0.28, 0.32, 0.5]);
+        for (let d = 9; d < 15; d++) put(x - way * d, y, SHIP.ember, steps(1 - (d - 9) / 6, 3));
+        if (Math.sin(t * 2 + i) > 0.6) put(x - way * 4, y + 1, SHIP.red);
+      }
+    };
+
+    /* ---- moving light ---- */
+    const SHEEN = [
+      [0, 0.075, 0.07],
+      [0.07, 0.016, 0.062],
+      [0.074, 0.05, 0],
+    ];
+    /* Three soft bands of color, 64 entries each, looked up per pixel. */
+    const SWEEP = Array.from({ length: 192 }, (_, i) => {
+      const band = Math.ceil(clamp(1.05 - 1.4 * Math.abs(((i % 64) - 32) / 16)) * 5) / 5;
+      return SHEEN[Math.floor(i / 64)].map((v) => v * band);
+    });
+    const addMovingLight = (t, lights) => {
+      const pulses = CRYSTALS.map((c) => {
+        const k = 0.35 + 0.65 * steps(0.5 + 0.5 * Math.sin(t * 0.9 + c.phase), 6);
+        return { p: c.p, reach: 14 * c.size * c.size, c: c.glow.map((v) => v * k) };
+      });
+      const left = pulses.filter((c) => c.p[0] < 0);
+      const right = pulses.filter((c) => c.p[0] >= 0);
+      const slide = 18 - ((t * 0.17) % 9); // the bands repeat every 9 units
+      const out = [0, 0, 0];
+      const add = (c, k) => {
+        out[0] += c[0] * k;
+        out[1] += c[1] * k;
+        out[2] += c[2] * k;
+      };
+      f.addLight((x, y, z, nx, ny, nz) => {
+        out[0] = out[1] = out[2] = 0;
+        const off = z * cos - (y - BOARD.y) * sin;
+        const board = off > -0.05 && off < 0.4 && y > BOARD.y && x < 2.48 && x > -2.48;
+        if (board) add(SWEEP[Math.floor((x * 0.55 + y * 0.8 + slide) * (64 / 3)) % 192], 1);
+        else
+          for (const l of x < 0 ? left : right) {
+            const a = l.p[0] - x;
+            const b = l.p[1] - y;
+            const d = l.p[2] - z;
+            const r2 = a * a + b * b + d * d;
+            if (r2 < l.reach) add(l.c, Math.ceil((1 - r2 / l.reach) * 5) / 5 / (1 + r2 * 9));
+          }
+        for (const l of lights) {
+          const a = l.p[0] - x;
+          const b = l.p[1] - y;
+          const d = l.p[2] - z;
+          const r2 = a * a + b * b + d * d;
+          // the board faces away, so it only catches a soft glow at its edge
+          const facing = board ? 0.3 : 0.3 + 0.9 * Math.max(0, (nx * a + ny * b + nz * d) / Math.sqrt(r2));
+          const k = (l.k * facing) / (1 + 0.16 * r2);
+          if (k > 0.02) add(l.c, Math.ceil(k * 28) / 28);
+        }
+        return out;
+      });
+    };
+    /* Sparks that run along the seams. */
+    const SPARK_PATHS = [
+      ...SEAMS_UP.filter((s, i) => i % 2 === 0).map(([u, a, b]) => [u, a, u, b]),
+      ...SEAMS_ACROSS.slice(0, 10).map(([v, a, b]) => [a, v, b, v]),
+    ].map(([u0, v0, u1, v1], i) => ({
+      long: Math.hypot(u1 - u0, v1 - v0),
+      at: (d) => onBoard(u0 + (u1 - u0) * d, v0 + (v1 - v0) * d, 0.012),
+      period: 7 + hash(i, 12) * 9,
+      offset: hash(i, 13) * 16,
+    }));
+    const SPARK = hexColor("#4fd4ee");
+    const drawSparks = (t) => {
+      for (const s of SPARK_PATHS) {
+        const [a] = cycle(t, s.period, s.offset);
+        const head = a * 0.75;
+        if (head > s.long + 0.6) continue;
+        for (let d = 0; d < 0.55; d += 0.02) {
+          const k = (head - d) / s.long;
+          if (k > 0 && k < 1) f.point(s.at(k), d < 0.06 ? P.cyanTip : SPARK, steps(1 - d / 0.6, 3) * 0.6);
+        }
+      }
+    };
+
+    const animate = (engine, T, t, wind) => {
+      f = engine;
+      if (!open) prepare();
+      const lights = [];
+      drawNebula(T, t);
+      drawKeyStar(T, t);
+      drawMoon(T, t, false);
+      drawPlanet(T, t);
+      drawMoon(T, t, true);
+      drawTraffic(t, wind);
+
+      // a colossal star whale and her calf, or a family of mantas
+      const [ride, rider] = cycle(t, 83, 15);
+      const nose = 95 + ride * 13.5;
+      const way = rider % 4 < 2 ? 1 : -1;
+      const s = way > 0 ? nose : TRACK.length - nose;
+      if (rider % 2 === 0) {
+        drawWake(s, way, 118, WHALE.mark, t);
+        drawWhale(s - way * 138, way, 0.4, t + 1);
+        drawWhale(s, way, 1, t);
+      } else {
+        drawWake(s, way, 40, MANTA.rim, t);
+        drawManta(s - way * 118, way, 0.5, t, 2);
+        drawManta(s - way * 86, way, 0.42, t, 4);
+        drawManta(s, way, 1, t, 0);
+      }
+      const belly = TRACK[clamp(Math.round(s - way * 40), 0, TRACK.length - 1)];
+      if (belly[1] < 130)
+        lights.push({
+          p: [(belly[0] - W / 2) / 26, CAM.y - (belly[1] - CAM.horizon) / 26, -2.6],
+          c: rider % 2 ? [0.6, 0.25, 0.9] : [0.15, 0.6, 0.9],
+          k: 0.6,
+        });
+
+      // jellyfish drift up from behind the rocks, one side then the other
+      const [drift, school] = cycle(t, 61, 44);
+      SCHOOL.forEach(([dx, dy, r, tone], i) => {
+        const y = 122 + dy - drift * 4.4 - 3 * Math.max(0, Math.sin(drift * 1.2 + i));
+        const x = (school % 2 ? 289 : 22) + dx + 4 * Math.sin(drift * 0.35 + i * 1.4);
+        if (y > -30 && y < 125) drawJelly(Math.round(x), Math.round(y), r, tone, t, i * 1.9);
+      });
+
+      const hole = wormholeAt(t);
+      if (hole) {
+        drawWormhole(hole, t);
+        [drawRocket, drawSwallowed, drawVisitor, drawShoal][hole.kind](hole, t);
+        lights.push({ p: hole.p, c: hole.colors[3], k: 1.5 * hole.wide * (0.9 + 0.1 * Math.sin(t * 2)) });
+      }
+      const [peek, turn] = cycle(t, 27, 15);
+      if (peek < 8.5) drawAlien(turn % 2 ? 266 : 29, peek, 8.5, pose(t, 8));
+
+      addMovingLight(t, lights);
+      drawSparks(t);
+      // landing lights run along the deck, dust floats over the rocks
+      for (let i = 0; i < 17; i++) {
+        const near = Math.abs(((i - t * 3 + 1000 * 17) % 17) - 8);
+        f.point([(i - 8) * 0.2, DECK_Y - 0.08, DECK_Z + 0.02], mix3(P.edge, P.cyanTip, steps(near / 8, 4)));
+      }
+      for (let i = 0; i < 22; i++) {
+        const x = (hash(i, 21) - 0.5) * 8 + 0.4 * Math.sin(t * 0.13 + i);
+        const z = 1.9 - hash(i, 22) * 3;
+        const y =
+          Math.abs(x) < 2.6 ? 0.1 + 0.2 * hash(i, 23) : 0.3 + 0.9 * hash(i, 23) + 0.15 * Math.sin(t * 0.3 + i * 2);
+        f.point([x, y, z], [0.8, 0.92, 1], 0.25 + 0.25 * Math.sin(t * 0.9 + i * 3));
+      }
+      if (T.lamps > 0) for (const L of LAMPS) f.halo([L.p[0], L.p[1], 1.76], 7, [0.6, 0.85, 1], 0.24 * T.lamps);
+    };
+
+    return {
+      materials,
+      build,
+      timeOfDay,
+      animate,
+      lamps: LAMPS,
+      lampSkips: ["strut", "edge", "lens", "deck", "cap"],
+      sunArea: { center: [0, 1.2, -1], radius: 7.5 },
+      bounce: 0.24,
+      lightSteps: 24,
+      glow: (tag, T) => {
+        if (tag === "lens") return [0.92, 1, 1, 0.35 + 0.65 * T.lamps];
+        return [...P[tag], 0.6];
+      },
+    };
+  });
+
+/* A living wall stands in for its picture: same place, same board, so holds
+   stay put when the player switches between the two. All of them are drawn
+   at the same number of pixels per metre. */
+const livingWall = (key, view, create) => {
+  const { width, height, camera, board } = view;
+  const edge = (v) => {
+    const k = camera.f / (camera.z - Math.sin(board.lean) * v);
+    const row = camera.horizon - (board.y + Math.cos(board.lean) * v - camera.y) * k;
+    const half = ((board.w / 2) * k) / width;
+    return [row / height, [0.5 - half, 0.5 + half]];
+  };
+  const [top, topX] = edge(board.len);
+  const [bottom, bottomX] = edge(0);
+  return {
+    ...WALL_DEFS[key],
+    living: true,
+    create,
+    grid: [width, height],
+    aspect: `${width} / ${height}`,
+    meters: board.w,
+    face: { top, bottom, topX, bottomX },
+  };
+};
+const LIVING_WALLS = {
+  backyard: livingWall("backyard", BACKYARD_VIEW, createBackyard),
+  basement: livingWall("basement", BASEMENT_VIEW, createBasement),
+  beachside: livingWall("beachside", BEACHSIDE_VIEW, createBeachside),
+  mountaintop: livingWall("mountaintop", MOUNTAINTOP_VIEW, createMountaintop),
+  space: livingWall("space", SPACE_VIEW, createSpace),
+};
+const wantsClassic = (data, key) => data.classicWalls?.[key] ?? (key === "backyard" && !!data.classicBackyard);
+const wallDefFor = (data, key) => (LIVING_WALLS[key] && !wantsClassic(data, key) ? LIVING_WALLS[key] : WALL_DEFS[key]);
+
+/* Scenes are built when first shown. Each takes a good few megabytes, so
+   only the latest couple are kept. */
+const SCENES_KEPT = 2;
+const scenes = new Map();
+const getScene = (def) => {
+  const scene = scenes.get(def.key) || def.create();
+  scenes.delete(def.key);
+  scenes.set(def.key, scene);
+  if (scenes.size > SCENES_KEPT) scenes.delete(scenes.keys().next().value);
+  return scene;
+};
+
+/* Shows a living wall and keeps it moving. `floating` is the hold
    being dragged, if any. */
-const YARD_FRAME_MS = 83; // 12 a second suits pixel art and spares the battery
+const SCENE_FRAME_MS = 83; // 12 a second suits pixel art and spares the battery
+const SCENE_MAX_REST_MS = 250;
 const RELIGHT_HOURS = 0.04;
 const localHour = () => {
   const now = new Date();
@@ -4253,26 +7922,38 @@ const localHour = () => {
 };
 function LivingWall({ def, renders, outline = {}, floating }) {
   const canvasRef = useRef(null);
-  const state = useRef({ holds: null, time: null, latest: null });
+  const state = useRef({ holds: null, time: null, job: null, latest: null });
   state.current.latest = { renders, outline, floating };
 
   const refresh = (animate) => {
     const s = state.current;
     const { renders, outline, floating } = s.latest;
-    const scene = getYard();
+    const scene = getScene(def);
     const holds = renders.filter((r) => r !== floating);
     const hour = localHour();
-    const relight = !s.time || Math.abs(hour - s.time.h) > RELIGHT_HOURS;
-    const moved = !s.holds || holds.length !== s.holds.length || holds.some((r, i) => r !== s.holds[i]);
-    if (relight) s.time = scene.timeOfDay(hour);
-    if (relight || moved) {
-      scene.lightStill(s.time, holds, !relight);
-      s.holds = holds;
+    const moved = s.holds && (holds.length !== s.holds.length || holds.some((r, i) => r !== s.holds[i]));
+    if (!s.time || (moved && s.job)) {
+      // The first draw, or a hold moved while relighting: light it all now.
+      s.time = s.job?.time || scene.timeOfDay(hour);
+      s.job = null;
+      scene.lightStill(s.time, holds);
+    } else if (moved) {
+      scene.lightStill(s.time, holds, true);
+    } else if (animate && s.job) {
+      if (s.job.steps.next().done) {
+        s.time = s.job.time;
+        s.job = null;
+      }
+    } else if (animate && Math.abs(hour - s.time.h) > RELIGHT_HOURS) {
+      // The clock moved on: relight a little each frame.
+      const time = scene.timeOfDay(hour);
+      s.job = { time, steps: scene.lightInSteps(time, holds) };
     }
-    if (relight || moved || animate) {
+    if (moved || animate) {
       const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
       scene.drawFrame(s.time, calm ? 30 : 30 + performance.now() / 1000, calm ? 0 : 0.6);
     }
+    s.holds = holds;
     const ctx = canvasRef.current.getContext("2d");
     s.image = s.image || ctx.createImageData(scene.width, scene.height);
     const outlined = renders.map((r, i) => [r, outline[i] && [...outline[i], 255]]).filter(([, color]) => color);
@@ -4293,7 +7974,7 @@ function LivingWall({ def, renders, outline = {}, floating }) {
       const start = performance.now();
       refresh(true);
       // Slow phones get fewer frames rather than a sluggish app.
-      next = ms + Math.max(YARD_FRAME_MS, (performance.now() - start) * 3);
+      next = ms + Math.max(SCENE_FRAME_MS, Math.min(SCENE_MAX_REST_MS, (performance.now() - start) * 3));
     });
     const observer = new IntersectionObserver(([entry]) => (visible = entry.isIntersecting));
     observer.observe(canvasRef.current);
@@ -4304,14 +7985,13 @@ function LivingWall({ def, renders, outline = {}, floating }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const fill = { position: "absolute", inset: 0, width: "100%", height: "100%", imageRendering: "pixelated" };
   return (
-    <canvas
-      ref={canvasRef}
-      data-living-wall=""
-      width={def.grid[0]}
-      height={def.grid[1]}
-      style={{ position: "absolute", inset: 0, width: "100%", height: "100%", imageRendering: "pixelated" }}
-    />
+    <>
+      {/* Stands in, dimmed, until the scene is ready. */}
+      <img src={def.image} alt="" draggable={false} style={{ ...fill, opacity: 0.35 }} />
+      <canvas ref={canvasRef} data-living-wall={def.key} width={def.grid[0]} height={def.grid[1]} style={fill} />
+    </>
   );
 }
 
@@ -4925,15 +8605,20 @@ function WallTab({ data, persist, trainingLevel }) {
         <Btn onClick={() => setEditing(true)} color={C.cyan} full>
           Edit wall
         </Btn>
-        {activeWall === "backyard" && (
+        {LIVING_WALLS[activeWall] && (
           <div style={{ marginTop: 8 }}>
             <Btn
-              onClick={() => persist((prev) => ({ ...prev, classicBackyard: !prev.classicBackyard }))}
+              onClick={() =>
+                persist((prev) => ({
+                  ...prev,
+                  classicWalls: { ...prev.classicWalls, [activeWall]: !wantsClassic(prev, activeWall) },
+                }))
+              }
               color={C.gold}
               small
               full
             >
-              {wallDef.living ? "Show original art" : "Show living backyard"}
+              {wallDef.living ? "Show original art" : "Show living wall"}
             </Btn>
           </div>
         )}
