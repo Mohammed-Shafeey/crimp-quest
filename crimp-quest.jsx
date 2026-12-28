@@ -6766,17 +6766,85 @@ const createSpace = () =>
       phase: i * 1.7,
     }));
 
+    /* Tall crystals on both sides of the deck. The star shines through them,
+       so they throw tinted shadows across the board.
+       [foot x, z, height, half width, lean, color] */
+    const SPEARS = [
+      [-2.98, 1.12, 1.95, 0.2, 0.1, "cyan"],
+      [-3.2, 0.85, 1.4, 0.15, -0.12, "cyan"],
+      [-2.76, 1.3, 1.0, 0.11, 0.16, "cyan"],
+      [-3.22, 1.4, 0.8, 0.12, -0.14, "cyan"],
+      [3.0, 1.12, 1.85, 0.2, -0.12, "pink"],
+      [3.22, 0.85, 1.35, 0.15, 0.1, "pink"],
+      [2.78, 1.32, 0.95, 0.11, -0.16, "pink"],
+      [3.2, 1.42, 0.75, 0.12, 0.14, "pink"],
+    ].map(([x, z, tall, wide, lean, mat]) => {
+      const y = groundAt(x, z) - 0.05;
+      return { foot: [x, y, z], tip: [x + lean, y + tall, z], wide, mat };
+    });
+    const TINTS = { cyan: [0.08, 0.5, 0.62], pink: [0.62, 0.14, 0.5] };
+    /* How much of the star's light reaches `p` through a crystal: closest
+       pass between the light's path and the crystal's middle line. */
+    const throughCrystal = (p, d) => {
+      for (const { foot, tip, wide, mat } of SPEARS) {
+        const e = sub(tip, foot);
+        const w = sub(p, foot);
+        const [b, c] = [dot(d, e), dot(e, e)];
+        const [g, h] = [dot(d, w), dot(e, w)];
+        const m = c - b * b;
+        const along = (b * h - c * g) / m;
+        const up = (h - b * g) / m;
+        if (along < 0.1 || up < 0 || up > 1) continue;
+        const gap = Math.hypot(...[0, 1, 2].map((i) => w[i] + d[i] * along - e[i] * up));
+        const reach = wide * 0.8 * Math.min(1, (1 - up) / 0.3);
+        if (gap < reach) return [TINTS[mat], gap < reach * 0.45 ? 1 : 0.6];
+      }
+      return null;
+    };
+    /* Colored glow that fades across the board and its holds: the crystals at
+       its feet, and light thrown back by the planet. [place, color] */
+    const GLOWS = [
+      [
+        [-2.7, 0.75, 1.75],
+        [0.08, 0.58, 0.7],
+      ],
+      [
+        [2.75, 0.7, 1.7],
+        [0.68, 0.16, 0.52],
+      ],
+      [
+        [2.5, 3.7, 2.7],
+        [0.6, 0.33, 0.15],
+      ],
+    ];
     const LAMPS = [-1, 1].map((s) => ({
       p: [s * 2.3, 0.62, 1.95],
       aim: [-s * 0.5, 1.75, 0.6],
       color: [0.86, 0.95, 1],
-      power: 0.64,
+      power: 0.54,
       falloff: 0.035,
       inner: 1.3,
       outer: 3.2,
       on: (T) => T.lamps,
     }));
 
+    /* One crystal: a lit left side, a dark right side and a bright point. */
+    const shard = (foot, tip, wide, mat) => {
+      const waist = mix3(foot, tip, 0.7);
+      const at = (p, dx, dz) => [p[0] + dx, p[1], p[2] + dz];
+      const [left, mid, right] = [
+        [-wide, 0],
+        [wide * 0.1, wide],
+        [wide, 0],
+      ];
+      const side = ([a, b], own, top) => {
+        part();
+        quad(at(foot, ...a), at(foot, ...b), at(waist, ...b), at(waist, ...a), own, { glow: own });
+        tri(at(waist, ...a), at(waist, ...b), tip, top, { glow: top === mat ? mat : own });
+      };
+      side([left, mid], mat, `${mat}Tip`);
+      side([mid, right], `${mat}Dark`, mat);
+    };
     const build = () => {
       // Rows and columns widen with distance, so facets stay a few pixels big.
       part();
@@ -6801,31 +6869,9 @@ const createSpace = () =>
           foot[1] = groundAt(foot[0], foot[2]) - 0.05;
           const tall = c.size * (i ? 0.45 + 0.5 * hash(i, c.phase) : 1.15);
           const tip = [foot[0] + Math.cos(a) * r * 1.1, foot[1] + tall, foot[2] + Math.sin(a) * r * 0.5];
-          const waist = mix3(foot, tip, 0.7);
-          // a lit left side, a dark right side and a bright point
-          const wide = c.size * (i ? 0.1 : 0.13);
-          const at = (p, dx, dz) => [p[0] + dx, p[1], p[2] + dz];
-          part();
-          quad(
-            at(foot, -wide, 0),
-            at(foot, wide * 0.1, wide),
-            at(waist, wide * 0.1, wide),
-            at(waist, -wide, 0),
-            c.mat,
-            { glow: c.mat }
-          );
-          tri(at(waist, -wide, 0), at(waist, wide * 0.1, wide), tip, `${c.mat}Tip`, { glow: c.mat });
-          part();
-          quad(
-            at(foot, wide * 0.1, wide),
-            at(foot, wide, 0),
-            at(waist, wide, 0),
-            at(waist, wide * 0.1, wide),
-            `${c.mat}Dark`,
-            { glow: `${c.mat}Dark` }
-          );
-          tri(at(waist, wide * 0.1, wide), at(waist, wide, 0), tip, c.mat, { glow: c.mat });
+          shard(foot, tip, c.size * (i ? 0.1 : 0.13), c.mat);
         }
+      for (const c of SPEARS) shard(c.foot, c.tip, c.wide, c.mat);
       // landing deck
       box(-HALF, HALF, DECK_Y - 0.03, DECK_Y, 0, DECK_Z, "deck");
       box(-HALF, HALF, DECK_Y - 0.13, DECK_Y - 0.03, 0, DECK_Z - 0.01, "edge");
@@ -6872,12 +6918,12 @@ const createSpace = () =>
       [0, 185, 15, [0.6, 0.4, 0.78], [0.29, 0.28, 0.4], 1, [0.95, 0.8, 1.15], 0.62],
       [2.2, 202, 16, [0.95, 0.34, 0.72], [0.33, 0.25, 0.39], 0.9, [1.2, 0.72, 1.1], 0.95],
       [4.4, 250, 13, [0.18, 0.62, 0.66], [0.27, 0.33, 0.41], 0.7, [0.55, 1.15, 1.05], 0.15],
-      [5.7, 292, 12, [0.5, 0.58, 0.58], [0.36, 0.4, 0.48], 0.7, [0.7, 1.1, 1.05], 0.25],
-      [6.4, 310, 11, [0.86, 0.68, 0.6], [0.58, 0.59, 0.68], 0, [0.8, 1.05, 1.05], 0.35],
-      [8.5, 322, 13, [0.76, 0.76, 0.74], [0.56, 0.57, 0.64], 0, [0.95, 1, 1.05], 0.4],
-      [12, 360, 16, [0.68, 0.7, 0.74], [0.5, 0.52, 0.6], 0, [1, 1, 1], 0.45],
-      [15, 388, 13, [0.78, 0.7, 0.56], [0.48, 0.48, 0.56], 0, [1, 0.95, 1.05], 0.5],
-      [18, 404, 11, [0.78, 0.52, 0.38], [0.62, 0.55, 0.58], 0, [1.15, 0.85, 0.9], 0.8],
+      [5.7, 292, 14, [0.7, 0.72, 0.74], [0.3, 0.33, 0.42], 0.7, [0.7, 1.1, 1.05], 0.25],
+      [6.4, 300, 14, [1.3, 0.94, 0.76], [0.2, 0.22, 0.33], 0, [0.8, 1.05, 1.05], 0.35],
+      [8.5, 312, 21, [1.2, 1.06, 0.92], [0.2, 0.23, 0.33], 0, [0.95, 1, 1.05], 0.4],
+      [12, 338, 33, [1.12, 1.1, 1.06], [0.2, 0.23, 0.33], 0, [1, 1, 1], 0.45],
+      [15, 414, 24, [1.2, 1.04, 0.84], [0.2, 0.22, 0.33], 0, [1, 0.95, 1.05], 0.5],
+      [18, 421, 13, [1.4, 0.78, 0.46], [0.22, 0.2, 0.33], 0, [1.15, 0.85, 0.9], 0.8],
       [19.5, 460, 12, [0.7, 0.34, 0.24], [0.35, 0.3, 0.42], 0.8, [1, 0.75, 1.05], 0.7],
       [20.6, 516, 14, [0.5, 0.26, 0.16], [0.27, 0.28, 0.46], 1, [0.6, 0.62, 0.95], 0.35],
       [21.8, 521, 14.5, [0.5, 0.26, 0.16], [0.27, 0.28, 0.46], 1, [0.6, 0.62, 0.95], 0.35],
@@ -6894,7 +6940,7 @@ const createSpace = () =>
         day: lampLevel < 0.5,
         dir: [Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)],
         col,
-        amb,
+        amb: amb.map((v) => v * lerp(1, 0.8, lampLevel)),
         lamps: lampLevel,
         tint,
         warm,
@@ -7480,7 +7526,7 @@ const createSpace = () =>
     /* ---- wormholes ---- */
     const HOLES = [
       { x: 23, y: 53, r: 17 },
-      { x: 290, y: 76, r: 15 },
+      { x: 289, y: 55, r: 15 },
     ].map((h) => ({
       ...h,
       s: nearestOnTrack(h.x, h.y),
@@ -7725,6 +7771,19 @@ const createSpace = () =>
       });
       const left = pulses.filter((c) => c.p[0] < 0);
       const right = pulses.filter((c) => c.p[0] >= 0);
+      // things behind the board light it from just in front instead
+      const onBoardLights = lights.map(({ front: [x, y, z], c, k, dim = 1, fade, reach }) => {
+        return { x, y, z, c, k: k * dim, fade, reach };
+      });
+      const offBoardLights = lights.map(({ p: [x, y, z], c, k, far = 40 }) => ({
+        x,
+        y,
+        z,
+        c,
+        k,
+        fade: 0.16,
+        reach: far,
+      }));
       const slide = 18 - ((t * 0.17) % 9); // the bands repeat every 9 units
       const out = [0, 0, 0];
       const add = (c, k) => {
@@ -7745,15 +7804,20 @@ const createSpace = () =>
             const r2 = a * a + b * b + d * d;
             if (r2 < l.reach) add(l.c, Math.ceil((1 - r2 / l.reach) * 5) / 5 / (1 + r2 * 9));
           }
-        for (const l of lights) {
-          const a = l.p[0] - x;
-          const b = l.p[1] - y;
-          const d = l.p[2] - z;
+        for (const l of board ? onBoardLights : offBoardLights) {
+          const a = l.x - x;
+          const b = l.y - y;
+          const d = l.z - z;
           const r2 = a * a + b * b + d * d;
-          // the board faces away, so it only catches a soft glow at its edge
-          const facing = board ? 0.3 : 0.3 + 0.9 * Math.max(0, (nx * a + ny * b + nz * d) / Math.sqrt(r2));
-          const k = (l.k * facing) / (1 + 0.16 * r2);
-          if (k > 0.02) add(l.c, Math.ceil(k * 28) / 28);
+          if (r2 >= l.reach) continue;
+          const facing = (nx * a + ny * b + nz * d) / Math.sqrt(r2);
+          if (board && facing <= 0) continue;
+          const near = 1 - r2 / l.reach;
+          const k = (l.k * (board ? facing : 0.3 + 0.9 * Math.max(0, facing)) * near) / (1 + l.fade * r2);
+          const step = Math.ceil(k * 28) / 28;
+          out[0] += l.c[0] * step;
+          out[1] += l.c[1] * step;
+          out[2] += l.c[2] * step;
         }
         return out;
       });
@@ -7779,6 +7843,31 @@ const createSpace = () =>
           if (k > 0 && k < 1) f.point(s.at(k), d < 0.06 ? P.cyanTip : SPARK, steps(1 - d / 0.6, 3) * 0.6);
         }
       }
+    };
+
+    /* Little star creatures that drift in front of the board, lighting the
+       panels and holds they pass. */
+    const WISPS = [
+      { glow: [1, 0.66, 0.24], body: hexColor("#fff2c4"), tail: hexColor("#ffb648"), pace: 0.17, start: 0.6 },
+      { glow: [0.28, 0.85, 1], body: hexColor("#e8fdff"), tail: hexColor("#58d6ff"), pace: 0.13, start: 3.9 },
+    ];
+    const wispAt = (w, t) => {
+      const a = t * w.pace + w.start;
+      const v = 1.5 + 1.05 * Math.sin(a * 1.7 + w.start) + 0.06 * Math.sin(t * 1.9 + w.start);
+      return onBoard(2.35 * Math.sin(a), v, 0.5 + 0.12 * Math.sin(a * 2.3));
+    };
+    const drawWisp = (w, p, t) => {
+      for (let i = 7; i > 0; i--) f.point(wispAt(w, t - i * 0.16), w.tail, 0.75 - i * 0.09);
+      f.halo(p, 6, w.glow, 0.3);
+      const [x, y] = pixelOf(p);
+      for (const [dx, dy] of [
+        [-1, 0],
+        [1, 0],
+        [0, -1],
+        [0, 1],
+      ])
+        f.pixel(x + dx, y + dy, w.tail);
+      f.pixel(x, y, w.body);
     };
 
     const animate = (engine, T, t, wind) => {
@@ -7811,8 +7900,11 @@ const createSpace = () =>
       if (belly[1] < 130)
         lights.push({
           p: [(belly[0] - W / 2) / 26, CAM.y - (belly[1] - CAM.horizon) / 26, -2.6],
+          front: [(belly[0] - W / 2) / 40, 3.8, 2.5],
+          fade: 0.4,
+          reach: 13,
           c: rider % 2 ? [0.6, 0.25, 0.9] : [0.15, 0.6, 0.9],
-          k: 0.6,
+          k: 0.9,
         });
 
       // jellyfish drift up from behind the rocks, one side then the other
@@ -7827,13 +7919,25 @@ const createSpace = () =>
       if (hole) {
         drawWormhole(hole, t);
         [drawRocket, drawSwallowed, drawVisitor, drawShoal][hole.kind](hole, t);
-        lights.push({ p: hole.p, c: hole.colors[3], k: 1.5 * hole.wide * (0.9 + 0.1 * Math.sin(t * 2)) });
+        lights.push({
+          p: hole.p,
+          front: [Math.sign(hole.p[0]) * 2.6, 2.1, 1.75],
+          fade: 0.75,
+          dim: 0.45,
+          reach: 14,
+          c: hole.colors[3],
+          k: 1.5 * hole.wide * (0.9 + 0.1 * Math.sin(t * 2)),
+        });
       }
       const [peek, turn] = cycle(t, 27, 15);
       if (peek < 8.5) drawAlien(turn % 2 ? 266 : 29, peek, 8.5, pose(t, 8));
 
+      const wisps = WISPS.map((w) => wispAt(w, t));
+      wisps.forEach((p, i) => lights.push({ p, front: p, fade: 1.9, reach: 4.6, far: 3, c: WISPS[i].glow, k: 1 }));
+
       addMovingLight(t, lights);
       drawSparks(t);
+      wisps.forEach((p, i) => drawWisp(WISPS[i], p, t));
       // landing lights run along the deck, dust floats over the rocks
       for (let i = 0; i < 17; i++) {
         const near = Math.abs(((i - t * 3 + 1000 * 17) % 17) - 8);
@@ -7857,7 +7961,23 @@ const createSpace = () =>
       lamps: LAMPS,
       lampSkips: ["strut", "edge", "lens", "deck", "cap"],
       sunArea: { center: [0, 1.2, -1], radius: 7.5 },
-      bounce: 0.24,
+      bounce: 0.1,
+      extraLight: (p, n, T, out) => {
+        const off = p[2] * cos - (p[1] - BOARD.y) * sin;
+        if (off < -0.05 || off > 0.4 || p[1] < BOARD.y || Math.abs(p[0]) > 2.48) return;
+        const facing = dot(n, T.dir);
+        const tint = facing > 0 && throughCrystal(p, T.dir);
+        if (tint) for (let i = 0; i < 3; i++) out[i] += tint[0][i] * T.col[i] * facing * tint[1] * 1.3;
+        for (const [at, c] of GLOWS) {
+          const a = at[0] - p[0];
+          const b = at[1] - p[1];
+          const d = at[2] - p[2];
+          const r2 = a * a + b * b + d * d;
+          const k =
+            (Math.max(0, n[0] * a + n[1] * b + n[2] * d) / Math.sqrt(r2) / (1 + r2 * 0.75)) * (1 - 0.6 * T.lamps);
+          for (let i = 0; i < 3; i++) out[i] += c[i] * k;
+        }
+      },
       lightSteps: 24,
       glow: (tag, T) => {
         if (tag === "lens") return [0.92, 1, 1, 0.35 + 0.65 * T.lamps];
@@ -8515,10 +8635,13 @@ function WallEditor({ data, persist, def, onClose }) {
    way gear is (via LOOT, slot="wall") but placed by hand. */
 function WallTab({ data, persist, trainingLevel }) {
   const [editing, setEditing] = useState(false);
-  const [msg, setMsg] = useState("");
+  // A locked wall being looked at. It can't be edited, and isn't saved.
+  const [preview, setPreview] = useState(null);
 
-  const unlockedWalls = WALL_ORDER.filter((k) => trainingLevel >= WALL_DEFS[k].unlockLevel);
-  const activeWall = unlockedWalls.includes(data.activeWall) ? data.activeWall : "backyard";
+  const isUnlocked = (key) => trainingLevel >= WALL_DEFS[key].unlockLevel;
+  const ownWall = data.activeWall in WALL_DEFS && isUnlocked(data.activeWall) ? data.activeWall : "backyard";
+  const locked = !!preview && !isUnlocked(preview);
+  const activeWall = locked ? preview : ownWall;
   const wallDef = wallDefFor(data, activeWall);
   const placed = usePlacedHolds(data, wallDef);
   const renders = placed.map((p) => p.render);
@@ -8527,13 +8650,8 @@ function WallTab({ data, persist, trainingLevel }) {
   const waiting = (data.loot || []).filter((i) => i.slot === "wall" && i.image && !placedIds.has(i.id)).length;
 
   const switchWall = (key) => {
-    const def = WALL_DEFS[key];
-    if (trainingLevel < def.unlockLevel) {
-      setMsg(`Reach Training Level ${def.unlockLevel} to unlock the ${def.label} wall.`);
-      return;
-    }
-    persist((prev) => ({ ...prev, activeWall: key }));
-    setMsg("");
+    setPreview(isUnlocked(key) ? null : key);
+    if (isUnlocked(key)) persist((prev) => ({ ...prev, activeWall: key }));
   };
 
   return (
@@ -8541,7 +8659,7 @@ function WallTab({ data, persist, trainingLevel }) {
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
         {WALL_ORDER.map((key) => {
           const def = WALL_DEFS[key];
-          const unlocked = trainingLevel >= def.unlockLevel;
+          const unlocked = isUnlocked(key);
           const isActive = key === activeWall;
           return (
             <button
@@ -8559,7 +8677,7 @@ function WallTab({ data, persist, trainingLevel }) {
                 borderLeft: `3px solid ${isActive ? "rgba(255,255,255,0.35)" : C.panelHi}`,
                 borderRight: `3px solid ${C.bgDeep}`,
                 borderBottom: `3px solid ${C.bgDeep}`,
-                opacity: unlocked ? 1 : 0.55,
+                opacity: unlocked || isActive ? 1 : 0.55,
                 cursor: "pointer",
               }}
             >
@@ -8582,19 +8700,19 @@ function WallTab({ data, persist, trainingLevel }) {
             {wallDef.label} SPRAY WALL
           </span>
           <span style={{ fontFamily: "'VT323', monospace", fontSize: 15, color: C.boneDim }}>
-            {placed.length} placed
+            {locked ? "Preview" : `${placed.length} placed`}
           </span>
         </div>
 
         <div
-          onClick={() => setEditing(true)}
+          onClick={locked ? undefined : () => setEditing(true)}
           style={{
             position: "relative",
             width: "100%",
             aspectRatio: wallDef.aspect,
             border: `2px solid ${C.panelHi}`,
             boxSizing: "border-box",
-            cursor: "pointer",
+            cursor: locked ? "default" : "pointer",
             marginBottom: 12,
           }}
         >
@@ -8602,9 +8720,15 @@ function WallTab({ data, persist, trainingLevel }) {
           {!editing && <WallView def={wallDef} renders={renders} />}
         </div>
 
-        <Btn onClick={() => setEditing(true)} color={C.cyan} full>
-          Edit wall
-        </Btn>
+        {locked ? (
+          <Btn onClick={() => setPreview(null)} color={C.cyan} full>
+            Back to {WALL_DEFS[ownWall].label}
+          </Btn>
+        ) : (
+          <Btn onClick={() => setEditing(true)} color={C.cyan} full>
+            Edit wall
+          </Btn>
+        )}
         {LIVING_WALLS[activeWall] && (
           <div style={{ marginTop: 8 }}>
             <Btn
@@ -8623,11 +8747,14 @@ function WallTab({ data, persist, trainingLevel }) {
           </div>
         )}
 
-        <div style={{ fontFamily: "'VT323', monospace", fontSize: 16, color: msg ? C.gold : C.boneDim, marginTop: 10 }}>
-          {msg ||
-            (waiting
+        <div
+          style={{ fontFamily: "'VT323', monospace", fontSize: 16, color: locked ? C.gold : C.boneDim, marginTop: 10 }}
+        >
+          {locked
+            ? `Reach Training Level ${wallDef.unlockLevel} to climb on this wall.`
+            : waiting
               ? `${waiting} hold${waiting === 1 ? "" : "s"} waiting to go up.`
-              : "No holds waiting. Open chests or visit the shop for more.")}
+              : "No holds waiting. Open chests or visit the shop for more."}
         </div>
       </Panel>
 
