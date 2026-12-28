@@ -364,9 +364,131 @@ const C = {
   cyan: "#3DE0E0",
   gold: "#FFC53D",
   red: "#E5484D",
-  green: "#5CE08A"
+  green: "#5CE08A",
+  violet: "#A98BFF"
 };
+const vGrades = (top) => Array.from({ length: top + 1 }, (_, v) => ({ min: v, name: `V${v}` }));
+const vField = (label2, top) => ({ id: "grade", label: label2, options: Array.from({ length: top + 1 }, (_, v) => [v, `V${v}`]) });
+const gradesTo = (m) => `${m} grade${m === 1 ? "" : "s"}`;
+const gradePoints = (grade, climbs) => (grade + 1) * climbs;
 const SCALES = {
+  send: {
+    key: "send",
+    name: "HARDEST SEND",
+    sub: "the hardest boulder you've topped, in any number of tries",
+    how: "Fills itself in when you mark a climb as sent in a gym session.",
+    unit: "V",
+    metricLabel: "GRADE",
+    color: C.magenta,
+    source: "REAL GRADES, from your gym. Gyms grade differently, so compare yourself with yourself.",
+    sourceTone: "derived",
+    metric: (v) => v.grade,
+    fmt: (m) => `V${m}`,
+    isGrade: true,
+    gap: gradesTo,
+    tiers: vGrades(17),
+    fields: [vField("GRADE", 17)]
+  },
+  flash: {
+    key: "flash",
+    name: "BEST FLASH",
+    sub: "the hardest boulder you've topped on your first try",
+    how: "Fills itself in when you mark a climb as a flash in a gym session. When this gets close to your hardest send, you read well and need strength. When it's far behind, work on reading.",
+    unit: "V",
+    metricLabel: "GRADE",
+    color: C.gold,
+    source: "REAL GRADES, from your gym. Gyms grade differently, so compare yourself with yourself.",
+    sourceTone: "derived",
+    metric: (v) => v.grade,
+    fmt: (m) => `V${m}`,
+    isGrade: true,
+    gap: gradesTo,
+    tiers: vGrades(15),
+    fields: [vField("GRADE", 15)]
+  },
+  powerHour: {
+    key: "powerHour",
+    name: "POWER HOUR",
+    sub: "your 10 best sends in 60 minutes, grades added up",
+    how: "Warm up, then start the clock. Repeats of the same climb don't count. Ten V3s make 30 points. In a gym session it fills itself in once you've sent 10 climbs within an hour.",
+    unit: "points",
+    metricLabel: "POINTS",
+    color: C.green,
+    source: "YOUR OWN SCALE: the rank is simply the average grade of the ten climbs.",
+    sourceTone: "invented",
+    metric: (v) => v.points,
+    fmt: (m) => `${m}`,
+    gap: (m) => `${m} points`,
+    tiers: [{ min: 0, name: "WARMING UP" }, ...Array.from({ length: 12 }, (_, i) => ({ min: (i + 1) * 10, name: `V${i + 1} AVERAGE` }))],
+    fields: [{ id: "points", label: "GRADES OF YOUR 10 BEST SENDS, ADDED UP", max: 170 }]
+  },
+  fourByFour: {
+    key: "fourByFour",
+    name: "4\xD74",
+    sub: "4 climbs in a row, 4 rounds, 4 minutes between rounds",
+    how: "Pick 4 climbs about two grades under your best flash. Climb all 4 without resting, rest 4 minutes, and do that 4 times. Count the tops, out of 16. A top is worth 1 point on V0, 2 on V1, 3 on V2 and so on.",
+    unit: "points",
+    metricLabel: "POINTS",
+    color: C.cyan,
+    source: "YOUR OWN SCALE: the 4\xD74 is a classic power endurance workout. The rank is the grade where 16 out of 16 gives your points.",
+    sourceTone: "invented",
+    metric: (v) => gradePoints(v.grade, v.tops),
+    fmt: (m) => `${m}`,
+    gap: (m) => `${m} points`,
+    tiers: [{ min: 0, name: "NOT YET V0" }, ...Array.from({ length: 11 }, (_, v) => ({ min: gradePoints(v, 16), name: `ALL 16 ON V${v}` }))],
+    fields: [vField("GRADE OF THE CLIMBS", 12), { id: "tops", label: "TOPS, OUT OF 16", max: 16 }]
+  },
+  dyno: {
+    key: "dyno",
+    name: "LONGEST DYNO",
+    sub: "both hands on one hold, jump, stick the next one",
+    how: "Start from a big hold and jump to another big hold straight above it. It counts once you've stopped the swing. Measure from hold to hold. On most boards the bolt holes are 20 cm apart. Warm up first, and check that the landing is clear.",
+    unit: "cm",
+    metricLabel: "DISTANCE",
+    color: C.violet,
+    source: "YOUR OWN SCALE, made up for fun. Tall climbers get a head start.",
+    sourceTone: "invented",
+    metric: (v) => v.cm,
+    fmt: (m) => `${m} cm`,
+    tiers: [
+      { min: 0, name: "GROUNDED" },
+      { min: 70, name: "BUNNY" },
+      { min: 90, name: "FROG" },
+      { min: 110, name: "CAT" },
+      { min: 130, name: "KANGAROO" },
+      { min: 150, name: "MONKEY" },
+      { min: 170, name: "FLYING SQUIRREL" },
+      { min: 190, name: "SNOW LEOPARD" },
+      { min: 215, name: "ASTRONAUT" },
+      { min: 240, name: "ROCKET" }
+    ],
+    fields: [{ id: "cm", label: "HOLD TO HOLD (CM)", max: 320 }]
+  },
+  cleanFeet: {
+    key: "cleanFeet",
+    name: "CLEAN FEET",
+    sub: "10 climbs, and every foot stays where you first put it",
+    how: "Pick 10 climbs about two grades under your best flash. A climb is clean when no foot slips, scrapes or moves after you've placed it. Film yourself or ask a friend to judge. A clean climb is worth 1 point on V0, 2 on V1, 3 on V2 and so on.",
+    unit: "points",
+    metricLabel: "POINTS",
+    color: C.gold,
+    source: "YOUR OWN SCALE, made up for fun. Nobody has data on noisy feet.",
+    sourceTone: "invented",
+    metric: (v) => gradePoints(v.grade, v.clean),
+    fmt: (m) => `${m}`,
+    gap: (m) => `${m} points`,
+    tiers: [
+      { min: 0, name: "ELEPHANT" },
+      { min: 8, name: "TAP DANCER" },
+      { min: 16, name: "TIPTOES" },
+      { min: 26, name: "SOCKS ON" },
+      { min: 36, name: "HOUSE CAT" },
+      { min: 48, name: "NINJA" },
+      { min: 60, name: "SHADOW" },
+      { min: 75, name: "GHOST" }
+    ],
+    fields: [vField("GRADE OF THE CLIMBS", 12), { id: "clean", label: "CLEAN CLIMBS, OUT OF 10", max: 10 }]
+  },
   repeaters: {
     key: "repeaters",
     name: "REPEATERS",
@@ -485,7 +607,9 @@ const SCALES = {
     splitByHand: true
   }
 };
-const SCALE_ORDER = ["repeaters", "twoArm", "oneArm", "pinch"];
+const GYM_SCALES = ["send", "flash", "powerHour", "fourByFour", "dyno", "cleanFeet"];
+const FINGER_SCALES = ["repeaters", "twoArm", "oneArm", "pinch"];
+const SCALE_ORDER = [...GYM_SCALES, ...FINGER_SCALES];
 const SESSION_TYPES = [
   "MAX HANGS",
   "REPEATERS",
@@ -3959,9 +4083,9 @@ const TITLES = [
   {
     id: "all_rounder",
     name: "ALL-ROUNDER",
-    desc: "Log at least one entry in all four benchmarks.",
+    desc: "Log at least one entry in all four finger benchmarks.",
     rarity: "rare",
-    check: (d) => SCALE_ORDER.every((k) => d.entries.some((e) => e.scale === k))
+    check: (d) => FINGER_SCALES.every((k) => d.entries.some((e) => e.scale === k))
   },
   {
     id: "structural",
@@ -4186,15 +4310,6 @@ const totalRankUpEvents = (data, bw) => {
   });
   return count;
 };
-const fullyCompletedQuestWeeks = (data, bw) => {
-  const records = data.quests || [];
-  let count = 0;
-  records.forEach((rec) => {
-    const defs = rec.questIds.map((id) => QUEST_POOL.find((q) => q.id === id)).filter(Boolean);
-    if (defs.length > 0 && defs.every((q) => q.check(data, bw, rec.weekKey))) count += 1;
-  });
-  return count;
-};
 const trainingXPBreakdown = (data, bw) => {
   const byDate = {};
   data.sessions.forEach((s) => {
@@ -4214,67 +4329,171 @@ const trainingXPBreakdown = (data, bw) => {
   const bonus = data.adminBonusXP || 0;
   return { activity, rankUps, consistency, quests, bonus, total: activity + rankUps + consistency + quests + bonus };
 };
+const isGymSession = (s) => s.type === "CLIMBING" || s.type === "BOARD / SPRAY";
+const isTop = (climb) => climb.r !== "fall";
+const topsOf = (s) => s.climbs ? s.climbs.filter(isTop).length : Number(s.sent) || 0;
+const powerHourOf = (climbs) => {
+  const tops = climbs.filter(isTop);
+  const sums = tops.map(({ t }) => {
+    const hour = tops.filter((c) => c.t >= t && c.t - t <= 36e5).map((c) => c.g);
+    return hour.length < 10 ? null : hour.sort((x, y) => y - x).slice(0, 10).reduce((sum, g) => sum + g, 0);
+  });
+  return sums.reduce((best, sum) => sum != null && (best == null || sum > best) ? sum : best, null);
+};
+const newGymBests = (climbs, entries, date) => {
+  const hardest = (list) => list.length ? Math.max(...list.map((c) => c.g)) : null;
+  const results = [
+    ["send", "grade", hardest(climbs.filter(isTop))],
+    ["flash", "grade", hardest(climbs.filter((c) => c.r === "flash"))],
+    ["powerHour", "points", powerHourOf(climbs)]
+  ];
+  return results.filter(([scale, field, value]) => value != null && entries.every((e) => e.scale !== scale || e[field] < value)).map(([scale, field, value]) => ({ id: uid(), scale, date, hand: "", note: "From a gym session", [field]: value }));
+};
+const SKILLS = {
+  movement: { label: "MOVEMENT", color: C.cyan },
+  reading: { label: "READING", color: C.gold },
+  power: { label: "POWER", color: C.magenta },
+  engine: { label: "ENGINE", color: C.green },
+  body: { label: "BODY", color: C.violet },
+  boss: { label: "BOSS", color: C.red }
+};
+const WEEKLY_SKILLS = ["movement", "reading", "power", "engine", "body"];
+const SWAPS_PER_WEEK = 2;
+const quest = (id, skill, name, goal, text, tip, log) => ({ id, skill, name, goal, text, tip, xp: skill === "boss" ? 80 : 30, ...log });
+const daysBetween = (a, b) => Math.abs(Date.parse(b) - Date.parse(a)) / 864e5;
+const isFingerSession = (s) => ["MAX HANGS", "REPEATERS", "PINCH BLOCK"].includes(s.type);
+const loggedScale = (key) => ({ check: (d, bw, wk) => weekEntries(d.entries, wk).some((e) => e.scale === key) });
 const QUEST_POOL = [
+  quest("mv_silent", "movement", "SILENT FEET", 10, "Climb 10 easy climbs without a sound from your feet.", "Watch the foothold until your shoe is on it. If you hear it, it doesn't count."),
+  quest("mv_glue", "movement", "GLUED DOWN", 8, "Climb 8 climbs where no foot moves once you've placed it.", "Pick the exact spot first. Fidgeting on a foothold is wasted strength."),
+  quest("mv_ways", "movement", "THREE WAYS UP", 3, "Climb 3 climbs in three different ways each.", "Change the feet, the order or the hip. The first way you find is rarely the easiest."),
+  quest("mv_repeat", "movement", "MAKE IT LOOK EASY", 5, "Take 5 climbs you've already sent and repeat each until it feels a grade easier.", "Sending it was step one. Smoother, slower, softer grip: that's where you get better."),
+  quest("mv_hips", "movement", "HIPS IN", 6, "Climb 6 overhanging climbs with a hip turned to the wall on every big reach.", "Stand on the outside edge of your shoe. The arm on the same side as that hip reaches further."),
+  quest("mv_flag", "movement", "FLAG DAY", 8, "Use a flag to stay balanced on 8 climbs.", "Try all three: out to the side, behind you, and between you and the wall."),
+  quest("mv_straight", "movement", "LONG ARMS", 8, "Climb 8 climbs and come back to straight arms after every move.", "Hang from your bones, push from your legs."),
+  quest("mv_hover", "movement", "HOVER HANDS", 6, "On 6 climbs, hover your hand over every hold for 2 seconds before you take it.", "If you can't hover, your feet or hips are in the wrong place. Fix those first."),
+  quest("mv_slab", "movement", "PALMS ONLY", 5, "Climb 5 slabs with open palms, without grabbing a single hold.", "Trust the rubber: heels low, hips over your feet."),
+  quest("mv_hook", "movement", "HOOKED", 5, "Send 5 climbs where a heel or toe hook does real work.", "Pull with the hook as if it were a third hand. Ease into heel hooks if your hamstrings are cold."),
+  quest("mv_down", "movement", "REVERSE GEAR", 8, "Climb down 8 climbs after topping them.", "You have to look at your feet, and your knees get a day off."),
+  quest("rd_exact", "reading", "EXACTLY AS READ", 5, "Read 5 new climbs from the ground, then climb each one exactly as you read it.", "Name every hand and every foot before you pull on. If the plan changes on the wall, it doesn't count."),
+  quest("rd_flash", "reading", "FLASH HUNT", 4, "Flash 4 climbs no more than one grade under your best flash.", "Look at it from both sides. Find the crux, the rest and the finish before you touch it."),
+  quest("rd_onetry", "reading", "ONE SHOT EACH", 5, "Give 5 new climbs one try each, then walk away.", "One try means you read harder and hold on longer. Come back for them next week."),
+  quest("rd_crux", "reading", "CALL THE CRUX", 6, "Before you climb, point at the hardest move. Get it right 6 times.", "Bad holds, long reaches, missing feet: something always gives it away."),
+  quest("rd_beta", "reading", "BETA THIEF", 3, "Watch others on climbs you've tried, and steal 3 pieces of beta that work for you.", "Don't watch their hands. Watch their hips and feet."),
+  quest("rd_film", "reading", "GAME TAPE", 3, "Film 3 tries at something hard. Find one thing to fix in each, then fix it.", "Look at the second before you fell. The mistake is usually one move earlier than you think."),
+  quest("rd_memory", "reading", "EYES CLOSED", 4, "Learn 4 climbs by heart: turn around and talk through every move, then send.", "Can't remember a foot? That's the one you'll miss on the wall."),
+  quest("rd_planb", "reading", "PLAN B", 4, "Find two ways through the crux of 4 climbs before you leave the ground.", "If the first way fails, switch at once instead of hanging there thinking."),
+  quest("rd_setter", "reading", "SETTER FOR A DAY", 3, "Make up 3 climbs of your own on the spray wall or board, and send them.", "Build each around one move you want to get better at."),
+  quest("rd_commit", "reading", "NO LETTING GO", 5, "Go for the next move 5 times when you'd rather jump off.", "Falling while trying counts. Letting go doesn't. Only where the landing is clear."),
+  quest("pw_dynos", "power", "LEAP OF FAITH", 3, "Stick 3 different dynos.", "Swing low, push with your legs, and keep your eyes on the target until you're holding it."),
+  quest("pw_throws", "power", "FREQUENT FLYER", 12, "Jump for a dyno 12 times. Falling counts.", "Rest a minute between jumps. Touch it first, then hold it, then stop the swing."),
+  quest("pw_dead", "power", "WEIGHTLESS", 10, "Catch 10 holds at the dead point: the still moment at the top of the move.", "Start the move from your hips. Caught right, the hold feels bigger than it is."),
+  quest("pw_coord", "power", "PARKOUR", 2, "Stick 2 coordination climbs: a run and jump, a double catch, or a paddle.", "Learn it in halves. First only the jump, then the catch."),
+  quest("pw_limit", "power", "THE IMPOSSIBLE MOVE", 3, "Pick 3 moves you can't do. Give each 5 real tries.", "Rest 3 minutes between tries. Getting closer is the win here."),
+  quest("pw_rest", "power", "PATIENCE", 10, "Rest 3 full minutes before 10 hard tries.", "Strength comes back slowly. Most climbers rest half as long as they should."),
+  quest("pw_board", "power", "BOARD MEETING", 8, "Send 8 climbs on a board or spray wall.", "Pull hard with your toes. On a board, when your feet cut, it's usually over."),
+  quest("pw_cut", "power", "CUT LOOSE", 8, "Let your feet swing off on purpose 8 times, and place them again with control.", "Big holds only. Tighten your stomach before you let go with your feet."),
+  quest("pw_squeeze", "power", "BEAR HUG", 5, "Send 5 climbs on slopers, pinches or big shapes you have to squeeze.", "Stay under the hold and keep your hips close. Squeeze from your chest, not just your hands."),
+  quest("pw_fast", "power", "FAST FORWARD", 6, "Climb 6 easy overhanging climbs as fast as you can stay in control.", "Speed teaches your legs to start the move. Leave out anything with small holds."),
+  quest("en_4x4", "engine", "FOUR BY FOUR", 4, "Climb 4 climbs in a row without resting. Do 4 rounds, with 4 minutes between them.", "Pick climbs two grades under your best flash. It should only get ugly in round 3."),
+  quest("en_yoyo", "engine", "YO-YO", 5, "Climb up, down and up again without stepping off, 5 times.", "Pick something easy. Breathe out on every move."),
+  quest("en_arc", "engine", "NEVER LET GO", 2, "Stay on the wall for 10 minutes without stopping, 2 times.", "Keep it so easy that you could talk. If your forearms burn, find bigger holds."),
+  quest("en_mileage", "engine", "MILEAGE", 25, "Top 25 climbs this week.", "Any grade counts. The last five are where your technique gets tested.", {
+    count: (d, wk) => weekSessions(d.sessions, wk).filter(isGymSession).reduce((sum, s) => sum + topsOf(s), 0)
+  }),
+  quest("en_minute", "engine", "ON THE MINUTE", 2, "Start an easy climb every minute for 10 minutes. Do 2 rounds.", "The faster you climb, the longer you rest. Take 5 minutes between rounds."),
+  quest("en_shake", "engine", "FIND THE REST", 6, "Find a resting position on 6 climbs, and shake out each arm twice there.", "Straight arm, big hold, weight on your feet. Leave when your breathing is calm."),
+  quest("en_sideways", "engine", "SIDEWAYS", 3, "Traverse for 5 minutes without stepping off, 3 times.", "Good for the end of a session. Keep out of other people's way."),
+  quest("en_link", "engine", "LINK-UP", 4, "Top a climb, get down and start another one straight away. Do 4 pairs.", "Put the harder one second."),
+  quest("en_pyramid", "engine", "PYRAMID", 10, "Climb a pyramid: 4 easy, 3 medium, 2 hard and 1 at your limit.", "Tap once per top. Take as many tries as you need on the last one."),
+  quest("en_hour", "engine", "BEAT THE CLOCK", 1, "Do the POWER HOUR benchmark.", "Your 10 best sends in 60 minutes. A gym session fills it in for you.", loggedScale("powerHour")),
+  quest("bd_push", "body", "THE OTHER HALF", 2, "Do 3 sets of push-ups and 3 sets of band pull-aparts, on 2 days.", "Climbing only pulls. Pushing keeps your shoulders and elbows happy."),
+  quest("bd_hips", "body", "OPEN HIPS", 3, "Stretch your hips for 10 minutes, 3 times.", "Frog, deep lunge and pancake. Open hips bring you closer to the wall."),
+  quest("bd_core", "body", "HOLLOW", 2, "Do 3 rounds of leg raises and hollow holds, on 2 days.", "This is what keeps your feet on when the wall gets steep."),
+  quest("bd_warmup", "body", "NO COLD STARTS", 3, "Warm up for 15 minutes before you climb hard, 3 times.", "Get your pulse up, move your shoulders and wrists, then 5 climbs that slowly get harder."),
+  quest("bd_wrists", "body", "BULLETPROOF WRISTS", 3, "Do 3 sets of wrist curls, up and down, on 3 days.", "Light weight, slow on the way down. It's insurance for your fingers and elbows."),
+  quest("bd_fingers", "body", "STEEL FINGERS", 1, "Log 2 finger sessions this week, with a day off in between.", "Hangs, repeaters or pinch block. Fingers get stronger on the day off.", {
+    check: (d, bw, wk) => {
+      const days = weekSessions(d.sessions, wk).filter(isFingerSession).map((s) => s.date);
+      return days.some((a) => days.some((b) => daysBetween(a, b) >= 2));
+    }
+  }),
+  quest("bd_rest", "body", "DO NOTHING", 1, "Take a real rest day, and log it as REST.", "You don't get stronger while you train. You get stronger afterwards.", {
+    check: (d, bw, wk) => weekSessions(d.sessions, wk).some((s) => s.type === "REST")
+  }),
+  quest("bd_best", "body", "PERSONAL BEST", 1, "Beat your record on any benchmark, on the wall or on the hangboard.", "Test yourself when you're rested, not at the end of a session.", {
+    check: (d, bw, wk) => hasNewBest(d, bw, wk)
+  }),
+  quest("bs_grudge", "boss", "THE GRUDGE", 1, "Send a climb that beat you on another day.", "You know the one. Rest well, and give it your first good tries."),
+  quest("bs_nemesis", "boss", "YOUR NEMESIS", 3, "Send 3 climbs in the style you like least.", "Slab, roof, slopers, jumps: the one you always walk past is the one you need."),
+  quest("bs_final", "boss", "FINALS NIGHT", 3, "Pick 5 new climbs. You get 5 minutes for each and 5 minutes of rest between them. Top 3.", "Just like in a competition. Read first, and don't waste tries."),
+  quest("bs_decathlon", "boss", "THE DECATHLON", 5, "In one session, send a slab, a straight wall, an overhang, a dyno and an arete or a corner.", "Tap once per style. Start with the one you're worst at."),
+  quest("bs_choice", "boss", "SOMEONE ELSE'S CHOICE", 3, "Let someone else pick 3 climbs for you, and send them all.", "No complaining. They can see what you've been avoiding."),
+  quest("bs_giant", "boss", "THE GIANT", 1, "Send something a grade harder than you send on a normal day.", "Choose one that suits you, and rest 5 minutes between tries."),
+  quest("bs_ten", "boss", "TEN IN A ROW", 10, "Send 10 different climbs in one session, all within two grades of your hardest.", "Rest well between them. Start again from zero next session if you don't make it."),
+  quest("bs_leap", "boss", "THE BIG ONE", 1, "Stick a dyno that has thrown you off at least 5 times.", "Film it. You're probably looking away too early or jumping out instead of up.")
+];
+const hasNewBest = (d, bw, wk) => SCALE_ORDER.some((k) => {
+  const scale = SCALES[k];
+  return (scale.splitByHand ? ["R", "L"] : [""]).some((hand) => {
+    const mine = d.entries.filter((e) => e.scale === k && (!scale.splitByHand || e.hand === hand));
+    const before = mine.filter((e) => weekOrder(weekKeyOf(e.date)) < weekOrder(wk));
+    const best = Math.max(-Infinity, ...before.map((e) => scale.metric(e, bw)));
+    return weekEntries(mine, wk).some((e) => scale.metric(e, bw) > best);
+  });
+});
+const RETIRED_QUESTS = [
   {
     id: "q_onearm",
     text: "Log a one-arm max attempt, either hand",
-    context: "home",
     xp: 25,
     check: (d, bw, wk) => weekEntries(d.entries, wk).some((e) => e.scale === "oneArm")
   },
   {
     id: "q_twoarm",
     text: "Log a two-arm max attempt",
-    context: "home",
     xp: 25,
     check: (d, bw, wk) => weekEntries(d.entries, wk).some((e) => e.scale === "twoArm")
   },
   {
     id: "q_pinch",
     text: "Log a pinch block attempt",
-    context: "home",
     xp: 25,
     check: (d, bw, wk) => weekEntries(d.entries, wk).some((e) => e.scale === "pinch")
   },
   {
     id: "q_repeaters",
     text: "Run a repeater benchmark or training set",
-    context: "home",
     xp: 25,
     check: (d, bw, wk) => weekEntries(d.entries, wk).some((e) => e.scale === "repeaters") || weekSessions(d.sessions, wk).some((s) => s.type === "REPEATERS")
   },
   {
     id: "q_three_sessions",
     text: "Log 3 training sessions this week",
-    context: "home",
     xp: 35,
     check: (d, bw, wk) => weekSessions(d.sessions, wk).length >= 3
   },
   {
     id: "q_fresh",
     text: "Log a session with readiness 8 or higher",
-    context: "home",
     xp: 20,
     check: (d, bw, wk) => weekSessions(d.sessions, wk).some((s) => Number(s.readiness) >= 8)
   },
   {
     id: "q_rest",
     text: "Log a REST session \u2014 recovery counts",
-    context: "home",
     xp: 20,
     check: (d, bw, wk) => weekSessions(d.sessions, wk).some((s) => s.type === "REST")
   },
   {
     id: "q_three_benchmarks",
     text: "Log entries across 3 different benchmark types",
-    context: "home",
     xp: 35,
     check: (d, bw, wk) => new Set(weekEntries(d.entries, wk).map((e) => e.scale)).size >= 3
   },
   {
     id: "q_two_types",
     text: "Do a MAX HANGS session and a REPEATERS session on different days",
-    context: "home",
     xp: 30,
     check: (d, bw, wk) => {
       const s = weekSessions(d.sessions, wk);
@@ -4286,14 +4505,12 @@ const QUEST_POOL = [
   {
     id: "q_note",
     text: "Write a real note on a session (15+ characters)",
-    context: "home",
     xp: 15,
     check: (d, bw, wk) => weekSessions(d.sessions, wk).some((s) => (s.note || "").trim().length >= 15)
   },
   {
     id: "q_both_hands",
     text: "Log both a right-hand and left-hand entry this week",
-    context: "home",
     xp: 25,
     check: (d, bw, wk) => {
       const we = weekEntries(d.entries, wk);
@@ -4303,36 +4520,18 @@ const QUEST_POOL = [
   {
     id: "q_pinch_session",
     text: "Log a PINCH BLOCK training session",
-    context: "home",
     xp: 20,
     check: (d, bw, wk) => weekSessions(d.sessions, wk).some((s) => s.type === "PINCH BLOCK")
   },
   {
     id: "q_bw_pr",
     text: "Set a new all-time best on any benchmark this week",
-    context: "home",
     xp: 40,
-    check: (d, bw, wk) => {
-      const we = weekEntries(d.entries, wk);
-      return SCALE_ORDER.some((k) => {
-        const scale = SCALES[k];
-        const hands = scale.splitByHand ? ["R", "L"] : [""];
-        return hands.some((hand) => {
-          const priorEntries = d.entries.filter(
-            (e) => e.scale === k && (!scale.splitByHand || e.hand === hand) && weekOrder(weekKeyOf(e.date)) < weekOrder(wk)
-          );
-          const priorBest = Math.max(-Infinity, ...priorEntries.map((e) => scale.metric(e, bw)));
-          return we.some(
-            (e) => e.scale === k && (!scale.splitByHand || e.hand === hand) && scale.metric(e, bw) > priorBest
-          );
-        });
-      });
-    }
+    check: hasNewBest
   },
   {
     id: "q_readiness_log",
     text: "Log readiness on every session this week",
-    context: "home",
     xp: 20,
     check: (d, bw, wk) => {
       const s = weekSessions(d.sessions, wk);
@@ -4342,28 +4541,24 @@ const QUEST_POOL = [
   {
     id: "g_climb",
     text: "Log a CLIMBING session",
-    context: "gym",
     xp: 30,
     check: (d, bw, wk) => weekSessions(d.sessions, wk).some((s) => s.type === "CLIMBING")
   },
   {
     id: "g_board",
     text: "Log a BOARD / SPRAY session",
-    context: "gym",
     xp: 30,
     check: (d, bw, wk) => weekSessions(d.sessions, wk).some((s) => s.type === "BOARD / SPRAY")
   },
   {
     id: "g_two_gym",
     text: "Log 2 gym sessions (climbing or board) this week",
-    context: "gym",
     xp: 40,
     check: (d, bw, wk) => weekSessions(d.sessions, wk).filter((s) => s.type === "CLIMBING" || s.type === "BOARD / SPRAY").length >= 2
   },
   {
     id: "g_note",
     text: "Log a detailed note (15+ chars) on a gym session",
-    context: "gym",
     xp: 20,
     check: (d, bw, wk) => weekSessions(d.sessions, wk).some(
       (s) => (s.type === "CLIMBING" || s.type === "BOARD / SPRAY") && (s.note || "").trim().length >= 15
@@ -4372,7 +4567,6 @@ const QUEST_POOL = [
   {
     id: "g_both",
     text: "Log both a CLIMBING and a BOARD/SPRAY session this week",
-    context: "gym",
     xp: 35,
     check: (d, bw, wk) => {
       const s = weekSessions(d.sessions, wk);
@@ -4380,30 +4574,69 @@ const QUEST_POOL = [
     }
   }
 ];
-const QUEST_XP_PER_WEEK_CAP = 5;
-const drawWeeklyQuests = (weekKey, gymAccess) => {
-  const pool = QUEST_POOL.filter((q) => q.context === "home" || q.context === "gym" && gymAccess);
-  let state = [...weekKey].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261);
-  const rand = () => {
+const questById = Object.fromEntries([...RETIRED_QUESTS.map((q) => ({ skill: "body", name: "TRAINING LOG", ...q })), ...QUEST_POOL].map((q) => [q.id, q]));
+const questState = (id, week, data, bw) => {
+  const q = questById[id];
+  if (!q) return null;
+  const goal = q.goal || 1;
+  const counted = q.check ? Number(q.check(data, bw, week.weekKey)) * goal : q.count ? q.count(data, week.weekKey) : week.progress?.[id] || 0;
+  const count = Math.min(goal, counted);
+  return { ...q, goal, count, done: count >= goal, auto: !!(q.check || q.count) };
+};
+const questsOf = (week, data, bw) => (week?.questIds || []).map((id) => questState(id, week, data, bw)).filter(Boolean);
+const bossOf = (week, data, bw) => week?.bossId ? questState(week.bossId, week, data, bw) : null;
+const randomFrom = (text) => {
+  let state = [...text].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261);
+  return () => {
     state = state + 1831565813 | 0;
     let t = Math.imul(state ^ state >>> 15, 1 | state);
     t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
     return ((t ^ t >>> 14) >>> 0) / 4294967296;
   };
-  const shuffled = pool.map((q) => ({ q, r: rand() })).sort((a, b) => a.r - b.r).map((x) => x.q);
-  return shuffled.slice(0, Math.min(QUEST_XP_PER_WEEK_CAP, shuffled.length)).map((q) => q.id);
 };
-const questXPEarned = (data, bw) => {
-  const records = data.quests || [];
-  let total = 0;
-  records.forEach((rec) => {
-    rec.questIds.forEach((id) => {
-      const q = QUEST_POOL.find((x) => x.id === id);
-      if (q && q.check(data, bw, rec.weekKey)) total += q.xp;
-    });
-  });
-  return total;
+const pickQuest = (skill, rand, avoid) => {
+  const pool = QUEST_POOL.filter((q) => q.skill === skill && !avoid.includes(q.id));
+  return pool[Math.floor(rand() * pool.length)].id;
 };
+const drawWeek = (weekKey, avoid = []) => {
+  const rand = randomFrom(weekKey);
+  const [bossId, ...questIds] = ["boss", ...WEEKLY_SKILLS].map((skill) => pickQuest(skill, rand, avoid));
+  return { weekKey, questIds, bossId };
+};
+const withThisWeek = (data, bw) => {
+  const weekKey = weekKeyOf(today());
+  const weeks = data.quests || [];
+  const current = weeks.find((w) => w.weekKey === weekKey);
+  if (current?.bossId) return data;
+  const last = weeks.filter((w) => w !== current).sort((a, b) => weekOrder(b.weekKey) - weekOrder(a.weekKey))[0];
+  const draw = drawWeek(weekKey, last ? [...last.questIds, last.bossId] : []);
+  const done = questsOf(current, data, bw).filter((q) => q.done).map((q) => q.id);
+  const week = { ...draw, questIds: [...done, ...draw.questIds].slice(0, WEEKLY_SKILLS.length) };
+  return { ...data, quests: [...weeks.filter((w) => w !== current), week] };
+};
+const changeWeek = (data, weekKey, change) => ({ ...data, quests: data.quests.map((w) => w.weekKey === weekKey ? { ...w, ...change(w) } : w) });
+const countQuest = (data, weekKey, id, by) => changeWeek(data, weekKey, ({ progress = {} }) => ({
+  progress: { ...progress, [id]: Math.max(0, Math.min(questById[id].goal, (progress[id] || 0) + by)) }
+}));
+const swapsLeft = (week) => SWAPS_PER_WEEK - (week?.swapped || []).length;
+const swapQuest = (data, weekKey, id) => changeWeek(data, weekKey, (week) => {
+  if (swapsLeft(week) <= 0) return {};
+  const swapped = [...week.swapped || [], id];
+  const next = pickQuest(questById[id].skill, randomFrom(weekKey + id), [...swapped, ...week.questIds, week.bossId]);
+  const swap = (other) => other === id ? next : other;
+  return { swapped, questIds: week.questIds.map(swap), bossId: swap(week.bossId) };
+});
+const questsThisWeek = (data, bw) => {
+  const week = (data.quests || []).find((w) => w.weekKey === weekKeyOf(today()));
+  const all = questsOf(week, data, bw);
+  return { week, all, done: all.filter((q) => q.done), boss: bossOf(week, data, bw) };
+};
+const fullyCompletedQuestWeeks = (data, bw) => (data.quests || []).filter((week) => {
+  const all = questsOf(week, data, bw);
+  return all.length > 0 && all.every((q) => q.done);
+}).length;
+const bossesBeaten = (data, bw) => (data.quests || []).filter((week) => bossOf(week, data, bw)?.done).length;
+const questXPEarned = (data, bw) => (data.quests || []).flatMap((week) => [...questsOf(week, data, bw), bossOf(week, data, bw)]).reduce((xp, q) => xp + (q?.done ? q.xp : 0), 0);
 const defaultLoot = () => [
   { id: "rental1", tier: "starter", rarity: "common", slot: "shoes", date: "2026-07-16", itemId: "rental", name: "Rental Shoe", image: GEAR_CATALOG.shoes.common[0].image },
   { id: "wallhold1", tier: "starter", rarity: "common", slot: "wall", date: "2026-07-16", ...fromCatalog(GEAR_CATALOG.wall.common.find((it) => it.id === "gym_mini_jug"), "yellow") }
@@ -4411,15 +4644,14 @@ const defaultLoot = () => [
 const seed = () => ({
   profile: {
     name: "CLIMBER",
-    equippedTitleId: null,
-    // No gym access right now — quest pool stays home-only until this
-    // is flipped on. Toggle lives on the Profile tab.
-    gymAccess: false
+    equippedTitleId: null
   },
   entries: [],
   sessions: [],
   quests: [],
-  // weekly quest draws: [{ weekKey, questIds: [...5] }]
+  // one per week (see WEEKLY QUESTS)
+  gymSession: null,
+  // the gym session going on right now (see GYM SESSION)
   loot: defaultLoot(),
   // opened chest items: [{ id, rarity, slot, date, itemId?, name?, image?, color? }]
   wallHolds: [],
@@ -4678,6 +4910,8 @@ const PAGE_NAMES = {
   shop: "SHOP",
   timer: "TIMER",
   log: "LOG",
+  gym: "GYM",
+  quests: "QUESTS",
   charts: "CHARTS",
   items: "SETTINGS"
 };
@@ -4685,6 +4919,11 @@ function CrimpQuest() {
   const [page, setPage] = useState("home");
   const openPage = (id) => {
     window.history.pushState({ page: id }, "");
+    setPage(id);
+    window.scrollTo(0, 0);
+  };
+  const switchPage = (id) => {
+    window.history.replaceState({ page: id }, "");
     setPage(id);
     window.scrollTo(0, 0);
   };
@@ -4725,15 +4964,12 @@ function CrimpQuest() {
     persist(seed());
     setLoadError(null);
   };
+  const bw = data?.profile?.bodyweight || 64;
   useEffect(() => {
     if (!data) return;
-    const wk = weekKeyOf(today());
-    const records = data.quests || [];
-    if (!records.some((r) => r.weekKey === wk)) {
-      const questIds = drawWeeklyQuests(wk, !!data.profile.gymAccess);
-      persist((prev) => ({ ...prev, quests: [...prev.quests || [], { weekKey: wk, questIds }] }));
-    }
-  }, [data && (data.quests || []).some((r) => r.weekKey === weekKeyOf(today()))]);
+    const drawn = withThisWeek(data, bw);
+    if (drawn !== data) persist((prev) => withThisWeek(prev, bw));
+  }, [data && !!questsThisWeek(data, bw).week?.bossId]);
   useEffect(() => {
     if (!data) return;
     const t = today();
@@ -4763,7 +4999,6 @@ function CrimpQuest() {
     timer = setTimeout(next, 300);
     return () => clearTimeout(timer);
   }, [data && !!data.has3dGear]);
-  const bw = data?.profile?.bodyweight || 64;
   const level = data ? overallLevel(data, bw) : 1;
   const xpInfo = data ? trainingXPBreakdown(data, bw) : { total: 0 };
   const trainingXP = xpInfo.total;
@@ -4884,7 +5119,7 @@ function CrimpQuest() {
         marginTop: 8
       }
     },
-    "Rank Level = sum of your best-ever ranks across all four benchmarks. Max ",
+    "Rank Level = sum of your best-ever ranks across all benchmarks. Max ",
     maxLevel,
     "."
   )), /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: C.magenta }, /* @__PURE__ */ React.createElement(
@@ -4948,7 +5183,7 @@ function CrimpQuest() {
       }
     },
     "Ranks marked YOUR OWN SCALE are invented for motivation \u2014 they're not population data. The V-grade ladder is derived from a third-party reconstruction of Lattice's chart, converted with your assumed 0.90 edge coefficient. Treat all of it as a training signal, not a ranking."
-  )), page === "wall" && /* @__PURE__ */ React.createElement(WallTab, { data, persist, trainingLevel }), page === "shop" && /* @__PURE__ */ React.createElement(ShopTab, { data, persist }), page === "timer" && /* @__PURE__ */ React.createElement(TimerTab, null), page === "log" && /* @__PURE__ */ React.createElement(LogTab, { data, persist }), page === "charts" && /* @__PURE__ */ React.createElement(ChartsTab, { data, bw }), xpToast && /* @__PURE__ */ React.createElement(XPToast, { toast: xpToast, onDone: () => setXpToast(null) }), /* @__PURE__ */ React.createElement(LevelUpReveal, { info: levelUp, onClose: () => setLevelUp(null) }));
+  )), page === "wall" && /* @__PURE__ */ React.createElement(WallTab, { data, persist, trainingLevel }), page === "shop" && /* @__PURE__ */ React.createElement(ShopTab, { data, persist }), page === "timer" && /* @__PURE__ */ React.createElement(TimerTab, null), page === "log" && /* @__PURE__ */ React.createElement(LogTab, { data, persist, onGym: () => switchPage("gym") }), page === "gym" && /* @__PURE__ */ React.createElement(GymTab, { data, bw, persist, onDone: back }), page === "quests" && /* @__PURE__ */ React.createElement(QuestsTab, { data, bw, persist }), page === "charts" && /* @__PURE__ */ React.createElement(ChartsTab, { data, bw }), xpToast && /* @__PURE__ */ React.createElement(XPToast, { toast: xpToast, onDone: () => setXpToast(null) }), /* @__PURE__ */ React.createElement(LevelUpReveal, { info: levelUp, onClose: () => setLevelUp(null) }));
 }
 function Shell({ children }) {
   return /* @__PURE__ */ React.createElement(
@@ -15901,6 +16136,13 @@ function ClimberCard({ data, persist, cups, title, onTitle, chest, onChest }) {
 }
 const NO_HOLDS = [];
 const MENU_ICONS = {
+  movement: ["............", "..www.......", "..waw.......", "..waaw......", "..waaaw.....", ".waaaaaww...", ".waaaaaaaww.", ".waaaaaaaaaw", ".wwwwwwwwwww", ".www.....www", "............", "............"],
+  reading: ["............", "............", "...wwwwww...", "..w......w..", ".w..aaaa..w.", "w..aawwaa..w", "w..aawwaa..w", ".w..aaaa..w.", "..w......w..", "...wwwwww...", "............", "............"],
+  power: [".......aaa..", "......aaa...", ".....aaa....", "....aaa.....", "...aaaaaaa..", "..wwwwaaa...", ".....aaa....", "....aaa.....", "...aaa......", "..aaa.......", "..aa........", "..a........."],
+  engine: ["............", "..ww....ww..", ".waaw..waaw.", "waaaawwaaaaw", "waaaaaaaaaaw", "waaaaaaaaaaw", ".waaaaaaaaw.", "..waaaaaaw..", "...waaaaw...", "....waaw....", ".....ww.....", "............"],
+  body: ["............", "............", "..ww....ww..", ".waw....waw.", ".waw....waw.", ".wawwwwwwaw.", ".wawwwwwwaw.", ".waw....waw.", ".waw....waw.", "..ww....ww..", "............", "............"],
+  boss: ["............", "..wwwwwwww..", ".wwwwwwwwww.", ".waawwwwaaw.", ".waaawwaaaw.", ".waawwwwaaw.", ".wwwwaawwww.", "..wwwwwwww..", "...ww..ww...", "...wwwwww...", "...w.ww.w...", "............"],
+  send: ["............", "..w.........", "..waaaaaaa..", "..waaaaaaaa.", "..waaaaaaa..", "..waaaaaa...", "..w.........", "..w.........", "..w.........", "..w.........", ".www........", "............"],
   wall: ["............", ".wwwwwwwwww.", ".w..a.....w.", ".w.aa..aa.w.", ".w.....aa.w.", ".w..a.....w.", ".w.aaa..a.w.", ".w..a...a.w.", ".w.....aa.w.", ".wwwwwwwwww.", "..w......w..", "..w......w.."],
   shop: ["............", ".aaaaaaaaaa.", ".awaawaawaa.", ".awaawaawaa.", "..w......w..", "..w.aa...w..", "..w.aa.wwww.", "..w....waaw.", "..w....waaw.", "..w....wwww.", ".wwwwwwwwww.", "............"],
   timer: ["....wwww....", ".....ww.....", "...wwwwww...", "..w......w..", ".w...a....w.", ".w...a....w.", ".w...a....w.", ".w...aaa..w.", ".w........w.", "..w......w..", "...wwwwww...", "............"],
@@ -15949,7 +16191,7 @@ function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) 
   };
   const chests = chestsWaiting(data, bw);
   const quests = questsThisWeek(data, bw);
-  const nextQuest = quests.all.find((q) => !quests.done.includes(q));
+  const nextQuest = [...quests.all, quests.boss].find((q) => q && !q.done);
   const placed = new Set((data.wallHolds || []).map((w) => w.lootItemId));
   const holdsWaiting = (data.loot || []).filter((i) => i.slot === "wall" && i.image && !placed.has(i.id)).length;
   const cups = TITLES.filter((t) => t.check(data, bw)).sort((a, b) => RARITY_ORDER.indexOf(b.rarity) - RARITY_ORDER.indexOf(a.rarity));
@@ -15980,19 +16222,328 @@ function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) 
     },
     /* @__PURE__ */ React.createElement("span", { style: { width: 38, flexShrink: 0, background: "#4a4480", border: `2px solid ${C.cyan}`, padding: "2px 2px 0" } }, /* @__PURE__ */ React.createElement(HeadPicture, { look })),
     /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.bone), display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, data.profile.name || "CLIMBER"), /* @__PURE__ */ React.createElement("span", { style: { display: "flex", alignItems: "center", gap: 8, margin: "7px 0 0" } }, /* @__PURE__ */ React.createElement("span", { style: pixelFont(8, C.magenta) }, "LV ", trainingLevel), /* @__PURE__ */ React.createElement("span", { style: { flex: 1, height: 7, background: C.bgDeep, border: `1px solid ${C.panelHi}` } }, /* @__PURE__ */ React.createElement("span", { style: { display: "block", height: "100%", width: `${trainingPct * 100}%`, background: C.magenta } }))), title && /* @__PURE__ */ React.createElement("span", { style: { ...textFont(15, RARITY[title.rarity].color), display: "block", marginTop: 3, lineHeight: 1 } }, title.name))
-  ), /* @__PURE__ */ React.createElement("span", { style: { ...menuPanel, ...pixelFont(10, C.gold), display: "flex", alignItems: "center", gap: 6, padding: "0 10px" } }, /* @__PURE__ */ React.createElement(CoinIcon, null), " ", data.coins ?? 50), /* @__PURE__ */ React.createElement("button", { onClick: () => onGo("items"), title: "Settings", "aria-label": "Settings", style: { ...menuPanel, ...pixelFont(14, C.boneDim), width: 40, padding: 0, cursor: "pointer" } }, "\u2699")), /* @__PURE__ */ React.createElement("h1", { className: "cq-logo", style: { ...pixelFont(24, C.bone), textAlign: "center", margin: "22px 0 0", textShadow: `3px 3px 0 ${C.magenta}, 6px 6px 0 ${C.bgDeep}`, pointerEvents: "none" } }, "CRIMP QUEST")), /* @__PURE__ */ React.createElement("div", { style: { position: "absolute", left: 0, right: 0, bottom: 0, padding: "0 12px max(14px, env(safe-area-inset-bottom))", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 10 } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", pointerEvents: "none" } }, /* @__PURE__ */ React.createElement("span", { style: { pointerEvents: "auto" } }, arrow(-1, "Previous scene")), /* @__PURE__ */ React.createElement("span", { style: { ...preview ? { ...menuPanel, padding: "8px 10px" } : {}, ...pixelFont(8, C.gold) } }, preview && `${scene.label} \xB7 ${scene.rarity ? "IN CHESTS" : `LEVEL ${scene.unlockLevel}`}`), /* @__PURE__ */ React.createElement("span", { style: { pointerEvents: "auto" } }, arrow(1, "Next scene"))), err && /* @__PURE__ */ React.createElement("div", { style: { ...menuPanel, ...textFont(17, C.red), borderColor: C.red, padding: 10 } }, err), nextQuest && /* @__PURE__ */ React.createElement("button", { onClick: () => onGo("profile"), style: { ...menuPanel, display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", cursor: "pointer", textAlign: "left" } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(8, C.green), whiteSpace: "nowrap" } }, "QUEST ", quests.done.length, "/", quests.all.length), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(17, C.bone), flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1 } }, nextQuest.text), /* @__PURE__ */ React.createElement("span", { style: pixelFont(8, C.gold) }, "+", nextQuest.xp)), /* @__PURE__ */ React.createElement(
+  ), /* @__PURE__ */ React.createElement("span", { style: { ...menuPanel, ...pixelFont(10, C.gold), display: "flex", alignItems: "center", gap: 6, padding: "0 10px" } }, /* @__PURE__ */ React.createElement(CoinIcon, null), " ", data.coins ?? 50), /* @__PURE__ */ React.createElement("button", { onClick: () => onGo("items"), title: "Settings", "aria-label": "Settings", style: { ...menuPanel, ...pixelFont(14, C.boneDim), width: 40, padding: 0, cursor: "pointer" } }, "\u2699")), /* @__PURE__ */ React.createElement("h1", { className: "cq-logo", style: { ...pixelFont(24, C.bone), textAlign: "center", margin: "22px 0 0", textShadow: `3px 3px 0 ${C.magenta}, 6px 6px 0 ${C.bgDeep}`, pointerEvents: "none" } }, "CRIMP QUEST")), /* @__PURE__ */ React.createElement("div", { style: { position: "absolute", left: 0, right: 0, bottom: 0, padding: "0 12px max(14px, env(safe-area-inset-bottom))", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 10 } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", pointerEvents: "none" } }, /* @__PURE__ */ React.createElement("span", { style: { pointerEvents: "auto" } }, arrow(-1, "Previous scene")), /* @__PURE__ */ React.createElement("span", { style: { ...preview ? { ...menuPanel, padding: "8px 10px" } : {}, ...pixelFont(8, C.gold) } }, preview && `${scene.label} \xB7 ${scene.rarity ? "IN CHESTS" : `LEVEL ${scene.unlockLevel}`}`), /* @__PURE__ */ React.createElement("span", { style: { pointerEvents: "auto" } }, arrow(1, "Next scene"))), err && /* @__PURE__ */ React.createElement("div", { style: { ...menuPanel, ...textFont(17, C.red), borderColor: C.red, padding: 10 } }, err), quests.week && /* @__PURE__ */ React.createElement("button", { onClick: () => onGo("quests"), style: { ...menuPanel, display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", cursor: "pointer", textAlign: "left" } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(8, C.green), whiteSpace: "nowrap" } }, "QUESTS ", quests.done.length, "/", quests.all.length), nextQuest && /* @__PURE__ */ React.createElement(MenuIcon, { name: nextQuest.skill, color: SKILLS[nextQuest.skill].color, size: 16 }), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(18, C.bone), flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1 } }, nextQuest ? nextQuest.name : "All done this week"), nextQuest && nextQuest.goal > 1 && /* @__PURE__ */ React.createElement("span", { style: pixelFont(8, C.gold) }, nextQuest.count, "/", nextQuest.goal)), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 7 } }, /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      className: "cq-btn",
+      onClick: () => onGo("gym"),
+      style: { ...pixelFont(13, C.bgDeep), padding: "17px 6px 15px", background: C.magenta, border: "none", borderTop: "4px solid #ff86ae", borderBottom: "4px solid #a81f51", cursor: "pointer" }
+    },
+    data.gymSession ? "KEEP CLIMBING" : "GYM SESSION"
+  ), /* @__PURE__ */ React.createElement(
     "button",
     {
       className: "cq-btn",
       onClick: () => onGo("log"),
-      style: { ...pixelFont(14, C.bgDeep), padding: "17px 8px 15px", background: C.magenta, border: "none", borderTop: "4px solid #ff86ae", borderBottom: "4px solid #a81f51", cursor: "pointer" }
+      style: { ...pixelFont(13, C.bone), padding: "17px 18px 15px", background: C.panelHi, border: "none", borderTop: "4px solid #4a4080", borderBottom: `4px solid ${C.bgDeep}`, cursor: "pointer" }
     },
-    "LOG A SESSION"
-  ), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 7 } }, /* @__PURE__ */ React.createElement(MenuButton, { name: "wall", label: "WALL", color: C.cyan, badge: holdsWaiting, onClick: () => onGo("wall") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "shop", label: "SHOP", color: C.gold, onClick: () => onGo("shop") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "timer", label: "TIMER", color: C.magenta, onClick: () => onGo("timer") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "stats", label: "STATS", color: C.gold, onClick: () => onGo("stats") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "charts", label: "CHART", color: C.green, onClick: () => onGo("charts") })))));
+    "LOG"
+  )), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 7 } }, /* @__PURE__ */ React.createElement(MenuButton, { name: "wall", label: "WALL", color: C.cyan, badge: holdsWaiting, onClick: () => onGo("wall") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "shop", label: "SHOP", color: C.gold, onClick: () => onGo("shop") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "timer", label: "TIMER", color: C.magenta, onClick: () => onGo("timer") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "stats", label: "STATS", color: C.gold, onClick: () => onGo("stats") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "charts", label: "CHART", color: C.green, onClick: () => onGo("charts") })))));
+}
+const QUEST_JINGLE = [659.25, 783.99, 1046.5];
+const StepBar = ({ count, goal, color, height = 10 }) => /* @__PURE__ */ React.createElement("span", { role: "img", "aria-label": `${count} of ${goal}`, style: { display: "flex", gap: 2, flex: 1 } }, Array.from({ length: goal }, (_, i) => /* @__PURE__ */ React.createElement("span", { key: i, style: { flex: 1, height, background: i < count ? color : C.bgDeep, boxShadow: i < count ? "inset 0 -3px 0 rgba(0,0,0,0.35)" : "none" } })));
+function QuestCard({ quest: q, onCount, onSwap }) {
+  const { color, label: label2 } = SKILLS[q.skill];
+  const isBoss = q.skill === "boss";
+  const add = () => {
+    if (q.count + 1 >= q.goal) playJingle(QUEST_JINGLE);
+    else playTone(523.25);
+    onCount(1);
+  };
+  const small = (text, onClick) => /* @__PURE__ */ React.createElement("button", { onClick, style: { ...pixelFont(8, C.boneDim), padding: "10px 4px", background: "transparent", border: "none", cursor: "pointer" } }, text);
+  return /* @__PURE__ */ React.createElement("div", { style: { background: C.panel, borderLeft: `5px solid ${color}`, padding: 12, marginBottom: 10, boxShadow: isBoss ? `0 0 0 2px ${color}` : "none", opacity: q.done ? 0.75 : 1 } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 10, marginBottom: 8 } }, /* @__PURE__ */ React.createElement(MenuIcon, { name: q.skill, color, size: isBoss ? 40 : 26 }), /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(7, color), display: "block", marginBottom: 6 } }, isBoss ? "BOSS OF THE WEEK" : label2), /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(isBoss ? 12 : 10, C.bone), display: "block", lineHeight: 1.3 } }, q.name)), /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(8, q.done ? C.green : C.gold), whiteSpace: "nowrap" } }, q.done ? "\u2713 DONE" : `+${q.xp} XP`)), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(20, C.bone), lineHeight: 1.1 } }, q.text), !q.done && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.1, marginTop: 6 } }, q.tip), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 10, marginTop: 12 } }, isBoss ? /* @__PURE__ */ React.createElement(StepBar, { count: q.goal - q.count, goal: q.goal, color, height: 14 }) : /* @__PURE__ */ React.createElement(StepBar, { count: q.count, goal: q.goal, color }), /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(8, C.bone), whiteSpace: "nowrap" } }, q.count, "/", q.goal), !q.auto && !q.done && /* @__PURE__ */ React.createElement(Btn, { onClick: add, color }, q.goal === 1 ? "Done it" : isBoss ? "Hit +1" : "+1")), (q.auto || q.count > 0 || !q.done && onSwap) && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8, marginTop: 4, minHeight: 28 } }, q.auto && /* @__PURE__ */ React.createElement("span", { style: { ...textFont(16, C.boneDim), lineHeight: 1.05 } }, "Counts itself from your log."), !q.auto && q.count > 0 && small("UNDO", () => onCount(-1)), !q.done && onSwap && /* @__PURE__ */ React.createElement("span", { style: { marginLeft: "auto" } }, small("SWAP", onSwap))));
+}
+function QuestsTab({ data, bw, persist }) {
+  const { week, all, done, boss } = questsThisWeek(data, bw);
+  if (!week || !boss) return null;
+  const { weekKey } = week;
+  const swaps = swapsLeft(week);
+  const daysLeft = 7 - (/* @__PURE__ */ new Date()).getDay();
+  const card = (q) => /* @__PURE__ */ React.createElement(
+    QuestCard,
+    {
+      key: q.id,
+      quest: q,
+      onCount: (by) => persist((prev) => countQuest(prev, weekKey, q.id, by)),
+      onSwap: swaps > 0 ? () => persist((prev) => swapQuest(prev, weekKey, q.id)) : null
+    }
+  );
+  const past2 = data.quests.filter((w) => w.weekKey !== weekKey).sort((a, b) => weekOrder(b.weekKey) - weekOrder(a.weekKey)).slice(0, 4);
+  return /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: done.length === all.length ? C.green : null }, /* @__PURE__ */ React.createElement(PanelHead, { title: "THIS WEEK", note: daysLeft === 1 ? "last day" : `${daysLeft} days left`, color: C.green }), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 12 } }, /* @__PURE__ */ React.createElement("span", { style: { flex: 1, display: "grid", gap: 8 } }, /* @__PURE__ */ React.createElement(StepBar, { count: done.length, goal: all.length, color: C.green, height: 14 }), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(17, C.boneDim), lineHeight: 1.1 } }, "Finish all five for a gold chest. Beat the boss for another one.")), /* @__PURE__ */ React.createElement("img", { src: CHEST_TIERS.standard.image, alt: "", style: { width: 72, imageRendering: "pixelated" } }))), card(boss), all.map(card), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.15, margin: "4px 2px 0" } }, swaps > 0 ? `Gym doesn't have it, or something hurts? Swap it for another of the same kind. ${swaps} ${swaps === 1 ? "swap" : "swaps"} left this week.` : "No swaps left this week."), past2.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: "2px 14px", marginTop: 14, ...textFont(16, C.boneDim) } }, past2.map((w) => {
+    const quests = questsOf(w, data, bw);
+    return /* @__PURE__ */ React.createElement("span", { key: w.weekKey }, "Week ", w.weekKey.split("-")[1], ": ", quests.filter((q) => q.done).length, "/", quests.length, bossOf(w, data, bw)?.done ? " + boss" : "");
+  })));
+}
+const WARM_UP = {
+  name: "WARM UP",
+  minutes: [15, 10],
+  steps: ["Get your pulse up: skip, jog or row for 3 minutes.", "Circle your shoulders, hips and wrists.", "Climb 5 climbs, each a little harder than the last. No small holds yet."]
+};
+const COOL_DOWN = {
+  name: "COOL DOWN",
+  minutes: [5, 5],
+  steps: ["One very easy climb, up and down.", "Stretch your forearms, chest and hips for a minute each."]
+};
+const GYM_PLANS = {
+  movement: {
+    name: "TECHNIQUE DAY",
+    color: C.cyan,
+    line: "Easy climbs, done beautifully.",
+    stages: [
+      { ...WARM_UP, steps: [...WARM_UP.steps, "Place every foot without a sound."] },
+      { name: "DRILL ONE", minutes: [20, 15], skill: "movement", steps: ["Two or three grades under your best. If it's hard, you'll forget the drill."] },
+      { name: "DRILL TWO", minutes: [20, 15], skill: "reading", steps: ["Stand back from the wall before each climb. The work happens on the ground."] },
+      { name: "PERFECT REPEATS", minutes: [20, 15], rest: 90, steps: ["Pick 3 climbs you sent with a fight.", "Repeat each one 3 times. Every time, make one move smoother.", "Stop when it feels like a warm-up climb."] },
+      { name: "PLAY", minutes: [10, 0], steps: ["Climb whatever looks fun.", "Try one thing you're bad at while nobody's counting."] },
+      COOL_DOWN
+    ]
+  },
+  power: {
+    name: "POWER DAY",
+    color: C.magenta,
+    line: "Hard moves, long rests.",
+    isHard: true,
+    stages: [
+      { ...WARM_UP, minutes: [20, 15] },
+      { name: "WAKE UP", minutes: [10, 5], rest: 60, steps: ["3 climbs of medium grade, climbed fast and sharp.", "A few jumps between big holds."] },
+      { name: "LIMIT MOVES", minutes: [30, 20], rest: 180, steps: ["Pick 2 or 3 climbs you can't do yet.", "Work on the hardest 1 to 4 moves. Never more than 5 tries in a row on one move.", "Rest 3 minutes between good tries. Stop when you get weaker, not when you're empty."] },
+      { name: "SKY TIME", minutes: [15, 10], rest: 90, skill: "power", steps: ["Quality over quantity: rest until you feel springy again."] },
+      { name: "STRENGTH", minutes: [10, 0], rest: 120, steps: ["3 sets of 5 pull-ups. Add weight if that's easy.", "3 sets of 10 push-ups.", "3 sets of 8 leg raises."] },
+      COOL_DOWN
+    ]
+  },
+  engine: {
+    name: "PUMP DAY",
+    color: C.green,
+    line: "Climb more, rest less.",
+    stages: [
+      WARM_UP,
+      { name: "MILEAGE", minutes: [20, 15], rest: 60, steps: ["8 to 10 climbs you can always do, with a minute of rest between them.", "Breathe out on every move."] },
+      { name: "ENGINE ROOM", minutes: [25, 20], rest: 240, skill: "engine", steps: ["You should be able to finish, but only just. Drop a grade if you fall early."] },
+      { name: "CORE", minutes: [10, 0], rest: 60, steps: ["3 rounds: 8 leg raises, a 30 second hollow hold and a 45 second plank."] },
+      COOL_DOWN
+    ]
+  },
+  send: {
+    name: "SEND DAY",
+    color: C.gold,
+    line: "Fresh, picky and patient.",
+    isHard: true,
+    stages: [
+      { ...WARM_UP, minutes: [20, 15], steps: [...WARM_UP.steps, "Finish with one climb two grades under your best."] },
+      { name: "READ", minutes: [10, 5], steps: ["Pick one project and two climbs you could flash.", "Talk through every hand and foot. Find the crux, and a plan B for it."] },
+      { name: "FLASH TRIES", minutes: [15, 10], rest: 180, steps: ["One real try at each of the two. Commit to the plan.", "Fell? Work out why, then move on."] },
+      { name: "THE PROJECT", minutes: [35, 25], rest: 300, skill: "boss", steps: ["First sort out the single moves, then link them.", "At most 6 tries from the start, 5 minutes of rest between them."] },
+      { name: "VICTORY LAP", minutes: [5, 0], steps: ["Your favorite easy climb, as smoothly as you can."] },
+      COOL_DOWN
+    ]
+  },
+  test: {
+    name: "TEST DAY",
+    color: C.violet,
+    line: "Benchmarks. Every 6 weeks or so, well rested.",
+    isHard: true,
+    stages: [
+      { ...WARM_UP, minutes: [20, 15] },
+      { name: "CLEAN FEET", minutes: [15, 15], tests: ["cleanFeet"], steps: [] },
+      { name: "LONGEST DYNO", minutes: [10, 10], rest: 90, tests: ["dyno"], steps: ["6 jumps at most. The best one counts."] },
+      { name: "FLASH TEST", minutes: [15, 0], rest: 180, steps: ["Pick 3 new climbs around your best flash grade, and give each one try.", "Mark a flash below and the benchmark fills itself in."] },
+      { name: "THE 4\xD74", minutes: [25, 20], rest: 240, tests: ["fourByFour"], steps: [] },
+      COOL_DOWN
+    ]
+  }
+};
+const PLAN_ICONS = { test: "stats" };
+const stagesOf = ({ plan, short }) => GYM_PLANS[plan].stages.map((stage) => ({ ...stage, minutes: stage.minutes[short ? 1 : 0] })).filter((stage) => stage.minutes > 0);
+const planMinutes = (plan, short) => stagesOf({ plan, short }).reduce((sum, stage) => sum + stage.minutes, 0);
+const suggestPlan = (data, readiness) => {
+  const now = today();
+  const daysSince = (test) => Math.min(Infinity, ...data.sessions.filter((s) => s.type !== "REST" && s.date <= now && test(s)).map((s) => daysBetween(s.date, now)));
+  const isHard = (s) => s.plan ? GYM_PLANS[s.plan]?.isHard : s.type === "MAX HANGS" || s.type === "BOARD / SPRAY";
+  if (readiness <= 4) return ["movement", "You're tired, so keep the climbs easy and climb them well."];
+  if ([1, 2, 3].every((n) => data.sessions.some((s) => s.type !== "REST" && daysBetween(s.date, now) === n && s.date < now)))
+    return ["movement", "You've trained 3 days in a row. Take today off, or keep it very easy."];
+  const waited = (plan2) => daysSince((s) => s.plan === plan2);
+  const longest = (plans) => plans.reduce((a, b) => waited(b) > waited(a) ? b : a);
+  if (daysSince(isHard) <= 1) return [longest(["movement", "engine"]), "Yesterday or today was already hard. Give your fingers a break."];
+  const plan = longest(["power", "movement", "send", "engine"]);
+  return [plan, waited(plan) === Infinity ? "You haven't done this one yet." : `It's been ${waited(plan)} days since your last one.`];
+};
+const clock = (ms) => {
+  const s = Math.max(0, Math.ceil(ms / 1e3));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+const useNow = () => {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1e3);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+};
+const useAlarm = (at) => useEffect(() => {
+  const wait = at - Date.now();
+  if (!(wait > 0)) return;
+  const timer = setTimeout(() => Date.now() - at < 5e3 && playJingle([880, 880, 1174.66]), wait);
+  return () => clearTimeout(timer);
+}, [at]);
+function GymTab({ data, bw, persist, onDone }) {
+  return data.gymSession && GYM_PLANS[data.gymSession.plan] ? /* @__PURE__ */ React.createElement(RunningSession, { data, bw, persist, onDone }) : /* @__PURE__ */ React.createElement(PlanPicker, { data, persist });
+}
+function PlanPicker({ data, persist }) {
+  const [readiness, setReadiness] = useState(7);
+  const [short, setShort] = useState(false);
+  const [suggested, reason] = suggestPlan(data, readiness);
+  const [picked, setPicked] = useState(null);
+  const open = picked || suggested;
+  const start = (plan) => {
+    const now = Date.now();
+    persist((prev) => ({ ...prev, gymSession: { plan, short, readiness, startedAt: now, stage: 0, stageAt: now, restUntil: 0, climbs: [] } }));
+    playJingle(QUEST_JINGLE);
+    window.scrollTo(0, 0);
+  };
+  return /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 } }, /* @__PURE__ */ React.createElement(Field, { label: `HOW DO YOU FEEL? ${readiness}/10` }, /* @__PURE__ */ React.createElement("input", { type: "range", min: "1", max: "10", "aria-label": "How do you feel?", value: readiness, onChange: (e) => setReadiness(Number(e.target.value)), style: { width: "100%", accentColor: C.gold } })), /* @__PURE__ */ React.createElement(Field, { label: "TIME" }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 6 } }, /* @__PURE__ */ React.createElement(Chip, { picked: !short, onClick: () => setShort(false) }, "Full"), /* @__PURE__ */ React.createElement(Chip, { picked: short, onClick: () => setShort(true) }, "Short")))), [suggested, ...Object.keys(GYM_PLANS).filter((key) => key !== suggested)].map((key) => {
+    const plan = GYM_PLANS[key];
+    const isOpen = key === open;
+    return /* @__PURE__ */ React.createElement(Panel, { key, style: { padding: 0, marginBottom: 10 }, accent: isOpen ? plan.color : null }, /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        onClick: () => setPicked(key),
+        "aria-expanded": isOpen,
+        style: { display: "flex", alignItems: "center", gap: 12, width: "100%", padding: 12, background: "transparent", border: "none", cursor: "pointer", textAlign: "left" }
+      },
+      /* @__PURE__ */ React.createElement(MenuIcon, { name: PLAN_ICONS[key] || key, color: plan.color, size: 36 }),
+      /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, key === suggested && /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(7, C.gold), display: "block", marginBottom: 7 } }, "TODAY'S PICK"), /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(11, plan.color), display: "block" } }, plan.name), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(18, C.boneDim), display: "block", lineHeight: 1.05, marginTop: 6 } }, plan.line)),
+      /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(8, C.bone), whiteSpace: "nowrap" } }, planMinutes(key, short), " MIN")
+    ), isOpen && /* @__PURE__ */ React.createElement("div", { style: { padding: "0 12px 12px" } }, key === suggested && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(18, C.gold), lineHeight: 1.1, marginBottom: 10 } }, reason), stagesOf({ plan: key, short }).map((stage) => /* @__PURE__ */ React.createElement("div", { key: stage.name, style: { display: "flex", justifyContent: "space-between", padding: "4px 0", borderTop: `1px solid ${C.panelHi}`, ...textFont(18, C.bone) } }, /* @__PURE__ */ React.createElement("span", null, stage.name), /* @__PURE__ */ React.createElement("span", { style: { color: C.boneDim } }, stage.minutes, " min"))), /* @__PURE__ */ React.createElement("div", { style: { marginTop: 12 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => start(key), color: plan.color, full: true }, "Start"))));
+  }));
+}
+const CLIMB_RESULTS = {
+  flash: { label: "FLASH", color: C.gold },
+  send: { label: "SENT", color: C.green },
+  fall: { label: "FELL", color: C.boneDim }
+};
+const HARDEST_GRADE = 17;
+function ClimbCounter({ climbs, onChange }) {
+  const [grade, setGrade] = useState(climbs.length ? climbs[climbs.length - 1].g : 3);
+  const add = (r) => {
+    playTone(r === "fall" ? 220 : 659.25);
+    onChange((prev) => [...prev, { g: grade, r, t: Date.now() }]);
+  };
+  const step = (by) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      className: "cq-btn",
+      "aria-label": by < 0 ? "Easier" : "Harder",
+      onClick: () => setGrade(Math.max(0, Math.min(HARDEST_GRADE, grade + by))),
+      style: { ...pixelFont(16, C.bone), width: 52, height: 48, padding: 0, background: C.panelHi, border: "none", cursor: "pointer" }
+    },
+    by < 0 ? "\u2212" : "+"
+  );
+  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 } }, /* @__PURE__ */ React.createElement(PanelHead, { title: "CLIMBS", note: `${climbs.filter(isTop).length} sent`, color: C.gold }), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 } }, step(-1), /* @__PURE__ */ React.createElement("span", { style: pixelFont(22, C.bone) }, "V", grade), step(1)), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6 } }, Object.entries(CLIMB_RESULTS).map(([key, { label: label2, color }]) => /* @__PURE__ */ React.createElement(Btn, { key, color, onClick: () => add(key) }, label2))), climbs.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 5, marginTop: 12 } }, climbs.slice(-14).map((c, i) => /* @__PURE__ */ React.createElement("span", { key: `${c.t}-${i}`, style: { ...pixelFont(8, c.r === "fall" ? C.boneDim : C.bgDeep), padding: "5px 5px 4px", background: c.r === "fall" ? C.bgDeep : CLIMB_RESULTS[c.r].color } }, "V", c.g)), /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      onClick: () => onChange((prev) => prev.slice(0, -1)),
+      style: { ...pixelFont(8, C.boneDim), marginLeft: "auto", padding: "8px 4px", background: "transparent", border: "none", cursor: "pointer" }
+    },
+    "UNDO"
+  )));
+}
+function StageTest({ scale, entries, bw, since, persist }) {
+  const [typing, setTyping] = useState(false);
+  const best = bestFor(entries, scale, bw);
+  const now = entries.find((e) => e.scale === scale.key && e.sessionStart === since);
+  return /* @__PURE__ */ React.createElement("div", { style: { marginTop: 12 } }, /* @__PURE__ */ React.createElement("div", { style: { ...textFont(19, C.bone), lineHeight: 1.15 } }, scale.how), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(18, C.gold), margin: "8px 0 10px" } }, now ? `Logged: ${scale.fmt(scale.metric(now, bw))}. ` : "", best ? `Your record: ${scale.fmt(scale.metric(best, bw))} (${scale.tiers[tierIndex(scale, scale.metric(best, bw))].name})` : "No record yet."), typing ? /* @__PURE__ */ React.createElement(
+    EntryForm,
+    {
+      scale,
+      onSave: (entry) => {
+        persist((prev) => ({ ...prev, entries: [...prev.entries, { ...entry, sessionStart: since }] }));
+        setTyping(false);
+      },
+      onCancel: () => setTyping(false)
+    }
+  ) : !now && /* @__PURE__ */ React.createElement(Btn, { onClick: () => setTyping(true), color: scale.color }, "Log result"));
+}
+function RunningSession({ data, bw, persist, onDone }) {
+  const session = data.gymSession;
+  const plan = GYM_PLANS[session.plan];
+  const stages = stagesOf(session);
+  const at = Math.min(session.stage, stages.length - 1);
+  const stage = stages[at];
+  const [finishing, setFinishing] = useState(false);
+  const now = useNow();
+  useWakeLock(!finishing);
+  const change = (next) => persist((prev) => prev.gymSession ? { ...prev, gymSession: { ...prev.gymSession, ...typeof next === "function" ? next(prev.gymSession) : next } } : prev);
+  const goTo = (n) => {
+    change({ stage: n, stageAt: Date.now(), restUntil: 0 });
+    window.scrollTo(0, 0);
+  };
+  const stageEnd = session.stageAt + stage.minutes * 6e4;
+  useAlarm(stageEnd);
+  useAlarm(session.restUntil);
+  const resting = session.restUntil > now;
+  const over = now >= stageEnd;
+  const { week, all, boss } = questsThisWeek(data, bw);
+  const mine = stage.skill && [...all, boss].find((q) => q && q.skill === stage.skill);
+  const [doneAtStart] = useState(() => [...all, boss].filter((q) => q?.done).map((q) => q.id));
+  const drill = mine && doneAtStart.includes(mine.id) ? questById[pickQuest(stage.skill, randomFrom(`${session.startedAt}`), [mine.id])] : null;
+  if (finishing) return /* @__PURE__ */ React.createElement(SessionEnd, { ...{ data, session, plan, persist, onDone }, onBack: () => setFinishing(false) });
+  return /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: plan.color }, /* @__PURE__ */ React.createElement(PanelHead, { title: plan.name, note: `${Math.floor((now - session.startedAt) / 6e4)} min in`, color: plan.color }), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 3, marginBottom: 16 } }, stages.map((s, i) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      key: s.name,
+      "aria-label": s.name,
+      "aria-current": i === at ? "step" : void 0,
+      onClick: () => i !== at && goTo(i),
+      style: { flex: s.minutes, height: 26, padding: "7px 0", background: "transparent", border: "none", cursor: "pointer" }
+    },
+    /* @__PURE__ */ React.createElement("span", { style: { display: "block", height: 12, background: i < at ? plan.color : i === at ? C.bone : C.bgDeep } })
+  ))), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 } }, /* @__PURE__ */ React.createElement("h2", { style: { ...pixelFont(15, C.bone), lineHeight: 1.35, margin: 0 } }, stage.name), /* @__PURE__ */ React.createElement("span", { style: pixelFont(18, over ? C.green : plan.color) }, over ? "TIME!" : clock(Math.min(stageEnd - now, stage.minutes * 6e4)))), stage.steps.length > 0 && /* @__PURE__ */ React.createElement("ul", { style: { ...textFont(20, C.bone), lineHeight: 1.12, listStyle: "none", padding: 0, margin: "14px 0 0", display: "grid", gap: 8 } }, stage.steps.map((line) => /* @__PURE__ */ React.createElement("li", { key: line, style: { display: "flex", gap: 8 } }, /* @__PURE__ */ React.createElement("span", { "aria-hidden": "true", style: { width: 8, height: 8, marginTop: 7, flexShrink: 0, background: plan.color } }), line))), (stage.tests || []).map((key) => /* @__PURE__ */ React.createElement(StageTest, { key, scale: SCALES[key], entries: data.entries, bw, since: session.startedAt, persist })), stage.rest && /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      className: "cq-btn",
+      onClick: () => change({ restUntil: resting ? 0 : Date.now() + stage.rest * 1e3 }),
+      style: { ...pixelFont(11, resting ? C.bgDeep : C.bone), width: "100%", marginTop: 16, padding: "14px 8px", background: resting ? C.cyan : C.panelHi, border: "none", cursor: "pointer" }
+    },
+    resting ? `RESTING ${clock(Math.min(session.restUntil - now, stage.rest * 1e3))}` : `REST ${clock(stage.rest * 1e3)}`
+  )), drill ? /* @__PURE__ */ React.createElement("div", { style: { background: C.panel, borderLeft: `5px solid ${SKILLS[drill.skill].color}`, padding: 12, marginBottom: 14 } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(7, SKILLS[drill.skill].color), marginBottom: 7 } }, "FOR PRACTICE"), /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(10, C.bone), marginBottom: 8 } }, drill.name), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(20, C.bone), lineHeight: 1.1 } }, drill.text), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.1, marginTop: 6 } }, drill.tip)) : mine && /* @__PURE__ */ React.createElement(QuestCard, { quest: mine, onCount: (by) => persist((prev) => countQuest(prev, week.weekKey, mine.id, by)) }), /* @__PURE__ */ React.createElement(ClimbCounter, { climbs: session.climbs, onChange: (next) => change((prev) => ({ climbs: next(prev.climbs) })) }), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "auto minmax(0, 1fr)", gap: 8 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => at > 0 ? goTo(at - 1) : onDone(), color: C.boneDim }, "Back"), /* @__PURE__ */ React.createElement(Btn, { onClick: () => at < stages.length - 1 ? goTo(at + 1) : setFinishing(true), color: plan.color, full: true }, at < stages.length - 1 ? `Next: ${stages[at + 1].name}` : "Finish")), at < stages.length - 1 && /* @__PURE__ */ React.createElement("button", { onClick: () => setFinishing(true), style: { ...pixelFont(8, C.boneDim), display: "block", margin: "14px auto 0", padding: 10, background: "transparent", border: "none", cursor: "pointer" } }, "END SESSION HERE"));
+}
+const FORGOTTEN_MS = 4 * 36e5;
+function SessionEnd({ data, session, plan, persist, onDone, onBack }) {
+  const [note, setNote] = useState("");
+  const [asking, setAsking] = useState(false);
+  const { climbs } = session;
+  const [endedAt] = useState(() => {
+    const last = Math.max(session.stageAt, ...climbs.map((c) => c.t));
+    return Date.now() - last > FORGOTTEN_MS ? last : Date.now();
+  });
+  const minutes = Math.max(1, Math.round((endedAt - session.startedAt) / 6e4));
+  const date = localDateStr(new Date(session.startedAt));
+  const tops = climbs.filter(isTop);
+  const [bests] = useState(() => newGymBests(climbs, data.entries, date));
+  const save = () => {
+    const done = { id: uid(), date, type: "CLIMBING", plan: session.plan, minutes, climbs, readiness: session.readiness, note };
+    persist((prev) => prev.gymSession ? { ...prev, gymSession: null, sessions: [done, ...prev.sessions], entries: [...prev.entries, ...bests] } : prev);
+    playJingle(LEVEL_UP_JINGLE);
+    onDone();
+  };
+  const drop = () => {
+    if (!asking) return setAsking(true);
+    persist((prev) => ({ ...prev, gymSession: null }));
+    onDone();
+  };
+  const facts = [
+    ["TIME", `${minutes} min`],
+    ["SENT", tops.length],
+    ["HARDEST", tops.length ? `V${Math.max(...tops.map((c) => c.g))}` : "\u2013"],
+    ["FLASHED", tops.length ? `${Math.round(100 * tops.filter((c) => c.r === "flash").length / tops.length)}%` : "\u2013"]
+  ];
+  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14 }, accent: plan.color }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(14, plan.color), textAlign: "center", margin: "8px 0 18px" } }, "GOOD WORK!"), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 14 } }, facts.map(([label2, value]) => /* @__PURE__ */ React.createElement("div", { key: label2, style: { background: C.bgDeep, padding: 12, textAlign: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(14, C.bone), marginBottom: 8 } }, value), /* @__PURE__ */ React.createElement("div", { style: pixelFont(7, C.boneDim) }, label2)))), bests.map((e) => /* @__PURE__ */ React.createElement("div", { key: e.scale, style: { display: "flex", justifyContent: "space-between", background: C.gold, padding: "10px 12px", marginBottom: 8, ...pixelFont(9, C.bgDeep) } }, /* @__PURE__ */ React.createElement("span", null, "NEW ", SCALES[e.scale].name), /* @__PURE__ */ React.createElement("span", null, SCALES[e.scale].fmt(SCALES[e.scale].metric(e))))), /* @__PURE__ */ React.createElement(Field, { label: "NOTE" }, /* @__PURE__ */ React.createElement("input", { style: inputStyle, value: note, onChange: (e) => setNote(e.target.value), placeholder: "what worked, what didn't, what's next" })), /* @__PURE__ */ React.createElement(Btn, { onClick: save, color: plan.color, full: true }, "Save session"), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", marginTop: 12 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: onBack, color: C.boneDim, small: true }, "Keep climbing"), /* @__PURE__ */ React.createElement(Btn, { onClick: drop, color: C.red, small: true }, asking ? "Really delete it?" : "Don't save")));
 }
 const CHEST_NOTES = {
   daily: "First session of the day. Never legendary.",
-  standard: "One per Training Level and full quest week.",
+  standard: "One per Training Level, full quest week and beaten boss.",
   rankup: "One per new rank. Mostly epic and legendary.",
   holdbox: "One per day you open the app. Holds only."
 };
@@ -16020,7 +16571,7 @@ const Fold = ({ title, note, color, open, onToggle, children }) => /* @__PURE__ 
 const chestsWaiting = (data, bw) => {
   const earned = {
     daily: new Set((data.sessions || []).map((s) => s.date)).size,
-    standard: trainingLevelFromXP(trainingXPBreakdown(data, bw).total) - 1 + fullyCompletedQuestWeeks(data, bw),
+    standard: trainingLevelFromXP(trainingXPBreakdown(data, bw).total) - 1 + fullyCompletedQuestWeeks(data, bw) + bossesBeaten(data, bw),
     rankup: totalRankUpEvents(data, bw),
     holdbox: (data.loginDates || []).length
   };
@@ -16028,12 +16579,6 @@ const chestsWaiting = (data, bw) => {
   const count = Object.values(byTier).reduce((a, b) => a + b);
   const bestTier = ["rankup", "standard", "holdbox", "daily"].find((key) => byTier[key] > 0);
   return { byTier, bestTier, best: bestTier ? { tier: CHEST_TIERS[bestTier], count } : null };
-};
-const questsThisWeek = (data, bw) => {
-  const week = weekKeyOf(today());
-  const record = (data.quests || []).find((r) => r.weekKey === week);
-  const all = (record?.questIds || []).map((id) => QUEST_POOL.find((q) => q.id === id)).filter(Boolean);
-  return { all, done: all.filter((q) => q.check(data, bw, week)) };
 };
 function ProfileTab({ data, bw, persist }) {
   const earnedSet = new Set(TITLES.filter((t) => t.check(data, bw)).map((t) => t.id));
@@ -16112,17 +16657,6 @@ function ProfileTab({ data, bw, persist }) {
       profile: { ...prev.profile, equippedTitleId: prev.profile.equippedTitleId === id ? null : id }
     }));
   };
-  const toggleGymAccess = () => {
-    persist((prev) => ({ ...prev, profile: { ...prev.profile, gymAccess: !prev.profile.gymAccess } }));
-  };
-  const currentWeek = weekKeyOf(today());
-  const questRecords = data.quests || [];
-  const { all: thisWeekQuests, done: completedThisWeek } = questsThisWeek(data, bw);
-  const pastWeeks = questRecords.filter((r) => r.weekKey !== currentWeek).sort((a, b) => weekOrder(b.weekKey) - weekOrder(a.weekKey)).slice(0, 4).map((r) => {
-    const defs = r.questIds.map((id) => QUEST_POOL.find((q) => q.id === id)).filter(Boolean);
-    const done = defs.filter((q) => q.check(data, bw, r.weekKey)).length;
-    return { weekKey: r.weekKey, done, total: defs.length };
-  });
   const [chestPick, setChestPick] = useState(null);
   const chestKey = chestPick || bestTier || "daily";
   const chestTier = CHEST_TIERS[chestKey];
@@ -16155,50 +16689,7 @@ function ProfileTab({ data, bw, persist }) {
         goTo(chestsRef);
       }
     }
-  ), /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: C.green }, /* @__PURE__ */ React.createElement(PanelHead, { title: "WEEKLY QUESTS", note: `${completedThisWeek.length}/${thisWeekQuests.length}`, color: C.green }), /* @__PURE__ */ React.createElement(
-    XPBar,
-    {
-      pct: thisWeekQuests.length ? completedThisWeek.length / thisWeekQuests.length : 0,
-      color: C.green,
-      segments: 5
-    }
-  ), /* @__PURE__ */ React.createElement("div", { style: { marginTop: 12, display: "grid", gap: 6 } }, thisWeekQuests.map((q) => {
-    const done = completedThisWeek.includes(q);
-    return /* @__PURE__ */ React.createElement(
-      "div",
-      {
-        key: q.id,
-        style: {
-          display: "flex",
-          alignItems: "center",
-          gap: 10,
-          padding: "8px 10px",
-          background: C.bgDeep,
-          borderLeft: `4px solid ${done ? C.green : C.panelHi}`
-        }
-      },
-      /* @__PURE__ */ React.createElement(
-        "span",
-        {
-          "aria-label": done ? "Done" : "To do",
-          style: {
-            ...pixelFont(9, C.bgDeep),
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            width: 16,
-            height: 16,
-            flexShrink: 0,
-            background: done ? C.green : "transparent",
-            border: `2px solid ${done ? C.green : C.boneDim}`
-          }
-        },
-        done ? "\u2713" : ""
-      ),
-      /* @__PURE__ */ React.createElement("span", { style: { ...textFont(18, done ? C.boneDim : C.bone), lineHeight: 1.05, flex: 1 } }, q.text),
-      /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(8, done ? C.green : C.gold), whiteSpace: "nowrap" } }, "+", q.xp)
-    );
-  })), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginTop: 12 } }, /* @__PURE__ */ React.createElement("span", { style: { ...textFont(16, C.boneDim), lineHeight: 1.05 } }, data.profile.gymAccess ? "Gym quests are on." : "Gym quests are off: hangboard and weights only."), /* @__PURE__ */ React.createElement(Btn, { onClick: toggleGymAccess, color: data.profile.gymAccess ? C.panelHi : C.green, small: true }, data.profile.gymAccess ? "No gym for now" : "I'm back in the gym")), pastWeeks.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: "2px 14px", marginTop: 10, ...textFont(16, C.boneDim) } }, pastWeeks.map((w) => /* @__PURE__ */ React.createElement("span", { key: w.weekKey }, "Week ", w.weekKey.split("-")[1], ": ", w.done, "/", w.total)))), /* @__PURE__ */ React.createElement("div", { ref: chestsRef }, /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: C.gold }, /* @__PURE__ */ React.createElement(PanelHead, { title: "CHESTS", note: waiting ? `${waiting} waiting` : "all opened", color: C.gold }), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6, marginBottom: 12 } }, ["daily", "standard", "rankup", "holdbox"].map((key) => {
+  ), /* @__PURE__ */ React.createElement("div", { ref: chestsRef }, /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: C.gold }, /* @__PURE__ */ React.createElement(PanelHead, { title: "CHESTS", note: waiting ? `${waiting} waiting` : "all opened", color: C.gold }), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6, marginBottom: 12 } }, ["daily", "standard", "rankup", "holdbox"].map((key) => {
     const tier = CHEST_TIERS[key];
     const left = unopenedByTier[key];
     const picked = key === chestKey;
@@ -16368,10 +16859,6 @@ function StatsTab({ data, bw, persist }) {
       persist((prev) => ({ ...prev, profile: { ...prev.profile, bodyweight: v } }));
     }
   };
-  const addEntry = (scaleKey, vals, hand, date, note) => {
-    const entry = { id: uid(), scale: scaleKey, date, hand: hand || "", note: note || "", ...vals };
-    persist((prev) => ({ ...prev, entries: [...prev.entries, entry] }));
-  };
   const delEntry = (id) => {
     persist((prev) => ({ ...prev, entries: prev.entries.filter((e) => e.id !== id) }));
   };
@@ -16383,7 +16870,10 @@ function StatsTab({ data, bw, persist }) {
       value: bwEdit,
       onChange: (e) => setBwEdit(e.target.value)
     }
-  ), /* @__PURE__ */ React.createElement(Btn, { onClick: saveBw, color: C.cyan, small: true }, "SET"))), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: "'VT323', monospace", fontSize: 16, color: C.boneDim } }, "Every % below is calculated against this number.")), SCALE_ORDER.map((k) => /* @__PURE__ */ React.createElement(
+  ), /* @__PURE__ */ React.createElement(Btn, { onClick: saveBw, color: C.cyan, small: true }, "SET"))), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: "'VT323', monospace", fontSize: 16, color: C.boneDim } }, "Every % below is calculated against this number.")), [
+    ["IN THE GYM", GYM_SCALES],
+    ["FINGERS", FINGER_SCALES]
+  ].map(([title, scales]) => /* @__PURE__ */ React.createElement("div", { key: title }, /* @__PURE__ */ React.createElement("h2", { style: { ...pixelFont(10, C.boneDim), margin: "22px 2px 12px" } }, title), scales.map((k) => /* @__PURE__ */ React.createElement(
     ScaleCard,
     {
       key: k,
@@ -16392,17 +16882,60 @@ function StatsTab({ data, bw, persist }) {
       bw,
       open: open === k,
       onToggle: () => setOpen(open === k ? null : k),
-      onAdd: addEntry,
+      onAdd: (entry) => persist((prev) => ({ ...prev, entries: [...prev.entries, entry] })),
       onDelete: delEntry
     }
-  )));
+  )))));
 }
-function ScaleCard({ scale, entries, bw, open, onToggle, onAdd, onDelete }) {
-  const [adding, setAdding] = useState(false);
+function EntryForm({ scale, onSave, onCancel }) {
   const [vals, setVals] = useState({});
   const [hand, setHand] = useState("R");
   const [date, setDate] = useState(today());
   const [note, setNote] = useState("");
+  const parsed = Object.fromEntries(scale.fields.map((f) => [f.id, parseFloat(vals[f.id])]));
+  const isOk = scale.fields.every((f) => !isNaN(parsed[f.id]) && (f.max == null || parsed[f.id] >= 0 && parsed[f.id] <= f.max));
+  const submit = () => {
+    if (isOk) onSave({ id: uid(), scale: scale.key, date, hand: scale.hasHand ? hand : "", note, ...parsed });
+  };
+  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 12, background: C.bgDeep } }, scale.fields.map((f) => /* @__PURE__ */ React.createElement(Field, { key: f.id, label: f.label }, f.options ? /* @__PURE__ */ React.createElement("select", { style: inputStyle, "aria-label": f.label, value: vals[f.id] ?? "", onChange: (e) => setVals({ ...vals, [f.id]: e.target.value }) }, /* @__PURE__ */ React.createElement("option", { value: "" }, "Pick one"), f.options.map(([value, label2]) => /* @__PURE__ */ React.createElement("option", { key: value, value }, label2))) : /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      style: inputStyle,
+      "aria-label": f.label,
+      inputMode: "decimal",
+      step: f.step,
+      value: vals[f.id] ?? "",
+      onChange: (e) => setVals({ ...vals, [f.id]: e.target.value })
+    }
+  ))), scale.hasHand && /* @__PURE__ */ React.createElement(Field, { label: "HAND" }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8 } }, ["R", "L"].map((h) => /* @__PURE__ */ React.createElement(
+    Btn,
+    {
+      key: h,
+      small: true,
+      color: hand === h ? scale.color : C.panelHi,
+      onClick: () => setHand(h)
+    },
+    h === "R" ? "RIGHT" : "LEFT"
+  )))), /* @__PURE__ */ React.createElement(Field, { label: "DATE" }, /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      type: "date",
+      style: inputStyle,
+      value: date,
+      onChange: (e) => setDate(e.target.value)
+    }
+  )), /* @__PURE__ */ React.createElement(Field, { label: "NOTE (readiness, conditions...)" }, /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      style: inputStyle,
+      value: note,
+      onChange: (e) => setNote(e.target.value),
+      placeholder: "e.g. 7/10 readiness, tendons fine"
+    }
+  )), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 4 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: submit, color: scale.color, small: true }, "Save"), /* @__PURE__ */ React.createElement(Btn, { onClick: onCancel, color: C.panelHi, small: true }, "Cancel")));
+}
+function ScaleCard({ scale, entries, bw, open, onToggle, onAdd, onDelete }) {
+  const [adding, setAdding] = useState(false);
   const mine = entries.filter((e) => e.scale === scale.key).sort((a, b) => a.date < b.date ? 1 : -1);
   const isSplit = !!scale.splitByHand;
   const best = bestFor(entries, scale, bw);
@@ -16410,7 +16943,7 @@ function ScaleCard({ scale, entries, bw, open, onToggle, onAdd, onDelete }) {
   const ti = bestMetric != null ? tierIndex(scale, bestMetric) : 0;
   const tier = scale.tiers[ti];
   const next = scale.tiers[ti + 1];
-  const pct = next && bestMetric != null ? (bestMetric - tier.min) / (next.min - tier.min) : bestMetric != null ? 1 : 0;
+  const pct = scale.isGrade ? ti / (scale.tiers.length - 1) : next && bestMetric != null ? (bestMetric - tier.min) / (next.min - tier.min) : bestMetric != null ? 1 : 0;
   const bestR = isSplit ? bestForHand(entries, scale, bw, "R") : null;
   const bestL = isSplit ? bestForHand(entries, scale, bw, "L") : null;
   const metricR = bestR ? scale.metric(bestR, bw) : null;
@@ -16418,20 +16951,6 @@ function ScaleCard({ scale, entries, bw, open, onToggle, onAdd, onDelete }) {
   const tiR = metricR != null ? tierIndex(scale, metricR) : null;
   const tiL = metricL != null ? tierIndex(scale, metricL) : null;
   const maxTi = isSplit ? Math.max(tiR ?? -1, tiL ?? -1) : ti;
-  const submit = () => {
-    const parsed = {};
-    let ok = true;
-    scale.fields.forEach((f) => {
-      const v = parseFloat(vals[f.id]);
-      if (isNaN(v)) ok = false;
-      parsed[f.id] = v;
-    });
-    if (!ok) return;
-    onAdd(scale.key, parsed, scale.hasHand ? hand : "", date, note);
-    setVals({});
-    setNote("");
-    setAdding(false);
-  };
   return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: open ? scale.color : null }, /* @__PURE__ */ React.createElement(
     "div",
     {
@@ -16497,7 +17016,7 @@ function ScaleCard({ scale, entries, bw, open, onToggle, onAdd, onDelete }) {
       }
     },
     tier.name
-  ), /* @__PURE__ */ React.createElement("span", { style: { fontFamily: "'VT323', monospace", fontSize: 26, color: C.bone } }, scale.fmt(bestMetric)), /* @__PURE__ */ React.createElement("span", { style: { fontFamily: "'VT323', monospace", fontSize: 16, color: C.boneDim } }, "best \xB7 ", scale.metricLabel.toLowerCase())), /* @__PURE__ */ React.createElement("div", { style: { marginTop: 12 } }, /* @__PURE__ */ React.createElement(XPBar, { pct, color: scale.color, segments: 18 }), /* @__PURE__ */ React.createElement(
+  ), !scale.isGrade && /* @__PURE__ */ React.createElement("span", { style: { fontFamily: "'VT323', monospace", fontSize: 26, color: C.bone } }, scale.fmt(bestMetric)), /* @__PURE__ */ React.createElement("span", { style: { fontFamily: "'VT323', monospace", fontSize: 16, color: C.boneDim } }, "best \xB7 ", scale.metricLabel.toLowerCase())), /* @__PURE__ */ React.createElement("div", { style: { marginTop: 12 } }, /* @__PURE__ */ React.createElement(XPBar, { pct, color: scale.color, segments: 18 }), /* @__PURE__ */ React.createElement(
     "div",
     {
       style: {
@@ -16507,8 +17026,8 @@ function ScaleCard({ scale, entries, bw, open, onToggle, onAdd, onDelete }) {
         marginTop: 6
       }
     },
-    next ? `${scale.fmt(next.min - bestMetric)} to ${next.name}` : "Ladder maxed. Nothing above this."
-  )))), open && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 18 } }, /* @__PURE__ */ React.createElement(
+    next ? `${(scale.gap || scale.fmt)(next.min - bestMetric)} to ${next.name}` : "Ladder maxed. Nothing above this."
+  )))), open && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 18 } }, scale.how && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(18, C.bone), lineHeight: 1.25, marginBottom: 12 } }, scale.how), /* @__PURE__ */ React.createElement(
     "div",
     {
       style: {
@@ -16593,41 +17112,17 @@ function ScaleCard({ scale, entries, bw, open, onToggle, onAdd, onDelete }) {
         t.min > 0 ? scale.fmt(t.min) : "\u2014"
       )
     );
-  })), !adding ? /* @__PURE__ */ React.createElement(Btn, { onClick: () => setAdding(true), color: scale.color, full: true }, "+ Log entry") : /* @__PURE__ */ React.createElement(Panel, { style: { padding: 12, background: C.bgDeep } }, scale.fields.map((f) => /* @__PURE__ */ React.createElement(Field, { key: f.id, label: f.label }, /* @__PURE__ */ React.createElement(
-    "input",
+  })), !adding ? /* @__PURE__ */ React.createElement(Btn, { onClick: () => setAdding(true), color: scale.color, full: true }, "+ Log entry") : /* @__PURE__ */ React.createElement(
+    EntryForm,
     {
-      style: inputStyle,
-      inputMode: "decimal",
-      step: f.step,
-      value: vals[f.id] ?? "",
-      onChange: (e) => setVals({ ...vals, [f.id]: e.target.value })
+      scale,
+      onSave: (entry) => {
+        onAdd(entry);
+        setAdding(false);
+      },
+      onCancel: () => setAdding(false)
     }
-  ))), scale.hasHand && /* @__PURE__ */ React.createElement(Field, { label: "HAND" }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8 } }, ["R", "L"].map((h) => /* @__PURE__ */ React.createElement(
-    Btn,
-    {
-      key: h,
-      small: true,
-      color: hand === h ? scale.color : C.panelHi,
-      onClick: () => setHand(h)
-    },
-    h === "R" ? "RIGHT" : "LEFT"
-  )))), /* @__PURE__ */ React.createElement(Field, { label: "DATE" }, /* @__PURE__ */ React.createElement(
-    "input",
-    {
-      type: "date",
-      style: inputStyle,
-      value: date,
-      onChange: (e) => setDate(e.target.value)
-    }
-  )), /* @__PURE__ */ React.createElement(Field, { label: "NOTE (readiness, conditions...)" }, /* @__PURE__ */ React.createElement(
-    "input",
-    {
-      style: inputStyle,
-      value: note,
-      onChange: (e) => setNote(e.target.value),
-      placeholder: "e.g. 7/10 readiness, tendons fine"
-    }
-  )), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 4 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: submit, color: scale.color, small: true }, "Save"), /* @__PURE__ */ React.createElement(Btn, { onClick: () => setAdding(false), color: C.panelHi, small: true }, "Cancel"))), mine.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 16 } }, /* @__PURE__ */ React.createElement(
+  ), mine.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 16 } }, /* @__PURE__ */ React.createElement(
     "div",
     {
       style: {
@@ -16697,6 +17192,31 @@ function ScaleCard({ scale, entries, bw, open, onToggle, onAdd, onDelete }) {
   }))));
 }
 const GRACE_SECONDS = 5;
+const useWakeLock = (active) => {
+  useEffect(() => {
+    if (!active || !navigator.wakeLock) return;
+    let lock = null;
+    let stopped = false;
+    const acquire = async () => {
+      if (document.hidden || lock && !lock.released) return;
+      try {
+        const next = await navigator.wakeLock.request("screen");
+        if (stopped) next.release().catch(() => {
+        });
+        else lock = next;
+      } catch {
+      }
+    };
+    acquire();
+    document.addEventListener("visibilitychange", acquire);
+    return () => {
+      stopped = true;
+      document.removeEventListener("visibilitychange", acquire);
+      if (lock) lock.release().catch(() => {
+      });
+    };
+  }, [active]);
+};
 function TimerTab() {
   const [work, setWork] = useState(7);
   const [rest, setRest] = useState(3);
@@ -16812,29 +17332,7 @@ function TimerTab() {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [running, left, phase, rep, set, reps, sets, work, rest, betweenSets, beep]);
-  useEffect(() => {
-    if (!running || !navigator.wakeLock) return;
-    let lock = null;
-    let stopped = false;
-    const acquire = async () => {
-      if (document.hidden || lock && !lock.released) return;
-      try {
-        const next = await navigator.wakeLock.request("screen");
-        if (stopped) next.release().catch(() => {
-        });
-        else lock = next;
-      } catch {
-      }
-    };
-    acquire();
-    document.addEventListener("visibilitychange", acquire);
-    return () => {
-      stopped = true;
-      document.removeEventListener("visibilitychange", acquire);
-      if (lock) lock.release().catch(() => {
-      });
-    };
-  }, [running]);
+  useWakeLock(running);
   const phaseColor = phase === "grace" ? C.red : phase === "hang" ? C.magenta : phase === "rest" ? C.cyan : phase === "setrest" ? C.gold : C.boneDim;
   const phaseLabel = phase === "grace" ? "GET READY" : phase === "hang" ? "HANG" : phase === "rest" ? "REST" : phase === "setrest" ? "SET REST" : phase === "done" ? "DONE" : "READY";
   const phaseTotal = phase === "grace" ? GRACE_SECONDS : phase === "hang" ? work : phase === "rest" ? rest : phase === "setrest" ? betweenSets : 0;
@@ -16994,21 +17492,38 @@ const formatDayHeader = (dateStr) => {
   return d.toLocaleDateString(void 0, { weekday: "short", month: "short", day: "numeric" }).toUpperCase();
 };
 const LOG_DAYS_PER_PAGE = 5;
-function LogTab({ data, persist }) {
+const sessionSummary = (s) => {
+  const tops = topsOf(s);
+  const best = Math.max(-1, ...(s.climbs || []).filter(isTop).map((c) => c.g));
+  return [
+    s.plan && GYM_PLANS[s.plan]?.name.toLowerCase(),
+    s.sets && s.reps && `${s.sets}\xD7${s.reps}`,
+    s.load,
+    s.minutes && `${s.minutes} min`,
+    tops > 0 && `${tops} sent`,
+    best >= 0 && `best V${best}`
+  ].filter(Boolean);
+};
+function LogTab({ data, persist, onGym }) {
   const [form, setForm] = useState({
     date: today(),
     type: "MAX HANGS",
     sets: "",
     reps: "",
     load: "",
+    minutes: "",
+    sent: "",
     readiness: 7,
     note: ""
   });
+  const isGym = isGymSession(form);
+  const isRest = form.type === "REST";
   const [page, setPage] = useState(0);
   const add = () => {
-    const s = { id: uid(), ...form };
+    const { sets, reps, load, minutes, sent, ...rest } = form;
+    const s = { id: uid(), ...rest, ...isRest ? {} : isGym ? { minutes, sent } : { sets, reps, load } };
     persist((prev) => ({ ...prev, sessions: [s, ...prev.sessions] }));
-    setForm({ ...form, sets: "", reps: "", load: "", note: "" });
+    setForm({ ...form, sets: "", reps: "", load: "", minutes: "", sent: "", note: "" });
     setPage(0);
   };
   const del = (id) => persist((prev) => ({ ...prev, sessions: prev.sessions.filter((s) => s.id !== id) }));
@@ -17021,7 +17536,17 @@ function LogTab({ data, persist }) {
   const pageCount = Math.max(1, Math.ceil(dates.length / LOG_DAYS_PER_PAGE));
   const safePage = Math.min(page, pageCount - 1);
   const pageDates = dates.slice(safePage * LOG_DAYS_PER_PAGE, safePage * LOG_DAYS_PER_PAGE + LOG_DAYS_PER_PAGE);
-  return /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 } }, /* @__PURE__ */ React.createElement(
+  return /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      className: "cq-btn",
+      onClick: onGym,
+      style: { ...menuPanel, background: C.panel, borderColor: C.magenta, width: "100%", display: "flex", alignItems: "center", gap: 12, padding: 12, marginBottom: 14, cursor: "pointer", textAlign: "left" }
+    },
+    /* @__PURE__ */ React.createElement(MenuIcon, { name: "power", color: C.magenta }),
+    /* @__PURE__ */ React.createElement("span", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.magenta), display: "block", marginBottom: 6 } }, data.gymSession ? "SESSION RUNNING" : "AT THE GYM?"), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(17, C.boneDim), lineHeight: 1.05, display: "block" } }, data.gymSession ? "Go back to your gym session." : "Start a guided gym session. It logs itself when you finish.")),
+    /* @__PURE__ */ React.createElement("span", { style: pixelFont(10, C.bone) }, "\u25B6")
+  ), /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 } }, /* @__PURE__ */ React.createElement(
     "div",
     {
       style: {
@@ -17049,23 +17574,13 @@ function LogTab({ data, persist }) {
       value: form.date,
       onChange: (e) => setForm({ ...form, date: e.target.value })
     }
-  )), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 } }, /* @__PURE__ */ React.createElement(Field, { label: "SETS" }, /* @__PURE__ */ React.createElement(
-    "input",
-    {
-      style: inputStyle,
-      inputMode: "numeric",
-      value: form.sets,
-      onChange: (e) => setForm({ ...form, sets: e.target.value })
-    }
-  )), /* @__PURE__ */ React.createElement(Field, { label: "REPS / SET" }, /* @__PURE__ */ React.createElement(
-    "input",
-    {
-      style: inputStyle,
-      inputMode: "numeric",
-      value: form.reps,
-      onChange: (e) => setForm({ ...form, reps: e.target.value })
-    }
-  ))), /* @__PURE__ */ React.createElement(Field, { label: "LOAD" }, /* @__PURE__ */ React.createElement(
+  )), !isRest && /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 } }, (isGym ? [
+    ["minutes", "MINUTES"],
+    ["sent", "CLIMBS SENT"]
+  ] : [
+    ["sets", "SETS"],
+    ["reps", "REPS / SET"]
+  ]).map(([key, label2]) => /* @__PURE__ */ React.createElement(Field, { key, label: label2 }, /* @__PURE__ */ React.createElement("input", { style: inputStyle, inputMode: "numeric", value: form[key], onChange: (e) => setForm({ ...form, [key]: e.target.value }) })))), !isRest && !isGym && /* @__PURE__ */ React.createElement(Field, { label: "LOAD" }, /* @__PURE__ */ React.createElement(
     "input",
     {
       style: inputStyle,
@@ -17114,9 +17629,7 @@ function LogTab({ data, persist }) {
     },
     formatDayHeader(date)
   ), grouped[date].map((s, i) => {
-    const parts = [];
-    if (s.sets && s.reps) parts.push(`${s.sets}\xD7${s.reps}`);
-    if (s.load) parts.push(s.load);
+    const parts = sessionSummary(s);
     return /* @__PURE__ */ React.createElement(
       "div",
       {
