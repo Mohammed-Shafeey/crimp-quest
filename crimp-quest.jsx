@@ -361,7 +361,8 @@ const HOLD_SIZES = [
   [20, "S"],
   [35, "M"],
   [55, "L"],
-  [Infinity, "XL"],
+  [80, "XL"],
+  [Infinity, "XXL"],
 ];
 const holdSize = (item) => {
   if (!item?.image || !(item.slot || "wall").startsWith("wall")) return null;
@@ -1890,7 +1891,7 @@ for (const [setId, set] of Object.entries(SCULPTED_SETS)) {
 }
 
 /* --------------------------- GYM HOLDS ------------------------------ */
-/* The single holds, 80 plus the legendary macros: shapes you find in any climbing gym. A shape has no
+/* The single holds, 80 plus the legendary macros (volumes are further down): shapes you find in any climbing gym. A shape has no
    color of its own. Each copy gets one of HOLD_COLORS when it is found or
    bought (see fromCatalog), saved on the item as `color`. */
 const HOLD_COLORS = {
@@ -3594,10 +3595,12 @@ const NO_COLOR = "grey"; // how a shape looks in lists of shapes, where it has n
 const DARK_MARK = [20, 18, 24];
 const LOGO_WHITE = [250, 250, 252];
 const STEEL = [168, 174, 186];
+const NUT_ON_BLACK = [4, 4, 7];
 /* What a painted mark looks like on a hold of some color. Dark holes don't
    show on black, so there it's the steel of the screws you see. */
 const markColor = (mark, paint) => {
-  if (mark === "logo") return paint === "yellow" ? DARK_MARK : LOGO_WHITE;
+  if (mark === "logo") return paint === "yellow" || paint === "white" ? DARK_MARK : LOGO_WHITE;
+  if (mark === "nut") return paint === "black" ? NUT_ON_BLACK : DARK_MARK;
   return paint === "black" ? STEEL : DARK_MARK;
 };
 /* Marks bigger than one pixel, drawn at the size they look from across the gym. */
@@ -3605,6 +3608,10 @@ const STAMPS = {
   bolt: ["##", "##"],
   cheeta: ["##.#.....#.", "#..##.##.##", "##.##.##.##"],
   flathold: [".##.", "####", "#.##", ".##."],
+  aix: [".##.#.#.#", "#.#.#..#.", ".##.#.#.#"],
+  supr: ["###.#.#.###.###", "#...#.#.#.#.#.#", "###.#.#.###.##.", "..#.#.#.#...#.#", "###.###.#...#.#"],
+  curl: ["##.##", "#.#.#", ".#.#."],
+  delta: ["#####", ".#.#.", "..#.."],
 };
 const BOLT_FROM_CM = 12; // on smaller holds a bolt hole is just noise
 /* Pulls the mesh's rim onto the true outline, so curves don't come out as
@@ -3701,6 +3708,335 @@ for (const [rarity, shapes] of Object.entries(GYM_HOLDS)) {
   });
 }
 
+/* ---------------------------- VOLUMES ------------------------------- */
+/* Big hollow shapes that get screwed to the wall, for other holds to go on
+   (see seatOn). Most are plywood boxes with flat faces. Those are given as
+   `hulls`: corners in cm, [x, y] for one on the wall and [x, y, z] for one
+   off it, with the faces stretched tightly over them. Round ones have a
+   `height` like the holds above, and a `size` in cm.
+   - accent: which part has the second color, `paint2`. For faces a test of
+     { n: the way it faces, c: its middle }, for round ones of (x, y).
+   - slick: that part is glossy instead of grippy
+   - logo: [maker, x, y, turn], in the same units as the shape
+   - own: the only one of its kind, so its name goes without a color */
+const EXTRA_PAINTS = {
+  wood: { name: "Birch", ramp: ["#4a2f16", "#8a6236", "#b48a55", "#d0a970", "#e3c28c", "#efd6a8", "#fbefd2"] },
+  aqua: { name: "Aqua", ramp: ["#0f3b3a", "#1f6a66", "#36938c", "#4fb0a7", "#6cc8bd", "#93dcd2", "#d3f5ee"] },
+  sky: { name: "Sky Blue", ramp: ["#05304a", "#0a5478", "#0f7ba6", "#1a9ac6", "#38b4dc", "#77d0ec", "#cdf0fb"] },
+};
+const VOLUME_COLORS = ["wood", ...Object.keys(HOLD_COLORS)];
+const ringOf = (count, radius, turn = 90, z) => ring(count, radius, 0, 0, turn).map((p) => (z ? [...p, z] : p));
+/* The same corners, turned about the middle by `degrees`. */
+const turnedHull = (hull, degrees) =>
+  hull.map(([x, y, ...z]) => [...spun(x, y, -degrees), ...z]);
+const VOLUMES = {
+  common: {
+    small_pyramid: { name: "Small Pyramid", hulls: [[[-18, -15], [18, -15], [0, 16], [0, -4, 15]]] },
+    flat_pyramid: { name: "Flat Pyramid", hulls: [[[-17, -14], [17, -14], [3, 15], [2, -4, 7]]] },
+    small_wedge: { name: "Small Wedge", hulls: [[[-16, -12], [16, -12], [16, 12], [-16, 12], [-15, 9, 12], [15, 9, 12]]] },
+    small_ramp: { name: "Small Ramp", hulls: [[[-21, -12], [20, -12], [20, 13], [14, -2, 13]]] },
+    small_prism: { name: "Small Prism", hulls: [[[-19, -10], [19, -10], [19, 10], [-19, 10], [-14, 0, 12], [14, 0, 12]]] },
+    small_kite: { name: "Small Kite", hulls: [[[0, -21], [-14, 5], [0, 17], [14, 5], [0, 4, 10]]] },
+    small_block: { name: "Small Block", hulls: [[[-15, -15], [15, -15], [15, 15], [-15, 15], [-11, -11, 9], [11, -11, 9], [11, 11, 9], [-11, 11, 9]]] },
+    small_trapeze: { name: "Small Trapeze", hulls: [[[-20, -11], [20, -11], [11, 12], [-11, 12], [-12, -3, 11], [12, -3, 11]]] },
+  },
+  rare: {
+    pentagon: { name: "Pentagon", hulls: [[...ringOf(5, 29), [0, 0, 14]]] },
+    tall_pyramid: { name: "Tall Pyramid", hulls: [[[-31, -26], [31, -26], [0, 28], [0, -8, 28]]] },
+    long_wedge: { name: "Long Wedge", hulls: [[[-33, -13], [33, -13], [33, 13], [-33, 13], [-31, 9, 15], [31, 9, 15]]] },
+    leaning_pyramid: { name: "Leaning Pyramid", hulls: [[[-30, -24], [30, -26], [8, 27], [15, -4, 19]]] },
+    prism: { name: "Prism", hulls: [[[-30, -17], [30, -17], [30, 17], [-30, 17], [-24, 2, 18], [24, 2, 18]]] },
+    diamond: { name: "Diamond", hulls: [[[-31, 0], [0, -20], [31, 0], [0, 20], [-8, 0, 15], [8, 0, 15]]] },
+    table: { name: "Table", hulls: [[[-26, -22], [26, -22], [26, 22], [-26, 22], [-20, -15, 13], [20, -15, 13], [20, 17, 13], [-20, 17, 13]]] },
+    half_hexagon: { name: "Half Hexagon", hulls: [[[-32, -14], [32, -14], [17, 15], [-17, 15], [-13, -5, 16], [13, -5, 16]]] },
+  },
+  epic: {
+    spike: { name: "Spike", hulls: [[[-47, -14], [40, -19], [47, 18], [26, 0, 17]]] },
+    hexagon: { name: "Hexagon", hulls: [[...ringOf(6, 42, 0), ...ringOf(6, 23, 0, 17)]] },
+    big_pyramid: { name: "Big Pyramid", hulls: [[[-45, -38], [45, -38], [0, 40], [0, -12, 27]]] },
+    long_fin: { name: "Long Fin", hulls: [[[-49, -10], [30, -15], [49, -4], [34, 14], [-49, -4], [22, -3, 21], [36, -2, 18]]] },
+    flint: {
+      name: "Flint",
+      hulls: [[[-45, -12], [-22, -29], [28, -26], [45, -2], [30, 25], [-12, 30], [-24, -8, 13], [14, -13, 17], [22, 6, 17], [-8, 15, 14]]],
+    },
+    ring: {
+      name: "Ring",
+      hulls: [0, 60, 120, 180, 240, 300].map((turn) =>
+        turnedHull([[-27, 45], [27, 45], [-12, 20.5], [12, 20.5], [-19, 32, 15], [19, 32, 15]], turn)
+      ),
+    },
+    star: {
+      name: "Three Point Star",
+      hulls: [0, 120, 240].map((turn) => turnedHull([[0, 52], [-10, 6], [10, 6], [0, -3], [0, 2, 17]], turn)),
+    },
+    dome: { name: "Dome", size: 78, height: (x, y) => (disc(x, y, 1) < 0 ? 0.03 + 0.56 * (1 - x * x - y * y) ** 0.75 : 0) },
+  },
+  // Seen on the walls of the 2026 World Climbing Series, in the colors they had there.
+  legendary: {
+    // Bern: a big soft boulder with black brush strokes all over
+    tiger: {
+      name: "Tiger",
+      own: true,
+      size: 108,
+      cells: 92,
+      height: stone(
+        [
+          [-0.72, -0.5],
+          [-0.98, -0.02],
+          [-0.8, 0.44],
+          [-0.3, 0.66],
+          [0.12, 0.62],
+          [0.6, 0.72],
+          [0.96, 0.28],
+          [0.9, -0.24],
+          [0.52, -0.66],
+          [-0.1, -0.74],
+        ],
+        0.56,
+        0.52,
+        (h, x, y) => h - 0.17 * Math.exp(-(((x - 0.1 - 0.35 * y) / 0.2) ** 2)) * smoothstep(-0.5, 0.35, y)
+      ),
+      colors: ["white"],
+      paint2: "black",
+      accent: (x, y) => {
+        // Rows of strokes that follow the bulges, each its own length and weight.
+        const across = (0.86 * y + 0.4 * x + 0.13 * Math.sin(2.6 * x + 0.6)) * 6.6;
+        const row = Math.floor(across);
+        const chance = (n) => Math.abs(Math.sin(row * 12.9898 + n * 78.233) * 43758.5453) % 1;
+        const along = (x - 0.45 * y) * 1.7 + chance(0) * 3;
+        const n = Math.floor(along);
+        const t = along - n;
+        const heavy = 0.16 + 0.22 * chance(n + 1);
+        const long = 0.6 + 0.3 * chance(n + 7);
+        return t < long && Math.abs(across - row - 0.5) < heavy * Math.sqrt(Math.sin((Math.PI * t) / long));
+      },
+      screws: [[-0.62, -0.4], [-0.82, 0.2], [0, 0.55], [0.8, 0.3], [0.4, -0.58]],
+    },
+    // Prague: a round volume with a white, hollowed-out crescent
+    blue_moon: {
+      name: "Blue Moon",
+      own: true,
+      size: 94,
+      cells: 64,
+      height: (x, y) => {
+        const bite = Math.hypot(x - 0.84, y - 0.66) - 0.62;
+        if (disc(x, y, 1) >= 0 || bite <= 0) return 0;
+        const cap = 0.03 + 0.5 * (1 - x * x - y * y) ** 0.8;
+        const crescent = Math.hypot(x - 0.5, y - 0.36) - 0.76;
+        return crescent < 0 ? Math.max(0.03, cap * (0.12 + 0.88 * smoothstep(-0.42, 0.02, crescent))) : cap;
+      },
+      colors: ["sky"],
+      paint2: "white",
+      accent: (x, y) => Math.hypot(x - 0.5, y - 0.36) < 0.76,
+      screws: [[-0.9, 0], [-0.6, -0.68], [0.2, -0.9], [-0.55, 0.72], [0.1, 0.9], [0.88, -0.3]],
+      logo: ["supr", -0.3, -0.56, 0],
+    },
+    // Bern: Cheeta's dual texture half ball, W.06.51
+    ball_dt: {
+      name: "Ball S1 DT",
+      own: true,
+      hulls: [
+        [
+          [-50, -25], [50, -25], [40, 6], [15, 25], [-15, 25], [-40, 6],
+          [-35, -18, 6], [35, -18, 6], [27, 2, 10], [10, 13, 11], [-10, 13, 11], [-27, 2, 10],
+        ],
+      ],
+      colors: ["yellow"],
+      paint2: "black",
+      slick: true,
+      accent: ({ n }) => n[2] < 0.88,
+      logo: ["cheeta", -8, -10, 0],
+    },
+    // Prague: AIX's Dragon
+    dragon: {
+      name: "Dragon",
+      hulls: [[[-60, -58], [60, -30], [30, 58], [-50, 60], [6, 8, 25], [22, 38, 15]]],
+      colors: ["aqua", "red"],
+      logo: ["aix", -42, 44, 0],
+    },
+    // Prague: the hand crack that settled the women's final
+    crack: {
+      name: "The Crack",
+      own: true,
+      hulls: [1, -1].map((side) =>
+        [[-54, -28], [-3, -46], [-3, 46], [-46, 46], [-5, -20, 17], [-5, 43, 17], [-38, 30, 9]].map(([x, ...rest]) => [x * side, ...rest])
+      ),
+      colors: ["aqua"],
+      paint2: "black",
+      slick: true,
+      accent: ({ n, c }) => n[1] < -0.35 || n[0] * -Math.sign(c[0]) > 0.8,
+      logo: ["aix", -40, -14, 90],
+    },
+    // Keqiao: bare birch with one big grippy face
+    birch_shield: {
+      name: "Birch Shield",
+      own: true,
+      hulls: [
+        [
+          [-55, -13], [10, 52], [36, 45], [47, 17], [44, -23], [16, -53],
+          ...[[-46, -12], [16, 42], [38, 30], [44, 15], [40, -14], [28, -20]].map(([x, y]) => [x, y, 8 + (x + 46) * 0.13]),
+        ],
+      ],
+      colors: ["wood"],
+      paint2: "grey",
+      accent: ({ n }) => n[2] > 0.97,
+      logo: ["curl", -12, -29, -25],
+    },
+    // Bern: a tall black blade, half matt and half mirror
+    monolith: {
+      name: "Monolith",
+      own: true,
+      hulls: [[[-8, -59], [12, -52], [17, 34], [8, 59], [-7, 59], [-17, 30], [0, -40, 21], [9, 24, 24], [-1, 44, 17]]],
+      colors: ["black"],
+      slick: true,
+      accent: ({ n, c }) => c[1] > 24 || n[0] > 0.5,
+      logo: ["delta", -9, 14, 0],
+    },
+    // Bern: Cheeta's Asymmetric Pyramid 4, W.05.04
+    asymmetric_pyramid: {
+      name: "Asymmetric Pyramid",
+      hulls: [[[-49, -36], [49, -40], [16, 41], [17, -2, 34]]],
+      colors: ["yellow", "black"],
+      logo: ["cheeta", -8, -29, 0],
+    },
+  },
+};
+for (const paint of Object.values(EXTRA_PAINTS)) paint.ramp = paint.ramp.map(hexToRgb);
+Object.assign(HOLD_COLORS, EXTRA_PAINTS);
+
+/* The faces stretched over a set of corners, seen from the front: corners by
+   number in order around each face, and the way it faces. */
+const facesOver = (corners) => {
+  const p = corners.map(([x, y, z = 0]) => [x, y, z]);
+  const faces = [];
+  const seen = new Set();
+  for (let i = 0; i < p.length; i++) {
+    for (let j = i + 1; j < p.length; j++) {
+      for (let l = j + 1; l < p.length; l++) {
+        let n = normalize(cross(sub(p[j], p[i]), sub(p[l], p[i])));
+        if (n[2] < 0) n = n.map((v) => -v);
+        if (n[2] < 0.02) continue;
+        const off = p.map((q) => dot(n, sub(q, p[i])));
+        if (off.some((d) => d > 0.01)) continue;
+        const on = off.map((d, m) => (d > -0.01 ? m : -1)).filter((m) => m >= 0);
+        if (seen.has(on.join())) continue;
+        seen.add(on.join());
+        const c = [0, 1, 2].map((axis) => on.reduce((sum, m) => sum + p[m][axis], 0) / on.length);
+        const around = (m) => Math.atan2(p[m][1] - c[1], p[m][0] - c[0]);
+        faces.push({ n, c, corners: on.sort((a, b) => around(a) - around(b)) });
+      }
+    }
+  }
+  return faces;
+};
+const NUT_GAP_CM = 17; // the threaded holes for bolting holds on
+const NUT_EDGE_CM = 6;
+const hullMesh = ({ hulls, accent, logo }) => {
+  const all = hulls.flat();
+  const [xs, ys] = [0, 1].map((axis) => all.map((q) => q[axis]));
+  const mid = [xs, ys].map((v) => (Math.min(...v) + Math.max(...v)) / 2);
+  const width = Math.max(...xs) - Math.min(...xs);
+  const height = Math.max(...ys) - Math.min(...ys);
+  const unit = Math.max(width, height) / 2;
+  const at = (x, y, z) => [(x - mid[0]) / unit, (y - mid[1]) / unit, z / unit];
+  const points = [];
+  const triangles = [];
+  const second = [];
+  const dots = [];
+  hulls.forEach((hull) => {
+    const first = points.length / 3;
+    hull.forEach(([x, y, z = 0]) => points.push(...at(x, y, z)));
+    const faces = facesOver(hull);
+    const plan = (face) => face.corners.map((m) => hull[m].slice(0, 2));
+    const heightOn = ({ n, c }, x, y) => c[2] - (n[0] * (x - c[0]) + n[1] * (y - c[1])) / n[2];
+    const put = (x, y, mark, ...stamp) => {
+      const face = faces.find((f) => insideOutline(plan(f), x, y));
+      if (face) dots.push([at(x, y, heightOn(face, x, y)), mark, ...stamp]);
+      return face;
+    };
+    faces.forEach((face) => {
+      for (let i = 2; i < face.corners.length; i++) {
+        triangles.push(first + face.corners[0], first + face.corners[i - 1], first + face.corners[i]);
+        second.push(accent?.(face) ? 1 : 0);
+      }
+      // Rows of holes, clear of the edges and the logo.
+      const outline = plan(face);
+      for (let v = -8; v <= 8; v++) {
+        for (let u = -8; u <= 8; u++) {
+          const x = face.c[0] + (u + (v % 2) / 2) * NUT_GAP_CM;
+          const y = face.c[1] + v * NUT_GAP_CM;
+          if (!insideOutline(outline, x, y) || nearestOnLine(outline, true, x, y)[0] < NUT_EDGE_CM * face.n[2]) continue;
+          if (logo && Math.hypot(x - logo[1], y - logo[2]) < 12) continue;
+          put(x, y, "nut");
+        }
+      }
+    });
+    // A screw in every corner that touches the wall.
+    const feet = hull.filter(([, , z]) => !z);
+    const c = [0, 1].map((axis) => feet.reduce((sum, q) => sum + q[axis], 0) / feet.length);
+    feet.forEach(([x, y]) => {
+      const l = Math.hypot(c[0] - x, c[1] - y);
+      const inset = Math.min(5, l * 0.3) / l;
+      put(x + (c[0] - x) * inset, y + (c[1] - y) * inset, "screw");
+    });
+    if (logo) put(logo[1], logo[2], "logo", STAMPS[logo[0]], logo[3]);
+  });
+  return {
+    points: Float32Array.from(points),
+    triangles: Uint16Array.from(triangles),
+    second: accent && Uint8Array.from(second),
+    width: width / unit,
+    height: height / unit,
+    dots,
+  };
+};
+const volumeMesh = (volume) =>
+  volume.hulls
+    ? hullMesh(volume)
+    : gymMesh({ ...volume, slick: volume.accent, details: { screws: volume.screws || [], logo: volume.logo } }, volume.cells);
+const cmAlong = ({ hulls, size }) =>
+  size || Math.max(...[0, 1].map((axis) => Math.max(...hulls.flat().map((q) => q[axis])) - Math.min(...hulls.flat().map((q) => q[axis]))));
+for (const [rarity, volumes] of Object.entries(VOLUMES)) {
+  for (const [key, volume] of Object.entries(volumes)) {
+    const id = `vol_${key}`;
+    const size = Math.round(cmAlong(volume));
+    const colors = volume.colors || VOLUME_COLORS;
+    let mesh = null;
+    HOLD_MODELS[id] = {
+      colored: true,
+      volume: true,
+      own: volume.own,
+      long: size,
+      gloss: 0.08,
+      slick: volume.slick,
+      paint2: volume.paint2,
+      colors,
+      get mesh() {
+        return (mesh = mesh || volumeMesh(volume));
+      },
+      iconMesh() {
+        return this.mesh;
+      },
+      get cm() {
+        return (size * this.mesh.width) / Math.max(this.mesh.width, this.mesh.height);
+      },
+    };
+    const px = Math.round(size / CM_PER_SPRITE_PX);
+    GEAR_CATALOG.wall[rarity].push({
+      id,
+      name: volume.name,
+      w: px,
+      h: px,
+      get image() {
+        return holdIcon(id, colors[0]);
+      },
+    });
+  }
+}
+const isVolume = (item) => !!HOLD_MODELS[item?.itemId || item?.holdId || item?.id]?.volume;
+/* What lists and filters sort an item under. Volumes are holds everywhere else. */
+const kindOf = (item) => (item.slot === "wall" && isVolume(item) ? "volume" : item.slot);
+
 /* The glossy part of a dual-texture hold: a deeper shade with a hard shine. */
 const slickRamp = ([outline, a, b, c, , , shine]) => [outline, outline, a, a, b, c, shine];
 
@@ -3718,7 +4054,8 @@ const holdModel = ({ itemId, color }) => {
   const key = `${itemId} ${paint}`;
   if (!coloredModels[key]) {
     const { ramp } = HOLD_COLORS[paint];
-    const second = model.slick ? { ramp: slickRamp(ramp) } : undefined;
+    const other = model.paint2 ? HOLD_COLORS[model.paint2].ramp : ramp;
+    const second = model.slick ? { ramp: slickRamp(other) } : model.paint2 ? { ramp: other } : undefined;
     let mesh = null;
     coloredModels[key] = Object.create(model, {
       ramp: { value: ramp },
@@ -3749,9 +4086,9 @@ const holdIcon = (itemId, color) => {
 const fromCatalog = (it, color) => {
   const { id: itemId, w, h } = it;
   if (!HOLD_MODELS[itemId]?.colored) return { itemId, name: it.name, image: it.image, w, h };
-  const { colors } = HOLD_MODELS[itemId];
+  const { colors, own } = HOLD_MODELS[itemId];
   const paint = color || colors[Math.floor(Math.random() * colors.length)];
-  return { itemId, name: `${HOLD_COLORS[paint].name} ${it.name}`, color: paint, image: holdIcon(itemId, paint), w, h };
+  return { itemId, name: own ? it.name : `${HOLD_COLORS[paint].name} ${it.name}`, color: paint, image: holdIcon(itemId, paint), w, h };
 };
 
 /* A collection's pictures come from its 3D holds, when first needed. */
@@ -5840,10 +6177,13 @@ const renderModelledHold = (item, def, x, y, rot) => {
   const cx = Math.round(x * gw);
   const cy = Math.round(y * gh);
   const key = [item.itemId, item.color, def.key, cx, cy, rot].join();
+  return cachedRender(key, () => getScene(def).renderModelHold(holdModel(item), item.itemId, holdMeters(item), cx, cy, rot));
+};
+const cachedRender = (key, draw) => {
   const known = modelCache.get(key);
   if (known) return known;
   if (modelCache.size >= MODEL_CACHE_SIZE) modelCache.clear();
-  const render = getScene(def).renderModelHold(holdModel(item), item.itemId, holdMeters(item), cx, cy, rot);
+  const render = Object.assign(draw(), { key });
   modelCache.set(key, render);
   return render;
 };
@@ -5903,36 +6243,290 @@ const buildOccupancy = (def, renders) => {
 
 const overlapsTaken = (def, taken, r) => {
   const [gw, gh] = def.grid;
-  for (let y = 0; y < r.h; y++) {
-    for (let x = 0; x < r.w; x++) {
-      const gx = r.left + x;
-      const gy = r.top + y;
-      if (gx < 0 || gy < 0 || gx >= gw || gy >= gh) continue;
-      if (r.data[(y * r.w + x) * 4 + 3] && taken[gy * gw + gx]) return true;
+  // Every few pixels first: that settles it for most big overlaps.
+  for (const step of [8, 1]) {
+    for (let y = 0; y < r.h; y += step) {
+      for (let x = 0; x < r.w; x += step) {
+        const gx = r.left + x;
+        const gy = r.top + y;
+        if (gx < 0 || gy < 0 || gx >= gw || gy >= gh) continue;
+        if (r.data[(y * r.w + x) * 4 + 3] && taken[gy * gw + gx]) return true;
+      }
     }
   }
   return false;
 };
 
-/* Nearest spot to (x, y) where the hold's actual shape touches nothing
-   else, or null if there isn't one close by. */
-const NUDGE_RADIUS = 24; // wall pixels
-const findFreeSpot = (def, sprite, item, taken, x, y, rot) => {
+/* ------------------------- HOLDS ON HOLDS --------------------------- */
+/* Holds can be bolted onto volumes, and onto macros with a flat enough
+   stretch. One that sits on another has `on` in its wallHolds entry: the
+   entry it sits on and where, as shares of that one's width from its middle.
+   It moves, turns and comes off together with it. Its own x and y are only
+   used if what it sat on is gone, say because it was sold. */
+
+/* A mesh as a height map: how far out it is at a point, NaN beside it, and
+   the points along its rim. All in the mesh's own units. */
+const SURFACE_CELLS = 160;
+const RIM_POINTS = 32;
+const surfaces = new WeakMap();
+const surfaceOf = (mesh) => {
+  if (surfaces.has(mesh)) return surfaces.get(mesh);
+  const step = Math.max(mesh.width, mesh.height) / SURFACE_CELLS;
+  const w = Math.ceil(mesh.width / step) + 4;
+  const h = Math.ceil(mesh.height / step) + 4;
+  const z = new Float32Array(w * h);
+  const { points, triangles } = mesh;
+  const corner = (i) => [points[i * 3] / step + w / 2, points[i * 3 + 1] / step + h / 2, points[i * 3 + 2]];
+  for (let t = 0; t < triangles.length; t += 3) {
+    rasterize(...corner(triangles[t]), ...corner(triangles[t + 1]), ...corner(triangles[t + 2]), w, h, (o, high) => {
+      if (high > z[o]) z[o] = high;
+    });
+  }
+  const at = (x, y) => {
+    const a = x / step + w / 2 - 0.5;
+    const b = y / step + h / 2 - 0.5;
+    const i = Math.floor(a);
+    const j = Math.floor(b);
+    if (!(i >= 0 && j >= 0 && i < w - 1 && j < h - 1)) return NaN;
+    const o = j * w + i;
+    if (!z[o] || !z[o + 1] || !z[o + w] || !z[o + w + 1]) return NaN;
+    return lerp(lerp(z[o], z[o + 1], a - i), lerp(z[o + w], z[o + w + 1], a - i), b - j);
+  };
+  const rim = [];
+  for (let o = w + 1; o < z.length - w - 1; o++) {
+    if (z[o] && !(z[o - 1] && z[o + 1] && z[o - w] && z[o + w])) rim.push([((o % w) + 0.5 - w / 2) * step, (Math.floor(o / w) + 0.5 - h / 2) * step]);
+  }
+  const some = rim.filter((_, i) => Math.floor((i * RIM_POINTS) / rim.length) !== Math.floor(((i - 1) * RIM_POINTS) / rim.length));
+  const surface = { at, rim: some };
+  surfaces.set(mesh, surface);
+  return surface;
+};
+
+/* The plane z = c + a * x + b * y that runs closest to some points. */
+const planeThrough = (points) => {
+  const m = [0, 1, 2].map(() => [0, 0, 0, 0]);
+  points.forEach(([x, y, z]) => {
+    const row = [1, x, y];
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j < 3; j++) m[i][j] += row[i] * row[j];
+      m[i][3] += row[i] * z;
+    }
+  });
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(m[i][i]) < 1e-12) return null;
+    for (let j = 0; j < 3; j++) {
+      if (j === i) continue;
+      const k = m[j][i] / m[i][i];
+      for (let l = i; l < 4; l++) m[j][l] -= k * m[i][l];
+    }
+  }
+  return m.map((row, i) => row[3] / row[i]);
+};
+
+/* How a hold sits on another, in metres: `foot` are the points of its rim,
+   (x, y) where its middle goes on the other's `surface` (`k` metres to a
+   unit), turned clockwise by `turn`. Returns its middle and which way its
+   right, top and front point, or null if it doesn't lie flat there, all of
+   its rim included. */
+const FLATTEST_GAP = 0.018; // a hold's rim may be this uneven, plus a bit more for a big one
+const STEEPEST = 0.34; // how far a face still has to look away from the wall
+const seatOn = ({ surface, k }, foot, x, y, turn) => {
+  const high = (u, v) => surface.at(u / k, v / k) * k;
+  let plane = [high(x, y), 0, 0];
+  if (!(plane[0] > 0)) return null;
+  const a = (turn * Math.PI) / 180;
+  // First by a small patch in the middle, then by the whole rim.
+  for (const size of [0.3, 0.8, 1, 0]) {
+    const [c, dx, dy] = plane;
+    const z = normalize([-dx, -dy, 1]);
+    if (z[2] < STEEPEST) return null;
+    const [ux, uy] = [Math.sin(a), Math.cos(a)];
+    const up = normalize([ux - z[0] * (ux * z[0] + uy * z[1]), uy - z[1] * (ux * z[0] + uy * z[1]), -z[2] * (ux * z[0] + uy * z[1])]);
+    const right = cross(up, z);
+    const under = foot.map(([u, v]) => {
+      const p = [0, 1, 2].map((i) => (right[i] * u + up[i] * v) * (size || 1));
+      return [p[0], p[1], high(x + p[0], y + p[1]), c + p[2]];
+    });
+    if (size) {
+      plane = planeThrough([[0, 0, high(x, y)], ...under.filter((p) => p[2] > 0)]);
+      if (!plane) return null;
+      continue;
+    }
+    const gaps = under.map((p) => (p[2] - p[3]) * z[2]);
+    const lowest = Math.min(...gaps);
+    const reach = Math.max(...foot.map(([u, v]) => Math.hypot(u, v)));
+    // Off the edge there is nothing under it, which makes this NaN.
+    if (!(Math.max(...gaps) - lowest <= FLATTEST_GAP + 0.05 * reach)) return null;
+    // Pressed on until no part of the rim hangs in the air.
+    return { o: [x + z[0] * lowest, y + z[1] * lowest, c + z[2] * lowest], x: right, y: up, z };
+  }
+};
+
+/* Which holds take others: every volume, and big macros if a small hold sits
+   flat on a good part of them. */
+const CARRIER_FROM_CM = 45;
+const CARRIER_SHARE = 0.4;
+const TRIAL_FOOT = ringOf(12, 0.09, 0); // a 12 cm hold, at the size walls show
+const carriers = {};
+const carries = (itemId) => {
+  const model = HOLD_MODELS[itemId];
+  if (!model) return false;
+  if (model.volume) return true;
+  if (model.long < CARRIER_FROM_CM) return false;
+  if (carriers[itemId] === undefined) carriers[itemId] = flatShare(itemId) >= CARRIER_SHARE;
+  return carriers[itemId];
+};
+const flatShare = (itemId) => {
+  const { mesh } = HOLD_MODELS[itemId];
+  const k = holdMeters({ itemId }) / mesh.width;
+  const surface = surfaceOf(mesh);
+  let all = 0;
+  let flat = 0;
+  for (let y = -0.96; y < 1; y += 0.08) {
+    for (let x = -0.96; x < 1; x += 0.08) {
+      if (!(surface.at(x, y) > 0)) continue;
+      all++;
+      if (seatOn({ surface, k }, TRIAL_FOOT, x * k, y * k, 0)) flat++;
+    }
+  }
+  return flat / all;
+};
+
+/* `lead` drawn on top of `base`, both { hold, item }. Null if it won't sit there. */
+const SEEN_ENOUGH = 0.5; // of a hold, or it's as good as hidden
+const drawSeated = (def, lead, base, on, rot) => {
+  const metres = holdMeters(lead.item);
+  const { mesh } = HOLD_MODELS[lead.item.itemId];
+  const under = HOLD_MODELS[base.item.itemId].mesh;
+  const width = holdMeters(base.item);
+  const key = [lead.item.itemId, lead.item.color, "on", base.render.key, on.x, on.y, rot].join();
+  const render = cachedRender(key, () => {
+    const foot = surfaceOf(mesh).rim.map((p) => p.map((v) => (v * metres) / mesh.width));
+    const seat = seatOn({ surface: surfaceOf(under), k: width / under.width }, foot, on.x * width, on.y * width, rot - (base.hold.rot || 0));
+    return seat ? getScene(def).renderSeatedHold(holdModel(lead.item), lead.item.itemId, metres, base.render, seat) : { seen: 0 };
+  });
+  return render.seen >= SEEN_ENOUGH ? render : null;
+};
+/* Puts holds up in order, each after what it sits on. */
+const drawHolds = (def, holds, known = new Map()) =>
+  holds.map((p) => {
+    const base = p.hold.on && known.get(p.hold.on.id);
+    const seated = base && drawSeated(def, p, base, p.hold.on, p.hold.rot || 0);
+    const drawn = seated ? { ...p, hold: { ...p.hold, x: seated.at[0], y: seated.at[1] }, render: seated } : drawOnWall(def, p);
+    known.set(p.hold.id, drawn);
+    return drawn;
+  });
+const drawOnWall = (def, p) => {
+  const draw = (x, y) => renderHold(p.sprite, p.item, def, x, y, p.hold.rot);
+  let { x, y } = p.hold;
+  let render = draw(x, y);
+  // Sets that became 3D grew to real sizes, so one placed near an edge
+  // back when it was small may need to move in to stay on the board.
+  // Twice, as a hold's outline changes a little with where it is.
+  for (let i = 0; i < 2 && HOLD_MODELS[p.item.itemId]; i++) {
+    const [cx, cy] = clampToFace(def, render, x, y);
+    if (Math.hypot((cx - x) * def.grid[0], (cy - y) * def.grid[1]) < 2) break;
+    [x, y] = [cx, cy];
+    render = draw(x, y);
+  }
+  return { ...p, hold: { ...p.hold, x, y }, render };
+};
+/* A hold and everything on it, on that, and so on. */
+const withRiders = (placed, id) => {
+  const ids = new Set([id]);
+  // What sits on something always comes after it.
+  return placed.filter(({ hold }) => ids.has(hold.id) || (hold.on && ids.has(hold.on.id) && ids.add(hold.id)));
+};
+
+/* Tries `group` (a hold, then all that sits on it) with the first one's middle
+   at (x, y): on whatever takes holds there, or else on the wall. Returns them
+   drawn there, and whether they touch any of the `others`. With `seated`, only
+   a place on top of another will do. */
+const placeAt = (def, group, others, x, y, rot, masks = new Map(), seated = false) => {
   const [gw, gh] = def.grid;
-  const size = renderHold(sprite, item, def, x, y, rot);
-  const reach = Math.max(NUDGE_RADIUS, size.w, size.h); // big holds may have to move further
-  for (let radius = 0; radius <= reach; radius++) {
-    const steps = radius ? Math.max(8, radius * 4) : 1;
+  const [lead, ...riders] = group;
+  const turned = rot - (lead.hold.rot || 0);
+  const [gx, gy] = [Math.floor(x * gw), Math.floor(y * gh)];
+  const under = lead.item.isPrefab || !HOLD_MODELS[lead.item.itemId] ? null : others.findLast((p) => isSolid(p.render, gx, gy));
+  const known = new Map(others.map((p) => [p.hold.id, p]));
+  const { on: _, ...free } = lead.hold;
+  let first = null;
+  if (under && under.render.frame && carries(under.item.itemId)) {
+    const { o, x: right, y: up } = under.render.frame;
+    const width = holdMeters(under.item);
+    const { p } = under.render.samples[(gy - under.render.top) * under.render.w + gx - under.render.left][0];
+    const [u, v] = [right, up].map((axis) => dot(sub(p, o), axis) / width);
+    const on = { id: under.hold.id, x: Number(u.toFixed(4)), y: Number(v.toFixed(4)) };
+    const render = drawSeated(def, lead, under, on, rot);
+    if (render) first = { ...lead, hold: { ...free, x: render.at[0], y: render.at[1], rot, on }, render };
+  }
+  const base = first ? under : null;
+  if (!first && seated) return { fits: false };
+  if (!first) {
+    const rough = renderHold(lead.sprite, lead.item, def, x, y, rot);
+    const [cx, cy] = clampToFace(def, rough, x, y);
+    first = { ...lead, hold: { ...free, x: cx, y: cy, rot }, render: renderHold(lead.sprite, lead.item, def, cx, cy, rot) };
+  }
+  known.set(first.hold.id, first);
+  const moved = [
+    first,
+    ...drawHolds(
+      def,
+      riders.map((p) => ({ ...p, hold: { ...p.hold, rot: ((p.hold.rot || 0) + turned + 360) % 360, x: p.hold.x + first.hold.x - lead.hold.x, y: p.hold.y + first.hold.y - lead.hold.y } })),
+      known
+    ),
+  ];
+  // Prefabs are whole boulders meant to be set deliberately, so they may go
+  // anywhere, including over other holds.
+  if (lead.item.isPrefab) return { group: moved, fits: true };
+  // Covering what it sits on is the point; covering anything else isn't.
+  if (!masks.has(base)) {
+    const below = new Set();
+    for (let p = base; p; p = p.hold.on && known.get(p.hold.on.id)) below.add(p);
+    masks.set(base, buildOccupancy(def, others.filter((p) => !below.has(p)).map((p) => p.render)));
+  }
+  return { group: moved, fits: !moved.some((p) => overlapsTaken(def, masks.get(base), p.render)) };
+};
+
+/* Nearest spot to (x, y) where a hold, with all that sits on it, touches
+   nothing else. Returns the group drawn there, or null if there isn't one
+   close by. */
+const NUDGE_RADIUS = 24; // wall pixels
+const findFreeSpot = (def, group, others, x, y, rot) => {
+  const [gw, gh] = def.grid;
+  const masks = new Map();
+  const here = placeAt(def, group, others, x, y, rot, masks);
+  if (here.fits) return here.group;
+  const [lead] = group;
+  const flat = renderHold(lead.sprite, lead.item, def, x, y, rot);
+  const big = Math.max(flat.w, flat.h);
+  const under = others.filter((p) => isSolid(p.render, Math.floor(x * gw), Math.floor(y * gh)));
+  // Big holds may have to move further, and off a big volume it's a long way.
+  const reach = Math.max(NUDGE_RADIUS, big, ...under.map((p) => Math.max(p.render.w, p.render.h) / 2 + big / 2));
+  const stride = Math.max(1, Math.floor(big / 30));
+  const tried = new Set();
+  const all = buildOccupancy(def, others.map((p) => p.render));
+  for (let radius = stride; radius <= reach; radius += stride) {
+    const steps = Math.max(8, Math.floor((radius * 4) / stride));
     for (let i = 0; i < steps; i++) {
       const a = (i / steps) * Math.PI * 2;
-      const px = x + (Math.cos(a) * radius) / gw;
-      const py = y + (Math.sin(a) * radius) / gh;
-      const [cx, cy] = clampToFace(def, size, px, py);
-      // Sliding the shape we have rules out most spots without redrawing it.
-      const slid = { ...size, left: size.left + Math.round(cx * gw) - Math.round(x * gw), top: size.top + Math.round(cy * gh) - Math.round(y * gh) };
-      if (overlapsTaken(def, taken, slid)) continue;
-      const r = renderHold(sprite, item, def, cx, cy, rot);
-      if (!overlapsTaken(def, taken, r)) return { x: cx, y: cy };
+      let px = x + (Math.cos(a) * radius) / gw;
+      let py = y + (Math.sin(a) * radius) / gh;
+      const covered = others.findLast((p) => isSolid(p.render, Math.floor(px * gw), Math.floor(py * gh)));
+      if (covered && !carries(covered.item.itemId)) continue;
+      if (!covered) {
+        [px, py] = clampToFace(def, flat, px, py);
+      }
+      const pixel = Math.round(py * gh) * gw + Math.round(px * gw);
+      if (tried.has(pixel)) continue;
+      tried.add(pixel);
+      if (!covered) {
+        // Sliding the shape we have rules out most spots without redrawing it.
+        const slid = { ...flat, left: flat.left + Math.round(px * gw) - Math.round(x * gw), top: flat.top + Math.round(py * gh) - Math.round(y * gh) };
+        if (overlapsTaken(def, all, slid)) continue;
+      }
+      const there = placeAt(def, group, others, px, py, rot, masks, !!covered);
+      if (there.fits) return there.group;
     }
   }
   return null;
@@ -5988,38 +6582,28 @@ const useSprites = (sources) => {
   return version;
 };
 
-/* The active wall's holds, rendered and in paint order (prefabs behind). */
+/* The active wall's holds, rendered and in paint order: prefabs behind, and
+   whatever sits on another hold after that one. */
 const usePlacedHolds = (data, def) => {
   const lootItems = data.loot || [];
   const allWallHolds = data.wallHolds || [];
   // Older saves predate multiple walls — those holds implicitly belong to
   // the one wall that existed back then.
-  const placed = allWallHolds
+  const here = allWallHolds
     .filter((w) => (w.wallId || "basement") === def.key)
     .map((hold) => ({ hold, item: lootItems.find((i) => i.id === hold.lootItemId) }))
     .filter((p) => p.item && p.item.image)
     .sort((a, b) => (b.item.isPrefab ? 1 : 0) - (a.item.isPrefab ? 1 : 0));
+  const byId = new Map(here.map((p) => [p.hold.id, p]));
+  const level = (p) => {
+    let n = 0;
+    for (let q = p; q && n < here.length; q = q.hold.on && byId.get(q.hold.on.id)) n++;
+    return n;
+  };
+  const placed = here.map((p) => [level(p), p]).sort((a, b) => a[0] - b[0]).map(([, p]) => p);
   const version = useSprites(placed.map((p) => p.item.image));
   return useMemo(
-    () =>
-      placed
-        .map((p) => ({ ...p, sprite: spriteCache.get(p.item.image)?.sprite }))
-        .filter((p) => p.sprite)
-        .map((p) => {
-          const draw = (x, y) => renderHold(p.sprite, p.item, def, x, y, p.hold.rot);
-          let { x, y } = p.hold;
-          let render = draw(x, y);
-          // Sets that became 3D grew to real sizes, so one placed near an edge
-          // back when it was small may need to move in to stay on the board.
-          // Twice, as a hold's outline changes a little with where it is.
-          for (let i = 0; i < 2 && HOLD_MODELS[p.item.itemId]; i++) {
-            const [cx, cy] = clampToFace(def, render, x, y);
-            if (Math.hypot((cx - x) * def.grid[0], (cy - y) * def.grid[1]) < 2) break;
-            [x, y] = [cx, cy];
-            render = draw(x, y);
-          }
-          return { ...p, hold: { ...p.hold, x, y }, render };
-        }),
+    () => drawHolds(def, placed.map((p) => ({ ...p, sprite: spriteCache.get(p.item.image)?.sprite })).filter((p) => p.sprite)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data.wallHolds, data.loot, def, version]
   );
@@ -6350,17 +6934,32 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
   };
   /* Draws a 3D hold centred on pixel (cx, cy). Same result shape as renderHold. */
   const renderModelHold = (model, id, metres, cx, cy, rot) => {
-    const mesh = (meshes[id] = meshes[id] || (model.height ? meshFromHeight(model.height, holdCells) : model.mesh));
-    const k = metres / mesh.width;
-    const c = boardHit((cx + 0.5) * SS, (cy + 0.5) * SS, 0);
     const cos = Math.cos((rot * Math.PI) / 180);
     const sin = Math.sin((rot * Math.PI) / 180);
+    return renderFramed(model, id, metres, {
+      o: boardHit((cx + 0.5) * SS, (cy + 0.5) * SS, 0),
+      x: [cos, -upB[1] * sin, -upB[2] * sin],
+      y: [sin, upB[1] * cos, upB[2] * cos],
+      z: nB,
+    });
+  };
+  /* Draws one on top of another that is drawn already, where seatOn put it. */
+  const renderSeatedHold = (model, id, metres, base, seat) => {
+    const { o, x, y, z } = base.frame;
+    const out = (v) => [0, 1, 2].map((i) => x[i] * v[0] + y[i] * v[1] + z[i] * v[2]);
+    const frame = { o: out(seat.o).map((v, i) => v + o[i]), x: out(seat.x), y: out(seat.y), z: out(seat.z) };
+    return renderFramed(model, id, metres, frame, base);
+  };
+  /* `frame` is where its middle is and which way its right, top and front
+     point. Whatever `base` hides of it is left out, and `seen` is the rest. */
+  const renderFramed = (model, id, metres, frame, base = null) => {
+    const mesh = (meshes[id] = meshes[id] || (model.height ? meshFromHeight(model.height, holdCells) : model.mesh));
+    const k = metres / mesh.width;
+    const { o: c, x: right, y: up, z: front } = frame;
     // A point of the mesh, out in the scene.
     const place = (x, y, z) => {
-      const u = (x * cos + y * sin) * k;
-      const v = (y * cos - x * sin) * k;
-      const out = z * k + 0.002;
-      return [c[0] + u, c[1] + upB[1] * v + nB[1] * out, c[2] + upB[2] * v + nB[2] * out];
+      const [u, v, out] = [x * k, y * k, z * k + 0.002];
+      return [0, 1, 2].map((i) => c[i] + right[i] * u + up[i] * v + front[i] * out);
     };
     const count = mesh.points.length / 3;
     const world = [];
@@ -6394,7 +6993,7 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
     for (let t = 0; t < mesh.triangles.length; t += 3) {
       const [i, j, l] = [mesh.triangles[t], mesh.triangles[t + 1], mesh.triangles[t + 2]];
       let n = normalize(cross(sub(world[j], world[i]), sub(world[l], world[i])));
-      if (dot(n, nB) < 0) n = n.map((v) => -v);
+      if (dot(n, front) < 0) n = n.map((v) => -v);
       const f = normals.push(n) - 1;
       holdTris.push([world[i], world[j], world[l]]);
       rasterize(...local(flat[i]), ...local(flat[j]), ...local(flat[l]), sw, sh, (o, z) => {
@@ -6403,6 +7002,18 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
           face[o] = f;
         }
       });
+    }
+    let seen = 1;
+    if (base) {
+      const all = face.reduce((sum, f) => sum + (f >= 0), 0);
+      for (let b = base; b; b = b.base) {
+        b.tris.forEach((tri) =>
+          rasterize(...tri.flatMap((p) => local(projectSample(p))), sw, sh, (o, z) => {
+            if (z > inv[o]) face[o] = -1;
+          })
+        );
+      }
+      seen = all && face.reduce((sum, f) => sum + (f >= 0), 0) / all;
     }
     const data = new Uint8ClampedArray(w * h * 4);
     const samples = new Array(w * h);
@@ -6454,6 +7065,7 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
       { length: cut.w * cut.h },
       (_, i) => samples[(Math.floor(i / cut.w) + cut.top - top) * w + (i % cut.w) + cut.left - left]
     );
+    const middle = projectSample(c);
     const thin = (Math.min(mesh.width, mesh.height) * k * CAM.f) / (CAM.z - c[2]) < THIN_HOLD_PX;
     return {
       left: cut.left,
@@ -6465,6 +7077,10 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
       tris: holdTris,
       modelled: true,
       thin,
+      frame,
+      at: [middle[0] / SS / W, middle[1] / SS / H],
+      base,
+      seen,
     };
   };
   /* Flat art gets a place in the scene too: a cut-out standing off the board. */
@@ -6668,8 +7284,8 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
     animate(f, T, t, wind, show);
   };
 
-  /* Puts the last frame on screen, with outlines and the hold being dragged
-     (which is lit but casts no shadow until it's let go). */
+  /* Puts the last frame on screen, with outlines and the holds being dragged
+     (which are lit but cast no shadow until they're let go). */
   const present = (T, floating, outlined, out) => {
     for (let i = 0, o = 0; i < frame.length; o++) {
       if ((o & 3) === 3) out[o] = 255;
@@ -6690,13 +7306,14 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
         put(x, y - 1);
       });
     });
-    if (floating)
-      holdPixels(placeFlat(floating), T, (o, c) =>
+    floating.forEach((r) =>
+      holdPixels(placeFlat(r), T, (o, c) =>
         out.set(
           c.map((v) => shadeBytes[Math.round(clamp(v) * shades)]),
           o * 4
         )
-      );
+      )
+    );
   };
 
   /* Everything that only has to be done once, in steps. The scene can't be
@@ -6709,7 +7326,7 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
       yield;
     }
   })();
-  return { prepare, width: W, height: H, timeOfDay, lightStill, lightInSteps, drawFrame, present, renderModelHold };
+  return { prepare, width: W, height: H, timeOfDay, lightStill, lightInSteps, drawFrame, present, renderModelHold, renderSeatedHold };
 };
 
 /* The sun and moon's path, shared by every wall that has a sky. `dir` points
@@ -17088,7 +17705,7 @@ const hangSet = (set) => {
   });
 };
 
-/* Shows a wall with its holds and keeps it moving, stretched to fill its parent. `floating` is the hold
+/* Shows a wall with its holds and keeps it moving, stretched to fill its parent. `floating` are the holds
    being dragged, if any, and `show` whatever else the scene needs to know. */
 const SCENE_READY = "crimpquest:scene";
 const SCENE_FRAME_MS = 83; // 12 a second suits pixel art and spares the battery
@@ -17100,7 +17717,8 @@ const localHour = () => {
   return now.getHours() + now.getMinutes() / 60;
 };
 const FRAMES_TO_SETTLE = 3; // until everyone in the scene is drawn
-function LivingWall({ def, renders, outline = {}, floating, show, isCovered }) {
+const NONE = [];
+function LivingWall({ def, renders, outline = {}, floating = NONE, show, isCovered }) {
   const canvasRef = useRef(null);
   const state = useRef({ holds: null, time: null, job: null, latest: null, frames: 0 });
   state.current.latest = { renders, outline, floating, show, isCovered };
@@ -17115,7 +17733,7 @@ function LivingWall({ def, renders, outline = {}, floating, show, isCovered }) {
       while (!prepare.next().done) if (performance.now() > until) return false;
     }
     const scene = getScene(def);
-    const holds = renders.filter((r) => r !== floating);
+    const holds = renders.filter((r) => !floating.includes(r));
     const hour = localHour();
     const moved = s.holds && (holds.length !== s.holds.length || holds.some((r, i) => r !== s.holds[i]));
     if (!s.time || (moved && s.job)) {
@@ -17215,7 +17833,8 @@ function WallEditor({ data, persist, def, onClose }) {
   const placedIds = new Set((data.wallHolds || []).map((w) => w.lootItemId));
   const tray = lootItems
     .filter((i) => i.slot === "wall" && i.image && !placedIds.has(i.id))
-    .sort((a, b) => (b.isPrefab ? 1 : 0) - (a.isPrefab ? 1 : 0));
+    // What goes up first comes first: whole boulders, then volumes.
+    .sort((a, b) => (b.isPrefab ? 2 : isVolume(b) ? 1 : 0) - (a.isPrefab ? 2 : isVolume(a) ? 1 : 0));
   useSprites(tray.map((i) => i.image));
 
   const viewportRef = useRef(null);
@@ -17310,20 +17929,30 @@ function WallEditor({ data, persist, def, onClose }) {
     setMsg("Undone.");
   };
   const removeHold = (id) => {
-    commit((holds) => holds.filter((w) => w.id !== id));
+    const off = new Set(withRiders(placed, id).map((p) => p.hold.id));
+    commit((holds) => holds.filter((w) => !off.has(w.id)));
     setSelectedId(null);
-    setMsg("Taken off the wall. It's back in the tray.");
+    setMsg(
+      off.size > 1
+        ? `Taken off the wall, with the ${off.size === 2 ? "hold" : `${off.size - 1} holds`} on it. All back in the tray.`
+        : "Taken off the wall. It's back in the tray."
+    );
   };
 
-  /* Nearest free spot for a hold, ignoring the one being moved itself. */
+  /* What moves (a hold from the tray, or one that's up with all that sits on
+     it) and everything that stays put. */
+  const split = (item, holdId) => {
+    const group = holdId ? withRiders(placed, holdId) : [{ item, sprite: spriteCache.get(item.image)?.sprite, hold: { id: "new", x: 0, y: 0 } }];
+    return { group, others: placed.filter((p) => !group.includes(p)) };
+  };
   const spotFor = (item, holdId, x, y, rot) => {
-    const sprite = spriteCache.get(item.image)?.sprite;
-    if (!sprite) return null;
-    const others = placed.filter((p) => p.hold.id !== holdId).map((p) => p.render);
-    // Prefabs are whole boulders meant to be set deliberately, so they may
-    // go anywhere, including over other holds.
-    const taken = item.isPrefab ? new Uint8Array(gw * gh) : buildOccupancy(def, others);
-    return findFreeSpot(def, sprite, item, taken, x, y, rot);
+    const { group, others } = split(item, holdId);
+    return group[0]?.sprite ? findFreeSpot(def, group, others, x, y, rot || 0) : null;
+  };
+  /* The saved entries of holds that moved. */
+  const moveTo = (spot) => {
+    const moved = new Map(spot.map((p) => [p.hold.id, p.hold]));
+    commit((holds) => holds.map((w) => moved.get(w.id) || w));
   };
 
   /* Drops a hold as close to (x, y) as its shape allows. `holdId` is set
@@ -17335,11 +17964,11 @@ function WallEditor({ data, persist, def, onClose }) {
       return;
     }
     if (holdId) {
-      commit((holds) => holds.map((w) => (w.id === holdId ? { ...w, ...spot } : w)));
+      moveTo(spot);
       setSelectedId(holdId);
     } else {
       const id = uid();
-      commit((holds) => [...holds, { id, lootItemId: item.id, ...spot, wallId: def.key }]);
+      commit((holds) => [...holds, { ...spot[0].hold, id, lootItemId: item.id, wallId: def.key }]);
       setSelectedId(id);
       setArmedId(null);
     }
@@ -17357,9 +17986,9 @@ function WallEditor({ data, persist, def, onClose }) {
       setMsg("No room to turn it here.");
       return;
     }
-    anchor.current.nudgedX = spot.x;
-    anchor.current.nudgedY = spot.y;
-    commit((holds) => holds.map((w) => (w.id === hold.id ? { ...w, ...spot, rot } : w)));
+    anchor.current.nudgedX = spot[0].hold.x;
+    anchor.current.nudgedY = spot[0].hold.y;
+    moveTo(spot);
     setMsg("");
   };
 
@@ -17524,19 +18153,17 @@ function WallEditor({ data, persist, def, onClose }) {
 
   /* -------- what to paint -------- */
   const dragging = drag && !drag.overTray ? drag : null;
-  const shown = placed.filter((p) => !drag || p.hold.id !== drag.holdId);
+  const { group: carried, others: shown } = drag ? split(drag.item, drag.holdId) : { group: [], others: placed };
   const renders = shown.map((p) => p.render);
   const outline = {};
   const selectedIndex = shown.findIndex((p) => p.hold.id === selectedId);
   if (selectedIndex >= 0) outline[selectedIndex] = OUTLINE.selected;
-  const dragSprite = dragging && spriteCache.get(dragging.item.image)?.sprite;
-  if (dragSprite) {
-    const rough = renderHold(dragSprite, dragging.item, def, dragging.x, dragging.y, dragging.rot);
-    const [x, y] = clampToFace(def, rough, dragging.x, dragging.y);
-    const r = renderHold(dragSprite, dragging.item, def, x, y, dragging.rot);
-    const blocked = !dragging.item.isPrefab && overlapsTaken(def, buildOccupancy(def, renders), r);
-    outline[renders.length] = blocked ? OUTLINE.blocked : OUTLINE.fits;
-    renders.push(r);
+  let floating;
+  if (dragging && carried[0]?.sprite) {
+    const { group, fits } = placeAt(def, carried, shown, dragging.x, dragging.y, dragging.rot || 0);
+    outline[renders.length] = fits ? OUTLINE.fits : OUTLINE.blocked;
+    floating = group.map((p) => p.render);
+    renders.push(...floating);
   }
 
   const wall = view && wallSize(view.zoom);
@@ -17553,8 +18180,8 @@ function WallEditor({ data, persist, def, onClose }) {
       : armed
       ? `${armed.name || "Hold"}, ${sizeText(holdSize(armed))}. Tap the wall to place it.`
       : selected
-      ? selected.item.name || "Hold selected."
-      : "Drag holds up from the tray. Pinch to zoom.");
+      ? `${selected.item.name || "Hold selected"}.${carries(selected.item.itemId) ? " Takes holds." : ""}`
+      : "Drag holds up from the tray, onto the wall or a volume. Pinch to zoom.");
 
   const text = { fontFamily: "'VT323', monospace", color: C.boneDim };
   const stepZoom = (f) => setView((v) => v && zoomAt(v, v.zoom * f, size.w / 2, size.h / 2));
@@ -17608,7 +18235,7 @@ function WallEditor({ data, persist, def, onClose }) {
       >
         {view && (
           <div data-wall-stage="" style={{ position: "absolute", left: view.x, top: view.y, width: wall.w, height: wall.h }}>
-            <LivingWall def={def} renders={renders} outline={outline} floating={dragSprite && renders[renders.length - 1]} />
+            <LivingWall def={def} renders={renders} outline={outline} floating={floating} />
           </div>
         )}
       </div>
@@ -17625,8 +18252,9 @@ function WallEditor({ data, persist, def, onClose }) {
         </div>
       </div>
 
-      <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px", minHeight: 50, boxSizing: "border-box" }}>
-        <span style={{ ...text, flex: 1, fontSize: 17, lineHeight: 1.1, color: msg ? C.gold : C.boneDim }}>{hint}</span>
+      {/* Always as tall, however long the hint: the wall above would jump back to its first zoom. */}
+      <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "0 10px", height: 62, flexShrink: 0, overflow: "hidden", boxSizing: "border-box" }}>
+        <span style={{ ...text, flex: 1, minWidth: 0, fontSize: 17, lineHeight: 1.05, color: msg ? C.gold : C.boneDim }}>{hint}</span>
         {selected && !drag && (
           <>
             <Btn onClick={() => rotateSelected(-ROTATE_STEP)} color={C.gold} small>
@@ -17832,6 +18460,12 @@ const BILLY_ON_HOLDS = [
     ["Good eye. It looks friendly. It is not friendly.", "Nothing to grip. You just have to believe."],
   ],
 ];
+const BILLY_ON_VOLUMES = [
+  "Screw it to the wall. Then screw holds to it. Wall on a wall.",
+  "That's a volume. My cousins call it a mountain.",
+  "Don't ask how I got it through the door.",
+  "Bare, it's a stool. Put a few holds on and it's a problem.",
+];
 const BILLY_SMALL_TALK = [
   "My cousins climb dams. For the salt. Look it up.",
   "Shoes? I was born with mine.",
@@ -17854,6 +18488,7 @@ const billyGreeting = ({ set, setSold, isGift, hour }) => {
 };
 const billyOnHold = (listing) => {
   if (!HOLD_MODELS[listing.holdId]) return "Never seen one like it. You made that yourself?";
+  if (isVolume(listing)) return pickLine(BILLY_ON_VOLUMES);
   const known = BILLY_ON_HOLDS.find(([name]) => name.test(listing.name));
   return pickLine(known ? known[1] : ["Funny shape, that. Holds just fine.", "Hang it anywhere. Then fall off it."]);
 };
@@ -18301,11 +18936,11 @@ function ItemsPage({ data, persist }) {
   const [selectedKey, setSelectedKey] = useState(null);
 
   const customItems = data.customItems || [];
-  const SLOT_SORT_ORDER = ["shoes", "chalk", "harness", "trainingTool", "wall", "wallPrefab", "wallSet"];
+  const SLOT_SORT_ORDER = ["shoes", "chalk", "harness", "trainingTool", "wall", "volume", "wallPrefab", "wallSet"];
   const RARITY_SORT_ORDER = ["common", "rare", "epic", "legendary"];
   const allItems = [...allBuiltInItems(), ...customItems.map((i) => ({ ...i, source: "custom" }))].sort(
     (a, b) => {
-      const slotDiff = SLOT_SORT_ORDER.indexOf(a.slot) - SLOT_SORT_ORDER.indexOf(b.slot);
+      const slotDiff = SLOT_SORT_ORDER.indexOf(kindOf(a)) - SLOT_SORT_ORDER.indexOf(kindOf(b));
       if (slotDiff !== 0) return slotDiff;
       const rarityDiff = RARITY_SORT_ORDER.indexOf(a.rarity) - RARITY_SORT_ORDER.indexOf(b.rarity);
       if (rarityDiff !== 0) return rarityDiff;
@@ -18324,7 +18959,7 @@ function ItemsPage({ data, persist }) {
     ["wall", "WALL HOLD"],
     ["wallPrefab", "WALL PREFAB"],
   ];
-  const slotOptions = [...creatableSlotOptions, ["wallSet", "SET HOLD"]];
+  const slotOptions = [...creatableSlotOptions, ["volume", "VOLUME"], ["wallSet", "SET HOLD"]];
   const slotLabel = (key) => slotOptions.find((s) => s[0] === key)?.[1] || key.toUpperCase();
 
 
@@ -18397,7 +19032,7 @@ function ItemsPage({ data, persist }) {
   };
 
   const filtered = allItems.filter((i) => {
-    if (filterSlot !== "all" && i.slot !== filterSlot) return false;
+    if (filterSlot !== "all" && kindOf(i) !== filterSlot) return false;
     if (filterRarity !== "all" && i.rarity !== filterRarity) return false;
     if (filterSource !== "all" && i.source !== filterSource) return false;
     return true;
@@ -18617,7 +19252,7 @@ function ItemsPage({ data, persist }) {
                     {item.name || "(unnamed)"}
                   </div>
                   <div style={{ fontFamily: "'VT323', monospace", fontSize: 14, color: RARITY[item.rarity].color }}>
-                    {slotLabel(item.slot)} · {RARITY[item.rarity].label} · {item.source}
+                    {slotLabel(kindOf(item))} · {RARITY[item.rarity].label} · {item.source}
                     {item.setName ? ` · ${item.setName}` : ""}
                     {holdSize(item) ? ` · ${sizeText(holdSize(item))}` : ""}
                   </div>
@@ -19011,7 +19646,7 @@ function LootReveal({ item, chest, fused, isNew, left, onNext, onClose }) {
   const size = holdSize(item);
   const slotLabel = item.isPrefab
     ? "WALL PREFAB"
-    : { scene: "NEW MENU SCENE", wall: "WALL HOLD" }[item.slot] || GEAR_SLOTS.find((s) => s.key === item.slot)?.label || (item.slot || "").toUpperCase();
+    : { scene: "NEW MENU SCENE", wall: "WALL HOLD", volume: "VOLUME" }[kindOf(item)] || GEAR_SLOTS.find((s) => s.key === item.slot)?.label || (item.slot || "").toUpperCase();
 
   return (
     <div
@@ -20711,7 +21346,7 @@ function ProfileTab({ data, bw, persist }) {
   const wearItem = (slot, pick) =>
     persist((prev) => ({ ...prev, equippedItems: { ...(prev.equippedItems || {}), [slot]: pick } }));
   const invFiltered = lootItems
-    .filter((item) => invFilterSlot === "all" || item.slot === invFilterSlot)
+    .filter((item) => invFilterSlot === "all" || kindOf(item) === invFilterSlot)
     .filter((item) => invFilterRarity === "all" || item.rarity === invFilterRarity)
     .sort((a, b) => (a.date < b.date ? 1 : -1));
   const selected = invFiltered.find((i) => i.id === invSelectedId);
@@ -20878,7 +21513,7 @@ function ProfileTab({ data, bw, persist }) {
         </div>
 
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
-          {[["all", "ALL"], ...GEAR_SLOTS.map((s) => [s.key, s.short]), ["wall", "HOLDS"]].map(([key, label]) => (
+          {[["all", "ALL"], ...GEAR_SLOTS.map((s) => [s.key, s.short]), ["wall", "HOLDS"], ["volume", "VOLUMES"]].map(([key, label]) => (
             <Chip key={key} picked={invFilterSlot === key} onClick={() => setInvFilterSlot(key)}>
               {label}
             </Chip>
@@ -20958,7 +21593,7 @@ function ProfileTab({ data, bw, persist }) {
           <div style={{ marginTop: 12 }}>
             <div style={{ ...textFont(16, C.boneDim), lineHeight: 1.1, marginBottom: 8 }}>
               Pick 5 items of the same rarity to fuse into 1 random item of the next rarity up. Wall holds only
-              fuse with other wall holds. Legendary items can't be merged.
+              fuse with other wall holds, volumes included. Legendary items can't be merged.
             </div>
             <div style={{ ...textFont(17, mergeError ? C.red : C.bone), marginBottom: 8 }}>
               {mergeSelected.length}/5 selected{mergeError ? ` — ${mergeError}` : ""}
@@ -21016,6 +21651,9 @@ function ProfileTab({ data, bw, persist }) {
                 <div style={{ ...textFont(15, C.boneDim), marginTop: 6 }}>
                   {isWorn ? "In use, so it can't be sold." : "Remove from the wall first to sell."}
                 </div>
+              )}
+              {selected.slot === "wall" && carries(selected.itemId) && (
+                <div style={{ ...textFont(15, C.cyan), marginTop: 6 }}>Other holds can go on this one.</div>
               )}
               {gift.includes(selected) && (
                 <div style={{ marginTop: 10 }}>
