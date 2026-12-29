@@ -153,10 +153,10 @@ const jobs = {
     return {};
   },
   /* The same for a wall that was scanned before: no guessing, only what tapping needs. */
-  reopen: ({ photo, w, h }) => {
+  reopen: ({ photo, w, h, most }) => {
     size = [w, h];
     fine = photo;
-    picker = createPicker(shrink(photo, w, h), []);
+    picker = createPicker(shrink(photo, w, h), [], most);
     return {};
   },
   answer: ({ tap: t, masks, score, tile }) => {
