@@ -17460,8 +17460,1662 @@ function WallEditor({ data, persist, def, onClose }) {
     )
   );
 }
+const SCANNED_COLORS = {
+  white: "#E9E5DB",
+  grey: "#9A9BA6",
+  black: "#3A3C4A",
+  pink: "#FF5C93",
+  red: "#E0444C",
+  orange: "#FF8A2B",
+  yellow: "#FFD23D",
+  green: "#3FC26B",
+  teal: "#3FBFC4",
+  blue: "#3D7BEA",
+  purple: "#8A5BE0"
+};
+const gymWallShelf = /* @__PURE__ */ (() => {
+  let opened = null;
+  const open = () => opened = opened || new Promise((ok, no) => {
+    const ask = indexedDB.open("crimp-quest", 1);
+    ask.onupgradeneeded = () => ask.result.createObjectStore("walls", { keyPath: "id" });
+    ask.onsuccess = () => ok(ask.result);
+    ask.onerror = () => {
+      opened = null;
+      no(ask.error);
+    };
+  });
+  const run = async (mode, job) => {
+    const db = await open();
+    return new Promise((ok, no) => {
+      const all = db.transaction("walls", mode);
+      const asked = job(all.objectStore("walls"));
+      all.oncomplete = () => ok(asked?.result);
+      all.onerror = all.onabort = () => no(all.error);
+    });
+  };
+  return {
+    list: async () => (await run("readonly", (s) => s.getAll())).sort((a, b) => b.made - a.made),
+    put: (wall) => run("readwrite", (s) => s.put(wall)),
+    remove: (id) => run("readwrite", (s) => s.delete(id)),
+    replaceAll: (walls) => run("readwrite", (s) => {
+      s.clear();
+      walls.forEach((w) => s.put(w));
+    })
+  };
+})();
+const fileOf = async (canvas, type, quality) => {
+  const blob = await new Promise((ok) => canvas.toBlob(ok, type, quality));
+  if (!blob) throw new Error("That picture is too big for this phone.");
+  return { type: blob.type, bytes: await blob.arrayBuffer() };
+};
+const canvasFrom = async ({ type, bytes }) => {
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    return drawnOn(image.naturalWidth, image.naturalHeight, (g) => g.drawImage(image, 0, 0));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+};
+const drawnOn = (w, h, draw) => {
+  const canvas = Object.assign(document.createElement("canvas"), { width: w, height: h });
+  draw(canvas.getContext("2d"));
+  return canvas;
+};
+const toText = (bytes) => {
+  const all = new Uint8Array(bytes);
+  let s = "";
+  for (let i = 0; i < all.length; i += 8192) s += String.fromCharCode(...all.subarray(i, i + 8192));
+  return btoa(s);
+};
+const toBytes = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0)).buffer;
+const convertFiles = (wall, change) => ({
+  ...wall,
+  surfaces: wall.surfaces.map((s) => ({ ...s, photo: { ...s.photo, bytes: change(s.photo.bytes) } })),
+  picture: wall.picture && {
+    ...wall.picture,
+    image: { ...wall.picture.image, bytes: change(wall.picture.image.bytes) },
+    holdAt: change(wall.picture.holdAt)
+  }
+});
+const isGymWall = (w) => w?.v === 1 && !!w.id && Array.isArray(w.surfaces) && w.surfaces.every((s) => s.photo?.bytes && Array.isArray(s.holds));
+const GYM_WALL_ZOOM = 84;
+const STEEPEST_DRAWN = 35;
+const softBox = (p, aim, radius, count, power, color) => {
+  const d = normalize(sub(p, aim));
+  const a = normalize(cross([0, 1, 0], d));
+  const b = cross(d, a);
+  return Array.from({ length: count }, (_, i) => {
+    const r = radius * Math.sqrt((i + 0.5) / count);
+    const t = i * 2.39996;
+    return {
+      p: p.map((v, k) => v + (a[k] * Math.cos(t) + b[k] * Math.sin(t)) * r),
+      aim,
+      power: power / count,
+      color,
+      inner: 1,
+      outer: 1.6,
+      falloff: 0.01
+    };
+  });
+};
+const softDome = (aim, size, count, power, color) => Array.from({ length: count }, (_, i) => {
+  const h = (i + 0.5) / count;
+  const t = i * 2.39996;
+  const s = Math.sqrt(1 - h * h);
+  const y = Math.max(0.3, aim[1] + 5 * size * s * Math.sin(t));
+  return {
+    p: [aim[0] + 6 * size * s * Math.cos(t), y, aim[2] + 1.6 + 5 * size * h],
+    aim,
+    power: power / count,
+    color,
+    inner: 1.2,
+    outer: 2,
+    falloff: 0.16 / (size * size)
+  };
+});
+const PLAIN_WALLS = [
+  [58, "#9b9ca6"],
+  [40, "#70717f"],
+  [0, "#3d3f4e"]
+];
+const surfaceMap = ({ w, h }, photo, owner) => {
+  const cell = Math.max(8, Math.round(w / 28));
+  const [nx, ny] = [Math.ceil(w / cell), Math.ceil(h / cell)];
+  const seen = Array.from({ length: nx * ny }, (_, i) => {
+    const px = [];
+    const [x0, y0] = [i % nx * cell, Math.floor(i / nx) * cell];
+    for (let y = y0; y < Math.min(h, y0 + cell); y += 2)
+      for (let x = x0; x < Math.min(w, x0 + cell); x += 2) {
+        const o = y * w + x;
+        if (!owner[o] && photo[o * 4 + 3]) px.push(o * 4);
+      }
+    return px.length < cell * cell / 24 ? null : [0, 1, 2].map((q) => px.map((o) => photo[o + q]).sort((m, n) => m - n)[px.length >> 1]);
+  });
+  const warmth = seen.filter(Boolean).map(([r, g, b]) => r >= g && g > b ? (r - b) / r : 0).sort((a, b) => a - b);
+  const isPly = !warmth.length || warmth[warmth.length >> 1] > 0.12;
+  const kinds = seen.map((c) => {
+    if (!c || isPly) return c && "ply";
+    const [top, low] = [Math.max(...c), Math.min(...c)];
+    if (top - low > 0.45 * top && top > 60)
+      return "#" + c.map(
+        (v) => Math.round(v * 175 / top).toString(16).padStart(2, "0")
+      ).join("");
+    return PLAIN_WALLS.find(([l]) => (c[0] + c[1] + c[2]) / 7.65 >= l)[1];
+  });
+  let map = kinds;
+  for (let t = 0; t < 4 || map.includes(null) && t < nx + ny; t++)
+    map = map.map((own, i) => {
+      const votes = {};
+      for (let b = -1; b <= 1; b++)
+        for (let a = -1; a <= 1; a++) {
+          const [x, y] = [i % nx + a, Math.floor(i / nx) + b];
+          const k = x >= 0 && y >= 0 && x < nx && y < ny && map[y * nx + x];
+          if (k) votes[k] = (votes[k] || 0) + (a || b ? 1 : 1.5);
+        }
+      return Object.keys(votes).sort((a, b) => votes[b] - votes[a])[0] || own;
+    });
+  return (x, y) => map[clamp(Math.floor(y / cell), 0, ny - 1) * nx + clamp(Math.floor(x / cell), 0, nx - 1)] || "ply";
+};
+const PLY = hexColors({ a: "#dcb67e", b: "#d3aa70", c: "#c99e64", seam: "#a87c49" });
+const createGymWall = ({ width, height, lean, foot }, kindAt, footAt) => {
+  const base = foot || 0.06;
+  const half = width / 2;
+  const topY = base + height * Math.cos(lean);
+  const out = height * Math.sin(lean);
+  const size = Math.max(1, topY / 3.8, width / 4.6);
+  const z = Math.max(9, out / 0.14);
+  const f = GYM_WALL_ZOOM * z;
+  const eye = clamp(topY * 0.51, 0.8, 2.6);
+  const horizon = Math.ceil(20 + Math.max(0.2, topY - eye) * f / (z - out));
+  const W = 2 * Math.ceil(half * f / (z - out)) + 16;
+  const H = horizon + Math.ceil(eye * f / (z - 0.62));
+  const view = { width: W, height: H, camera: { y: eye, z, f, horizon }, board: { w: width, len: height, y: base, lean } };
+  const scene = createScene(view, (k) => {
+    const { part, quad, box: box2, onBoard, boardFace } = k;
+    const P = hexColors({ edge: "#b98a54", back: "#1d1b2b", backB: "#232135", mat: "#2b4a86", matB: "#264277" });
+    const colors = {};
+    const face = (kind, u, v) => {
+      const [across, up] = [u % 1.2, v % 1.2];
+      const seam = across < 0.012 && u > 0.1 || up < 0.012 && v > 0.1;
+      const n = noise(u * 2.2 + Math.floor(u / 1.2) * 9, v * 11 + Math.floor(v / 1.2) * 5);
+      if (kind === "ply") return seam ? PLY.seam : n > 0.66 ? PLY.c : n > 0.42 ? PLY.b : PLY.a;
+      const c = colors[kind] = colors[kind] || hexColor(kind);
+      const tone = seam ? 0.7 : n > 0.66 ? 0.93 : n > 0.42 ? 0.97 : 1;
+      return c.map((q) => q * tone);
+    };
+    const [cos, sin] = [Math.cos(lean), Math.sin(lean)];
+    const materials = {
+      board: (x, y, z2) => {
+        const [u, v] = [x + half, (y - base) * cos + z2 * sin];
+        return face(kindAt(u, v), u, v);
+      },
+      foot: (x, y) => Math.abs(x) <= half ? face(footAt(x + half, y), x + half, y) : P.back,
+      back: (x, y) => noise(x * 2, y * 2) > 0.55 ? P.backB : P.back,
+      mat: (x, y, z2) => noise(x * 4, z2 * 5) > 0.55 ? P.matB : P.mat,
+      edge: () => P.edge
+    };
+    const build = () => {
+      const [far, high] = [half + 2.4, topY + 1.8];
+      part();
+      quad([-far, -0.2, -0.35], [far, -0.2, -0.35], [far, high, -0.35], [-far, high, -0.35], "back");
+      boardFace("board");
+      part();
+      quad(onBoard(-half, height), onBoard(half, height), onBoard(half, height, -0.12), onBoard(-half, height, -0.12), "edge");
+      box2(-half - 1.6, half + 1.6, 0, base, -0.3, 0, "foot");
+      part();
+      quad([-half - 1.6, 0.02, 3], [half + 1.6, 0.02, 3], [half + 1.6, 0.02, -0.02], [-half - 1.6, 0.02, -0.02], "mat");
+    };
+    const aim = [0, topY * 0.53, out / 2];
+    const rise = clamp(3.6 - 4.4 * (lean - 0.35), 0, 4.4);
+    const lamps = [
+      ...softBox(
+        [-1.2 * size, aim[1] + rise * size, aim[2] + 4.6 * size],
+        aim,
+        1.9 * size,
+        26,
+        1.38 * Math.pow(size, 0.6),
+        [1, 0.95, 0.87]
+      ),
+      ...softDome(aim, size, 16, Math.pow(size, 0.6), [0.86, 0.92, 1])
+    ];
+    return {
+      materials,
+      build,
+      lamps,
+      sunArea: { center: aim, radius: Math.max(half, topY) + 1.2 },
+      timeOfDay: () => ({ dir: normalize([0.2, 0.9, 0.4]), col: [0, 0, 0], amb: [0.25, 0.25, 0.31] }),
+      animate: () => {
+      },
+      lightSteps: 46,
+      shades: 110
+    };
+  });
+  return { scene, base };
+};
+const paintOf = ({ k, rgb }) => {
+  if (k === "white") return [233, 229, 219];
+  if (k === "black") return [44, 46, 58];
+  const top = Math.max(1, ...rgb);
+  if (k === "grey") return rgb.map((c) => Math.round((c * 0.5 + top * 0.5) * clamp(1.15, 120 / top, 170 / top)));
+  const want = lerp(top, 232, 0.72);
+  return rgb.map((c) => Math.round(want * Math.pow(c / top, 1.3)));
+};
+const offPath = (path, x, y) => {
+  let near = Infinity;
+  for (let i = 1; i < path.length; i++) {
+    const [ax, ay] = path[i - 1];
+    const [dx, dy] = [path[i][0] - ax, path[i][1] - ay];
+    const t = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1));
+    near = Math.min(near, Math.hypot(x - ax - dx * t, y - ay - dy * t));
+  }
+  return near;
+};
+const holdBody = (hold, s, photo, { w: W, h: H }, metre, tall) => {
+  const edges = hold.edges || [];
+  const side = Math.max(s.w, s.h);
+  const [cx, cy] = [s.x + s.w / 2, s.y + s.h / 2];
+  const n = Math.round(clamp(side * metre * 90, edges.length ? 84 : 48, 96));
+  const S = n + 1;
+  const cell = side * 1.1 / n;
+  const has = (x, y) => {
+    const [i, j] = [Math.round(x - s.x), Math.round(y - s.y)];
+    return i >= 0 && j >= 0 && i < s.w && j < s.h ? s.m[j * s.w + i] : 0;
+  };
+  const inside = new Uint8Array(S * S);
+  const cover = new Float32Array(S * S);
+  let light = new Float32Array(S * S);
+  const q = Math.max(1, cell * 0.7);
+  const AROUND = [
+    [0, 0],
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+    [0.7, 0.7],
+    [-0.7, 0.7],
+    [0.7, -0.7],
+    [-0.7, -0.7]
+  ];
+  for (let j = 0; j < S; j++)
+    for (let i = 0; i < S; i++) {
+      const [x, y] = [cx + (i - n / 2) * cell, cy - (j - n / 2) * cell];
+      const share = AROUND.reduce((sum, [a, b]) => sum + has(x + a * q, y + b * q), 0);
+      cover[j * S + i] = share / 9;
+      inside[j * S + i] = share >= 3 ? 1 : 0;
+      const o = (clamp(y | 0, 0, H - 1) * W + clamp(x | 0, 0, W - 1)) * 4;
+      light[j * S + i] = (photo[o] + photo[o + 1] + photo[o + 2]) / 3;
+    }
+  for (let i = 0; i < S; i++) inside[i] = inside[n * S + i] = inside[i * S] = inside[i * S + n] = 0;
+  const settle = (u, load, times, pace, pinned) => {
+    for (let t = 0; t < times; t++)
+      for (let i = S; i < u.length - S; i++)
+        if (inside[i] && !(pinned && pinned[i] >= 0))
+          u[i] += pace * ((u[i - 1] + u[i + 1] + u[i - S] + u[i + S] + load) / 4 - u[i]);
+  };
+  const cushion = new Float32Array(S * S);
+  settle(cushion, 1, 130, 1.85);
+  const top = cushion.reduce((a, b) => Math.max(a, b), 0) || 1;
+  let form = null;
+  if (edges.length) {
+    const D = new Float32Array(S * S).map((_, i) => inside[i] ? 1e6 : 0);
+    const r2 = Math.SQRT2;
+    for (let i = S + 1; i < D.length - S - 1; i++)
+      if (D[i]) D[i] = Math.min(D[i], D[i - 1] + 1, D[i - S] + 1, D[i - S - 1] + r2, D[i - S + 1] + r2);
+    for (let i = D.length - S - 2; i > S; i--)
+      if (D[i]) D[i] = Math.min(D[i], D[i + 1] + 1, D[i + S] + 1, D[i + S + 1] + r2, D[i + S - 1] + r2);
+    const deepest = D.reduce((a, b) => b < 1e5 ? Math.max(a, b) : a, 1);
+    form = cushion.map((v, i) => inside[i] ? 0.8 * Math.pow(Math.max(0, v) / top, 0.6) : 0);
+    const dome = form.slice();
+    const pinned = new Float32Array(S * S).fill(-1);
+    const onGrid = ({ p }) => p.map(([x, y]) => [(x - cx) / cell + n / 2, (cy - y) / cell + n / 2]);
+    let any = false;
+    for (const edge of edges) {
+      if (edge.kind === "dish") continue;
+      const G = onGrid(edge);
+      for (let i = 1; i < G.length; i++) {
+        const [[x0, y0], [x1, y1]] = [G[i - 1], G[i]];
+        const steps = Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2) + 1;
+        for (let e = 0; e <= steps; e++) {
+          const o = Math.round(lerp(y0, y1, e / steps)) * S + Math.round(lerp(x0, x1, e / steps));
+          if (!inside[o]) continue;
+          any = true;
+          pinned[o] = edge.kind === "groove" ? dome[o] * 0.5 : Math.max(dome[o] * 1.05, Math.min(1, Math.pow(D[o] / (0.42 * deepest), 0.75)));
+        }
+      }
+    }
+    if (any) {
+      pinned.forEach((v, i) => v >= 0 && (form[i] = v));
+      settle(form, 0.9 / (deepest * deepest), 260, 1.8, pinned);
+    }
+    for (const edge of edges) {
+      if (edge.kind !== "dish") continue;
+      const G = onGrid(edge);
+      const [gx, gy] = [0, 1].map((k) => G.reduce((sum, p) => sum + p[k], 0) / G.length);
+      const rim = G.map(([x, y]) => [Math.atan2(y - gy, x - gx), Math.hypot(x - gx, y - gy)]);
+      for (let i = 0; i < form.length; i++) {
+        if (!inside[i]) continue;
+        const [x, y] = [i % S - gx, Math.floor(i / S) - gy];
+        const a = Math.atan2(y, x);
+        const r = Math.hypot(x, y);
+        let [near, radius] = [9, 0];
+        for (const [b, v] of rim) {
+          const e = Math.abs(a - b);
+          const d = Math.min(e, 2 * Math.PI - e);
+          if (d < near) [near, radius] = [d, v];
+        }
+        if (r < radius) form[i] -= 0.55 * Math.pow(1 - (r / radius) ** 2, 0.6) * form[i];
+      }
+    }
+  }
+  const isWhite = hold.k === "white";
+  if (isWhite)
+    for (let t = 0; t < 2; t++) {
+      const from = light;
+      light = from.map((own, i) => {
+        if (!inside[i]) return own;
+        let [sum, k] = [0, 0];
+        for (const o of [0, 1, -1, S, -S, S + 1, S - 1, 1 - S, -S - 1])
+          if (inside[i + o]) {
+            sum += from[i + o];
+            k++;
+          }
+        return sum / k;
+      });
+    }
+  const lights = [...light].filter((_, i) => inside[i]).sort((a, b) => a - b);
+  const usual = lights[lights.length >> 1] || 128;
+  const small = Math.min(s.w, s.h) * metre;
+  const deep = Math.min(0.17, small * (small > 0.3 ? 0.32 : isWhite ? 0.5 : 0.4));
+  const unit = side * metre / 2;
+  const high = deep * (edges.length ? 0.95 : 1) / unit;
+  const height = (x, y) => {
+    const [i, j] = [clamp((x / 1.1 + 1) * n / 2, 0, n - 1e-3), clamp((y / 1.1 + 1) * n / 2, 0, n - 1e-3)];
+    const [I, J] = [i | 0, j | 0];
+    const o = J * S + I;
+    const read = (m) => lerp(lerp(m[o], m[o + 1], i - I), lerp(m[o + S], m[o + S + 1], i - I), j - J);
+    if (read(cover) < 0.5) return 0;
+    if (form) return Math.max(0.02, high * Math.pow(Math.max(0, read(form)), 0.85));
+    const pocket = isWhite ? smoothstep(0.86, 0.55, read(light) / usual) : 0;
+    return Math.max(0.02, high * Math.pow(Math.max(0, read(cushion)) / top, 0.55) * (1 - 0.45 * pocket));
+  };
+  const middle = [cx * metre, tall - cy * metre];
+  const ridges = edges.filter((e) => e.kind === "ridge").map((e) => e.p.map(([x, y]) => [x * metre, tall - y * metre]));
+  const tone = form && ((u, v) => {
+    const [x, y, e] = [(u - middle[0]) / unit, (v - middle[1]) / unit, 0.05];
+    const gx = (height(x + e, y) - height(x - e, y)) / (2 * e);
+    const gy = (height(x, y + e) - height(x, y - e)) / (2 * e);
+    const t = 1.05 + 0.3 * ((gx * 0.42 - gy * 0.72 + 0.55) / Math.hypot(gx, gy, 1) - 0.55);
+    const stepped = Math.round(clamp(t, 0.9, 1.14) * 16) / 16;
+    return ridges.some((p) => offPath(p, u, v) < 85e-4) ? Math.max(stepped, 1) * 1.1 : stepped;
+  });
+  const cells = Math.round(clamp(side * metre * 210, 18, 120));
+  return {
+    mesh: meshFromHeight(height, cells),
+    tone,
+    height: (u, v) => height((u - middle[0]) / unit, (v - middle[1]) / unit) * unit,
+    u: middle[0],
+    v: middle[1]
+  };
+};
+function* drawGymWall({ width, angle, surfaces: surfaces2 }, photos, cutOut) {
+  const metre = width / surfaces2[0].w;
+  const cuts = surfaces2.map((s) => s.holds.map((h) => cutOut(h.line, s.w, s.h)));
+  const owners = surfaces2.map((s, n) => {
+    const owner = new Uint16Array(s.w * s.h);
+    cuts[n].forEach((c, i) => c.m.forEach((v, o) => v && (owner[(Math.floor(o / c.w) + c.y) * s.w + o % c.w + c.x] = i + 1)));
+    return owner;
+  });
+  const maps = surfaces2.map((s, n) => surfaceMap(s, photos[n], owners[n]));
+  yield 0.02;
+  const tall = surfaces2.map((s) => s.h * metre);
+  const kindOn = (n) => (u, v) => maps[n] ? maps[n](u / metre, (tall[n] - v) / metre) : "#3d3f4e";
+  const lean = Math.min(angle, STEEPEST_DRAWN) * Math.PI / 180;
+  const { scene, base } = createGymWall({ width, height: tall[0], lean, foot: tall[1] }, kindOn(0), kindOn(1));
+  let steps = 0;
+  for (const _ of scene.prepare) yield 0.02 + 0.13 * (1 - 1 / (1 + steps++ / 20));
+  const planes = [
+    { o: [0, base, 0], x: [1, 0, 0], y: [0, Math.cos(lean), Math.sin(lean)], z: [0, -Math.sin(lean), Math.cos(lean)] },
+    { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }
+  ];
+  const holdCount = cuts.reduce((sum, c) => sum + c.length, 0);
+  const renders = [];
+  for (const [n, s] of surfaces2.entries()) {
+    const photo = photos[n];
+    const ground = { frame: planes[n], tris: [], base: null };
+    const GRID = 4;
+    const gw = Math.ceil(s.w / GRID);
+    const raised = new Float32Array(gw * Math.ceil(s.h / GRID));
+    const order = s.holds.map((_, i) => i).sort((a, b) => cuts[n][b].w * cuts[n][b].h - cuts[n][a].w * cuts[n][a].h);
+    for (const i of order) {
+      const hold = s.holds[i];
+      const cut = cuts[n][i];
+      const body = holdBody(hold, cut, photo, s, metre, tall[n]);
+      const spots = [];
+      for (let y = Math.ceil(cut.y / GRID); y * GRID < cut.y + cut.h; y++)
+        for (let x = Math.ceil(cut.x / GRID); x * GRID < cut.x + cut.w; x++)
+          if (cut.m[(y * GRID - cut.y) * cut.w + x * GRID - cut.x]) spots.push([x, y, raised[y * gw + x]]);
+      const under = spots.filter((p) => p[2] > 0);
+      const seat = { o: [body.u - width / 2, body.v, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+      if (under.length > 0.6 * spots.length) {
+        const mid = [0, 1, 2].map((k) => under.reduce((sum, p) => sum + p[k], 0) / under.length);
+        let [xx, xy, yy, xz, yz] = [1, 0, 1, 0, 0];
+        for (const p of under) {
+          const [x, y, z] = p.map((v, k) => v - mid[k]);
+          xx += x * x;
+          xy += x * y;
+          yy += y * y;
+          xz += x * z;
+          yz += y * z;
+        }
+        const det = (xx * yy - xy * xy) * GRID * metre;
+        const [gx, gy] = [clamp((xz * yy - yz * xy) / det, -0.8, 0.8), clamp(-(yz * xx - xz * xy) / det, -0.8, 0.8)];
+        seat.z = normalize([-gx, -gy, 1]);
+        seat.x = normalize([1, 0, gx]);
+        seat.y = cross(seat.z, seat.x);
+        seat.o[2] = Math.max(0, mid[2] - 4e-3);
+      }
+      for (const [x, y] of spots)
+        raised[y * gw + x] = Math.max(raised[y * gw + x], seat.o[2] + body.height(x * GRID * metre, tall[n] - y * GRID * metre));
+      const paint = paintOf(hold);
+      const r = scene.renderSeatedHold({ ramp: Array(7).fill(paint), mesh: body.mesh }, `${n}-${i}`, cut.w * metre, ground, seat);
+      chalkUp(r, hold, paint, body.tone, {
+        photo,
+        owner: owners[n],
+        id: i + 1,
+        w: s.w,
+        h: s.h,
+        metre,
+        tall: tall[n],
+        width,
+        plane: planes[n]
+      });
+      r.base = null;
+      r.id = i + 1 + (n ? surfaces2[0].holds.length : 0);
+      renders.push(r);
+      yield 0.15 + 0.45 * renders.length / holdCount;
+    }
+  }
+  const T = scene.timeOfDay(12);
+  let row = 0;
+  for (const _ of scene.lightInSteps(T, renders))
+    yield 0.6 + 0.4 * Math.min(1, row++ * LIGHT_ROWS / (scene.height + 2 * LIGHT_ROWS));
+  scene.drawFrame(T, 0, 0, null);
+  const rgba = new Uint8ClampedArray(scene.width * scene.height * 4);
+  scene.present(T, [], [], rgba);
+  const holdAt = new Uint16Array(scene.width * scene.height);
+  for (const r of renders)
+    for (let i = 0; i < r.w * r.h; i++) {
+      const [x, y] = [r.left + i % r.w, r.top + Math.floor(i / r.w)];
+      if (r.samples[i] && x >= 0 && y >= 0 && x < scene.width && y < scene.height) holdAt[y * scene.width + x] = r.id;
+    }
+  return { w: scene.width, h: scene.height, rgba, holdAt };
+}
+const chalkUp = (r, hold, paint, tone, { photo, owner, id, w, h, metre, tall, width, plane }) => {
+  const own = hold.rgb;
+  const ownLight = (own[0] + own[1] + own[2]) / 3;
+  const colorful = (v) => (Math.max(...v) - Math.min(...v)) / Math.max(1, Math.max(...v));
+  const ownColor = Math.max(0.1, colorful(own));
+  const plain = hold.k === "white" || hold.k === "grey";
+  for (let i = 0; i < r.w * r.h; i++) {
+    const list = r.samples[i];
+    if (!list || !r.data[i * 4 + 3]) continue;
+    let [chalk, seen, light] = [0, 0, 0];
+    for (const { p } of list) {
+      const d = sub(p, plane.o);
+      const [u, v] = [dot(d, plane.x) + width / 2, dot(d, plane.y)];
+      light += tone ? tone(u, v) : 1;
+      if (plain) continue;
+      const o = clamp(Math.floor((tall - v) / metre), 0, h - 1) * w + clamp(Math.floor(u / metre), 0, w - 1);
+      if ([o, o - 5, o + 5, o - 5 * w, o + 5 * w].some((q) => owner[q] !== id)) continue;
+      const c = [photo[o * 4], photo[o * 4 + 1], photo[o * 4 + 2]];
+      const l = (c[0] + c[1] + c[2]) / 3;
+      chalk += hold.k === "black" ? smoothstep(75, 190, l) : smoothstep(0.12, 0.75, 1 - colorful(c) / ownColor) * smoothstep(ownLight * 0.95, ownLight * 1.35, l);
+      seen++;
+    }
+    const k = Math.round(chalk / Math.max(1, seen) * 4) / 4 * 0.8;
+    for (let q = 0; q < 3; q++) r.data[i * 4 + q] = Math.min(255, lerp(paint[q], [238, 234, 226][q], k) * light / list.length);
+  }
+};
+const loadScanner = () => import("./scan/scan.js").catch(() => {
+  throw new Error(
+    location.protocol === "file:" ? "Scanning only works in Crimp Quest on the web, not in a downloaded copy." : "The scanner didn't load. Check your connection and try again."
+  );
+});
+const PHOTO_SIDE = 2800;
+const photoFrom = async (file) => {
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const k = Math.min(1, PHOTO_SIDE / Math.max(image.naturalWidth, image.naturalHeight));
+    return drawnOn(Math.round(image.naturalWidth * k), Math.round(image.naturalHeight * k), (g) => {
+      g.imageSmoothingQuality = "high";
+      g.drawImage(image, 0, 0, g.canvas.width, g.canvas.height);
+    });
+  } catch {
+    throw new Error("That file didn't open as a photo. Try another one.");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+};
+const canvasPixels = (canvas) => {
+  const { data, width, height } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+  return { data, width, height };
+};
+const FullScreen = ({ title, color = C.cyan, buttons, children }) => {
+  useEffect(() => {
+    const { overflow } = document.body.style;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = overflow;
+    };
+  }, []);
+  return /* @__PURE__ */ React.createElement(
+    "div",
+    {
+      role: "dialog",
+      "aria-label": title,
+      style: {
+        ...{ position: "fixed", inset: 0, zIndex: 60, display: "flex", flexDirection: "column", background: C.bg },
+        paddingTop: "env(safe-area-inset-top)",
+        paddingBottom: "env(safe-area-inset-bottom)"
+      }
+    },
+    /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8, padding: 10 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, color), flex: 1, lineHeight: 1.5, overflow: "hidden", textOverflow: "ellipsis" } }, title), buttons),
+    children
+  );
+};
+const Sheet = ({ children }) => /* @__PURE__ */ React.createElement("div", { style: { flex: 1, minHeight: 0, overflowY: "auto", padding: "4px 14px 20px" } }, /* @__PURE__ */ React.createElement("div", { style: { maxWidth: PAGE_WIDTH, margin: "0 auto" } }, children));
+const Note = ({ color = C.boneDim, children }) => /* @__PURE__ */ React.createElement("div", { style: { ...textFont(18, color), lineHeight: 1.15, marginBottom: 12 } }, children);
+const STAGE_ZOOM = 9;
+function ZoomStage({ size, paint, onTap, onStroke, control, pixelated, label: label2 }) {
+  const holder = useRef(null);
+  const canvas = useRef(null);
+  const live = useRef({});
+  Object.assign(live.current, { size, paint, onTap, onStroke, pixelated });
+  useEffect(() => {
+    const [box2, el, s] = [holder.current, canvas.current, live.current];
+    const fingers = /* @__PURE__ */ new Map();
+    let [w, h, frame] = [0, 0, 0];
+    let start = null;
+    let stroke = null;
+    const least = () => Math.min(w / s.size[0], h / s.size[1]);
+    const settle = () => {
+      const v = s.view;
+      v.k = clamp(v.k, least(), least() * STAGE_ZOOM);
+      const fit = (at2, long, room) => long <= room ? (room - long) / 2 : clamp(at2, room - long, 0);
+      v.x = fit(v.x, s.size[0] * v.k, w);
+      v.y = fit(v.y, s.size[1] * v.k, h);
+      s.redraw();
+    };
+    s.redraw = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (!s.view) return;
+        const g = el.getContext("2d");
+        const r = el.width / w;
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.clearRect(0, 0, el.width, el.height);
+        g.setTransform(s.view.k * r, 0, 0, s.view.k * r, s.view.x * r, s.view.y * r);
+        g.imageSmoothingEnabled = !s.pixelated;
+        s.paint(g, s.view.k);
+        if (stroke) {
+          g.beginPath();
+          stroke.forEach((p) => g.lineTo(...p));
+          g.lineWidth = 3 / s.view.k;
+          g.strokeStyle = C.gold;
+          g.stroke();
+        }
+      });
+    };
+    const zoom = (f, px, py) => {
+      const v = s.view;
+      const k = clamp(v.k * f, least(), least() * STAGE_ZOOM);
+      v.x = px - (px - v.x) * k / v.k;
+      v.y = py - (py - v.y) * k / v.k;
+      v.k = k;
+      settle();
+    };
+    s.show = (x, y, across) => {
+      if (!w) return;
+      s.view.k = clamp(Math.min(w, h) / across, least(), least() * STAGE_ZOOM);
+      s.view.x = w / 2 - x * s.view.k;
+      s.view.y = h / 2 - y * s.view.k;
+      settle();
+    };
+    const measure = () => {
+      if (!box2.clientWidth || !box2.clientHeight) return;
+      const wasFit = !s.view || s.view.k <= least() * 1.01;
+      [w, h] = [box2.clientWidth, box2.clientHeight];
+      const r = Math.min(3, window.devicePixelRatio || 1);
+      Object.assign(el, { width: Math.round(w * r), height: Math.round(h * r) });
+      if (wasFit) s.view = { k: 0, x: 0, y: 0 };
+      settle();
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(box2);
+    measure();
+    const at = (e) => {
+      const { left, top } = box2.getBoundingClientRect();
+      return [e.clientX - left, e.clientY - top];
+    };
+    const inside = ([x, y]) => [(x - s.view.x) / s.view.k, (y - s.view.y) / s.view.k];
+    const middle = () => {
+      const p = [...fingers.values()];
+      return { x: (p[0][0] + p[1][0]) / 2, y: (p[0][1] + p[1][1]) / 2, d: Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) };
+    };
+    const down = (e) => {
+      if (!s.view) return;
+      box2.setPointerCapture(e.pointerId);
+      fingers.set(e.pointerId, at(e));
+      start = fingers.size === 1 ? at(e) : null;
+      stroke = fingers.size === 1 && s.onStroke ? [inside(at(e))] : null;
+      s.redraw();
+    };
+    const move = (e) => {
+      if (!fingers.has(e.pointerId)) return;
+      const [was, now] = [fingers.get(e.pointerId), at(e)];
+      if (fingers.size === 1) {
+        if (stroke) {
+          stroke.push(inside(now));
+          fingers.set(e.pointerId, now);
+          s.redraw();
+          return;
+        }
+        if (start && Math.hypot(now[0] - start[0], now[1] - start[1]) < 9) return;
+        start = null;
+        s.view.x += now[0] - was[0];
+        s.view.y += now[1] - was[1];
+        fingers.set(e.pointerId, now);
+        settle();
+      } else if (fingers.size === 2) {
+        const before = middle();
+        fingers.set(e.pointerId, now);
+        const after = middle();
+        s.view.x += after.x - before.x;
+        s.view.y += after.y - before.y;
+        zoom(after.d / Math.max(1, before.d), after.x, after.y);
+      }
+    };
+    const up = (e) => {
+      if (!fingers.delete(e.pointerId)) return;
+      const [drawn, tapped] = [stroke, start];
+      stroke = start = null;
+      s.redraw();
+      if (e.type === "pointercancel" || fingers.size) return;
+      if (drawn) s.onStroke?.(drawn);
+      else if (tapped) s.onTap?.(...inside(tapped), 12 / s.view.k);
+    };
+    const wheel = (e) => {
+      e.preventDefault();
+      if (s.view) zoom(Math.exp(-e.deltaY * 2e-3), ...at(e));
+    };
+    const events = { pointerdown: down, pointermove: move, pointerup: up, pointercancel: up };
+    Object.entries(events).forEach(([name, fn]) => box2.addEventListener(name, fn));
+    box2.addEventListener("wheel", wheel, { passive: false });
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      Object.entries(events).forEach(([name, fn]) => box2.removeEventListener(name, fn));
+      box2.removeEventListener("wheel", wheel);
+    };
+  }, []);
+  useEffect(() => {
+    if (control) control.current = { show: (...spot) => live.current.show(...spot) };
+    live.current.redraw();
+  });
+  return /* @__PURE__ */ React.createElement(
+    "div",
+    {
+      ref: holder,
+      role: "img",
+      "aria-label": label2,
+      "data-stage": "",
+      onContextMenu: (e) => e.preventDefault(),
+      style: {
+        ...{ flex: 1, minHeight: 0, position: "relative", overflow: "hidden", touchAction: "none", background: C.bgDeep },
+        userSelect: "none",
+        WebkitUserSelect: "none",
+        WebkitTouchCallout: "none"
+      }
+    },
+    /* @__PURE__ */ React.createElement("canvas", { ref: canvas, style: { position: "absolute", inset: 0, width: "100%", height: "100%" } })
+  );
+}
+const CORNER_REACH = 70;
+const LOUPE = 128;
+function CornerPicker({ photo, marks, onChange }) {
+  const box2 = useRef(null);
+  const loupe = useRef(null);
+  const [width, setWidth] = useState(0);
+  const [held, setHeld] = useState(null);
+  const pad = 0.07 * Math.max(photo.width, photo.height);
+  const [w, h] = [photo.width + 2 * pad, photo.height + 2 * pad];
+  const k = width / w;
+  useEffect(() => {
+    const el = box2.current;
+    const observer = new ResizeObserver(() => setWidth(Math.min(el.clientWidth, window.innerHeight * 0.62 * w / h)));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [w, h]);
+  const picture = useRef(null);
+  useEffect(() => {
+    if (!width) return;
+    const g = picture.current.getContext("2d");
+    g.imageSmoothingQuality = "high";
+    g.drawImage(photo, 0, 0, g.canvas.width, g.canvas.height);
+  }, [photo, width]);
+  useEffect(() => {
+    if (!held) return;
+    const g = loupe.current.getContext("2d");
+    const side = g.canvas.width;
+    const zoom = side / LOUPE * Math.max(k * 3, 0.35);
+    const [x, y] = marks[held.n];
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.fillStyle = C.bgDeep;
+    g.fillRect(0, 0, side, side);
+    g.setTransform(zoom, 0, 0, zoom, side / 2 - x * zoom, side / 2 - y * zoom);
+    g.drawImage(photo, 0, 0);
+    g.lineWidth = 3 / zoom;
+    g.strokeStyle = C.cyan;
+    for (const ring2 of cornerRings(marks)) {
+      g.beginPath();
+      ring2.forEach((p) => g.lineTo(...p));
+      g.closePath();
+      g.stroke();
+    }
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.fillStyle = C.gold;
+    g.fillRect(side / 2 - 2, side / 2 - 14, 4, 28);
+    g.fillRect(side / 2 - 14, side / 2 - 2, 28, 4);
+  }, [held, marks, k, photo]);
+  const at = (e) => {
+    const { left, top } = e.currentTarget.getBoundingClientRect();
+    return [(e.clientX - left) / k - pad, (e.clientY - top) / k - pad];
+  };
+  const grab = (e) => {
+    const [x, y] = at(e);
+    const off = marks.map((m) => Math.hypot(m[0] - x, m[1] - y));
+    const n = off.indexOf(Math.min(...off));
+    if (off[n] * k > CORNER_REACH) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setHeld({ n, dx: marks[n][0] - x, dy: marks[n][1] - y });
+  };
+  const drag = (e) => {
+    if (!held) return;
+    const [x, y] = at(e);
+    const to = [clamp(x + held.dx, -pad, photo.width + pad), clamp(y + held.dy, -pad, photo.height + pad)];
+    onChange(marks.map((m, i) => i === held.n ? to : m));
+  };
+  const drop = () => setHeld(null);
+  const onScreen = ([x, y]) => [(x + pad) * k, (y + pad) * k];
+  return /* @__PURE__ */ React.createElement("div", { ref: box2, style: { marginBottom: 12 } }, width > 0 && /* @__PURE__ */ React.createElement(
+    "div",
+    {
+      "data-corners": "",
+      onPointerDown: grab,
+      onPointerMove: drag,
+      onPointerUp: drop,
+      onPointerCancel: drop,
+      onContextMenu: (e) => e.preventDefault(),
+      style: {
+        ...{
+          position: "relative",
+          width,
+          height: h * k,
+          margin: "0 auto",
+          background: C.bgDeep,
+          touchAction: "none",
+          cursor: "grab"
+        },
+        userSelect: "none",
+        WebkitUserSelect: "none",
+        WebkitTouchCallout: "none"
+      }
+    },
+    /* @__PURE__ */ React.createElement(
+      "canvas",
+      {
+        ref: picture,
+        width: Math.round(photo.width * k * 2),
+        height: Math.round(photo.height * k * 2),
+        style: { position: "absolute", left: pad * k, top: pad * k, width: photo.width * k, height: photo.height * k }
+      }
+    ),
+    /* @__PURE__ */ React.createElement("svg", { width, height: h * k, style: { position: "absolute", inset: 0 } }, cornerRings(marks).map((ring2, i) => /* @__PURE__ */ React.createElement(
+      "polygon",
+      {
+        key: i,
+        points: ring2.map((p) => onScreen(p).join()).join(" "),
+        fill: "rgba(61,224,224,0.12)",
+        stroke: i ? C.gold : C.cyan,
+        strokeWidth: "2.5"
+      }
+    )), marks.map((m, i) => {
+      const [x, y] = onScreen(m);
+      return /* @__PURE__ */ React.createElement(
+        "rect",
+        {
+          key: i,
+          x: x - 9,
+          y: y - 9,
+          width: "18",
+          height: "18",
+          fill: held?.n === i ? C.gold : "rgba(12,10,28,0.55)",
+          stroke: C.bone,
+          strokeWidth: "3"
+        }
+      );
+    })),
+    held && /* @__PURE__ */ React.createElement(
+      "canvas",
+      {
+        ref: loupe,
+        width: LOUPE * 2,
+        height: LOUPE * 2,
+        style: {
+          ...{
+            position: "absolute",
+            top: 6,
+            width: LOUPE,
+            height: LOUPE,
+            border: `3px solid ${C.gold}`,
+            pointerEvents: "none"
+          },
+          [onScreen(marks[held.n])[0] > width / 2 ? "left" : "right"]: 6
+        }
+      }
+    )
+  ));
+}
+const cornerRings = (m) => m.length > 4 ? [m.slice(0, 4), [m[3], m[2], m[4], m[5]]] : [m];
+const isWallShape = (ring2) => ring2.every((p, i) => {
+  const [q, r] = [ring2[(i + 1) % 4], ring2[(i + 2) % 4]];
+  const [a, b] = [sub([...q, 0], [...p, 0]), sub([...r, 0], [...q, 0])];
+  return a[0] * b[1] - a[1] * b[0] > 0.03 * Math.hypot(...a) * Math.hypot(...b) && Math.hypot(...a) > 12;
+});
+const readNumber = (text) => parseFloat(String(text).replace(",", "."));
+const isWidth = (v) => v >= 1 && v <= 20;
+const isAngle = (v) => v >= 0 && v <= 75;
+const WallMeasures = ({ width, angle, onWidth, onAngle }) => /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 10 } }, [
+  ["WIDTH IN METRES", width, onWidth, "decimal"],
+  ["DEGREES PAST UPRIGHT", angle, onAngle, "numeric"]
+].map(([label2, value, onChange, inputMode]) => /* @__PURE__ */ React.createElement("div", { key: label2, style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Field, { label: label2 }, /* @__PURE__ */ React.createElement(
+  "input",
+  {
+    "aria-label": label2,
+    value,
+    inputMode,
+    onChange: (e) => onChange(e.target.value),
+    onFocus: (e) => e.target.select(),
+    style: inputStyle
+  }
+)))));
+const SCAN_WORDS = {
+  load: "Getting the scanner. 40 MB, only this once.",
+  find: "Straightening the photo and looking for colors.",
+  read: "Taking a closer look.",
+  outline: "Drawing around every hold.",
+  check: "Looking for ridges and edges."
+};
+const SCAN_SHARES = { load: [0, 0], find: [0, 0.06], read: [0.06, 0.24], outline: [0.24, 0.93], check: [0.93, 1] };
+const SCAN_MARK = "crimpquest-scanning";
+function ScanWall({ onDone, onClose }) {
+  const [photo, setPhoto] = useState(null);
+  const [marks, setMarks] = useState(null);
+  const [width, setWidth] = useState("3.6");
+  const [angle, setAngle] = useState("20");
+  const [stage, setStage] = useState(null);
+  const [error, setError] = useState("");
+  const input = useRef(null);
+  const run = useRef(null);
+  useWakeLock(!!stage);
+  useEffect(() => () => run.current && (run.current.stopped = true), []);
+  const choose = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setError("");
+    try {
+      const canvas = await photoFrom(file);
+      const [w, h] = [canvas.width, canvas.height];
+      setPhoto(canvas);
+      setMarks(
+        [
+          [0.12, 0.14],
+          [0.88, 0.14],
+          [0.88, 0.8],
+          [0.12, 0.8]
+        ].map(([x, y]) => [x * w, y * h])
+      );
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+  const hasFoot = marks?.length > 4;
+  const setFoot = (on) => setMarks((m) => {
+    if (!on) return m.slice(0, 4);
+    if (m.length > 4) return m;
+    const drop = 0.09 * Math.abs(m[3][1] - m[0][1]);
+    return [...m, [m[2][0], m[2][1] + drop], [m[3][0], m[3][1] + drop]];
+  });
+  const [metres, degrees] = [readNumber(width), readNumber(angle)];
+  const scan = async () => {
+    if (!cornerRings(marks).every(isWallShape))
+      return setError("Those corners cross over each other. Put each square on its own corner of the wall.");
+    if (!isWidth(metres)) return setError("The width has to be between 1 and 20 metres.");
+    if (!isAngle(degrees)) return setError("The angle has to be between 0 and 75 degrees.");
+    setError("");
+    const mine = run.current = { stopped: false };
+    const tell = (step, share2) => !mine.stopped && setStage({ step, share: share2 });
+    tell("find", 0);
+    scenes.clear();
+    try {
+      const S = await loadScanner();
+      if (!await S.modelIsHere()) tell("load", 0);
+      await S.loadModel((share2) => share2 < 1 && tell("load", share2));
+      let gentle = false;
+      try {
+        gentle = !!localStorage.getItem(SCAN_MARK);
+        localStorage.setItem(SCAN_MARK, "1");
+      } catch {
+      }
+      const across = Math.round(clamp(metres * 305, 900, 1400));
+      let focal;
+      const surfaces2 = cornerRings(marks).map((corners) => {
+        const seen = S.aspectOf(corners, photo.width, photo.height, focal);
+        focal = seen.focal;
+        return { corners, w: across, aspect: clamp(seen.aspect, across / 1900, 30) };
+      });
+      const { surfaces: found, tapper } = await S.scanSurfaces(
+        { photo: canvasPixels(photo), surfaces: surfaces2, gentle, stopped: () => mine.stopped },
+        tell
+      );
+      const wall = {
+        ...{ v: 1, id: uid(), name: "My wall", made: Date.now(), width: metres, angle: degrees, picture: null },
+        surfaces: await Promise.all(
+          found.map(async ({ w, h, canvas, holds }) => ({
+            w,
+            h,
+            photo: await fileOf(canvas, "image/jpeg", 0.88),
+            holds: holds.map((hold) => ({ id: uid(), ...hold }))
+          }))
+        )
+      };
+      if (mine.stopped) return tapper.stop();
+      mine.stopped = true;
+      await gymWallShelf.put(wall);
+      navigator.storage?.persist?.().catch(() => {
+      });
+      onDone(wall, { tapper, canvases: found.map((f) => f.canvas) });
+    } catch (err) {
+      if (mine.stopped) return;
+      setStage(null);
+      setError(err.message || "Something went wrong. Try again.");
+    } finally {
+      try {
+        localStorage.removeItem(SCAN_MARK);
+      } catch {
+      }
+    }
+  };
+  const stop = () => {
+    run.current.stopped = true;
+    setStage(null);
+  };
+  const [from, to] = stage ? SCAN_SHARES[stage.step] : [0, 0];
+  const share = stage?.step === "load" ? stage.share : lerp(from, to, stage?.share || 0);
+  return /* @__PURE__ */ React.createElement(
+    FullScreen,
+    {
+      title: stage ? "SCANNING" : photo ? "MARK THE WALL" : "SCAN A WALL",
+      buttons: /* @__PURE__ */ React.createElement(Btn, { onClick: stage ? stop : onClose, color: C.boneDim, small: true }, stage ? "Stop" : "Close")
+    },
+    /* @__PURE__ */ React.createElement(Sheet, null, error && /* @__PURE__ */ React.createElement(Note, { color: C.red }, error), stage ? /* @__PURE__ */ React.createElement("div", { style: { paddingTop: "18vh" } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(22, C.cyan), textAlign: "center", marginBottom: 22 } }, Math.round(share * 100), "%"), /* @__PURE__ */ React.createElement(XPBar, { pct: share, color: stage.step === "load" ? C.gold : C.cyan, segments: 24 }), /* @__PURE__ */ React.createElement("div", { role: "status", style: { ...textFont(20, C.bone), textAlign: "center", margin: "18px 0 8px" } }, SCAN_WORDS[stage.step]), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), textAlign: "center" } }, "Takes a minute or two. Keep the app open.")) : photo ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Note, null, "Drag the squares onto the four corners of the wall. A corner can lie outside the photo."), /* @__PURE__ */ React.createElement(CornerPicker, { photo, marks, onChange: setMarks }), /* @__PURE__ */ React.createElement(Field, { label: "FOOT PANEL UNDER IT, AT ANOTHER ANGLE" }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 6 } }, /* @__PURE__ */ React.createElement(Chip, { picked: !hasFoot, onClick: () => setFoot(false) }, "No"), /* @__PURE__ */ React.createElement(Chip, { picked: hasFoot, onClick: () => setFoot(true) }, "Yes"))), hasFoot && /* @__PURE__ */ React.createElement(Note, null, "The two extra squares go on the panel's bottom corners."), /* @__PURE__ */ React.createElement(WallMeasures, { width, angle, onWidth: setWidth, onAngle: setAngle }), /* @__PURE__ */ React.createElement(Note, null, "A good guess is fine. Both can be changed later."), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => input.current.click(), color: C.boneDim }, "Other photo"), /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: scan, color: C.green, full: true }, "Find the holds")))) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Note, { color: C.bone }, "One photo of the whole wall turns into a pixel art copy, with every hold on it."), /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 } }, [
+      "Stand in front of the middle of the wall, far enough back to see all four corners.",
+      "Turn the lights on, and get people and pads out of the way.",
+      "Get the foot panel in too, if there is one."
+    ].map((tip, i) => /* @__PURE__ */ React.createElement("div", { key: tip, style: { display: "flex", gap: 12, ...textFont(19, C.bone), lineHeight: 1.1, padding: "6px 0" } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.gold), paddingTop: 4 } }, i + 1), tip))), /* @__PURE__ */ React.createElement(Btn, { onClick: () => input.current.click(), color: C.cyan, full: true }, "Take or choose a photo"), /* @__PURE__ */ React.createElement("div", { style: { height: 12 } }), /* @__PURE__ */ React.createElement(Note, null, "The photo stays on this device.")), /* @__PURE__ */ React.createElement("input", { ref: input, type: "file", accept: "image/*", onChange: choose, "data-scan-photo": "", style: { display: "none" } }))
+  );
+}
+const SURFACE_GAP = 10;
+const surfaceTops = (surfaces2) => surfaces2.map((_, n) => surfaces2.slice(0, n).reduce((sum, s) => sum + s.h + SURFACE_GAP, 0));
+const isIn = (line, x, y) => {
+  let on = false;
+  for (let i = 0, j = line.length - 1; i < line.length; j = i++) {
+    const [[ax, ay], [bx, by]] = [line[i], line[j]];
+    if (ay > y !== by > y && x < (bx - ax) * (y - ay) / (by - ay) + ax) on = !on;
+  }
+  return on;
+};
+const lineArea = (line) => Math.abs(line.reduce((sum, [x, y], i) => sum + x * line[(i + 1) % line.length][1] - y * line[(i + 1) % line.length][0], 0)) / 2;
+const lineBox = (line) => {
+  const [xs, ys] = [line.map((p) => p[0]), line.map((p) => p[1])];
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, side: Math.max(x1 - x0, y1 - y0) };
+};
+const holdUnder = (holds, x, y, reach) => {
+  const on = holds.filter((h) => isIn(h.line, x, y));
+  if (on.length) return on.reduce((a, b) => lineArea(b.line) < lineArea(a.line) ? b : a);
+  const off = holds.map((h) => ({ h, d: offPath([...h.line, h.line[0]], x, y) })).filter((o) => o.d < reach && lineBox(o.h.line).side < 5 * reach);
+  return off.length ? off.reduce((a, b) => b.d < a.d ? b : a).h : null;
+};
+const tracePath = (path, line, top) => {
+  line.forEach(([x, y], i) => i ? path.lineTo(x, y + top) : path.moveTo(x, y + top));
+  path.closePath();
+};
+function FixHolds({ wall, open, onDone, onClose }) {
+  const [holds, setHolds] = useState(() => wall.surfaces.map((s) => s.holds));
+  const [past2, setPast] = useState([]);
+  const [picked, setPicked] = useState(null);
+  const [mode, setMode] = useState(null);
+  const [points, setPoints] = useState([]);
+  const [looking, setLooking] = useState([]);
+  const [msg, setMsg] = useState("");
+  const [tools, setTools] = useState(null);
+  const [tapper, setTapper] = useState(open.tapper || null);
+  const [trouble, setTrouble] = useState("");
+  const stage = useRef(null);
+  const latest = useRef(holds);
+  latest.current = holds;
+  const { surfaces: surfaces2 } = wall;
+  const tops = surfaceTops(surfaces2);
+  const size = [surfaces2[0].w, tops[tops.length - 1] + surfaces2[surfaces2.length - 1].h];
+  useEffect(() => {
+    let gone = false;
+    let made = null;
+    (async () => {
+      try {
+        const S = await loadScanner();
+        if (gone) return;
+        setTools(S);
+        if (open.tapper) return;
+        await S.loadModel();
+        made = await S.openTapper(surfaces2.map((s, n) => ({ w: s.w, h: s.h, canvas: open.canvases[n] })));
+        if (gone) return made.stop();
+        open.tapper = made;
+        setTapper(made);
+      } catch (err) {
+        if (!gone) setTrouble(err.message);
+      }
+    })();
+    return () => {
+      gone = true;
+    };
+  }, []);
+  const unfinished = () => ({ ...wall, picture: null, surfaces: surfaces2.map((s, n) => ({ ...s, holds: latest.current[n] })) });
+  useEffect(() => {
+    if (!past2.length) return;
+    const timer = setTimeout(() => gymWallShelf.put(unfinished()).catch(() => {
+    }), 700);
+    return () => clearTimeout(timer);
+  }, [holds]);
+  const change = (n, update) => {
+    const now = latest.current;
+    setPast((p) => [...p, now]);
+    latest.current = now.map((list, i) => i === n ? update(list) : list);
+    setHolds(latest.current);
+  };
+  const undo = () => {
+    latest.current = past2[past2.length - 1];
+    setHolds(latest.current);
+    setPast((p) => p.slice(0, -1));
+    leave();
+    setMsg("Undone.");
+  };
+  const leave = () => {
+    setPicked(null);
+    setMode(null);
+    setPoints([]);
+    setMsg("");
+  };
+  const hold = picked && holds[picked.n].find((h) => h.id === picked.id);
+  const unsure = holds.flatMap((list, n) => list.filter((h) => !h.sure).map((h) => ({ n, id: h.id })));
+  const fresh = (h, extra) => ({ ...h, sure: true, fresh: true, edges: void 0, ...extra });
+  const notReady = trouble ? `Finding holds isn't possible right now. ${trouble}` : "Still getting ready to find holds. Give it a few seconds.";
+  const check = (list = unsure) => {
+    if (!list.length) {
+      leave();
+      return setMsg("All checked.");
+    }
+    const next = list[0];
+    const { line } = latest.current[next.n].find((h) => h.id === next.id);
+    const { x, y, side } = lineBox(line);
+    setPicked(next);
+    setMode("check");
+    setMsg("");
+    stage.current.show(x, y + tops[next.n], Math.max(side * 3.2, 200));
+  };
+  const others = () => unsure.filter((u) => u.id !== hold.id);
+  const keep = () => {
+    change(picked.n, (list) => list.map((h) => h.id === hold.id ? { ...h, sure: true } : h));
+    check(others());
+  };
+  const remove = () => {
+    change(picked.n, (list) => list.filter((h) => h.id !== hold.id));
+    if (mode === "check") return check(others());
+    leave();
+    setMsg("Removed.");
+  };
+  const add = async (n, x, y) => {
+    if (!tapper) return setMsg(notReady);
+    const { w, h } = surfaces2[n];
+    const mark = { n, x, y };
+    setMsg("");
+    setLooking((l) => [...l, mark]);
+    try {
+      const options = await tapper.outline(n, [[x, y, 1]]);
+      const twin = options[0] && latest.current[n].find((o) => tools.overlapOf(o.line, options[0].line, w, h).alike > 0.55);
+      if (!options.length) return setMsg("No hold found there. Tap its middle, or draw around it.");
+      if (twin) return setPicked({ n, id: twin.id });
+      const own = fresh({ id: uid(), ...options[0] }, { options: options.map((o) => o.line) });
+      change(n, (list) => [...list, own]);
+      setPicked({ n, id: own.id });
+      setMode(null);
+    } catch (err) {
+      setMsg(err.message);
+    } finally {
+      setLooking((l) => l.filter((m) => m !== mark));
+    }
+  };
+  const resize = async () => {
+    if (!tapper) return setMsg(notReady);
+    const { n } = picked;
+    const { w, h } = surfaces2[n];
+    let { options } = hold;
+    if (!options) {
+      const [x, y] = tools.middleOf(hold.line, w, h);
+      const mark = { n, x, y };
+      setLooking((l) => [...l, mark]);
+      const seen = await tapper.outline(n, [[x, y, 1]]).catch(() => []);
+      setLooking((l) => l.filter((m) => m !== mark));
+      options = seen.map((o) => o.line).filter((l) => tools.overlapOf(l, hold.line, w, h).alike < 0.93);
+      options.push(hold.line);
+    }
+    options = options.slice().sort((a, b) => lineArea(a) - lineArea(b));
+    if (options.length < 2) return setMsg("There's only one size to choose from. Remove it and draw around it instead.");
+    const now = options.findIndex((l) => l === hold.line);
+    const line = options[(now + 1) % options.length];
+    change(n, (list) => list.map((o) => o.id === hold.id ? fresh(o, { line, options }) : o));
+  };
+  const split = async () => {
+    const { n } = picked;
+    const { w, h } = surfaces2[n];
+    const mark = { n, x: points[0][0], y: points[0][1] };
+    setLooking((l) => [...l, mark]);
+    const parts = [];
+    try {
+      for (const [i, own] of points.entries()) {
+        const taps = points.map((p, j) => [...p, i === j ? 1 : 0]);
+        const seen = tapper ? await tapper.outline(n, taps) : [];
+        parts.push(
+          seen.find((o) => {
+            const { areas, inside } = tools.overlapOf(o.line, hold.line, w, h);
+            return areas[0] < 0.85 * areas[1] && inside > 0.75 && isIn(o.line, ...own) && points.every((p) => p === own || !isIn(o.line, ...p));
+          })?.line
+        );
+      }
+    } catch {
+      parts.length = 0;
+    }
+    setLooking((l) => l.filter((m) => m !== mark));
+    const clean = parts.length === points.length && parts.every((a, i) => a && parts.every((b, j) => j <= i || b && tools.overlapOf(a, b, w, h).inside < 0.2));
+    const lines = clean ? parts : tools.cutUp(hold.line, points, w, h);
+    change(
+      n,
+      (list) => list.flatMap((o) => o.id === hold.id ? lines.map((line) => fresh(o, { id: uid(), line, options: void 0 })) : [o])
+    );
+    leave();
+    setMsg(`Split into ${lines.length}.`);
+  };
+  const join = (other) => {
+    const { n } = picked;
+    const { w, h } = surfaces2[n];
+    const line = tools.joined(hold.line, other.line, w, h);
+    if (!line) return setMsg("Those are too far apart to be one hold.");
+    const big = lineArea(other.line) > lineArea(hold.line) ? other : hold;
+    change(
+      n,
+      (list) => list.filter((o) => o.id !== other.id).map((o) => o.id === hold.id ? fresh(big, { id: hold.id, line, options: void 0 }) : o)
+    );
+    setMode(null);
+    setMsg("Joined.");
+  };
+  const draw = async (stroke) => {
+    const mid = stroke.reduce((sum, p) => sum + p[1], 0) / stroke.length;
+    const n = tops.length > 1 && mid > tops[1] - SURFACE_GAP / 2 ? 1 : 0;
+    const { w, h } = surfaces2[n];
+    const line = stroke.length > 5 && tools?.tidied(
+      stroke.map(([x, y]) => [clamp(x, 0, w), clamp(y - tops[n], 0, h)]),
+      w,
+      h
+    );
+    if (!line) return setMsg("Draw all the way around the hold.");
+    if (!tapper) return setMsg(notReady);
+    const own = fresh({ id: uid(), ...await tapper.describe(n, line) }, { line });
+    change(n, (list) => [...list, own]);
+    leave();
+    setPicked({ n, id: own.id });
+  };
+  const paintAs = (k) => {
+    const rgb = hexColor(SCANNED_COLORS[k]).map((v) => Math.round(v * 255));
+    change(picked.n, (list) => list.map((o) => o.id === hold.id ? { ...o, k, rgb } : o));
+    setMode(null);
+  };
+  const onTap = (x, y, reach) => {
+    const n = tops.length > 1 && y > tops[1] - SURFACE_GAP / 2 ? 1 : 0;
+    const v = y - tops[n];
+    if (x < 0 || v < 0 || x >= surfaces2[n].w || v >= surfaces2[n].h) return mode === "split" || mode === "join" ? null : leave();
+    if (mode === "split") {
+      if (n !== picked.n || !isIn(hold.line, x, v)) return setMsg("Tap inside the highlighted hold.");
+      const again = points.findIndex((p) => Math.hypot(p[0] - x, p[1] - v) < reach);
+      setMsg("");
+      return setPoints(again < 0 ? [...points, [x, v]] : points.filter((_, i) => i !== again));
+    }
+    const under = holdUnder(holds[n], x, v, reach);
+    if (mode === "join") {
+      if (!under || n !== picked.n || under.id === hold.id) return setMsg("Tap the other part of the hold.");
+      return join(under);
+    }
+    if (under) {
+      const same = under.id === picked?.id;
+      leave();
+      return !same && setPicked({ n, id: under.id });
+    }
+    if (picked) return leave();
+    return add(n, x, v);
+  };
+  const paint = (g, scale) => {
+    surfaces2.forEach((s, n) => {
+      const all = new Path2D();
+      holds[n].forEach((h) => tracePath(all, h.line, tops[n]));
+      g.drawImage(open.canvases[n], 0, tops[n], s.w, s.h);
+      g.fillStyle = "rgba(12,10,28,0.5)";
+      g.fillRect(0, tops[n], s.w, s.h);
+      g.save();
+      g.clip(all);
+      g.drawImage(open.canvases[n], 0, tops[n], s.w, s.h);
+      g.restore();
+      g.lineJoin = "round";
+      g.lineWidth = 1.6 / scale;
+      g.strokeStyle = C.green;
+      g.stroke(all);
+      const maybe = new Path2D();
+      holds[n].forEach((h) => h.sure || tracePath(maybe, h.line, tops[n]));
+      g.lineWidth = 2.4 / scale;
+      g.strokeStyle = C.gold;
+      g.stroke(maybe);
+    });
+    if (hold) {
+      const own = new Path2D();
+      tracePath(own, hold.line, tops[picked.n]);
+      g.fillStyle = "rgba(255,255,255,0.16)";
+      g.fill(own);
+      g.lineWidth = 6 / scale;
+      g.strokeStyle = C.bgDeep;
+      g.stroke(own);
+      g.lineWidth = 3 / scale;
+      g.strokeStyle = C.bone;
+      g.stroke(own);
+    }
+    const dot2 = (x, y, r, color) => {
+      g.fillStyle = C.bgDeep;
+      g.fillRect(x - (r + 2) / scale, y - (r + 2) / scale, (2 * r + 4) / scale, (2 * r + 4) / scale);
+      g.fillStyle = color;
+      g.fillRect(x - r / scale, y - r / scale, 2 * r / scale, 2 * r / scale);
+    };
+    if (mode === "split") points.forEach(([x, y]) => dot2(x, y + tops[picked.n], 5, C.magenta));
+    looking.forEach(({ n, x, y }) => dot2(x, y + tops[n], 4, C.gold));
+  };
+  const count = holds.reduce((sum, l) => sum + l.length, 0);
+  const hint = msg || (looking.length ? "Looking..." : mode === "split" ? `Tap the middle of each hold in it. ${points.length ? `${points.length} so far.` : ""}` : mode === "join" ? "Tap the other part of the hold." : mode === "draw" ? "Draw around the hold with one finger. Two fingers move the wall." : mode === "color" ? "What color is it?" : mode === "check" ? `Is this one hold, outlined right? ${unsure.length} to check.` : hold ? `${hold.k[0].toUpperCase()}${hold.k.slice(1)} hold.` : `${count} holds. Tap one to change it, or tap a hold that was missed.`);
+  const small = (label2, onClick, color = C.gold, disabled) => /* @__PURE__ */ React.createElement(Btn, { key: label2, onClick, color, small: true, disabled }, label2);
+  const back = small("Back", () => (setMode(null), setPoints([]), setMsg("")), C.boneDim);
+  return /* @__PURE__ */ React.createElement(
+    FullScreen,
+    {
+      title: "FIX THE HOLDS",
+      buttons: [
+        small(wall.picture ? "Cancel" : "Close", () => onClose(open, unfinished()), C.boneDim),
+        small("Undo", undo, C.gold, !past2.length),
+        small(
+          "Done",
+          () => onDone(
+            surfaces2.map((s, n) => ({ ...s, holds: latest.current[n] })),
+            open
+          ),
+          C.green,
+          looking.length > 0
+        )
+      ]
+    },
+    /* @__PURE__ */ React.createElement(
+      ZoomStage,
+      {
+        size,
+        paint,
+        onTap: mode === "draw" ? null : onTap,
+        onStroke: mode === "draw" ? draw : null,
+        control: stage,
+        label: "The wall's photo, with its holds outlined"
+      }
+    ),
+    /* @__PURE__ */ React.createElement(
+      "div",
+      {
+        style: {
+          height: 116,
+          flexShrink: 0,
+          boxSizing: "border-box",
+          padding: "10px 10px 0",
+          background: C.panel,
+          borderTop: `3px solid ${C.panelHi}`
+        }
+      },
+      /* @__PURE__ */ React.createElement("div", { role: "status", style: { ...textFont(18, msg ? C.gold : C.bone), lineHeight: 1.05, height: 40, overflow: "hidden" } }, hint),
+      /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: mode === "color" ? "nowrap" : "wrap", gap: 6, overflowX: "auto" } }, mode === "split" ? [small(`Split in ${Math.max(2, points.length)}`, split, C.green, points.length < 2 || looking.length > 0), back] : mode === "color" ? Object.entries(SCANNED_COLORS).map(([k, c]) => /* @__PURE__ */ React.createElement(
+        "button",
+        {
+          key: k,
+          "aria-label": k,
+          "aria-pressed": hold.k === k,
+          onClick: () => paintAs(k),
+          style: {
+            width: 40,
+            height: 40,
+            flexShrink: 0,
+            background: c,
+            border: `4px solid ${hold.k === k ? C.bone : C.bgDeep}`,
+            cursor: "pointer"
+          }
+        }
+      )) : mode === "join" || mode === "draw" ? back : hold ? [
+        mode === "check" && small("Yes", keep, C.green),
+        small("Remove", remove, C.red),
+        small("Split", () => (setMode("split"), setMsg("")), C.gold, !tools),
+        small("Join", () => (setMode("join"), setMsg("")), C.gold, !tools),
+        small("Resize", resize, C.gold, !tools || looking.length > 0),
+        mode !== "check" && small("Color", () => (setMode("color"), setMsg("")), C.gold)
+      ] : [
+        unsure.length > 0 && small(`Check ${unsure.length} unsure`, () => check(), C.cyan),
+        small("Draw a hold", () => (setMode("draw"), setMsg("")), C.gold, !tools)
+      ])
+    )
+  );
+}
+function GymWallScreen({ wall: given, open: givenOpen, onClose }) {
+  const [wall, setWall] = useState(given);
+  const [open, setOpen] = useState(givenOpen || null);
+  const [view, setView] = useState(given.picture ? "wall" : "fix");
+  const [asPhoto, setAsPhoto] = useState(false);
+  const [picture, setPicture2] = useState(null);
+  const [share, setShare] = useState(0);
+  const [name, setName] = useState(given.name);
+  const [width, setWidth] = useState(String(given.width));
+  const [angle, setAngle] = useState(String(given.angle));
+  const [sure, setSure] = useState(false);
+  const [error, setError] = useState("");
+  const openRef = useRef(open);
+  openRef.current = open;
+  const gone = useRef(false);
+  useWakeLock(view === "draw");
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      openRef.current?.tapper?.stop();
+    };
+  }, []);
+  useEffect(() => {
+    if (open) return;
+    let late = false;
+    Promise.all(wall.surfaces.map((s) => canvasFrom(s.photo))).then(
+      (canvases2) => !late && setOpen({ tapper: null, canvases: canvases2 }),
+      () => !late && setError("This wall's photo didn't open.")
+    );
+    return () => {
+      late = true;
+    };
+  }, []);
+  useEffect(() => {
+    if (!wall.picture) return;
+    let late = false;
+    canvasFrom(wall.picture.image).then(
+      (c) => !late && setPicture2(c),
+      () => !late && setError("This wall's picture didn't open.")
+    );
+    return () => {
+      late = true;
+    };
+  }, [wall.picture]);
+  const save = async (next) => {
+    setWall(next);
+    try {
+      await gymWallShelf.put(next);
+      setError("");
+    } catch {
+      setError("Couldn't save the wall. This device may be out of space.");
+    }
+  };
+  const build = async (base) => {
+    setView("draw");
+    setShare(0);
+    setError("");
+    try {
+      const S = await loadScanner();
+      const { tapper, canvases: canvases2 } = openRef.current;
+      const surfaces2 = [];
+      for (const [n, s] of base.surfaces.entries()) {
+        const isNew = s.holds.some((h2) => h2.fresh);
+        const found = isNew && tapper ? await tapper.edges(n, bySize(s.holds)) : s.holds;
+        const tidy = found.map((h2, i) => {
+          const from = isNew && tapper ? bySize(s.holds)[i] : h2;
+          const { options, fresh, ...hold } = { ...h2, id: from.id };
+          return hold;
+        });
+        surfaces2.push({ ...s, holds: tidy });
+      }
+      tapper?.stop();
+      const rest = { tapper: null, canvases: canvases2 };
+      openRef.current = rest;
+      setOpen(rest);
+      const photos = surfaces2.map(
+        (s, n) => canvasPixels(drawnOn(s.w, s.h, (g) => g.drawImage(canvases2[n], 0, 0, s.w, s.h))).data
+      );
+      const drawing = drawGymWall({ ...base, surfaces: surfaces2 }, photos, S.maskOf);
+      let step = drawing.next();
+      for (let until = performance.now() + 60; !step.done; step = drawing.next()) {
+        if (performance.now() < until) continue;
+        if (gone.current) return;
+        setShare(step.value);
+        await new Promise((r) => setTimeout(r));
+        until = performance.now() + 60;
+      }
+      const { w, h, rgba, holdAt } = step.value;
+      const canvas = drawnOn(w, h, (g) => g.putImageData(new ImageData(rgba, w, h), 0, 0));
+      const image = await fileOf(canvas, "image/png");
+      setWall((now) => {
+        const next = { ...now, ...base, name: now.name, surfaces: surfaces2, picture: { w, h, image, holdAt: holdAt.buffer } };
+        gymWallShelf.put(next).catch(() => setError("Couldn't save the wall. This device may be out of space."));
+        return next;
+      });
+      setView("wall");
+    } catch (err) {
+      setError(err.message);
+      setView(base.picture ? "wall" : "fix");
+    }
+  };
+  const rename = () => {
+    const [metres, degrees] = [readNumber(width), readNumber(angle)];
+    if (!isWidth(metres)) return setError("The width has to be between 1 and 20 metres.");
+    if (!isAngle(degrees)) return setError("The angle has to be between 0 and 75 degrees.");
+    const next = { ...wall, name: name.trim() || wall.name, width: metres, angle: degrees };
+    if (metres !== wall.width || degrees !== wall.angle) {
+      setWall(next);
+      return build(next);
+    }
+    setView("wall");
+    return save(next);
+  };
+  const erase = async () => {
+    if (!sure) return setSure(true);
+    await gymWallShelf.remove(wall.id).catch(() => {
+    });
+    return onClose();
+  };
+  if (view === "fix" && open)
+    return /* @__PURE__ */ React.createElement(
+      FixHolds,
+      {
+        wall,
+        open,
+        onDone: (surfaces2) => {
+          const next = { ...wall, surfaces: surfaces2 };
+          setWall(next);
+          build(next);
+        },
+        onClose: async (left, unfinished) => {
+          openRef.current = left;
+          await gymWallShelf.put(wall.picture ? wall : unfinished).catch(() => {
+          });
+          if (!wall.picture) return onClose();
+          setOpen(left);
+          return setView("wall");
+        }
+      }
+    );
+  const close = /* @__PURE__ */ React.createElement(Btn, { onClick: onClose, color: C.boneDim, small: true }, "Close");
+  if (view === "draw")
+    return /* @__PURE__ */ React.createElement(FullScreen, { title: "BUILDING IT" }, /* @__PURE__ */ React.createElement(Sheet, null, /* @__PURE__ */ React.createElement("div", { style: { paddingTop: "12vh" } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(22, C.cyan), textAlign: "center", marginBottom: 22 } }, Math.round(share * 100), "%"), /* @__PURE__ */ React.createElement(XPBar, { pct: share, color: C.cyan, segments: 24 }), /* @__PURE__ */ React.createElement("div", { role: "status", style: { ...textFont(20, C.bone), textAlign: "center", margin: "18px 0 30px" } }, "Setting every hold and turning on the lights."), /* @__PURE__ */ React.createElement(Field, { label: "WHAT'S IT CALLED?" }, /* @__PURE__ */ React.createElement(
+      "input",
+      {
+        "aria-label": "Name",
+        value: wall.name,
+        maxLength: 30,
+        onChange: (e) => {
+          setName(e.target.value);
+          setWall({ ...wall, name: e.target.value });
+        },
+        onFocus: (e) => e.target.select(),
+        style: inputStyle
+      }
+    )))));
+  if (view === "about")
+    return /* @__PURE__ */ React.createElement(FullScreen, { title: "ABOUT THIS WALL", buttons: close }, /* @__PURE__ */ React.createElement(Sheet, null, error && /* @__PURE__ */ React.createElement(Note, { color: C.red }, error), /* @__PURE__ */ React.createElement(Field, { label: "NAME" }, /* @__PURE__ */ React.createElement("input", { "aria-label": "Name", value: name, maxLength: 30, onChange: (e) => setName(e.target.value), style: inputStyle })), /* @__PURE__ */ React.createElement(WallMeasures, { width, angle, onWidth: setWidth, onAngle: setAngle }), /* @__PURE__ */ React.createElement(Note, null, "A new width or angle builds the wall again."), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8, marginBottom: 40 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => (setError(""), setView("wall")), color: C.boneDim }, "Back"), /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: rename, color: C.green, full: true, disabled: !open }, "Save"))), /* @__PURE__ */ React.createElement(Btn, { onClick: erase, color: C.red, small: true }, sure ? "Tap again to delete it" : "Delete this wall")));
+  const canvases = open?.canvases;
+  const tops = surfaceTops(wall.surfaces);
+  const last = wall.surfaces.length - 1;
+  const size = asPhoto ? [wall.surfaces[0].w, tops[last] + wall.surfaces[last].h] : [wall.picture?.w || 1, wall.picture?.h || 1];
+  const paint = (g) => {
+    if (!asPhoto) return picture && g.drawImage(picture, 0, 0);
+    return canvases?.forEach((c, n) => g.drawImage(c, 0, tops[n], wall.surfaces[n].w, wall.surfaces[n].h));
+  };
+  return /* @__PURE__ */ React.createElement(FullScreen, { title: (wall.name || "My wall").toUpperCase(), buttons: close }, error && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(18, C.red), padding: "0 10px 8px" } }, error), /* @__PURE__ */ React.createElement(
+    ZoomStage,
+    {
+      key: asPhoto ? "photo" : "wall",
+      size,
+      paint,
+      pixelated: !asPhoto,
+      label: asPhoto ? "The wall's photo" : "The wall in pixel art"
+    }
+  ), /* @__PURE__ */ React.createElement("div", { style: { flexShrink: 0, padding: 10, background: C.panel, borderTop: `3px solid ${C.panelHi}` } }, /* @__PURE__ */ React.createElement("div", { style: { ...textFont(18, C.boneDim), marginBottom: 8 } }, wallFacts(wall)), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 } }, /* @__PURE__ */ React.createElement(Chip, { picked: !asPhoto, onClick: () => setAsPhoto(false) }, "3D"), /* @__PURE__ */ React.createElement(Chip, { picked: asPhoto, onClick: () => setAsPhoto(true) }, "Photo"), /* @__PURE__ */ React.createElement("span", { style: { flex: 1 } }), /* @__PURE__ */ React.createElement(Btn, { onClick: () => setView("fix"), color: C.gold, small: true, disabled: !open }, "Fix holds"), /* @__PURE__ */ React.createElement(Btn, { onClick: () => (setError(""), setView("about")), color: C.gold, small: true }, "Edit"))));
+}
+const bySize = (holds) => holds.slice().sort((a, b) => lineArea(b.line) - lineArea(a.line));
+const wallFacts = (wall) => `${wall.surfaces.reduce((sum, s) => sum + s.holds.length, 0)} holds \xB7 ${wall.width} m wide \xB7 ${wall.angle}\xB0`;
+function WallThumb({ wall }) {
+  const [url, setUrl] = useState(null);
+  const file = wall.picture?.image || wall.surfaces[0].photo;
+  useEffect(() => {
+    const made = URL.createObjectURL(new Blob([file.bytes], { type: file.type }));
+    setUrl(made);
+    return () => URL.revokeObjectURL(made);
+  }, [file]);
+  return /* @__PURE__ */ React.createElement(
+    "span",
+    {
+      style: {
+        width: 84,
+        height: 84,
+        flexShrink: 0,
+        background: C.bgDeep,
+        border: `2px solid ${C.panelHi}`,
+        opacity: wall.picture ? 1 : 0.6
+      }
+    },
+    url && /* @__PURE__ */ React.createElement(
+      "img",
+      {
+        src: url,
+        alt: "",
+        style: {
+          width: "100%",
+          height: "100%",
+          objectFit: "cover",
+          imageRendering: wall.picture ? "pixelated" : "auto",
+          display: "block"
+        }
+      }
+    )
+  );
+}
+function GymWalls({ onCover }) {
+  const [walls, setWalls] = useState(null);
+  const [scanning, setScanning] = useState(false);
+  const [shown, setShown] = useState(null);
+  const [error, setError] = useState("");
+  const load = () => gymWallShelf.list().then(setWalls, () => {
+    setWalls([]);
+    setError("This browser doesn't let Crimp Quest keep photos, so walls can't be saved here.");
+  });
+  useEffect(() => {
+    load();
+  }, []);
+  const isCovering = scanning || !!shown;
+  useEffect(() => onCover(isCovering), [isCovering, onCover]);
+  const close = () => {
+    setShown(null);
+    setScanning(false);
+    load();
+  };
+  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: C.gold }, /* @__PURE__ */ React.createElement(PanelHead, { title: "MY GYM'S WALLS", note: walls?.length ? `${walls.length} scanned` : "", color: C.gold }), walls?.map((wall) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      key: wall.id,
+      onClick: () => setShown({ wall }),
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: 12,
+        width: "100%",
+        padding: 0,
+        marginBottom: 12,
+        textAlign: "left",
+        background: "transparent",
+        border: "none",
+        cursor: "pointer"
+      }
+    },
+    /* @__PURE__ */ React.createElement(WallThumb, { wall }),
+    /* @__PURE__ */ React.createElement("span", { style: { minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.bone), display: "block", lineHeight: 1.6, overflowWrap: "anywhere" } }, wall.name), /* @__PURE__ */ React.createElement("span", { style: textFont(17, wall.picture ? C.boneDim : C.gold) }, wall.picture ? wallFacts(wall) : "Not finished. Tap to go on."))
+  )), error ? /* @__PURE__ */ React.createElement(Note, { color: C.red }, error) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Btn, { onClick: () => setScanning(true), color: C.gold, full: true, disabled: !walls }, "Scan a wall"), walls?.length === 0 && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), marginTop: 10 } }, "Take a photo of a spray wall at your gym and get it here in pixel art.")), scanning && /* @__PURE__ */ React.createElement(
+    ScanWall,
+    {
+      onClose: close,
+      onDone: (wall, open) => {
+        setShown({ wall, open });
+        setScanning(false);
+      }
+    }
+  ), shown && /* @__PURE__ */ React.createElement(GymWallScreen, { key: shown.wall.id, wall: shown.wall, open: shown.open, onClose: close }));
+}
 function WallTab({ data, persist, trainingLevel }) {
   const [editing, setEditing] = useState(false);
+  const [covered, setCovered] = useState(false);
   const [preview, setPreview] = useState(null);
   const isUnlocked = (key) => trainingLevel >= WALL_DEFS[key].unlockLevel || (data.openWalls || []).includes(key);
   const ownWall = data.activeWall in WALL_DEFS && isUnlocked(data.activeWall) ? data.activeWall : "backyard";
@@ -17482,7 +19136,7 @@ function WallTab({ data, persist, trainingLevel }) {
       Page,
       {
         def: wallDef,
-        idle: editing,
+        idle: editing || covered,
         renders,
         below: true,
         overlap: 0,
@@ -17535,6 +19189,7 @@ function WallTab({ data, persist, trainingLevel }) {
         },
         locked ? `Reach Training Level ${wallDef.unlockLevel} to climb on this wall.` : waiting ? `${waiting} hold${waiting === 1 ? "" : "s"} waiting to go up.` : "No holds waiting. Open chests or visit the shop for more."
       )),
+      /* @__PURE__ */ React.createElement(GymWalls, { onCover: setCovered }),
       editing && /* @__PURE__ */ React.createElement(WallEditor, { data, persist, def: wallDef, onClose: () => setEditing(false) })
     )
   );
@@ -18176,8 +19831,10 @@ function ItemsPage({ data, persist }) {
 function DataPanel({ data, persist }) {
   const [message, setMessage] = useState(null);
   const fileInputRef = useRef(null);
-  const exportData = () => {
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const exportData = async () => {
+    const walls = await gymWallShelf.list().catch(() => []);
+    const whole = walls.length ? { ...data, gymWalls: walls.map((w) => convertFiles(w, toText)) } : data;
+    const blob = new Blob([JSON.stringify(whole, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -18193,10 +19850,10 @@ function DataPanel({ data, persist }) {
     if (!file) return;
     setMessage(null);
     const reader = new FileReader();
-    reader.onload = () => {
-      let parsed;
+    reader.onload = async () => {
+      let parsed, gymWalls;
       try {
-        parsed = JSON.parse(reader.result);
+        ({ gymWalls, ...parsed } = JSON.parse(reader.result));
       } catch {
         setMessage({ type: "error", text: "That file isn't valid JSON." });
         return;
@@ -18207,12 +19864,17 @@ function DataPanel({ data, persist }) {
       }
       if (!window.confirm("This replaces everything on this device with the imported file. Continue?")) return;
       persist(() => migrateSave(parsed));
-      setMessage({ type: "success", text: "Import complete." });
+      try {
+        if (gymWalls) await gymWallShelf.replaceAll(gymWalls.filter(isGymWall).map((w) => convertFiles(w, toBytes)));
+        setMessage({ type: "success", text: "Import complete." });
+      } catch {
+        setMessage({ type: "error", text: "Your save is back, but the gym walls in it couldn't be stored here." });
+      }
     };
     reader.onerror = () => setMessage({ type: "error", text: "Couldn't read that file." });
     reader.readAsText(file);
   };
-  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: C.cyan }, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: "'Press Start 2P', monospace", fontSize: 9, color: C.cyan, marginBottom: 4 } }, "EXPORT / IMPORT"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: "'VT323', monospace", fontSize: 14, color: C.boneDim, marginBottom: 12 } }, "Download your whole save \u2014 custom items included \u2014 as a file, or load one back in. Handy for moving to a new device or keeping a backup. Doesn't sync automatically \u2014 you move the file yourself."), message && /* @__PURE__ */ React.createElement(
+  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: C.cyan }, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: "'Press Start 2P', monospace", fontSize: 9, color: C.cyan, marginBottom: 4 } }, "EXPORT / IMPORT"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: "'VT323', monospace", fontSize: 14, color: C.boneDim, marginBottom: 12 } }, "Download your whole save \u2014 custom items and scanned walls included \u2014 as a file, or load one back in. Handy for moving to a new device or keeping a backup. Doesn't sync automatically \u2014 you move the file yourself."), message && /* @__PURE__ */ React.createElement(
     "div",
     {
       style: {
