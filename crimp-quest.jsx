@@ -6175,6 +6175,7 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
     lampSkips = [], // materials that cast no lamp shadow
     lightSteps = LIGHT_STEPS, // more for plain boards, where each step shows
     shades = SHADES, // more for dark grays, which would otherwise pick up a tint
+    setUp, // a generator for anything else that takes a while, in steps
   } = describe(kit);
   const shadeBytes = Uint8ClampedArray.from({ length: shades + 1 }, (_, i) => (i / shades) * 255);
   for (const L of lamps) {
@@ -6642,10 +6643,10 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
     },
     /* Adds moving light to solid surfaces, holds included, without shadows:
        fn(x, y, z, nx, ny, nz) returns a color or null. Cheap enough for one
-       or two passes a frame. */
-    addLight: (fn) => {
+       or two passes a frame, more so between two rows of the picture. */
+    addLight: (fn, top = 0, bottom = H) => {
       const [pos, nrm, own] = surface;
-      for (let o = 0; o < W * H; o++) {
+      for (let o = W * top; o < W * bottom; o++) {
         if (!pick[o]) continue;
         const i = o * 3;
         const l = fn(pos[i], pos[i + 1], pos[i + 2], nrm[i], nrm[i + 1], nrm[i + 2]);
@@ -6702,6 +6703,7 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
      used before it's through; getScene sees to that. */
   const prepare = (function* () {
     yield* drawStill();
+    if (setUp) yield* setUp();
     for (const lamp of lamps) {
       drawLampMap(lamp);
       yield;
@@ -12953,6 +12955,10 @@ const CLIMBER_ARMS = {
     [-1, -0.1, 0.1, 0.02, 1, 0.12],
     [1, -0.1, 0.1, -0.02, 1, 0.12],
   ],
+  reach: [
+    [-0.45, 1, 0.12, -0.05, 1, 0.1],
+    [1, 0.1, 0.12, 0.35, 0.8, 0.2],
+  ],
   hang: [
     [-0.42, 1, 0.12, 0.06, 1, 0.02],
     [0.42, 1, 0.12, -0.06, 1, 0.02],
@@ -13660,6 +13666,8 @@ const TINY = {
   W: "101101111111101",
   X: "101101010101101",
   Y: "101101010010010",
+  Z: "111001010100111",
+  "!": "010010010000010",
   "?": "110001010000010",
   " ": "000000000000000",
 };
@@ -15382,6 +15390,492 @@ const createGym = () =>
     };
   });
 
+/* ---- the final ---- */
+/* The people watching: the climber's own figure in other clothes, seen from
+   behind. A few are drawn, and the ones further off are shrunk from those. */
+const FAN_SIZES = [[64, 4], [44, 7]]; // pixels per metre, and how many people
+const FAN_POSES = ["stand", "cheer", "wave"];
+const FAN_FROM = 0.6; // metres above their feet where the picture starts
+const FAN_HAIR = ["short", "long", "bun", "curly", "beanie", "short", "buzz", "hijab", "long", "short", "curly", "bun", "hijab", "short", "beanie", "long"];
+const fanLook = (n) => {
+  const pick = (list, salt) => list[Math.floor(hash(n, salt, 5) * list.length)];
+  const cloth = CLOTH_COLORS.filter((_, i) => i !== 11);
+  return {
+    ...DEFAULT_LOOK,
+    ...{ skin: pick(SKINS, 1), hair: FAN_HAIR[n % 16], hairColor: HAIR_COLORS[[1, 4, 2, 0, 3, 3, 1, 0, 5, 0, 7, 2, 0, 4, 1, 3][n % 16]], bottomColor: pick(cloth, 6) },
+    ...{ coverColor: pick(cloth, 3), topColor: cloth[(n * 5 + 2) % cloth.length], top: ["tee", "hoodie", "tank", "long", "tee"][n % 5] },
+  };
+};
+/* Someone from behind, from `from` metres above their feet up. Yields between
+   pieces, and returns one picture per pose. In the crowd heads are drawn a bit
+   smaller (`big`), or they'd hide everybody behind them. */
+const drawFromBehind = function* (look, poses, scale, { from = 0, turn = 0, roll = 0, big = 1 }) {
+  const tall = 1.95 - from;
+  const [w, h] = [Math.round(scale * 1.5), Math.round(scale * tall)];
+  const feet = h + from * scale;
+  const view = { w, h, scale, light: [-0.45, 0.8, 0.5], turn: Math.PI + turn, roll };
+  const neck = [Math.round(w / 2 + CLIMBER_HEAD[1] * Math.sin(roll) * scale), Math.round(feet - CLIMBER_HEAD[1] * Math.cos(roll) * scale)];
+  const head = drawFigure(climberHead(look), { ...view, scale: scale * big, origin: [neck[0], neck[1] + Math.round((1 - big) * 0.2 * scale)], nod: 0.06 }).pixels;
+  yield;
+  const drawn = [];
+  for (const pose of poses) {
+    const { pixels } = drawFigure(climberBody(look, { ids: "" }, pose), { ...view, origin: [w / 2, feet], nod: -0.06, casters: [egg(CLIMBER_HEAD, [0.2, 0.2, 0.2])] });
+    // arms held up go in front of the head, seen from here
+    head.forEach((c, o) => c && (pixels[o] = c));
+    drawn.push({ w, h, from: Math.round(from * scale), pixels });
+    yield;
+  }
+  return drawn;
+};
+/* The crowd is kept to nearly one shade, so it stays behind the climber and
+   the wall. `own` is how much of someone's own color is left. */
+const CROWD_SHADE = [0.66, 0.68, 0.9];
+const muted = (c, own) => {
+  const light = 0.12 + 0.8 * (0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2]);
+  return CROWD_SHADE.map((v, i) => lerp(v * light, c[i], own));
+};
+/* A picture as a flat list, [x, y, r, g, b] for each pixel, measured from
+   between the feet, and shrunk `by` times. */
+const pixelList = ({ w, h, from, pixels }, by = 1, own = 1) => {
+  const list = [];
+  for (let y = 0; y < Math.floor(h / by); y++)
+    for (let x = 0; x < Math.floor(w / by); x++) {
+      const seen = [];
+      for (let j = 0; j < by; j++) for (let i = 0; i < by; i++) seen.push(pixels[(h - 1 - (y * by + j)) * w + x * by + i]);
+      const solid = seen.filter(Boolean);
+      if (solid.length * 2 >= by * by) list.push(x - Math.floor(w / by / 2), -Math.round(from / by) - y, ...muted([0, 1, 2].map((i) => solid.reduce((sum, c) => sum + c[i], 0) / solid.length), own));
+    }
+  return Float32Array.from(list);
+};
+/* Everyone, made in steps and then kept: `sizes` for the crowd, biggest
+   first, each { k, people: [[a list per pose], ...] }; the two who stand
+   next to the climber; and the ones on the wall. */
+const CAST = {};
+const castFinal = function* () {
+  if (CAST.sizes) return;
+  const drawn = [];
+  for (const [i, [scale, count]] of FAN_SIZES.entries()) {
+    drawn.push([]);
+    for (let n = 0; n < count; n++) drawn[i].push(yield* drawFromBehind(fanLook(i * 4 + n), FAN_POSES, scale, { from: FAN_FROM, big: 0.84, turn: hash(n, i, 8) * 0.9 - 0.45 }));
+  }
+  const sizes = [];
+  for (const by of [1, 2, 3])
+    for (const [i, [scale]] of FAN_SIZES.entries()) {
+      sizes.push({ k: scale / by, people: drawn[i].map((poses) => poses.map((p) => pixelList(p, by, 0.14))) });
+      yield;
+    }
+  const friend = yield* drawFromBehind({ ...DEFAULT_LOOK, skin: SKINS[1], hair: "bun", hairColor: HAIR_COLORS[3], topColor: "#2fb5a8", top: "tank", bottomColor: "#3a3850" }, ["stand", "cheer"], 112, { turn: 0.35 });
+  const kid = yield* drawFromBehind({ ...DEFAULT_LOOK, skin: SKINS[5], hair: "beanie", coverColor: "#ffc53d", topColor: "#3a8fe0", top: "hoodie", bottom: "shorts", bottomColor: "#8d3f6a" }, ["stand", "cheer"], 78, { turn: -0.3 });
+  const climbers = [];
+  for (const [n, topColor] of ["#ffc53d", "#ff4d8d", "#f0e6d8", "#2fb5a8"].entries()) {
+    const look = { ...fanLook(n * 3 + 1), hair: ["bun", "short", "long", "curly"][n], topColor, top: "tank", bottom: n % 2 ? "shorts" : "pants", bottomColor: "#3a3850" };
+    const [reach] = yield* drawFromBehind(look, ["reach"], 40, { roll: 0.2 });
+    const [joy] = yield* drawFromBehind(look, ["cheer"], 40, {});
+    climbers.push([reach, joy].map((p) => pixelList(p, 2)));
+  }
+  Object.assign(CAST, { sizes, friend: friend.map((p) => pixelList(p, 1, 0.45)), kid: kid.map((p) => pixelList(p, 1, 0.45)), climbers });
+};
+
+const FINAL = {
+  edge: -0.5, // where the bank we stand on drops away
+  stage: -0.4, // height of the mats under the wall
+  top: 5.05, // of the wall
+  front: -20.6, // of the stage
+  roof: -19.6, // of the roof over it
+};
+const LAWN = -1.95; // the ground the crowd stands on
+/* Their rows, furthest first, by how many pixels a metre is there. */
+const FINAL_ROWS = [20, 21, 22.2, 23.4, 24.8, 26.4, 28.4, 31, 34.5, 39, 45, 53, 64];
+const createFinal = () =>
+  createScene(HOME_VIEW, (kit) => {
+    const { W, H, CAM, part, quad, tri, box, beam, project } = kit;
+    const { edge, stage, top, front } = FINAL;
+    const P = hexColors({
+      grass: "#62a544", grassB: "#54963f", grassC: "#76b64b", paving: "#7d7688", pavingB: "#726b7e", stone: "#a9a5b0", stoneB: "#928e9e", grout: "#6f6a80",
+      sheet: "#dfe2e2", sheetB: "#d3d8d9", sheetC: "#e9ebea", wash: "#a5d0d0", washB: "#c3dedd", ink: "#22203a", black: "#1f1d2c", coal: "#3f3e4e", steel: "#5a607a", awning: "#eceae6", under: "#2c2b40",
+      sun: "#f5b531", red: "#e8443c", blue: "#2b7fd0", plum: "#b52a68", white: "#f4efe6", mint: "#3de0a0", pink: "#ff4d8d", coral: "#f2694c", violet: "#8a5cf0", lampOn: "#fff4d2",
+      mat: "#d9dadd", seam: "#a7a9b4", pad: "#e8743c", padB: "#2a2747", mtn: "#7d8fc4", mtnB: "#6678b0", snow: "#eef3fa", trees: "#3f7a52",
+    });
+
+    /* The wall is one smooth sheet, after the one in Innsbruck: it swells and
+       hollows gently from left to right, and leans out further here, less
+       there. */
+    const tall = top - stage;
+    const wallZ = (x, y) => {
+      const v = clamp((y - stage) / tall);
+      const lean = 1.05 + 0.6 * Math.sin(x * 0.55 + 0.5) + 0.2 * Math.sin(x * 1.2 + 2);
+      return -23.4 + 0.35 * Math.cos(x * 0.45 + 0.4) + lean * (0.4 * v + 0.6 * v * v);
+    };
+    /* The flat bit of wall that touches it at a point, for bolting things on. */
+    const facetAt = (x, y) => {
+      const p = (dx, dy) => [x + dx, y + dy, wallZ(x + dx, y + dy)];
+      return wallFacet([p(0, 0), p(0.1, 0), p(0.1, 0.1), p(0, 0.1)]);
+    };
+    // The problems, one color each, from the bottom: [shape, x, y, cm, turn]
+    // or, for a volume, [half as wide, half as tall, x, y, turn].
+    const PROBLEMS = [
+      ["sun", [["sloper", -4.8, 0.5, 80], ["wedge", -4.2, 1.35, 75, 0.5], ["jug", -4.75, 2.25, 60], ["sloper", -4.1, 3.05, 85], ["bucket", -4.5, 3.95, 70]]],
+      ["coal", [[0.22, 0.5, -2.75, 0.6, 0.3], [0.2, 0.42, -2.2, 1.45, -0.2], [0.24, 0.55, -2.75, 2.35, 0.15], [0.2, 0.42, -2.1, 3.1, 0.5], [0.3, 0.32, -2.5, 3.95, 0]]],
+      ["blue", [["wedge", 2.15, 0.5, 80], ["sloper", 2.75, 1.35, 75], ["jug", 2.1, 2.25, 60], ["wedge", 2.75, 3.05, 80, 0.6], ["bucket", 2.3, 3.95, 70]]],
+      ["plum", [[0.2, 0.42, 4.15, 0.6, -0.4], [0.24, 0.4, 4.75, 1.45, 0.2], [0.2, 0.5, 4.15, 2.35, 0.3], [0.22, 0.4, 4.75, 3.1, -0.3], [0.28, 0.3, 4.4, 3.95, 0]]],
+    ];
+    // The way up each of them, [x, y].
+    const HOLDS = PROBLEMS.map(([, holds]) => holds.map((h) => (typeof h[0] === "string" ? [h[1], h[2]] : [h[2], h[3]])));
+    const SCREWED_ON = [["crimp", -3.45, 2.1, 30, "red"], ["chip", -1.3, 3.6, 26, "sun"], ["jug", -0.5, 4.0, 45, "sun"], ["sloper", 0.7, 3.75, 60, "blue"], ["pinch", 1.35, 2.9, 40, "red"], ["chip", 3.45, 3.7, 26, "sun"], ["crimp", 3.4, 1.5, 30, "red"], ["sloper", 5.6, 3.4, 60, "sun"], ["jug", -5.7, 2.9, 50, "blue"], ["chip", -3.4, 4.0, 24, "blue"]];
+    const PLAIN = "ink steel black coal awning under lampOn sun red blue plum pad padB".split(" ");
+    const materials = {
+      ...Object.fromEntries(PLAIN.map((name) => [name, () => P[name]])),
+      grass: (x, y, z) => {
+        const patch = noise(x * 0.9 + 3, z * 0.8) * 0.6 + noise(x * 4, z * 3) * 0.4;
+        const tone = patch + (hash(Math.floor(x * 74), Math.floor(z * 34)) - 0.5) * 0.24;
+        return tone > 0.6 ? P.grassC : tone > 0.4 ? P.grass : P.grassB;
+      },
+      kerb: (x, y, z) => ((x + 9 + (y < -0.12 ? 0.2 : 0)) % 0.62 < 0.02 ? P.grout : noise(x * 6, y * 8 + z * 9) > 0.55 ? P.stone : P.stoneB),
+      ground: (x, y, z) => (noise(x * 2, z * 2) > 0.5 ? P.paving : P.pavingB),
+      mats: (x) => ((x + 9.4) % 2.4 < 0.07 ? P.seam : P.mat),
+      // a long pale wedge runs across it, and small signs line the top and foot
+      wall: (x, y) => {
+        if (y > top - 0.36 || y < stage + 0.3) {
+          const at = (x + 20) / 0.62;
+          const lit = hash(Math.floor(at), y > 2 ? 1 : 2);
+          const line = Math.abs(y - (y > 2 ? top - 0.18 : stage + 0.14)) < 0.075;
+          return line && at % 1 < 0.35 + 0.4 * hash(Math.floor(at), 3) && lit > 0.3 ? (lit > 0.86 ? P.red : lit > 0.74 ? P.blue : P.ink) : P.sheetC;
+        }
+        const rise = 0.35 + (x + 7.5) * 0.31;
+        if (y > rise && y < rise + 0.95 - 0.055 * (x + 7.5)) return P.wash;
+        if (y < 2.6 - (x + 7.5) * 0.36 || y < (x - 3.4) * 0.8) return P.washB;
+        return (x + 10) % 2.5 < 0.05 ? P.sheetB : P.sheet;
+      },
+    };
+
+    const build = () => {
+      part();
+      quad([-3, 0, 3.4], [3, 0, 3.4], [3, 0, edge], [-3, 0, edge], "grass");
+      box(-3, 3, -0.1, 0.035, edge - 0.22, edge, "kerb");
+      part();
+      quad([-3, -2.4, edge - 0.2], [3, -2.4, edge - 0.2], [3, -0.1, edge - 0.2], [-3, -0.1, edge - 0.2], "kerb");
+      part();
+      quad([-12, LAWN, -0.6], [12, LAWN, -0.6], [12, LAWN, -24], [-12, LAWN, -24], "ground");
+      // the stage and its mats
+      box(-10, 10, -3, stage - 0.35, -24, front, "ink");
+      box(-10, 10, stage - 0.35, stage, -24, front + 0.02, "mats");
+      part();
+      const [across, up] = [96, 42]; // fine enough not to show its facets
+      const at = (i, j) => {
+        const [x, y] = [-9.6 + i * 0.2, stage + (tall * j) / up];
+        return [x, y, wallZ(x, y)];
+      };
+      for (let i = 0; i < across; i++) for (let j = 0; j < up; j++) quad(at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1), "wall");
+      const volume = (x, y, w, h, turn, mat) => {
+        const facet = facetAt(x, y);
+        const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+        const spot = (u, v, out) => facet.at(u * cos - v * sin, u * sin + v * cos, out);
+        const corner = [[-1, -0.7], [0.3, -1], [1, 0.5], [-0.4, 1]].map(([u, v]) => spot(u * w * 1.3, v * h * 1.15, 0.02));
+        const tip = spot(w * 0.2, h * 0.2, 0.34);
+        part();
+        corner.forEach((c, i) => tri(c, corner[(i + 1) % 4], tip, mat));
+      };
+      PROBLEMS.forEach(([mat, holds]) =>
+        holds.forEach((hold) => {
+          if (typeof hold[0] !== "string") return volume(hold[2], hold[3], hold[0], hold[1], hold[4], mat);
+          const [shape, x, y, cm, turn = 0] = hold;
+          boltOn(kit, facetAt(x, y), [shape, 0, 0, cm, mat, turn]);
+        })
+      );
+      SCREWED_ON.forEach(([shape, x, y, cm, mat], i) => boltOn(kit, facetAt(x, y), [shape, 0, 0, cm, mat, i]));
+      // black cloth behind it, and the roof with its lights
+      box(-12, 12, stage - 1, 6, -24.4, -24.3, "ink");
+      part();
+      quad([-12, 5.42, -24], [12, 5.42, -24], [12, 5.42, FINAL.roof], [-12, 5.42, FINAL.roof], "under");
+      box(-12, 12, 5.42, 6.3, FINAL.roof, FINAL.roof + 0.1, "awning");
+      for (let i = 0; i < 15; i++) {
+        const x = -8.4 + i * 1.2;
+        beam([x, 5.4, -21], [x + 0.03, 5.18, -21.15], 0.09, "black", 0.12);
+      }
+      beam([-12, 5.34, -20.9], [12, 5.34, -20.9], 0.03, "steel");
+      // a crash pad to sit on
+      box(-1.0, -0.5, 0.01, 0.08, -0.34, 0.02, "pad");
+      box(-1.0, -0.5, 0.08, 0.15, -0.34, 0.01, "padB");
+      for (const x of [-0.9, -0.65]) box(x, x + 0.05, 0.01, 0.16, 0.01, 0.03, "sun");
+    };
+    // Two dim floods under the roof, so the holds throw shadows after dark.
+    const lamps = [-1, 1].map((side) => ({ p: [side * 5.2, 4.9, -18.6], aim: [side * 1.2, 1.6, -23.2], power: 0.2, inner: 0.9, outer: 1.4, falloff: 0.012, color: [0.62, 0.72, 1], on: (T) => T.lamps }));
+    // By day the mats and the square throw light up at the wall. After dark
+    // the wall is what lights the bank.
+    const extraLight = (p, n, T, out) => {
+      if (p[2] < -19 && n[2] > 0.3 && T.day) {
+        const k = (T.col[0] + T.col[1] + T.col[2]) * (0.1 + 0.46 * Math.max(0, 0.83 * n[2] - 0.6 * n[0] - 0.35 * n[1] - 0.5));
+        for (let i = 0; i < 3; i++) out[i] += k;
+      }
+      const k = T.lamps * (p[2] > -2 ? 0.3 : 0.03);
+      out[0] += k;
+      out[1] += k * 0.86;
+      out[2] += k * 0.72;
+    };
+
+    /* ---- mountains ---- */
+    const ridge = (x, seed, y, height) => y - height * (0.6 * noise(x * 0.021 + seed, seed) + 0.28 * noise(x * 0.06, seed + 4) + 0.12 * noise(x * 0.2, seed + 8));
+    // Per column: the tree line, the peaks behind, and how deep their snow is.
+    const land = Array.from({ length: W }, (_, x) => [
+      ridge(x, 6, 124, 34) + (x % 5 < 2 ? 2 : 0) + (x % 3 ? 0 : 1),
+      ridge(x, 9, 121 - 62 * Math.max(0, 1 - Math.abs(x - 176) / 92) - 34 * Math.max(0, 1 - Math.abs(x - 52) / 70), 34),
+      16 + 10 * noise(x * 0.3, 2),
+    ]);
+    const far = (x, y, T, sky) => {
+      const [trees, back, deep] = land[x];
+      if (y < back && y <= trees) return null;
+      const shade = (c, haze) => mix3(c.map((v, i) => v * clamp(T.amb[i] + T.col[i] * 0.45)), sky, haze);
+      if (y > trees) return shade(P.trees, 0.25);
+      if (y < back + deep) return shade(P.snow, 0.25);
+      return shade(noise(x * 0.07 + 2, y * 0.04) > 0.48 ? P.mtn : P.mtnB, 0.42);
+    };
+    const sky = createSky(kit, far);
+
+    /* ---- the crowd ---- */
+    // Everyone's place, the furthest first.
+    let people = null;
+    const seat = () => {
+      const list = [];
+      FINAL_ROWS.forEach((k, n) => {
+        const size = CAST.sizes.reduce((best, s) => (Math.abs(Math.log(s.k / k)) < Math.abs(Math.log(best.k / k)) ? s : best));
+        const step = lerp(0.48, 0.68, n / 12) * k;
+        const first = (hash(n, 9) * 0.3 + (n % 2) * 0.5) * step;
+        for (let i = -1; i * step + first < W + step; i++) {
+          const x = Math.round(i * step + first + (hash(n, i, 1) - 0.5) * step * 0.3);
+          const own = hash(n, i, 4);
+          const extra = hash(n, i, 6);
+          list.push({
+            ...{ n, i, x, k: size.k, own, y: Math.round(CAM.horizon - (LAWN + (own - 0.5) * 0.2 - CAM.y) * k) },
+            who: size.people[Math.floor(hash(n, i, 3) * size.people.length)],
+            flip: hash(n, i, 5) > 0.5 ? 1 : -1,
+            near: n / 12,
+            prop: n < 3 ? null : extra < 0.08 ? "phone" : extra > 0.98 ? "flag" : null,
+          });
+        }
+      });
+      return list;
+    };
+    const FLAG_COLORS = [["pink", "white"], ["red", "white"], ["mint", "white"], ["blue", "white"], ["coral", "sun"], ["violet", "mint"]].map((pair) => pair.map((name) => P[name]));
+
+    // Where the crowd can be seen: anywhere past the edge of the bank.
+    let open = null;
+    const put = (f, x, y, c) => x >= 0 && x < W && y >= 0 && y < H && open[y * W + x] && f.pixel(x, y, c);
+    const drawPerson = ({ frame }, list, x0, y0, flip, tint, everywhere) => {
+      for (let i = 0; i < list.length; i += 5) {
+        const x = x0 + list[i] * flip;
+        const y = y0 + list[i + 1];
+        if (x < 0 || y < 0 || x >= W || y >= H || !(everywhere || open[y * W + x])) continue;
+        const o = (y * W + x) * 3;
+        frame[o] = list[i + 2] * tint[0];
+        frame[o + 1] = list[i + 3] * tint[1];
+        frame[o + 2] = list[i + 4] * tint[2];
+      }
+    };
+    /* `loud` is how many of them have their arms up, 0-1. */
+    const drawCrowd = (f, T, t, wind, loud, tint) => {
+      const glow = [0.42, 0.38, 0.4].map((v) => v * T.lamps);
+      for (const p of people) {
+        const mood = hash(p.i, p.n, Math.floor(t * 0.5 + p.own * 7));
+        const up = mood < loud;
+        const pose = p.prop ? 2 : up ? 1 : mood > 0.94 ? 2 : 0;
+        const hop = !wind ? 0 : up ? Math.round(p.k * 0.07 * Math.abs(Math.sin(t * 5.5 + p.own * 9))) : Math.sin(t * 1.6 + p.own * 9) > 0.5 ? 1 : 0;
+        // After dark the ones near the wall catch its light, the rest stay dim.
+        const light = tint.map((v, i) => v * (0.88 + 0.12 * p.near - T.lamps * 0.2) + glow[i] * (1 - p.near) ** 1.5);
+        const y = p.y - hop;
+        const hand = [Math.round(p.x + 0.45 * p.k * p.flip), Math.round(y - 1.33 * p.k)];
+        if (p.prop === "flag") {
+          const [a, b] = FLAG_COLORS[Math.floor(p.own * 6)].map((c) => muted(c, 0.45));
+          const [long, high] = [Math.round(p.k * 0.55), Math.round(p.k * 0.34)];
+          const lean = wind ? Math.sin(t * 1.8 + p.own * 9) * 0.25 : 0.1;
+          const pole = Math.round(p.k * 0.8);
+          for (let i = 0; i < pole; i++) put(f, Math.round(hand[0] + lean * i), hand[1] - i, P.white.map((v, j) => v * light[j]));
+          for (let u = 0; u < long; u++) {
+            const wave = wind ? Math.sin(u * 0.28 - t * 6 + p.own * 9) * Math.min(1, u / 6) * 1.6 : 0;
+            for (let v = 0; v < high; v++) {
+              const c = (v * 3) / high >= 1 && (v * 3) / high < 2 ? b : a;
+              put(f, Math.round(hand[0] + lean * pole) + 1 + u, hand[1] - pole + v + Math.round(wave), c.map((s, j) => s * light[j] * (1 + 0.12 * Math.sin(u * 0.28 - t * 6 + p.own * 9 + 1.2))));
+            }
+          }
+        }
+        drawPerson(f, p.who[pose], p.x, y, p.flip, light);
+        if (p.prop === "phone") {
+          // it shows the wall, as seen from there
+          const [pw, ph] = [Math.max(3, Math.round(p.k * 0.23)), Math.max(2, Math.round(p.k * 0.14))];
+          const [x0, y0] = [hand[0] - (pw >> 1), hand[1] - ph];
+          for (let y = -1; y <= ph; y++)
+            for (let x = -1; x <= pw; x++) {
+              if (x < 0 || y < 0 || x === pw || y === ph) {
+                put(f, x0 + x, y0 + y, P.black);
+                continue;
+              }
+              const from = (Math.round(126 + ((y + 0.5) / ph) * 92) * W + Math.round(clamp(p.x + (x + 0.5 - pw / 2) * 9, 0, W - 1))) * 3;
+              put(f, x0 + x, y0 + y, [0, 1, 2].map((i) => clamp(f.frame[from + i] * 0.7 + 0.14)));
+            }
+        }
+      }
+    };
+
+    /* ---- on the wall ---- */
+    const ROUTES = HOLDS.map((holds) => holds.map(([x, y]) => project([x, y - 1.35, wallZ(x, y) + 0.3])));
+    const FLOORS = HOLDS.map(([hold]) => project([hold[0], stage, -22])[1]);
+    const TOP = 5; // holds to climb
+    const ROUND = 12; // steps in one go: walk on, climb, celebrate, drop
+    /* What each of them is doing at `t`: where, in which pose, and whether
+       they've just topped. */
+    const onStage = (t) =>
+      ROUTES.map((route, b) => {
+        const now = t * 0.62 + b * 3.4 + 1;
+        const step = now % ROUND;
+        const slip = [9, 9, 3, 2][Math.floor(hash(Math.floor(now / ROUND), b, 2) * 4)]; // the hold they come off at, if they do
+        const floor = FLOORS[b];
+        if (step < 1.2) return { x: route[0][0], y: floor, pose: 1, flip: 1 };
+        const i = Math.min(Math.floor(step - 1.2), TOP);
+        const rest = step - 1.2 - i;
+        if (i < Math.min(slip, TOP)) {
+          const from = i ? route[i - 1] : [route[0][0], floor];
+          const go = smoothstep(0.25, 0.75, rest);
+          return { x: lerp(from[0], route[i][0], go), y: Math.min(floor, lerp(from[1], route[i][1], go)), pose: 0, flip: i % 2 ? 1 : -1 };
+        }
+        const last = route[Math.min(slip, TOP) - 1];
+        const since = step - 1.2 - Math.min(slip, TOP);
+        if (slip > TOP && since < 2.6) return { x: last[0], y: Math.min(floor, last[1]), pose: since > 0.5 ? 1 : 0, flip: since > 1.5 ? 1 : -1, topped: since > 0.4 };
+        const down = since - (slip > TOP ? 2.6 : 0);
+        return { x: last[0], y: Math.min(floor, last[1] + 90 * down * down), pose: down < 1 ? 1 : 0, flip: 1, gone: down > 2.2 };
+      });
+
+    // The sign on the edge of the roof. Now and then a glint runs over it.
+    const drawSign = (f, T, t) => {
+      const words = textPixels("BOULDER FINAL", 1);
+      const [cx, cy] = project([0, 5.86, FINAL.roof + 0.1]).map(Math.round);
+      for (let y = 0; y < words.h; y++)
+        for (let x = 0; x < words.w; x++) {
+          if (!words.lit(x, y)) continue;
+          const flash = (t * 40) % (words.w * 4) > x && (t * 40) % (words.w * 4) < x + 12;
+          f.pixel(cx - (words.w >> 1) + x, cy - (words.h >> 1) + y, mix3(mix3(P.ink, P.lampOn, T.lamps), P.blue, flash ? 1 : 0));
+        }
+    };
+    /* ---- spotlights ---- */
+    // One for each problem, on whoever is on it, and two that roam. Where
+    // each is aimed, in pixels.
+    const spots = [0, 1, 2, 3].map((b) => ({ from: [[66, 118], [92, 118], [148, 118], [174, 118]][b], at: null, r: 25, color: [1, 0.95, 0.84] }));
+    const roamers = [[30, 0.23, 0], [210, 0.19, 2.4]].map(([x, speed, phase]) => ({ from: [x, 118], speed, phase, r: 19, color: phase ? [1, 0.45, 0.75] : [0.4, 0.75, 1] }));
+    const aimSpots = (stageNow, t, wind) => {
+      spots.forEach((s, b) => {
+        const { x, y, gone } = stageNow[b];
+        const to = [x, (gone ? 176 : y) - 17];
+        s.at = s.at && wind ? s.at.map((v, i) => v + (to[i] - v) * 0.09) : to;
+      });
+      roamers.forEach((s) => (s.at = [120 + 96 * Math.sin(t * s.speed + s.phase), 168 + 26 * Math.sin(t * s.speed * 1.7 + s.phase)]));
+      return [...spots, ...roamers];
+    };
+    const lightWall = (f, lit, level) => {
+      const pools = lit.map(({ at, r, color }) => [at[0], at[1], r, color.map((v) => v * level * (r > 20 ? 1 : 0.4))]);
+      f.addLight((x, y, z) => {
+        if (z > -20.4) return null;
+        const k = CAM.f / (CAM.z - z);
+        const [px, py] = [W / 2 + x * k, CAM.horizon - (y - CAM.y) * k];
+        let out = null;
+        for (const [ax, ay, r, color] of pools) {
+          const d = ((px - ax) ** 2 + ((py - ay) * 0.8) ** 2) / (r * r);
+          if (d >= 1) continue;
+          const a = d < 0.55 ? 1 : d < 0.8 ? 0.62 : 0.28;
+          out = out || [0, 0, 0];
+          for (let i = 0; i < 3; i++) out[i] = Math.max(out[i], color[i] * a);
+        }
+        return out;
+      }, 112, 236);
+    };
+    // The light on its way there, in the haze.
+    const drawBeams = ({ frame }, lit, level) => {
+      for (const { from, at, r, color } of lit) {
+        for (let i = -1; i < 2; i++) for (let j = -2; j < 0; j++) frame.set(P.lampOn, ((from[1] + j) * W + from[0] + i) * 3);
+        const long = at[1] - from[1];
+        for (let y = from[1]; y < at[1]; y++) {
+          const s = (y - from[1]) / long;
+          const [mid, half] = [lerp(from[0], at[0], s), lerp(2, r * 0.92, s)];
+          for (let x = Math.max(0, Math.ceil(mid - half)); x <= Math.min(W - 1, mid + half); x++) {
+            const k = level * (Math.abs(x - mid) < half * 0.5 ? 1 : 0.55) * (0.3 - 0.24 * s);
+            const o = (y * W + x) * 3;
+            for (let i = 0; i < 3; i++) frame[o + i] += color[i] * k;
+          }
+        }
+      }
+    };
+    const burst = (f, x, y, age, color) => {
+      const r = 26 * (1 - (1 - Math.min(1, age)) ** 3);
+      for (let i = 0; i < 20; i++) {
+        const a = (i / 20) * 2 * Math.PI;
+        for (const s of [1, 0.93, 0.86, 0.6, 0.54]) {
+          const [px, py] = [Math.round(x + Math.cos(a) * r * s), Math.round(y + Math.sin(a) * r * s + 7 * age * age)];
+          if (px >= 0 && py >= 0 && px < W && f.isSky(py * W + px)) f.pixel(px, py, mix3(color, [1, 1, 1], s === 1 ? 0.45 : 0), clamp(1.7 - age));
+        }
+      }
+    };
+
+    const climber = homeClimber();
+    let shown = false;
+    const animate = (f, T, t, wind, show) => {
+      if (!open) {
+        const z = edge - 0.35;
+        const k = CAM.f / (CAM.z - z);
+        open = Uint8Array.from({ length: W * H }, (_, o) => (f.visible([((o % W) + 0.5 - W / 2) / k, CAM.y - (Math.floor(o / W) + 0.5 - CAM.horizon) / k, z]) ? 1 : 0));
+        people = seat();
+      }
+      sky(f, T, t, T.orb);
+      const tint = outdoorTint(T);
+      const cheering = !!show?.mood && show.since < 3;
+      const stageNow = onStage(t);
+      if ((cheering || stageNow.some((s) => s.topped)) && T.night > 0.5 && wind)
+        for (let i = 0; i < 3; i++) {
+          const go = t * 0.9 + i / 3;
+          const n = Math.floor(go);
+          burst(f, 24 + 192 * hash(n, i, 1), 30 + 62 * hash(n, i, 2), (go % 1) * 1.5, [P.pink, P.sun, P.mint, P.blue][(n + i) % 4]);
+        }
+      drawSign(f, T, t);
+      const wallLight = tint.map((v, i) => Math.max(v, T.lamps * [1, 0.96, 0.88][i]));
+      if (T.lamps > 0) {
+        const lit = aimSpots(stageNow, t, wind);
+        lightWall(f, lit, 0.6 * T.lamps);
+        drawBeams(f, lit, T.lamps);
+      }
+      stageNow.forEach((s, b) => !s.gone && drawPerson(f, CAST.climbers[b][s.pose], Math.round(s.x), Math.round(s.y), s.flip, wallLight));
+      const loud = cheering ? 0.92 : stageNow.some((s) => s.topped) ? 0.6 : 0.22 + 0.1 * Math.sin(t * 0.4);
+      drawCrowd(f, T, t, wind, loud, tint);
+      // the two next to us
+      const near = tint.map((v, i) => v * (1 - 0.12 * T.lamps) + [0.1, 0.05, 0][i] * T.lamps);
+      for (const [cast, x, z, phase] of [[CAST.friend, -1.17, -0.3, 0], [CAST.kid, 0.99, -0.3, 1.3]]) {
+        const [px, py] = project([x, 0, z]).map(Math.round);
+        for (let y = -4; y <= 4; y++) for (let a = -30; a <= 30; a++) if (Math.hypot(a / 27, y / 4.4) < 1 && px + a >= 0 && px + a < W) f.pixel(px + a, py + y, SHADE, 0.35);
+        const joy = loud > 0.5;
+        const hop = joy && wind ? Math.round(6 * Math.abs(Math.sin(t * 5 + phase))) : 0;
+        drawPerson(f, cast[joy ? 1 : 0], px, py - hop, 1, near, true);
+      }
+      if (!show) return;
+      if (show.chest) drawChest(f, show.chest, HOME_CHEST, t, wind);
+      if (shown) climber(f, show, t, wind, tint.map((v, i) => Math.min(1, v + T.lamps * [0.24, 0.14, 0.04][i])));
+      shown = true;
+      // confetti when somebody tops, or when the climber joins in
+      const bits = wind && loud > 0.5 ? 90 : 0;
+      for (let i = 0; i < bits; i++) {
+        const fall = (hash(i, 1) * 380 + t * (34 + 26 * hash(i, 2))) % 380;
+        const x = Math.round(hash(i, 3) * W + 9 * Math.sin(t * 1.6 + i));
+        const c = [P.pink, P.sun, P.mint, P.white, P.blue][i % 5];
+        f.pixel(x, Math.round(fall), c);
+        if (Math.sin(t * 7 + i) > 0) f.pixel(x + 1, Math.round(fall), c);
+        else f.pixel(x, Math.round(fall) + 1, c);
+      }
+    };
+    return {
+      ...{ materials, build, animate, lamps, extraLight },
+      setUp: castFinal,
+      timeOfDay: homeTime,
+      sunArea: { center: [0, 1.5, -14], radius: 9 },
+      glow: (tag, T) => [1, 0.97, 0.84, 0.25 + 0.75 * T.lamps],
+      lightSteps: 18,
+      lampSkips: ["steel", "black", "lampOn"],
+    };
+  });
+
 /* `unlockLevel` is a training level, as with the walls. Scenes with a
    `rarity` instead turn up in chests, once (see findScene). */
 const HOME_SCENES = Object.fromEntries(
@@ -15390,6 +15884,7 @@ const HOME_SCENES = Object.fromEntries(
     ["hills", "GREEN HILLS", 12, createHills],
     ["beach", "BEACH", 27, createBeach],
     ["gym", "CLIMBING GYM", "epic", createGym],
+    ["final", "THE FINAL", "legendary", createFinal],
   ].map(([key, label, unlock, create]) => [
     key,
     { key, label, create, ...(unlock in RARITY ? { rarity: unlock } : { unlockLevel: unlock }), grid: [HOME_VIEW.width, HOME_VIEW.height] },
@@ -18567,16 +19062,20 @@ function LootReveal({ item, chest, fused, isNew, left, onNext, onClose }) {
 
 /* Now and then a chest holds a new scene for the main menu instead of an
    item. Each is found once, and isn't an item: it can't be sold or merged. */
-const SCENE_CHANCE = { daily: 0.02, standard: 0.06, rankup: 0.12, holdbox: 0 };
+const SCENE_CHANCE = { epic: { daily: 0.02, standard: 0.06, rankup: 0.12 }, legendary: { standard: 0.02, rankup: 0.05 } };
 const findScene = (tier, data) => {
-  const missing = Object.values(HOME_SCENES).filter((s) => s.rarity && !(data.foundScenes || []).includes(s.key));
-  if (!missing.length || Math.random() >= SCENE_CHANCE[tier]) return null;
-  const { key, label, rarity } = missing[Math.floor(Math.random() * missing.length)];
-  return { id: uid(), slot: "scene", scene: key, name: label, rarity, image: SCENE_PICTURES[key] };
+  let roll = Math.random();
+  for (const { key, label, rarity } of Object.values(HOME_SCENES)) {
+    if (!rarity || (data.foundScenes || []).includes(key)) continue;
+    roll -= SCENE_CHANCE[rarity][tier] || 0;
+    if (roll < 0) return { id: uid(), slot: "scene", scene: key, name: label, rarity, image: SCENE_PICTURES[key] };
+  }
+  return null;
 };
 /* What's shown when one is found: too slow to render on the spot. */
 const SCENE_PICTURES = {
   gym: "data:image/png;base64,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",
+  final: "data:image/png;base64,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",
 };
 
 /* Opening chests, from any page. Returns `open(tier)`, `showMerged(item, from)`
