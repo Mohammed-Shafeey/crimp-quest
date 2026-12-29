@@ -4779,10 +4779,14 @@ const trainingXPBreakdown = (data, bw) => {
    A climb on a scanned wall also has `b`, the boulder's id. That's the only
    record of a boulder's tries, so taking one out here takes it off the wall
    too. Outside a guided session, a day's wall climbs make up a session of
-   their own, marked `onWall`, and its records carry its id as `session`. */
+   their own, marked `onWall`, and its records carry its id as `session`.
+
+   Goes on a circuit are kept apart, in the session's `circuits`, since they
+   have no grade: { b, r: "send" | "fall", moves, laps, t }. */
 const isRecovery = (s) => s.type === "REST" || s.type === "STRETCH";
 const isGymSession = (s) => s.type === "CLIMBING" || s.type === "BOARD / SPRAY";
 const isTop = (climb) => climb.r !== "fall";
+const movesIn = (circuits) => circuits.reduce((sum, c) => sum + c.moves, 0);
 const topsOf = (s) => (s.climbs ? s.climbs.filter(isTop).length : Number(s.sent) || 0);
 
 /* The best 10 tops within any 60 minutes, grades added up. Null under 10. */
@@ -4808,36 +4812,40 @@ const newGymBests = (climbs, entries, date) => {
     .map(([scale, field, value]) => ({ id: uid(), scale, date, hand: "", note: "From a gym session", [field]: value }));
 };
 
-const triesByBoulder = (data) => {
+const triesByClimb = (data) => {
   const found = new Map();
   [...data.sessions, data.gymSession].forEach((s) =>
-    (s?.climbs || []).forEach((c) => c.b && found.set(c.b, [...(found.get(c.b) || []), c]))
+    [...(s?.climbs || []), ...(s?.circuits || [])].forEach((c) => c.b && found.set(c.b, [...(found.get(c.b) || []), c]))
   );
   found.forEach((tries) => tries.sort((a, b) => a.t - b.t));
   return found;
 };
 /* Whether a guided session is going on, and wasn't just forgotten. */
-const lastTapIn = (session) => Math.max(session.stageAt, ...session.climbs.map((c) => c.t));
+const lastTapIn = (session) => Math.max(session.stageAt, ...[...session.climbs, ...(session.circuits || [])].map((c) => c.t));
 const isSessionOn = (session) => !!session && Date.now() - lastTapIn(session) < FORGOTTEN_MS;
 const withWallSession = (data, session) => {
   const entries = data.entries.filter((e) => e.session !== session.id);
   const others = data.sessions.filter((s) => s.id !== session.id);
-  const { climbs, date } = session;
-  if (!climbs.length) return { ...data, sessions: others, entries };
-  const minutes = Math.round((climbs[climbs.length - 1].t - climbs[0].t) / 60000);
+  const { climbs, circuits = [], date } = session;
+  const times = [...climbs, ...circuits].map((c) => c.t);
+  if (!times.length) return { ...data, sessions: others, entries };
+  const minutes = Math.round((Math.max(...times) - Math.min(...times)) / 60000);
   const bests = newGymBests(climbs, entries, date).map((e) => ({ ...e, session: session.id, note: "From my spray wall" }));
   return { ...data, sessions: [{ ...session, minutes: minutes || "" }, ...others], entries: [...entries, ...bests] };
 };
 const logWallClimb = (data, climb) => {
   const { gymSession } = data;
-  if (isSessionOn(gymSession)) return { ...data, gymSession: { ...gymSession, climbs: [...gymSession.climbs, climb] } };
+  const kind = climb.moves ? "circuits" : "climbs";
+  const withIt = (s) => ({ ...s, [kind]: [...(s[kind] || []), climb] });
+  if (isSessionOn(gymSession)) return { ...data, gymSession: withIt(gymSession) };
   const date = localDateStr(new Date(climb.t));
   const session = data.sessions.find((s) => s.onWall && s.date === date) || { id: uid(), date, type: "BOARD / SPRAY", onWall: true, climbs: [], note: "" };
-  return withWallSession(data, { ...session, climbs: [...session.climbs, climb] });
+  return withWallSession(data, withIt(session));
 };
 const dropWallClimb = (data, b, t) => {
-  const without = (s) => ({ ...s, climbs: s.climbs.filter((c) => c.b !== b || c.t !== t) });
-  const isIn = (s) => s?.climbs?.some((c) => c.b === b && c.t === t);
+  const isIt = (c) => c.b === b && c.t === t;
+  const isIn = (s) => [...(s?.climbs || []), ...(s?.circuits || [])].some(isIt);
+  const without = (s) => ({ ...s, climbs: s.climbs.filter((c) => !isIt(c)), ...(s.circuits && { circuits: s.circuits.filter((c) => !isIt(c)) }) });
   if (isIn(data.gymSession)) return { ...data, gymSession: without(data.gymSession) };
   const session = data.sessions.find((s) => s.onWall && isIn(s));
   return session ? withWallSession(data, without(session)) : data;
@@ -4868,10 +4876,12 @@ const quest = (id, skill, name, goal, text, tip, log) => ({ id, skill, name, goa
 const daysBetween = (a, b) => Math.abs(Date.parse(b) - Date.parse(a)) / 86400000;
 const isFingerSession = (s) => ["MAX HANGS", "REPEATERS", "PINCH BLOCK"].includes(s.type);
 /* What was sent on scanned walls in a week, the session going on included. */
-const wallTops = (d, wk) => {
+const wallSessions = (d, wk) => {
   const running = d.gymSession && weekKeyOf(localDateStr(new Date(d.gymSession.startedAt))) === wk ? [d.gymSession] : [];
-  return [...weekSessions(d.sessions, wk), ...running].flatMap((s) => s.climbs || []).filter((c) => c.b && isTop(c));
+  return [...weekSessions(d.sessions, wk), ...running];
 };
+const wallTops = (d, wk) => wallSessions(d, wk).flatMap((s) => s.climbs || []).filter((c) => c.b && isTop(c));
+const longCircuits = (d, wk) => wallSessions(d, wk).flatMap((s) => s.circuits || []).filter((c) => isTop(c) && c.moves >= 20);
 const loggedScale = (key) => ({ check: (d, bw, wk) => weekEntries(d.entries, wk).some((e) => e.scale === key) });
 
 const QUEST_POOL = [
@@ -4924,6 +4934,9 @@ const QUEST_POOL = [
   quest("en_sideways", "engine", "SIDEWAYS", 3, "Traverse for 5 minutes without stepping off, 3 times.", "Good for the end of a session. Keep out of other people's way."),
   quest("en_link", "engine", "LINK-UP", 4, "Top a climb, get down and start another one straight away. Do 4 pairs.", "Put the harder one second."),
   quest("en_pyramid", "engine", "PYRAMID", 10, "Climb a pyramid: 4 easy, 3 medium, 2 hard and 1 at your limit.", "Tap once per top. Take as many tries as you need on the last one."),
+  quest("en_circuit", "engine", "ROUND AND ROUND", 3, "Finish 3 circuits of 20 moves or more.", "Number the holds on one of your gym's walls, or follow one that's already there. Shake out on the good holds.", {
+    adds: (d, wk) => longCircuits(d, wk).length,
+  }),
   quest("en_hour", "engine", "BEAT THE CLOCK", 1, "Do the POWER HOUR benchmark.", "Your 10 best sends in 60 minutes. A gym session fills it in for you.", loggedScale("powerHour")),
 
   quest("bd_push", "body", "THE OTHER HALF", 2, "Do 3 sets of push-ups and 3 sets of band pull-aparts, on 2 days.", "Climbing only pulls. Pushing keeps your shoulders and elbows happy."),
@@ -18789,7 +18802,12 @@ function WallEditor({ data, persist, def, onClose }) {
    and the holds { id, k, rgb, line, sure, edges } measured in px on w x h.
    `picture` is { w, h, image, holdAt }: the drawing, and which hold each of
    its pixels shows (0 for none, wall holds first). It's null until the holds
-   have been checked. */
+   have been checked. `boulders` is what can be climbed on it.
+
+   When the gym puts up new holds, the wall is scanned again as its next
+   season: a package of its own, with the same `place` (the id of the first
+   one), `season` counting up and `reset`, the date it's expected to change.
+   The one before is over as soon as the new one is finished. */
 const SCANNED_COLORS = {
   white: "#E9E5DB",
   grey: "#9A9BA6",
@@ -19801,11 +19819,12 @@ const SCAN_SHARES = { load: [0, 0], find: [0, 0.06], read: [0.06, 0.24], outline
 const SCAN_MARK = "crimpquest-scanning"; // there while a scan runs, so a crash leaves it behind
 
 /* From photo to found holds. onDone(wall, open) gets the unfinished wall, and what's still open for fixing it. */
-function ScanWall({ onDone, onClose }) {
+/* `last` is the season before, when it's a wall that was scanned already. */
+function ScanWall({ last, onDone, onClose }) {
   const [photo, setPhoto] = useState(null);
   const [marks, setMarks] = useState(null);
-  const [width, setWidth] = useState("3.6");
-  const [angle, setAngle] = useState("20");
+  const [width, setWidth] = useState(String(last?.width ?? 3.6));
+  const [angle, setAngle] = useState(String(last?.angle ?? 20));
   const [stage, setStage] = useState(null); // { step, share } while it scans
   const [error, setError] = useState("");
   const input = useRef(null);
@@ -19830,6 +19849,7 @@ function ScanWall({ onDone, onClose }) {
           [0.12, 0.8],
         ].map(([x, y]) => [x * w, y * h])
       );
+      if (last?.surfaces.length > 1) setFoot(true);
     } catch (err) {
       setError(err.message);
     }
@@ -19879,6 +19899,7 @@ function ScanWall({ onDone, onClose }) {
       );
       const wall = {
         ...{ v: 1, id: uid(), name: "My wall", made: Date.now(), width: metres, angle: degrees, picture: null },
+        ...(last && { name: last.name, place: placeOf(last), season: seasonOf(last) + 1 }),
         surfaces: await Promise.all(
           found.map(async ({ w, h, canvas, holds }) => ({
             w,
@@ -19914,7 +19935,7 @@ function ScanWall({ onDone, onClose }) {
   const share = stage?.step === "load" ? stage.share : lerp(from, to, stage?.share || 0);
   return (
     <FullScreen
-      title={stage ? "SCANNING" : photo ? "MARK THE WALL" : "SCAN A WALL"}
+      title={stage ? "SCANNING" : photo ? "MARK THE WALL" : last ? "NEW SEASON" : "SCAN A WALL"}
       buttons={
         <Btn onClick={stage ? stop : onClose} color={C.boneDim} small>
           {stage ? "Stop" : "Close"}
@@ -19962,7 +19983,11 @@ function ScanWall({ onDone, onClose }) {
           </>
         ) : (
           <>
-            <Note color={C.bone}>One photo of the whole wall turns into a pixel art copy, with every hold on it.</Note>
+            <Note color={C.bone}>
+              {last
+                ? `Scan ${last.name} with its new holds. Season ${seasonOf(last)} moves to your past seasons, with everything you climbed.`
+                : "One photo of the whole wall turns into a pixel art copy, with every hold on it."}
+            </Note>
             <Panel style={{ padding: 14, marginBottom: 14 }}>
               {[
                 "Stand in front of the middle of the wall, far enough back to see all four corners.",
@@ -20314,7 +20339,7 @@ function FixHolds({ wall, open, onDone, onClose }) {
   const users = hold
     ? bouldersOf(wall).filter((b) => b.holds.some((h) => h.id === hold.id || hold.also?.includes(h.id))).length
     : 0;
-  const inUse = users ? ` It's in ${users} boulder${users > 1 ? "s" : ""}.` : "";
+  const inUse = users ? ` It's in ${plural(users, "climb")}.` : "";
   const hint =
     msg ||
     (looking.length
@@ -20421,16 +20446,19 @@ function FixHolds({ wall, open, onDone, onClose }) {
 
 /* ---- a wall ---- */
 /* Opens one: straight into fixing if it isn't finished, else its picture. */
-function GymWallScreen({ wall: given, open: givenOpen, data, persist, onClose }) {
+/* `past` is for a season that's over: only to look at, and to delete. */
+function GymWallScreen({ wall: given, open: givenOpen, past, data, persist, onNewSeason, onClose }) {
   const [wall, setWall] = useState(given);
   const [open, setOpen] = useState(givenOpen || null); // { tapper, canvases }
-  const [view, setView] = useState(given.picture ? "wall" : "fix"); // "wall" | "fix" | "draw" | "about" | "boulders" | "new"
+  const [view, setView] = useState(given.picture ? "wall" : "fix"); // "wall" | "fix" | "draw" | "about" | a kind of climb
   const [asPhoto, setAsPhoto] = useState(false);
   const [picture, setPicture] = useState(null); // the drawing, on a canvas
   const [share, setShare] = useState(0);
   const [name, setName] = useState(given.name);
   const [width, setWidth] = useState(String(given.width));
   const [angle, setAngle] = useState(String(given.angle));
+  const [reset, setReset] = useState(resetOf(given));
+  const [isNew, setIsNew] = useState(false); // whether to make a climb or list them
   const [sure, setSure] = useState(false); // about deleting it
   const [error, setError] = useState("");
   const openRef = useRef(open);
@@ -20533,7 +20561,7 @@ function GymWallScreen({ wall: given, open: givenOpen, data, persist, onClose })
     const [metres, degrees] = [readNumber(width), readNumber(angle)];
     if (!isWidth(metres)) return setError("The width has to be between 1 and 20 metres.");
     if (!isAngle(degrees)) return setError("The angle has to be between 0 and 75 degrees.");
-    const next = { ...wall, name: name.trim() || wall.name, width: metres, angle: degrees };
+    const next = { ...wall, name: name.trim() || wall.name, width: metres, angle: degrees, reset: reset || resetOf(wall) };
     if (metres !== wall.width || degrees !== wall.angle) {
       setWall(next);
       return build(next);
@@ -20607,8 +20635,21 @@ function GymWallScreen({ wall: given, open: givenOpen, data, persist, onClose })
           <Field label="NAME">
             <input aria-label="Name" value={name} maxLength={30} onChange={(e) => setName(e.target.value)} style={inputStyle} />
           </Field>
-          <WallMeasures width={width} angle={angle} onWidth={setWidth} onAngle={setAngle} />
-          <Note>A new width or angle builds the wall again.</Note>
+          {!past && (
+            <>
+              <WallMeasures width={width} angle={angle} onWidth={setWidth} onAngle={setAngle} />
+              <Note>A new width or angle builds the wall again.</Note>
+              <Field label="WHEN DOES THE GYM CHANGE THE HOLDS?">
+                <input
+                  type="date"
+                  aria-label="Next reset"
+                  value={reset}
+                  onChange={(e) => setReset(e.target.value)}
+                  style={{ ...inputStyle, colorScheme: "dark" }}
+                />
+              </Field>
+            </>
+          )}
           <div style={{ display: "flex", gap: 8, marginBottom: 40 }}>
             <Btn onClick={() => (setError(""), setView("wall"))} color={C.boneDim}>
               Back
@@ -20619,8 +20660,21 @@ function GymWallScreen({ wall: given, open: givenOpen, data, persist, onClose })
               </Btn>
             </div>
           </div>
+          {!past && (
+            <>
+              <Note>All new holds? Scan the wall again. This season is kept, with its boulders and circuits.</Note>
+              <Btn onClick={() => onNewSeason(wall)} color={C.cyan} small>
+                Start a new season
+              </Btn>
+              <div style={{ height: 40 }} />
+            </>
+          )}
           <Btn onClick={erase} color={C.red} small>
-            {!sure ? "Delete this wall" : bouldersOf(wall).length ? "Tap again: its boulders go too" : "Tap again to delete it"}
+            {!sure
+              ? `Delete this ${past ? "season" : "wall"}`
+              : bouldersOf(wall).length
+                ? "Tap again: its climbs go too"
+                : "Tap again to delete it"}
           </Btn>
         </Sheet>
       </FullScreen>
@@ -20631,34 +20685,53 @@ function GymWallScreen({ wall: given, open: givenOpen, data, persist, onClose })
       {asPhoto ? "3D" : "Photo"}
     </Btn>
   );
-  if (view === "boulders" || view === "new")
+  if (view in CLIMB_KINDS)
     return (
-      <Boulders
-        {...{ wall, look, lookButton, data, persist }}
-        start={view === "new" ? "new" : "list"}
+      <WallClimbs
+        {...{ wall, look, lookButton, past, data, persist, isNew }}
+        kind={view}
         onSave={save}
         onClose={() => setView("wall")}
       />
     );
-  const count = bouldersOf(wall).length;
+  const go = (kind, making) => (setIsNew(making), setView(kind));
+  const isDue = !past && daysToReset(wall) <= 0;
   return (
     <FullScreen title={(wall.name || "My wall").toUpperCase()} buttons={[lookButton, close]}>
       {error && <div style={{ ...textFont(18, C.red), padding: "0 10px 8px" }}>{error}</div>}
       <WallStage {...{ wall, look }} label={asPhoto ? "The wall's photo" : "The wall in pixel art"} />
       <BottomPanel>
+        {past && <SeasonRecap wall={wall} data={data} />}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
-          <Btn onClick={() => setView("new")} color={C.green} disabled={!picture}>
-            New boulder
-          </Btn>
-          <Btn onClick={() => setView("boulders")} color={C.cyan} disabled={!picture || !count}>
-            {count ? `Boulders ${count}` : "Boulders"}
-          </Btn>
+          {Object.keys(CLIMB_KINDS).map((kind) => {
+            const count = climbsOf(wall, kind).length;
+            return (
+              <Btn key={kind} onClick={() => go(kind, false)} color={C.cyan} disabled={!picture || (past && !count)}>
+                {kind}s{count ? ` ${count}` : ""}
+              </Btn>
+            );
+          })}
+          {!past &&
+            Object.keys(CLIMB_KINDS).map((kind) => (
+              <Btn key={kind} onClick={() => go(kind, true)} color={C.green} disabled={!picture}>
+                New {kind}
+              </Btn>
+            ))}
         </div>
+        {isDue && (
+          <div style={{ marginBottom: 10 }}>
+            <Btn onClick={() => onNewSeason(wall)} color={C.gold} full>
+              New holds up? Start season {seasonOf(wall) + 1}
+            </Btn>
+          </div>
+        )}
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <span style={{ ...textFont(17, C.boneDim), flex: 1, lineHeight: 1 }}>{wallFacts(wall)}</span>
-          <Btn onClick={() => setView("fix")} color={C.gold} small disabled={!open}>
-            Fix holds
-          </Btn>
+          <span style={{ ...textFont(17, C.boneDim), flex: 1, lineHeight: 1 }}>{past ? wallFacts(wall) : seasonWords(wall)}</span>
+          {!past && (
+            <Btn onClick={() => setView("fix")} color={C.gold} small disabled={!open}>
+              Fix holds
+            </Btn>
+          )}
           <Btn onClick={() => (setError(""), setView("about"))} color={C.gold} small>
             Edit
           </Btn>
@@ -20672,12 +20745,54 @@ const bySize = (holds) => holds.slice().sort((a, b) => lineArea(b.line) - lineAr
 const wallFacts = (wall) =>
   `${wall.surfaces.reduce((sum, s) => sum + s.holds.length, 0)} holds · ${wall.width} m wide · ${wall.angle}°`;
 
-const boulderFacts = (wall, tries) => {
+const climbFacts = (wall, tries) => {
   const all = bouldersOf(wall);
   if (!all.length) return wallFacts(wall);
+  const counts = Object.keys(CLIMB_KINDS).map((kind) => [climbsOf(wall, kind).length, kind]);
   const sent = all.filter((b) => tries.get(b.id)?.some(isTop)).length;
-  return `${all.length} boulder${all.length > 1 ? "s" : ""} · ${sent} sent`;
+  return [...counts.filter(([n]) => n).map(([n, kind]) => plural(n, kind)), `${sent} sent`].join(" · ");
 };
+
+/* ---- seasons ---- */
+const SEASON_DAYS = 56; // how long holds usually stay up
+const placeOf = (wall) => wall.place || wall.id;
+const seasonOf = (wall) => wall.season || 1;
+const resetOf = (wall) => wall.reset || localDateStr(new Date(wall.made + SEASON_DAYS * 86400000));
+const daysToReset = (wall) => Math.round((Date.parse(resetOf(wall)) - Date.parse(today())) / 86400000);
+const seasonWords = (wall) => {
+  const days = daysToReset(wall);
+  const when =
+    days > 1 ? `resets in ${days} days` : days === 1 ? "resets tomorrow" : days === 0 ? "resets today" : "reset is due";
+  return `Season ${seasonOf(wall)} · ${when}`;
+};
+/* When a season ended: once the next one at the same place was finished. Null if it's still on. */
+const endOf = (wall, walls) => {
+  const next = walls.filter((w) => w.picture && placeOf(w) === placeOf(wall) && seasonOf(w) > seasonOf(wall));
+  return next.length ? Math.min(...next.map((w) => w.made)) : null;
+};
+/* What was climbed on a wall while it was up. */
+function SeasonRecap({ wall, data }) {
+  const all = bouldersOf(wall);
+  const tries = triesByClimb(data);
+  const own = all.flatMap((b) => tries.get(b.id) || []);
+  const grades = own.filter((c) => isTop(c) && c.g != null).map((c) => c.g);
+  const facts = [
+    [`${all.filter((b) => tries.get(b.id)?.some(isTop)).length}/${all.length}`, "SENT"],
+    [grades.length ? `V${Math.max(...grades)}` : "–", "HARDEST"],
+    [new Set(own.map((c) => localDateStr(new Date(c.t)))).size, "DAYS"],
+    [own.length, "TRIES"],
+  ];
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 6, marginBottom: 10 }}>
+      {facts.map(([value, label]) => (
+        <div key={label} style={{ background: C.bgDeep, padding: "10px 2px", textAlign: "center" }}>
+          <div style={{ ...pixelFont(11, C.bone), marginBottom: 7 }}>{value}</div>
+          <div style={pixelFont(6, C.boneDim)}>{label}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function WallThumb({ wall }) {
   const [url, setUrl] = useState(null);
@@ -20718,8 +20833,9 @@ function WallThumb({ wall }) {
 /* The list on the wall page. `atGym` is for in the middle of a gym session: only the walls that can be climbed. */
 function GymWalls({ data, persist, atGym, onCover }) {
   const [walls, setWalls] = useState(null);
-  const [scanning, setScanning] = useState(false);
+  const [scanning, setScanning] = useState(null); // { last }: the season before, if there was one
   const [shown, setShown] = useState(null); // { wall, open }
+  const [showPast, setShowPast] = useState(false);
   const [error, setError] = useState("");
   const load = () =>
     gymWallShelf.list().then(setWalls, () => {
@@ -20729,52 +20845,56 @@ function GymWalls({ data, persist, atGym, onCover }) {
   useEffect(() => {
     load();
   }, []);
-  const tries = useMemo(() => triesByBoulder(data), [data]);
-  const isCovering = scanning || !!shown;
+  const tries = useMemo(() => triesByClimb(data), [data]);
+  const isCovering = !!scanning || !!shown;
   useEffect(() => onCover(isCovering), [isCovering, onCover]);
   const close = () => {
     setShown(null);
-    setScanning(false);
+    setScanning(null);
     load();
   };
-  const listed = walls?.filter((w) => !atGym || w.picture);
-  if (atGym && !listed?.length) return null;
+  const ends = new Map((walls || []).map((w) => [w, endOf(w, walls)]));
+  const current = (walls || []).filter((w) => !ends.get(w) && (!atGym || w.picture));
+  const past = atGym ? [] : (walls || []).filter((w) => ends.get(w));
+  if (atGym && !current.length) return null;
+  const row = (wall) => {
+    const end = ends.get(wall);
+    const isSoon = !end && daysToReset(wall) <= 7;
+    return (
+      <button
+        key={wall.id}
+        onClick={() => setShown({ wall })}
+        style={{
+          ...{ display: "flex", alignItems: "center", gap: 12, width: "100%", padding: 0, marginBottom: 12 },
+          ...{ textAlign: "left", background: "transparent", border: "none", cursor: "pointer" },
+        }}
+      >
+        <WallThumb wall={wall} />
+        <span style={{ minWidth: 0 }}>
+          <span style={{ ...pixelFont(10, C.bone), display: "block", lineHeight: 1.6, overflowWrap: "anywhere" }}>
+            {wall.name}
+          </span>
+          {wall.picture && (
+            <span style={{ ...textFont(17, isSoon ? C.gold : C.bone), display: "block", lineHeight: 1.1 }}>
+              {end ? `Season ${seasonOf(wall)} · ${shortDate(wall.made)} to ${shortDate(end)}` : seasonWords(wall)}
+            </span>
+          )}
+          <span style={textFont(17, wall.picture ? C.boneDim : C.gold)}>
+            {wall.picture ? climbFacts(wall, tries) : "Not finished. Tap to go on."}
+          </span>
+        </span>
+      </button>
+    );
+  };
   return (
     <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.gold}>
-      <PanelHead title="MY GYM'S WALLS" note={walls?.length && !atGym ? `${walls.length} scanned` : ""} color={C.gold} />
-      {listed?.map((wall) => (
-        <button
-          key={wall.id}
-          onClick={() => setShown({ wall })}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-            width: "100%",
-            padding: 0,
-            marginBottom: 12,
-            textAlign: "left",
-            background: "transparent",
-            border: "none",
-            cursor: "pointer",
-          }}
-        >
-          <WallThumb wall={wall} />
-          <span style={{ minWidth: 0 }}>
-            <span style={{ ...pixelFont(10, C.bone), display: "block", lineHeight: 1.6, overflowWrap: "anywhere" }}>
-              {wall.name}
-            </span>
-            <span style={textFont(17, wall.picture ? C.boneDim : C.gold)}>
-              {wall.picture ? boulderFacts(wall, tries) : "Not finished. Tap to go on."}
-            </span>
-          </span>
-        </button>
-      ))}
+      <PanelHead title="MY GYM'S WALLS" note={current.length && !atGym ? `${current.length} scanned` : ""} color={C.gold} />
+      {current.map(row)}
       {error ? (
         <Note color={C.red}>{error}</Note>
       ) : atGym ? null : (
         <>
-          <Btn onClick={() => setScanning(true)} color={C.gold} full disabled={!walls}>
+          <Btn onClick={() => setScanning({})} color={C.gold} full disabled={!walls}>
             Scan a wall
           </Btn>
           {walls?.length === 0 && (
@@ -20784,23 +20904,52 @@ function GymWalls({ data, persist, atGym, onCover }) {
           )}
         </>
       )}
+      {past.length > 0 && (
+        <>
+          <button
+            onClick={() => setShowPast(!showPast)}
+            aria-expanded={showPast}
+            style={{
+              ...{ display: "flex", width: "100%", justifyContent: "space-between", padding: "18px 0 10px", cursor: "pointer" },
+              ...{ background: "transparent", border: "none" },
+            }}
+          >
+            <span style={pixelFont(8, C.boneDim)}>PAST SEASONS {past.length}</span>
+            <span style={pixelFont(8, C.boneDim)}>{showPast ? "▲" : "▼"}</span>
+          </button>
+          {showPast && past.map(row)}
+        </>
+      )}
       {scanning && (
         <ScanWall
+          last={scanning.last}
           onClose={close}
           onDone={(wall, open) => {
             setShown({ wall, open });
-            setScanning(false);
+            setScanning(null);
           }}
         />
       )}
-      {shown && <GymWallScreen key={shown.wall.id} wall={shown.wall} open={shown.open} {...{ data, persist }} onClose={close} />}
+      {shown && (
+        <GymWallScreen
+          key={shown.wall.id}
+          {...{ data, persist, wall: shown.wall, open: shown.open, past: !!ends.get(shown.wall) }}
+          onNewSeason={(last) => {
+            setShown(null);
+            setScanning({ last });
+          }}
+          onClose={close}
+        />
+      )}
     </Panel>
   );
 }
-/* ---- boulders on a wall ---- */
-/* A wall's boulders are kept with it, in `boulders`: { id, name, grade, stars, feet, note, made, holds: [{ id, as }] },
-   where `as` is one of HOLD_ROLES and `feet` one of FOOT_RULES. The tries aren't in there: they're climbs in the
-   training log that carry the boulder's id (see GYM CLIMBS). */
+/* ---- boulders and circuits on a wall ---- */
+/* What can be climbed on a wall is kept with it, in `boulders`: { id, kind, name, stars, feet, note, made, holds }, with
+   `feet` one of FOOT_RULES and each hold { id, as }, `as` being one of HOLD_ROLES.
+   A boulder also has a `grade`. A circuit, for endurance, has kind "circuit": its "hand" holds are in the order they're
+   climbed and can come back, `loop` says whether it goes round, `level` is one of CIRCUIT_LEVELS, and `rest` is in seconds.
+   The tries aren't in there: they're in the training log, and carry the climb's id (see GYM CLIMBS). */
 const HOLD_ROLES = {
   start: { label: "Start", color: C.green, hint: "Tap the start hold, or both if there are two." },
   hand: { label: "Hand", color: C.cyan, hint: "Tap the holds in between. Another tap takes one off." },
@@ -20813,19 +20962,38 @@ const FOOT_RULES = {
   panel: { label: "Marked + foot panel", text: "Feet on marked holds and the foot panel" },
   any: { label: "Any hold", text: "Feet anywhere" },
 };
+const CIRCUIT_LEVELS = { easy: "Easy", medium: "Medium", hard: "Hard" };
+const RESTS = [60, 120, 180, 300];
+const LEAST_MOVES = 4;
+/* Taking a hold out can bring the same hold on both sides of it together: then one of the two goes as well. */
+const tidyRoute = (holds) => holds.filter((h, i) => h.as !== "hand" || holds[i - 1]?.id !== h.id);
 const bouldersOf = (wall) => wall.boulders || [];
+const isCircuit = (climb) => climb.kind === "circuit";
+const climbsOf = (wall, kind) => bouldersOf(wall).filter((b) => isCircuit(b) === (kind === "circuit"));
+const movesOf = (circuit) => circuit.holds.filter((h) => h.as === "hand");
+/* The holds to light up, each once: a circuit's first and last one get the colors of a start and a finish. */
+const litMarks = (climb) => {
+  if (!isCircuit(climb)) return climb.holds;
+  const moves = movesOf(climb);
+  const marks = new Map(climb.holds.map((h) => [h.id, h.as]));
+  if (moves.length && !climb.loop) marks.set(moves[moves.length - 1].id, "finish");
+  if (moves.length) marks.set(moves[0].id, "start");
+  return [...marks].map(([id, as]) => ({ id, as }));
+};
 /* Every hold by id, with the surface it's on and its number in the picture's `holdAt`. */
 const holdsById = (wall) =>
   new Map(
     wall.surfaces.flatMap((s, n) => s.holds.map((hold) => ({ n, hold }))).map((h, i) => [h.hold.id, { ...h, number: i + 1 }])
   );
-const lostHolds = (boulder, known) => boulder.holds.filter((h) => !known.has(h.id)).length;
+const lostHolds = (climb, known) => new Set(climb.holds.filter((h) => !known.has(h.id)).map((h) => h.id)).size;
 /* Holds that were joined while fixing keep the ids they had in `also`, so boulders can follow them. */
 const followJoins = (boulders, surfaces) => {
   const now = new Map(surfaces.flatMap((s) => s.holds.flatMap((h) => (h.also || []).map((id) => [id, h.id]))));
   return boulders.map((b) => {
     const holds = b.holds.map((h) => ({ ...h, id: now.get(h.id) || h.id }));
-    return { ...b, holds: holds.filter((h, i) => holds.findIndex((o) => o.id === h.id) === i) };
+    // on a circuit a hold can come back, only not twice in a row
+    const isDouble = (h, i) => (isCircuit(b) ? holds[i - 1]?.id === h.id : holds.findIndex((o) => o.id === h.id) !== i);
+    return { ...b, holds: holds.filter((h, i) => !isDouble(h, i)) };
   });
 };
 
@@ -20892,9 +21060,87 @@ const spotlightPhoto = (g, scale, wall, canvases, known, marks, feet) => {
   });
 };
 
-/* The wall to look at and tap, in 3D or as its photo. With `marks` ([{ id, as }]) those holds are lit up.
+/* Where each hold is, as { x, y, r }: its middle, and how far it reaches up from there. */
+const placesOnPhoto = (wall, known) => {
+  const tops = surfaceTops(wall.surfaces);
+  return new Map(
+    [...known].map(([id, { n, hold }]) => {
+      const { x, y } = lineBox(hold.line);
+      return [id, { x, y: y + tops[n], r: y - Math.min(...hold.line.map((p) => p[1])) }];
+    })
+  );
+};
+const placesInPicture = (wall, known) => {
+  const { w } = wall.picture;
+  const boxes = new Map();
+  new Uint16Array(wall.picture.holdAt).forEach((a, i) => {
+    if (!a) return;
+    const [x, y] = [i % w, Math.floor(i / w)];
+    const b = boxes.get(a) || [x, y, x, y];
+    boxes.set(a, [Math.min(b[0], x), b[1], Math.max(b[2], x), y]);
+  });
+  return new Map(
+    [...known].flatMap(([id, { number }]) => {
+      const b = boxes.get(number);
+      return b ? [[id, { x: (b[0] + b[2] + 1) / 2, y: (b[1] + b[3] + 1) / 2, r: (b[3] - b[1] + 1) / 2 }]] : [];
+    })
+  );
+};
+/* A circuit's way through its holds, and their numbers, the same size however far it's zoomed in. Each number looks for
+   a free spot around its hold. */
+const drawRoute = (g, scale, [w, h], { moves, loop }, places) => {
+  const stops = moves.map((m) => places.get(m.id));
+  const line = (points, dash) => {
+    g.beginPath();
+    points.forEach((p) => p && g.lineTo(p.x, p.y));
+    g.setLineDash(dash.map((v) => v / scale));
+    g.lineWidth = 1.5 / scale;
+    g.strokeStyle = "rgba(237,230,214,0.55)";
+    g.stroke();
+    g.setLineDash([]);
+  };
+  line(stops, []);
+  if (loop && stops.length > 2) line([stops[stops.length - 1], stops[0]], [4, 4]);
+  const numbers = new Map();
+  moves.forEach((m, i) => numbers.set(m.id, [...(numbers.get(m.id) || []), i + 1]));
+  const taken = [];
+  g.font = `${8 / scale}px 'Press Start 2P', monospace`;
+  g.textBaseline = "top";
+  numbers.forEach((list, id) => {
+    const p = places.get(id);
+    if (!p) return;
+    const text = list.join("·");
+    const [tw, th] = [text.length * (8 / scale) + 6 / scale, 14 / scale];
+    const off = p.r + th / 2;
+    const spots = [
+      [0, -off],
+      [tw / 2 + p.r, 0],
+      [0, off],
+      [-tw / 2 - p.r, 0],
+      [tw / 2, -off],
+      [-tw / 2, -off],
+    ].map(([dx, dy]) => [clamp(p.x + dx - tw / 2, 0, w - tw), clamp(p.y + dy - th / 2, 0, h - th)]);
+    const clash = ([x, y]) =>
+      taken.reduce(
+        (sum, [u, v, tu]) => sum + Math.max(0, Math.min(x + tw, u + tu) - Math.max(x, u)) * Math.max(0, th - Math.abs(y - v)),
+        0
+      );
+    const [x, y] = spots.reduce((a, b) => (clash(b) < clash(a) ? b : a));
+    taken.push([x, y, tw]);
+    const isLast = list.includes(moves.length) && !loop;
+    g.fillStyle = C.bgDeep;
+    g.fillRect(x - 1.5 / scale, y - 1.5 / scale, tw + 3 / scale, th + 3 / scale);
+    g.fillStyle = HOLD_ROLES[list[0] === 1 ? "start" : isLast ? "finish" : "hand"].color;
+    g.fillRect(x, y, tw, th);
+    g.fillStyle = C.bgDeep;
+    g.fillText(text, x + 3.5 / scale, y + 3.5 / scale);
+  });
+};
+
+/* The wall to look at and tap, in 3D or as its photo. With `marks` ([{ id, as }]) those holds are lit up,
+   and `route` ({ moves, loop }) numbers them.
    onHold(id) says which hold was tapped, or null. `look` is what's to show: { asPhoto, picture, canvases }. */
-function WallStage({ wall, look: { asPhoto, picture, canvases }, marks, feet, onHold, label }) {
+function WallStage({ wall, look: { asPhoto, picture, canvases }, marks, route, feet, onHold, label }) {
   const known = useMemo(() => holdsById(wall), [wall]);
   const lit = useMemo(
     () => (marks && picture && !asPhoto ? spotlight(picture, wall, known, marks, feet) : picture),
@@ -20903,11 +21149,16 @@ function WallStage({ wall, look: { asPhoto, picture, canvases }, marks, feet, on
   const tops = surfaceTops(wall.surfaces);
   const last = wall.surfaces.length - 1;
   const size = asPhoto ? [wall.surfaces[0].w, tops[last] + wall.surfaces[last].h] : [wall.picture?.w || 1, wall.picture?.h || 1];
+  const places = useMemo(
+    () => (!route ? null : asPhoto ? placesOnPhoto(wall, known) : wall.picture && placesInPicture(wall, known)),
+    [!route, asPhoto, wall, known]
+  );
   const paint = (g, scale) => {
-    if (!asPhoto) return lit && g.drawImage(lit, 0, 0);
-    if (!canvases) return null;
-    if (marks) return spotlightPhoto(g, scale, wall, canvases, known, marks, feet);
-    return canvases.forEach((c, n) => g.drawImage(c, 0, tops[n], wall.surfaces[n].w, wall.surfaces[n].h));
+    if (!asPhoto) lit && g.drawImage(lit, 0, 0);
+    else if (!canvases) return;
+    else if (marks) spotlightPhoto(g, scale, wall, canvases, known, marks, feet);
+    else canvases.forEach((c, n) => g.drawImage(c, 0, tops[n], wall.surfaces[n].w, wall.surfaces[n].h));
+    if (route && places) drawRoute(g, scale, size, route, places);
   };
   const onTap = (x, y, reach) => {
     if (asPhoto) {
@@ -20962,32 +21213,137 @@ const Stars = ({ count, size, onRate }) => (
   </span>
 );
 
-/* Where a boulder stands, from its tries. */
-const boulderState = (tries = []) => {
+/* Where a boulder or circuit stands, from its tries. */
+const climbState = (climb, tries = []) => {
   const top = tries.find(isTop);
+  if (top && isCircuit(climb)) return { key: "sent", label: "DONE", color: C.green, top };
   if (top)
     return { key: "sent", label: top.r === "flash" ? "FLASHED" : "SENT", color: top.r === "flash" ? C.gold : C.green, top };
   if (tries.length) return { key: "project", label: "PROJECT", color: C.magenta };
   return { key: "new", label: "NEW", color: C.boneDim };
 };
+const mostMoves = (tries = []) => Math.max(0, ...tries.map((c) => c.moves || 0));
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const shortDate = (t) => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 const BottomPanel = ({ children }) => (
   <div style={{ flexShrink: 0, padding: 10, background: C.panel, borderTop: `3px solid ${C.panelHi}` }}>{children}</div>
 );
 
+const CloseBtn = ({ onClick, label = "Close" }) => (
+  <Btn onClick={onClick} color={C.boneDim} small>
+    {label}
+  </Btn>
+);
+
+/* The second half of making a boulder or a circuit: its name and the rest. `about` is what's filled in so far. */
+function ClimbDetails({ title, about, onChange, placeholder, hasPanel, children, onBack, onCancel, onSave, onDelete }) {
+  const [sure, setSure] = useState(false); // about deleting it
+  return (
+    <FullScreen title={title} buttons={<CloseBtn onClick={onCancel} label="Cancel" />}>
+      <Sheet>
+        <Field label="NAME">
+          <input
+            aria-label="Name"
+            value={about.name}
+            maxLength={30}
+            placeholder={placeholder}
+            onChange={(e) => onChange({ name: e.target.value })}
+            style={inputStyle}
+          />
+        </Field>
+        {children}
+        <Field label="WHERE CAN YOUR FEET GO?">
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {Object.entries(FOOT_RULES).map(
+              ([key, { label }]) =>
+                (key !== "panel" || hasPanel) && (
+                  <Chip key={key} picked={about.feet === key} onClick={() => onChange({ feet: key })}>
+                    {label}
+                  </Chip>
+                )
+            )}
+          </div>
+        </Field>
+        <Field label="NOTES">
+          <textarea
+            aria-label="Notes"
+            value={about.note}
+            rows={3}
+            maxLength={400}
+            placeholder="beta, the crux, anything to remember"
+            onChange={(e) => onChange({ note: e.target.value })}
+            style={{ ...inputStyle, resize: "vertical", display: "block" }}
+          />
+        </Field>
+        <div style={{ display: "flex", gap: 8, margin: "18px 0 40px" }}>
+          <Btn onClick={onBack} color={C.boneDim}>
+            Back
+          </Btn>
+          <div style={{ flex: 1 }}>
+            <Btn onClick={onSave} color={C.green} full>
+              Save
+            </Btn>
+          </div>
+        </div>
+        {onDelete && (
+          <Btn onClick={() => (sure ? onDelete() : setSure(true))} color={C.red} small>
+            {sure ? "Tap again to delete it" : "Delete it"}
+          </Btn>
+        )}
+      </Sheet>
+    </FullScreen>
+  );
+}
+const useAbout = (climb, usual) => {
+  const [about, setAbout] = useState({ name: "", note: "", ...usual, ...climb });
+  return [about, (change) => setAbout((prev) => ({ ...prev, ...change }))];
+};
+/* What's saved, whichever kind it is. */
+const finished = (about, placeholder, holds) => ({
+  ...{ id: uid(), stars: 0, made: Date.now(), ...about, holds },
+  ...{ name: about.name.trim() || placeholder, note: about.note.trim() },
+});
+/* What a tap on the wall does: one of `modes` ({ key: { label, color, count } }). */
+const ModeRow = ({ modes, mode, onPick }) => (
+  <div style={{ display: "grid", gridTemplateColumns: `repeat(${Object.keys(modes).length}, minmax(0, 1fr))`, gap: 6 }}>
+    {Object.entries(modes).map(([key, { label, color, count }]) => (
+      <button
+        key={key}
+        aria-pressed={mode === key}
+        onClick={() => onPick(key)}
+        style={{
+          ...pixelFont(8, mode === key ? C.bgDeep : color),
+          ...{ padding: "10px 2px", lineHeight: 1.7, textTransform: "uppercase", cursor: "pointer" },
+          background: mode === key ? color : C.bgDeep,
+          border: `3px solid ${color}`,
+        }}
+      >
+        {label}
+        <br />
+        {count}
+      </button>
+    ))}
+  </div>
+);
+const Hint = ({ msg, children }) => (
+  <div
+    role="status"
+    style={{ ...textFont(18, msg ? C.gold : C.bone), lineHeight: 1.05, height: 38, marginBottom: 6, overflow: "hidden" }}
+  >
+    {msg || children}
+  </div>
+);
+
 /* Making a boulder or changing one: first its holds, then its name and the rest. */
-function SetBoulder({ wall, look, lookButton, boulder, number, grade: usual, onSave, onDelete, onClose }) {
+function SetBoulder({ wall, look, lookButton, climb: boulder, number, usual, onSave, onDelete, onClose }) {
   const known = useMemo(() => holdsById(wall), [wall]);
   const [marks, setMarks] = useState(() => (boulder ? boulder.holds.filter((h) => known.has(h.id)) : []));
   const [as, setAs] = useState("start");
-  const [feet, setFeet] = useState(boulder?.feet || "marked");
-  const [grade, setGrade] = useState(boulder ? boulder.grade : usual);
-  const [name, setName] = useState(boulder?.name || "");
-  const [note, setNote] = useState(boulder?.note || "");
+  const [about, change] = useAbout(boulder, { feet: "marked", grade: usual?.grade ?? 3 });
   const [naming, setNaming] = useState(false);
-  const [sure, setSure] = useState(false); // about deleting it
   const [msg, setMsg] = useState("");
   const count = (role, list = marks) => list.filter((m) => m.as === role).length;
+  const title = boulder ? "CHANGE BOULDER" : "NEW BOULDER";
 
   const onHold = (id) => {
     setMsg("");
@@ -21010,73 +21366,25 @@ function SetBoulder({ wall, look, lookButton, boulder, number, grade: usual, onS
     }
     return setNaming(true);
   };
-  const save = () =>
-    onSave({
-      ...{ id: uid(), stars: 0, made: Date.now(), ...boulder },
-      ...{ name: name.trim() || `Boulder ${number}`, grade, feet, note: note.trim(), holds: marks },
-    });
 
   if (naming)
     return (
-      <FullScreen title={boulder ? "CHANGE BOULDER" : "NEW BOULDER"} buttons={<CloseBtn onClick={onClose} label="Cancel" />}>
-        <Sheet>
-          <Field label="NAME">
-            <input
-              aria-label="Name"
-              value={name}
-              maxLength={30}
-              placeholder={`Boulder ${number}`}
-              onChange={(e) => setName(e.target.value)}
-              style={inputStyle}
-            />
-          </Field>
-          <Field label="GRADE">
-            <GradeStepper grade={grade} onChange={setGrade} />
-          </Field>
-          <Field label="WHERE CAN YOUR FEET GO?">
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-              {Object.entries(FOOT_RULES).map(
-                ([key, { label }]) =>
-                  (key !== "panel" || wall.surfaces.length > 1) && (
-                    <Chip key={key} picked={feet === key} onClick={() => setFeet(key)}>
-                      {label}
-                    </Chip>
-                  )
-              )}
-            </div>
-          </Field>
-          <Field label="NOTES">
-            <textarea
-              aria-label="Notes"
-              value={note}
-              rows={3}
-              maxLength={400}
-              placeholder="beta, the crux, anything to remember"
-              onChange={(e) => setNote(e.target.value)}
-              style={{ ...inputStyle, resize: "vertical", display: "block" }}
-            />
-          </Field>
-          <div style={{ display: "flex", gap: 8, margin: "18px 0 40px" }}>
-            <Btn onClick={() => setNaming(false)} color={C.boneDim}>
-              Back
-            </Btn>
-            <div style={{ flex: 1 }}>
-              <Btn onClick={save} color={C.green} full>
-                Save
-              </Btn>
-            </div>
-          </div>
-          {boulder && (
-            <Btn onClick={() => (sure ? onDelete() : setSure(true))} color={C.red} small>
-              {sure ? "Tap again to delete it" : "Delete this boulder"}
-            </Btn>
-          )}
-        </Sheet>
-      </FullScreen>
+      <ClimbDetails
+        {...{ title, about, onChange: change, onDelete: boulder && onDelete }}
+        placeholder={`Boulder ${number}`}
+        hasPanel={wall.surfaces.length > 1}
+        onBack={() => setNaming(false)}
+        onCancel={onClose}
+        onSave={() => onSave(finished(about, `Boulder ${number}`, marks))}
+      >
+        <Field label="GRADE">
+          <GradeStepper grade={about.grade} onChange={(grade) => change({ grade })} />
+        </Field>
+      </ClimbDetails>
     );
   return (
     <FullScreen
-      title={boulder ? "CHANGE BOULDER" : "NEW BOULDER"}
+      title={title}
       buttons={[
         lookButton,
         <CloseBtn key="close" onClick={onClose} label="Cancel" />,
@@ -21087,51 +21395,199 @@ function SetBoulder({ wall, look, lookButton, boulder, number, grade: usual, onS
     >
       <WallStage {...{ wall, look, marks, onHold }} feet="any" label="The wall. Tap holds to add them to the boulder" />
       <BottomPanel>
-        <div
-          role="status"
-          style={{ ...textFont(18, msg ? C.gold : C.bone), lineHeight: 1.05, height: 38, marginBottom: 6, overflow: "hidden" }}
-        >
-          {msg || HOLD_ROLES[as].hint}
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 6 }}>
-          {Object.entries(HOLD_ROLES).map(([key, { label, color }]) => (
-            <button
-              key={key}
-              aria-pressed={as === key}
-              onClick={() => (setAs(key), setMsg(""))}
-              style={{
-                ...pixelFont(8, as === key ? C.bgDeep : color),
-                ...{ padding: "10px 2px", lineHeight: 1.7, textTransform: "uppercase", cursor: "pointer" },
-                background: as === key ? color : C.bgDeep,
-                border: `3px solid ${color}`,
+        <Hint msg={msg}>{HOLD_ROLES[as].hint}</Hint>
+        <ModeRow
+          modes={Object.fromEntries(Object.entries(HOLD_ROLES).map(([key, role]) => [key, { ...role, count: count(key) }]))}
+          mode={as}
+          onPick={(key) => (setAs(key), setMsg(""))}
+        />
+      </BottomPanel>
+    </FullScreen>
+  );
+}
+
+/* The same for a circuit: every tap is the next move. */
+const CIRCUIT_MODES = {
+  hand: { label: "Moves", color: C.cyan, hint: "Tap the holds in the order you climb them. A hold can come back later." },
+  foot: { label: "Foot", color: C.gold, hint: HOLD_ROLES.foot.hint },
+  off: { label: "Take out", color: C.red, hint: "Tap a hold to take it out. The numbers after it move up." },
+};
+function SetCircuit({ wall, look, lookButton, climb: circuit, number, usual, onSave, onDelete, onClose }) {
+  const known = useMemo(() => holdsById(wall), [wall]);
+  const [past, setPast] = useState([]);
+  const [holds, setHolds] = useState(() => (circuit ? tidyRoute(circuit.holds.filter((h) => known.has(h.id))) : []));
+  const [mode, setMode] = useState("hand");
+  const [about, change] = useAbout(circuit, {
+    ...{ kind: "circuit", feet: "any", loop: false, level: "medium", rest: usual?.rest || 180 },
+  });
+  const [naming, setNaming] = useState(false);
+  const [msg, setMsg] = useState("");
+  const shown = useMemo(() => ({ ...about, kind: "circuit", holds }), [about, holds]);
+  const marks = useMemo(() => litMarks(shown), [shown]);
+  const moves = movesOf(shown);
+  const feet = holds.filter((h) => h.as === "foot");
+  const title = circuit ? "CHANGE CIRCUIT" : "NEW CIRCUIT";
+  const move = (next) => {
+    setPast((p) => [...p, holds]);
+    setHolds(next);
+    playTone(392);
+  };
+
+  const onHold = (id) => {
+    setMsg("");
+    if (!id) return;
+    const isMove = moves.some((m) => m.id === id);
+    if (mode === "off") return holds.some((h) => h.id === id) ? move(tidyRoute(holds.filter((h) => h.id !== id))) : null;
+    if (mode === "foot") {
+      if (isMove) return setMsg("That one is part of the moves already.");
+      const without = feet.filter((h) => h.id !== id);
+      return move([...moves, ...(without.length < feet.length ? without : [...feet, { id, as: "foot" }])]);
+    }
+    if (moves[moves.length - 1]?.id === id) return setMsg("That's the move before. Undo takes it back.");
+    return move([...moves, { id, as: "hand" }, ...feet.filter((h) => h.id !== id)]);
+  };
+  const undo = () => {
+    setHolds(past[past.length - 1]);
+    setPast((p) => p.slice(0, -1));
+    setMsg("");
+  };
+  const goOn = () => (moves.length < LEAST_MOVES ? setMsg(`Tap at least ${LEAST_MOVES} moves first.`) : setNaming(true));
+
+  if (naming)
+    return (
+      <ClimbDetails
+        {...{ title, about, onChange: change, onDelete: circuit && onDelete }}
+        placeholder={`Circuit ${number}`}
+        hasPanel={wall.surfaces.length > 1}
+        onBack={() => setNaming(false)}
+        onCancel={onClose}
+        onSave={() => onSave(finished(about, `Circuit ${number}`, holds))}
+      >
+        <Field label={`AFTER MOVE ${moves.length}`}>
+          <ChipRow
+            options={[
+              [false, "It ends"],
+              [true, "Back to 1, for laps"],
+            ]}
+            value={about.loop}
+            onPick={(loop) => change({ loop })}
+          />
+        </Field>
+        <Field label="HOW HARD IS IT?">
+          <ChipRow options={Object.entries(CIRCUIT_LEVELS)} value={about.level} onPick={(level) => change({ level })} />
+        </Field>
+        <Field label="REST BETWEEN GOES">
+          <ChipRow options={RESTS.map((s) => [s, `${s / 60} min`])} value={about.rest} onPick={(rest) => change({ rest })} />
+        </Field>
+      </ClimbDetails>
+    );
+  return (
+    <FullScreen
+      title={title}
+      buttons={[
+        lookButton,
+        <CloseBtn key="close" onClick={onClose} label="Cancel" />,
+        <Btn key="next" onClick={goOn} color={C.green} small>
+          Next
+        </Btn>,
+      ]}
+    >
+      <WallStage
+        {...{ wall, look, marks, onHold }}
+        route={{ moves, loop: about.loop }}
+        feet="any"
+        label="The wall. Tap holds to add them to the circuit"
+      />
+      <BottomPanel>
+        <Hint msg={msg}>{CIRCUIT_MODES[mode].hint}</Hint>
+        <div style={{ display: "flex", gap: 6 }}>
+          <div style={{ flex: 1 }}>
+            <ModeRow
+              modes={{
+                hand: { ...CIRCUIT_MODES.hand, count: moves.length },
+                foot: { ...CIRCUIT_MODES.foot, count: feet.length },
+                off: { ...CIRCUIT_MODES.off, count: "×" },
               }}
-            >
-              {label}
-              <br />
-              {count(key)}
-            </button>
-          ))}
+              mode={mode}
+              onPick={(key) => (setMode(key), setMsg(""))}
+            />
+          </div>
+          <Btn onClick={undo} color={C.gold} small disabled={!past.length}>
+            Undo
+          </Btn>
         </div>
       </BottomPanel>
     </FullScreen>
   );
 }
-const CloseBtn = ({ onClick, label = "Close" }) => (
-  <Btn onClick={onClick} color={C.boneDim} small>
-    {label}
-  </Btn>
+const ChipRow = ({ options, value, onPick }) => (
+  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+    {options.map(([key, label]) => (
+      <Chip key={label} picked={value === key} onClick={() => onPick(key)}>
+        {label}
+      </Chip>
+    ))}
+  </div>
 );
 
-/* One boulder: what it looks like, how it went, and another try. */
-function BoulderScreen({ wall, look, lookButton, boulder, tries = [], data, persist, onRate, onEdit, onClose }) {
-  const [msg, setMsg] = useState("");
+/* The top of a climb's panel, and what can be said about it in words. */
+const ClimbHead = ({ mark, state, stars, onRate }) => (
+  <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 4, minHeight: 34 }}>
+    <span style={pixelFont(18, C.bone)}>{mark}</span>
+    <span style={{ ...pixelFont(8, C.bgDeep), padding: "5px 6px 4px", background: state.color }}>{state.label}</span>
+    <span style={{ marginLeft: "auto", marginRight: onRate ? -5 : 0 }}>
+      <Stars count={stars} size={18} onRate={onRate} />
+    </span>
+  </div>
+);
+const ClimbNotes = ({ climb, known, children }) => {
+  const lost = lostHolds(climb, known);
+  const line = { ...textFont(17, C.boneDim), lineHeight: 1.1, marginTop: 3 };
+  return (
+    <>
+      <div style={line}>{children}</div>
+      {climb.note && <div style={{ ...line, maxHeight: 58, overflowY: "auto", whiteSpace: "pre-wrap" }}>{climb.note}</div>}
+      {lost > 0 && (
+        <div style={{ ...line, color: C.red }}>
+          {lost === 1 ? "One of its holds isn't" : `${lost} of its holds aren't`} on the wall any more.
+        </div>
+      )}
+    </>
+  );
+};
+const Results = ({ children }) => (
+  <div style={{ display: "grid", gridAutoFlow: "column", gridAutoColumns: "minmax(0, 1fr)", gap: 6, margin: "10px 0 8px" }}>
+    {children}
+  </div>
+);
+/* Logs tries and takes the last one back. `log(climb)` says where it went. */
+const useTries = (climb, data, persist) => {
   const [latest, setLatest] = useState(null); // the time of the last try logged here, which can be taken back
-  useWakeLock(true);
+  return {
+    log: (entry) => {
+      const t = Date.now();
+      persist((prev) => logWallClimb(prev, { ...entry, t, b: climb.id }));
+      setLatest(t);
+      return isSessionOn(data.gymSession) ? "In your gym session." : "In your training log.";
+    },
+    undo: latest
+      ? () => {
+          persist((prev) => dropWallClimb(prev, climb.id, latest));
+          setLatest(null);
+        }
+      : null,
+  };
+};
+
+/* One boulder: what it looks like, how it went, and another try. In a past season (`past`) it's only to look at. */
+function BoulderScreen({ wall, look, lookButton, climb: boulder, tries = [], past, data, persist, onRate, onEdit, onClose }) {
+  const [msg, setMsg] = useState("");
+  const { log, undo } = useTries(boulder, data, persist);
+  useWakeLock(!past);
   const known = useMemo(() => holdsById(wall), [wall]);
-  const state = boulderState(tries);
-  const lost = lostHolds(boulder, known);
+  const state = climbState(boulder, tries);
   const tops = tries.filter(isTop).length;
-  const count = `${tries.length} ${tries.length === 1 ? "try" : "tries"}`;
+  const count = plural(tries.length, "try", "tries");
   const history = !tries.length
     ? "Not tried yet"
     : !state.top
@@ -21139,33 +21595,25 @@ function BoulderScreen({ wall, look, lookButton, boulder, tries = [], data, pers
       : `${state.top.r === "flash" ? "Flashed" : "Sent"} ${shortDate(state.top.t)}${tops > 1 ? ` · ${tops} sends` : ""} · ${count}`;
 
   /* A guided session only writes its records down at the end, so its climbs are looked at too. */
-  const hardestSoFar = (scale, inGym) =>
+  const hardestSoFar = (scale) =>
     Math.max(
       -1,
       ...data.entries.filter((e) => e.scale === scale).map((e) => e.grade),
-      ...(inGym ? data.gymSession.climbs.filter((c) => (scale === "send" ? isTop(c) : c.r === "flash")).map((c) => c.g) : [])
+      ...(isSessionOn(data.gymSession) ? data.gymSession.climbs : [])
+        .filter((c) => (scale === "send" ? isTop(c) : c.r === "flash"))
+        .map((c) => c.g)
     );
-  const log = (r) => {
-    const climb = { g: boulder.grade, r, t: Date.now(), b: boulder.id };
-    const inGym = isSessionOn(data.gymSession);
+  const add = (r) => {
+    const g = boulder.grade;
     const scale =
-      r === "fall"
-        ? null
-        : ["send", "flash"].find((key) => (key === "send" || r === "flash") && climb.g > hardestSoFar(key, inGym));
-    persist((prev) => logWallClimb(prev, climb));
-    setLatest(climb.t);
+      r === "fall" ? null : ["send", "flash"].find((key) => (key === "send" || r === "flash") && g > hardestSoFar(key));
+    const where = log({ g, r });
     if (r === "fall") playTone(220);
     else if (state.top) playTone(659.25);
     else playJingle(scale ? LEVEL_UP_JINGLE : QUEST_JINGLE);
-    const where = inGym ? "In your gym session." : "In your training log.";
     if (r === "fall") return setMsg(`Next time. ${where}`);
-    if (scale) return setMsg(`New record: ${SCALES[scale].name} V${climb.g}!`);
+    if (scale) return setMsg(`New record: ${SCALES[scale].name} V${g}!`);
     return setMsg(`${r === "flash" ? "Flashed it!" : state.top ? "Again!" : "Sent it!"} ${where}`);
-  };
-  const undo = () => {
-    persist((prev) => dropWallClimb(prev, boulder.id, latest));
-    setLatest(null);
-    setMsg("Taken back.");
   };
   const results = Object.entries(CLIMB_RESULTS).filter(([key]) => key !== "flash" || !tries.length);
 
@@ -21176,72 +21624,190 @@ function BoulderScreen({ wall, look, lookButton, boulder, tries = [], data, pers
     >
       <WallStage {...{ wall, look }} marks={boulder.holds} feet={boulder.feet} label={`${boulder.name} on the wall`} />
       <BottomPanel>
-        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 4 }}>
-          <span style={pixelFont(18, C.bone)}>V{boulder.grade}</span>
-          <span style={{ ...pixelFont(8, C.bgDeep), padding: "5px 6px 4px", background: state.color }}>{state.label}</span>
-          <span style={{ marginLeft: "auto", marginRight: -5 }}>
-            <Stars count={boulder.stars} size={18} onRate={onRate} />
-          </span>
-        </div>
+        <ClimbHead mark={`V${boulder.grade}`} {...{ state, stars: boulder.stars, onRate: past ? null : onRate }} />
         <div role="status" style={{ ...textFont(18, msg ? C.gold : C.bone), lineHeight: 1.1 }}>
           {msg || history}
         </div>
-        <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.1, margin: "2px 0 0" }}>{FOOT_RULES[boulder.feet].text}</div>
-        {boulder.note && (
-          <div
-            style={{
-              ...textFont(17, C.boneDim),
-              lineHeight: 1.1,
-              marginTop: 4,
-              maxHeight: 58,
-              overflowY: "auto",
-              whiteSpace: "pre-wrap",
-            }}
-          >
-            {boulder.note}
-          </div>
+        <ClimbNotes climb={boulder} known={known}>
+          {FOOT_RULES[boulder.feet].text}
+        </ClimbNotes>
+        {!past && (
+          <>
+            <Results>
+              {results.map(([key, { label, color }]) => (
+                <Btn key={key} color={color} onClick={() => add(key)}>
+                  {label}
+                </Btn>
+              ))}
+            </Results>
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <Btn onClick={() => (undo(), setMsg("Taken back."))} color={C.gold} small disabled={!undo}>
+                Undo
+              </Btn>
+              <Btn onClick={onEdit} color={C.gold} small>
+                Edit
+              </Btn>
+            </div>
+          </>
         )}
-        {lost > 0 && (
-          <div style={{ ...textFont(17, C.red), lineHeight: 1.1, marginTop: 4 }}>
-            {lost === 1 ? "One of its holds isn't" : `${lost} of its holds aren't`} on the wall any more.
-          </div>
-        )}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: `repeat(${results.length}, minmax(0, 1fr))`,
-            gap: 6,
-            margin: "10px 0 8px",
-          }}
-        >
-          {results.map(([key, { label, color }]) => (
-            <Btn key={key} color={color} onClick={() => log(key)}>
-              {label}
-            </Btn>
-          ))}
-        </div>
-        <div style={{ display: "flex", justifyContent: "space-between" }}>
-          <Btn onClick={undo} color={C.gold} small disabled={!latest}>
-            Undo
-          </Btn>
-          <Btn onClick={onEdit} color={C.gold} small>
-            Edit
-          </Btn>
-        </div>
       </BottomPanel>
     </FullScreen>
   );
 }
 
-/* A boulder's holds, close up. */
-function BoulderThumb({ wall, picture, known, boulder }) {
+/* One circuit. A go is logged as the moves it had: all of them, or up to where you came off. Then it's time to rest. */
+const Stepper = ({ value, least, onChange, children }) => (
+  <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10 }}>
+    {[-1, 1].map((by) => (
+      <button
+        key={by}
+        className="cq-btn"
+        aria-label={by < 0 ? "Fewer" : "More"}
+        onClick={() => onChange(clamp(value + by, least, 99))}
+        style={{
+          ...pixelFont(14, C.bone),
+          ...{ order: by, width: 48, height: 40, padding: 0, background: C.panelHi, border: "none", cursor: "pointer" },
+        }}
+      >
+        {by < 0 ? "−" : "+"}
+      </button>
+    ))}
+    <span style={{ ...pixelFont(10, C.bone), flex: 1, textAlign: "center", lineHeight: 1.5 }}>{children}</span>
+  </div>
+);
+function CircuitScreen({ wall, look, lookButton, climb: circuit, tries = [], past, data, persist, onRate, onEdit, onClose }) {
+  const [msg, setMsg] = useState("");
+  const [laps, setLaps] = useState(1);
+  const [falling, setFalling] = useState(null); // { laps, options }: saying where it ended
+  const [restUntil, setRestUntil] = useState(0);
+  const { log, undo } = useTries(circuit, data, persist);
+  const now = useNow();
+  useWakeLock(!past);
+  useAlarm(restUntil);
+  const known = useMemo(() => holdsById(wall), [wall]);
+  const marks = useMemo(() => litMarks(circuit), [circuit]);
+  const moves = movesOf(circuit);
+  const best = mostMoves(tries);
+  const state = climbState(circuit, tries);
+  const resting = restUntil > now;
+  const inWords = (n) => {
+    const full = Math.floor(n / moves.length);
+    const rest = n % moves.length;
+    if (!circuit.loop) return `${n} of ${moves.length} moves`;
+    return [full && plural(full, "lap"), rest && plural(rest, "move")].filter(Boolean).join(" + ");
+  };
+  const history = tries.length ? `Best: ${inWords(best)} · ${plural(tries.length, "go", "goes")}` : "Not tried yet";
+
+  const add = (r, count, full) => {
+    const where = log({ r, moves: count, laps: full });
+    setFalling(null);
+    setRestUntil(Date.now() + circuit.rest * 1000);
+    if (count > best) playJingle(state.top || r === "fall" ? QUEST_JINGLE : LEVEL_UP_JINGLE);
+    else playTone(r === "fall" ? 220 : 659.25);
+    setMsg(count > best && tries.length ? `Your best on it: ${inWords(count)}!` : `${plural(count, "move")}. ${where}`);
+  };
+  const onHold = (id) => {
+    const options = moves.flatMap((m, i) => (m.id === id ? [i + 1] : []));
+    if (!options.length) return;
+    if (options.length > 1) return setFalling({ ...falling, options });
+    add("fall", falling.laps * moves.length + options[0], falling.laps);
+  };
+  const facts = [
+    CIRCUIT_LEVELS[circuit.level],
+    circuit.loop ? "goes round" : "ends at the top number",
+    FOOT_RULES[circuit.feet].text.toLowerCase(),
+  ].join(" · ");
+
+  return (
+    <FullScreen
+      title={circuit.name.toUpperCase()}
+      buttons={[lookButton, <CloseBtn key="close" onClick={onClose} label="Back" />]}
+    >
+      <WallStage
+        {...{ wall, look, marks, feet: circuit.feet, onHold: falling ? onHold : null }}
+        route={{ moves, loop: circuit.loop }}
+        label={`${circuit.name} on the wall`}
+      />
+      <BottomPanel>
+        {falling ? (
+          <>
+            <Hint msg={falling.options && "That hold comes up more than once. Which time?"}>
+              Tap the last hold you held{circuit.loop ? ", after setting how many full laps came first." : "."}
+            </Hint>
+            {falling.options ? (
+              <ChipRow
+                options={falling.options.map((n) => [n, `Move ${n}`])}
+                onPick={(n) => add("fall", falling.laps * moves.length + n, falling.laps)}
+              />
+            ) : (
+              circuit.loop && (
+                <Stepper value={falling.laps} least={0} onChange={(n) => setFalling({ laps: n })}>
+                  {plural(falling.laps, "FULL LAP", "FULL LAPS")}
+                </Stepper>
+              )
+            )}
+            <div style={{ height: 10 }} />
+            <CloseBtn onClick={() => setFalling(null)} label="Back" />
+          </>
+        ) : (
+          <>
+            <ClimbHead
+              mark={plural(moves.length, "MOVE", "MOVES")}
+              {...{ state, stars: circuit.stars, onRate: past ? null : onRate }}
+            />
+            <div role="status" style={{ ...textFont(18, msg ? C.gold : C.bone), lineHeight: 1.1 }}>
+              {msg || history}
+            </div>
+            <ClimbNotes climb={circuit} known={known}>
+              {facts}
+            </ClimbNotes>
+            {!past && (
+              <>
+                {circuit.loop && (
+                  <Stepper value={laps} least={1} onChange={setLaps}>
+                    {plural(laps, "LAP", "LAPS")} · {laps * moves.length} MOVES
+                  </Stepper>
+                )}
+                <Results>
+                  <Btn color={C.green} onClick={() => add("send", laps * moves.length, laps)}>
+                    Finished
+                  </Btn>
+                  <Btn color={C.boneDim} onClick={() => (setMsg(""), setFalling({ laps: 0 }))}>
+                    Came off
+                  </Btn>
+                </Results>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
+                  <Btn onClick={() => (undo(), setMsg("Taken back."), setRestUntil(0))} color={C.gold} small disabled={!undo}>
+                    Undo
+                  </Btn>
+                  <Btn onClick={() => setRestUntil(resting ? 0 : Date.now() + circuit.rest * 1000)} color={C.cyan} small>
+                    {resting
+                      ? `Resting ${clock(Math.min(restUntil - now, circuit.rest * 1000))}`
+                      : `Rest ${clock(circuit.rest * 1000)}`}
+                  </Btn>
+                  <Btn onClick={onEdit} color={C.gold} small>
+                    Edit
+                  </Btn>
+                </div>
+              </>
+            )}
+          </>
+        )}
+      </BottomPanel>
+    </FullScreen>
+  );
+}
+
+/* A climb's holds, close up. */
+function ClimbThumb({ wall, picture, known, climb }) {
   const canvas = useRef(null);
   useEffect(() => {
     if (!picture) return;
-    const lit = spotlight(picture, wall, known, boulder.holds, "marked");
+    const marks = litMarks(climb);
+    const lit = spotlight(picture, wall, known, marks, "marked");
     const { w, h } = wall.picture;
     const at = new Uint16Array(wall.picture.holdAt);
-    const own = new Set(boulder.holds.map((m) => known.get(m.id)?.number));
+    const own = new Set(marks.map((m) => known.get(m.id)?.number));
     let [x0, y0, x1, y1] = [w, h, 0, 0];
     at.forEach((a, i) => {
       if (!a || !own.has(a)) return;
@@ -21253,7 +21819,7 @@ function BoulderThumb({ wall, picture, known, boulder }) {
     const g = canvas.current.getContext("2d");
     g.imageSmoothingQuality = "high";
     g.drawImage(lit, x, y, side, side, 0, 0, 144, 144);
-  }, [wall, picture, known, boulder]);
+  }, [wall, picture, known, climb]);
   return (
     <canvas
       ref={canvas}
@@ -21264,81 +21830,100 @@ function BoulderThumb({ wall, picture, known, boulder }) {
   );
 }
 
-const BOULDER_SORTS = {
-  newest: { label: "Newest", by: (a, b) => b.made - a.made },
-  hardest: { label: "Hardest", by: (a, b) => b.grade - a.grade || b.made - a.made },
-  best: { label: "Top rated", by: (a, b) => (b.stars || 0) - (a.stars || 0) || b.made - a.made },
+/* What's different between the two kinds: the words, the screens, and what they're grouped (`of`) and sorted by. */
+const byNewest = (a, b) => b.made - a.made;
+const CLIMB_KINDS = {
+  boulder: {
+    ...{ one: "boulder", sent: "Sent", Set: SetBoulder, Screen: BoulderScreen },
+    of: (b) => b.grade,
+    order: (a, b) => a - b,
+    name: (g) => `V${g}`,
+    big: ["Hardest", (a, b) => b.grade - a.grade || byNewest(a, b)],
+  },
+  circuit: {
+    ...{ one: "circuit", sent: "Done", Set: SetCircuit, Screen: CircuitScreen },
+    of: (c) => c.level,
+    order: (a, b) => Object.keys(CIRCUIT_LEVELS).indexOf(a) - Object.keys(CIRCUIT_LEVELS).indexOf(b),
+    name: (level) => CIRCUIT_LEVELS[level],
+    big: ["Longest", (a, b) => movesOf(b).length - movesOf(a).length || byNewest(a, b)],
+  },
 };
-/* Everything about a wall's boulders. `start` is "list" or "new", and onSave gets the wall with its new boulders. */
-function Boulders({ wall, look, lookButton, start, data, persist, onSave, onClose }) {
-  const [shown, setShown] = useState(null); // a boulder's id
-  const [setting, setSetting] = useState(start === "new"); // the open one, or else a new one
+/* Everything about a wall's boulders or its circuits. `isNew` goes straight to making one, and onSave gets the wall as
+   it is afterwards. */
+function WallClimbs({ kind, isNew, wall, look, lookButton, past, data, persist, onSave, onClose }) {
+  const { one, sent, Set: SetOne, Screen, of, order, name, big } = CLIMB_KINDS[kind];
+  const [shown, setShown] = useState(null); // a climb's id
+  const [setting, setSetting] = useState(isNew); // the open one, or else a new one
   const [state, setState] = useState("all");
-  const [grades, setGrades] = useState([]); // none picked shows all
+  const [groups, setGroups] = useState([]); // none picked shows all
   const [sort, setSort] = useState("newest");
   const known = useMemo(() => holdsById(wall), [wall]);
-  const tries = useMemo(() => triesByBoulder(data), [data]);
-  const all = bouldersOf(wall);
-  const boulder = all.find((b) => b.id === shown);
-  const put = (boulders) => onSave({ ...wall, boulders });
-  const swap = (next) => put(all.map((b) => (b.id === next.id ? next : b)));
+  const tries = useMemo(() => triesByClimb(data), [data]);
+  const all = climbsOf(wall, kind);
+  const climb = all.find((b) => b.id === shown);
+  const put = (change) => onSave({ ...wall, boulders: change(bouldersOf(wall)) });
+  const swap = (next) => put((list) => list.map((b) => (b.id === next.id ? next : b)));
 
   if (setting)
     return (
-      <SetBoulder
-        {...{ wall, look, lookButton, boulder }}
+      <SetOne
+        {...{ wall, look, lookButton, climb }}
         number={all.length + 1}
-        grade={all.length ? all[all.length - 1].grade : 3}
+        usual={all[all.length - 1]}
         onSave={(next) => {
-          if (boulder) swap(next);
-          else put([...all, next]);
+          if (climb) swap(next);
+          else put((list) => [...list, next]);
           setSetting(false);
           setShown(next.id);
         }}
         onDelete={() => {
-          put(all.filter((b) => b !== boulder));
+          put((list) => list.filter((b) => b !== climb));
           setSetting(false);
           setShown(null);
         }}
-        onClose={() => (start === "new" && !boulder ? onClose() : setSetting(false))}
+        onClose={() => (isNew && !climb ? onClose() : setSetting(false))}
       />
     );
-  if (boulder)
+  if (climb)
     return (
-      <BoulderScreen
-        {...{ wall, look, lookButton, boulder, data, persist }}
-        key={boulder.id}
-        tries={tries.get(boulder.id)}
-        onRate={(stars) => swap({ ...boulder, stars })}
+      <Screen
+        {...{ wall, look, lookButton, climb, past, data, persist }}
+        key={climb.id}
+        tries={tries.get(climb.id)}
+        onRate={(stars) => swap({ ...climb, stars })}
         onEdit={() => setSetting(true)}
         onClose={() => setShown(null)}
       />
     );
 
-  const states = new Map(all.map((b) => [b, boulderState(tries.get(b.id))]));
+  const sorts = {
+    newest: ["Newest", byNewest],
+    big,
+    best: ["Top rated", (a, b) => (b.stars || 0) - (a.stars || 0) || byNewest(a, b)],
+  };
+  const states = new Map(all.map((b) => [b, climbState(b, tries.get(b.id))]));
   const counts = { all: all.length, project: 0, new: 0, sent: 0 };
   states.forEach((s) => counts[s.key]++);
-  const there = [...new Set(all.map((b) => b.grade))].sort((a, b) => a - b);
-  const wanted = grades.filter((g) => there.includes(g));
+  const there = [...new Set(all.map(of))].sort(order);
+  const wanted = groups.filter((g) => there.includes(g));
   const list = all
-    .filter((b) => (state === "all" || states.get(b).key === state) && (!wanted.length || wanted.includes(b.grade)))
-    .sort(BOULDER_SORTS[sort].by);
+    .filter((b) => (state === "all" || states.get(b).key === state) && (!wanted.length || wanted.includes(of(b))))
+    .sort(sorts[sort][1]);
   const row = (children) => <div style={{ display: "flex", gap: 6, overflowX: "auto", marginBottom: 8 }}>{children}</div>;
   return (
-    <FullScreen title="BOULDERS" buttons={<CloseBtn onClick={onClose} label="Back" />}>
+    <FullScreen title={`${one.toUpperCase()}S`} buttons={<CloseBtn onClick={onClose} label="Back" />}>
       <Sheet>
-        <Btn onClick={() => setSetting(true)} color={C.green} full>
-          New boulder
-        </Btn>
-        <div style={{ height: 12 }} />
+        {!past && (
+          <>
+            <Btn onClick={() => setSetting(true)} color={C.green} full>
+              New {one}
+            </Btn>
+            <div style={{ height: 12 }} />
+          </>
+        )}
         {all.length > 1 &&
           row(
-            [
-              ["all", "All"],
-              ["project", "Projects"],
-              ["new", "New"],
-              ["sent", "Sent"],
-            ].map(([key, label]) => (
+            Object.entries({ all: "All", project: "Projects", new: "New", sent }).map(([key, label]) => (
               <Chip key={key} picked={state === key} onClick={() => setState(key)}>
                 {label} {counts[key]}
               </Chip>
@@ -21350,15 +21935,15 @@ function Boulders({ wall, look, lookButton, start, data, persist, onSave, onClos
               <Chip
                 key={g}
                 picked={wanted.includes(g)}
-                onClick={() => setGrades(wanted.includes(g) ? wanted.filter((o) => o !== g) : [...wanted, g])}
+                onClick={() => setGroups(wanted.includes(g) ? wanted.filter((o) => o !== g) : [...wanted, g])}
               >
-                V{g}
+                {name(g)}
               </Chip>
             ))
           )}
         {all.length > 2 &&
           row(
-            Object.entries(BOULDER_SORTS).map(([key, { label }]) => (
+            Object.entries(sorts).map(([key, [label]]) => (
               <Chip key={key} picked={sort === key} onClick={() => setSort(key)}>
                 {label}
               </Chip>
@@ -21367,11 +21952,14 @@ function Boulders({ wall, look, lookButton, start, data, persist, onSave, onClos
         <div style={{ height: 6 }} />
         {list.map((b) => {
           const { label, color, key } = states.get(b);
-          const own = tries.get(b.id)?.length || 0;
+          const own = tries.get(b.id) || [];
+          const more = isCircuit(b)
+            ? own.length > 0 && ` · best ${plural(mostMoves(own), "move")}`
+            : key === "project" && ` · ${plural(own.length, "try", "tries")}`;
           return (
             <button
               key={b.id}
-              data-boulder=""
+              data-climb=""
               onClick={() => setShown(b.id)}
               style={{
                 ...{
@@ -21386,23 +21974,26 @@ function Boulders({ wall, look, lookButton, start, data, persist, onSave, onClos
                 ...{ background: C.panel, border: "none", borderLeft: `5px solid ${color}`, cursor: "pointer" },
               }}
             >
-              <BoulderThumb {...{ wall, known }} picture={look.picture} boulder={b} />
+              <ClimbThumb {...{ wall, known }} picture={look.picture} climb={b} />
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ ...pixelFont(9, C.bone), display: "block", lineHeight: 1.5, overflowWrap: "anywhere" }}>
                   {b.name}
                 </span>
                 <span style={{ ...textFont(17, color), display: "block", margin: "3px 0 5px" }}>
                   {label}
-                  {key === "project" && ` · ${own} ${own === 1 ? "try" : "tries"}`}
-                  {lostHolds(b, known) > 0 && <span style={{ color: C.red }}> · hold gone</span>}
+                  {more}
+                  {lostHolds(b, known) > 0 && !past && <span style={{ color: C.red }}> · hold gone</span>}
                 </span>
                 {b.stars > 0 && <Stars count={b.stars} size={12} />}
               </span>
-              <span style={pixelFont(14, C.bone)}>V{b.grade}</span>
+              <span style={{ ...pixelFont(14, C.bone), textAlign: "right" }}>
+                {isCircuit(b) ? movesOf(b).length : name(b.grade)}
+                {isCircuit(b) && <span style={{ ...pixelFont(7, C.boneDim), display: "block", marginTop: 6 }}>MOVES</span>}
+              </span>
             </button>
           );
         })}
-        {!list.length && <Note>{all.length ? "None like that." : "No boulders yet. Make up the first one!"}</Note>}
+        {!list.length && <Note>{all.length ? "None like that." : `No ${one}s yet. Make up the first one!`}</Note>}
       </Sheet>
     </FullScreen>
   );
@@ -24296,7 +24887,7 @@ const FORGOTTEN_MS = 4 * 3600000;
 function SessionEnd({ data, session, plan, persist, onDone, onBack }) {
   const [note, setNote] = useState("");
   const [asking, setAsking] = useState(false);
-  const { climbs } = session;
+  const { climbs, circuits = [] } = session;
   const [endedAt] = useState(() => {
     const last = lastTapIn(session);
     return Date.now() - last > FORGOTTEN_MS ? last : Date.now();
@@ -24306,7 +24897,7 @@ function SessionEnd({ data, session, plan, persist, onDone, onBack }) {
   const tops = climbs.filter(isTop);
   const [bests] = useState(() => newGymBests(climbs, data.entries, date));
   const save = () => {
-    const done = { id: uid(), date, type: "CLIMBING", plan: session.plan, minutes, climbs, readiness: session.readiness, note };
+    const done = { id: uid(), date, type: "CLIMBING", plan: session.plan, minutes, climbs, ...(circuits.length && { circuits }), readiness: session.readiness, note };
     persist((prev) => (prev.gymSession ? { ...prev, gymSession: null, sessions: [done, ...prev.sessions], entries: [...prev.entries, ...bests] } : prev));
     playJingle(LEVEL_UP_JINGLE);
     onDone();
@@ -24321,6 +24912,7 @@ function SessionEnd({ data, session, plan, persist, onDone, onBack }) {
     ["SENT", tops.length],
     ["HARDEST", tops.length ? `V${Math.max(...tops.map((c) => c.g))}` : "–"],
     ["FLASHED", tops.length ? `${Math.round((100 * tops.filter((c) => c.r === "flash").length) / tops.length)}%` : "–"],
+    ...(circuits.length ? [["CIRCUITS", circuits.length], ["CIRCUIT MOVES", movesIn(circuits)]] : []),
   ];
   return (
     <Panel style={{ padding: 14 }} accent={plan.color}>
@@ -26097,6 +26689,7 @@ const sessionSummary = (s) => {
     s.minutes && `${s.minutes} min`,
     tops > 0 && `${tops} sent`,
     best >= 0 && `best V${best}`,
+    s.circuits?.length && `${movesIn(s.circuits)} moves in circuits`,
   ].filter(Boolean);
 };
 
