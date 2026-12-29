@@ -4,5 +4,6 @@ A pixel-RPG styled climbing training tracker. Follow guided gym sessions, take o
 
 - **[index.html](index.html)** — self-contained app (React, ReactDOM, and Recharts bundled inline). Open it directly in a browser or serve it via GitHub Pages.
 - **[crimp-quest.jsx](crimp-quest.jsx)** — readable JSX source for the same app.
+- **[scan/](scan/)** — the wall scanner: finds the holds on a photo of a real spray wall, on the device itself. Only loaded when a wall is scanned, and only when the app is served from the web. Its model is described in [scan/model/README.md](scan/model/README.md).
 
-Data is stored locally in the browser; nothing is sent to a server.
+Data is stored locally in the browser; nothing is sent to a server. That includes photos of scanned walls.
