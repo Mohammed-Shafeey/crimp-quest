@@ -4775,6 +4775,7 @@ const trainingXPBreakdown = (data, bw) => {
 /* ------------------------------ GYM CLIMBS ---------------------------- */
 /* A gym session keeps its climbs: { g: V-grade, r: "flash" | "send" | "fall",
    t: time }. A session typed in by hand has only the number `sent`. */
+const isRecovery = (s) => s.type === "REST" || s.type === "STRETCH";
 const isGymSession = (s) => s.type === "CLIMBING" || s.type === "BOARD / SPRAY";
 const isTop = (climb) => climb.r !== "fall";
 const topsOf = (s) => (s.climbs ? s.climbs.filter(isTop).length : Number(s.sent) || 0);
@@ -4876,6 +4877,9 @@ const QUEST_POOL = [
 
   quest("bd_push", "body", "THE OTHER HALF", 2, "Do 3 sets of push-ups and 3 sets of band pull-aparts, on 2 days.", "Climbing only pulls. Pushing keeps your shoulders and elbows happy."),
   quest("bd_hips", "body", "OPEN HIPS", 3, "Stretch your hips for 10 minutes, 3 times.", "Frog, deep lunge and pancake. Open hips bring you closer to the wall."),
+  quest("bd_limber", "body", "LOOSEN UP", 3, "Do the STRETCH routine on 3 days.", "It's five minutes, on the main menu. Best when you're warm, so right after climbing.", {
+    count: (d, wk) => new Set(weekSessions(d.sessions, wk).filter((s) => s.type === "STRETCH").map((s) => s.date)).size,
+  }),
   quest("bd_core", "body", "HOLLOW", 2, "Do 3 rounds of leg raises and hollow holds, on 2 days.", "This is what keeps your feet on when the wall gets steep."),
   quest("bd_warmup", "body", "NO COLD STARTS", 3, "Warm up for 15 minutes before you climb hard, 3 times.", "Get your pulse up, move your shoulders and wrists, then 5 climbs that slowly get harder."),
   quest("bd_wrists", "body", "BULLETPROOF WRISTS", 3, "Do 3 sets of wrist curls, up and down, on 3 days.", "Light weight, slow on the way down. It's insurance for your fingers and elbows."),
@@ -5437,6 +5441,7 @@ const PAGE_NAMES = {
   wall: "WALL",
   shop: "SHOP",
   timer: "TIMER",
+  stretch: "STRETCH",
   log: "LOG",
   gym: "GYM",
   quests: "QUESTS",
@@ -5792,6 +5797,7 @@ export default function CrimpQuest() {
       {page === "wall" && <WallTab data={data} persist={persist} trainingLevel={trainingLevel} />}
       {page === "shop" && <ShopTab data={data} persist={persist} />}
       {page === "timer" && <TimerTab data={data} />}
+      {page === "stretch" && <StretchTab data={data} persist={persist} />}
       {page === "log" && <LogTab data={data} persist={persist} onGym={() => switchPage("gym")} />}
       {page === "gym" && <GymTab data={data} bw={bw} persist={persist} onDone={back} />}
       {page === "quests" && <QuestsTab data={data} bw={bw} persist={persist} onChest={() => switchPage("profile")} />}
@@ -13928,6 +13934,261 @@ const getScene = (def, unfinished = false) => {
   return scene;
 };
 
+/* ---- the climber, bent into any position ---- */
+/* climberBody can only stand. For a stretch, the same body is built around
+   joints instead: hips and chest each have a frame ({ o, x, y, z }: a place
+   and three directions), and knees and elbows bend to where feet and hands
+   are. Everything is posed facing +z and barefoot, without gear. */
+const frameAt = (o, y, z) => {
+  const up = normalize(y);
+  const across = normalize(cross(up, z));
+  return { o, x: across, y: up, z: cross(across, up) };
+};
+const outOf = ({ o, x, y, z }, [a, b, c]) => o.map((v, i) => v + x[i] * a + y[i] * b + z[i] * c);
+const inFrame = (frame, groups) => {
+  const { o, x: X, y: Y, z: Z } = frame;
+  const moved = (fn) => (x, y, z) => {
+    const [a, b, c] = [x - o[0], y - o[1], z - o[2]];
+    return fn(a * X[0] + b * X[1] + c * X[2], a * Y[0] + b * Y[1] + c * Y[2], a * Z[0] + b * Z[1] + c * Z[2]);
+  };
+  return groups.map(({ blend, parts }) => ({
+    blend,
+    parts: parts.map(([s, color]) => [solid(outOf(frame, s.c), s.r, moved(s.d)), typeof color === "function" ? moved(color) : color]),
+  }));
+};
+/* Tipped forward by `angle` from upright. */
+const tipped = (o, angle) => frameAt(o, [0, Math.cos(angle), Math.sin(angle)], [0, -Math.sin(angle), Math.cos(angle)]);
+/* Where a limb of two halves bends, on the side `toward` points to. An end
+   that's too far off is pulled in. */
+const bendLimb = (from, to, upper, lower, toward) => {
+  const d = Math.min(Math.hypot(...sub(to, from)), (upper + lower) * 0.998);
+  const along = normalize(sub(to, from));
+  const off = dot(toward, along);
+  const side = normalize(toward.map((v, i) => v - along[i] * off));
+  const a = (upper * upper - lower * lower + d * d) / (2 * d);
+  const b = Math.sqrt(Math.max(0, upper * upper - a * a));
+  return [from.map((v, i) => v + along[i] * a + side[i] * b), goAlong(from, along, d)];
+};
+const THIGH = 0.202;
+const UPPER_ARM = 0.215;
+const FOREARM = 0.255; // to the middle of the hand
+
+/* A pose is { hips, lean, bend, head: [nod, turn], legs, arms }, right side
+   first. Angles are in radians: `lean` tips the hips forward, `bend` the chest
+   on top of that. A leg is { ankle, knee, toes, sole }, an arm { hand, elbow }:
+   a place, and the directions the joint and the foot point in. `mirror` swaps
+   left and right. */
+const mirrored = ([x, y, z]) => [-x, y, z];
+const mirrorPose = (pose) => {
+  const swap = (limbs) => [...limbs].reverse().map((limb) => Object.fromEntries(Object.entries(limb).map(([k, v]) => [k, mirrored(v)])));
+  return { ...pose, legs: swap(pose.legs), arms: swap(pose.arms), head: [pose.head[0], -pose.head[1]] };
+};
+const bentClimber = (look, { hips, lean, bend, head, legs, arms }) => {
+  const { skin, top, topColor, bottomColor, hair, coverColor } = look;
+  const shorts = look.bottom === "shorts";
+  const groups = [];
+  const pelvis = tipped(hips, lean);
+  const chest = tipped(outOf(pelvis, [0, 0.11, 0]), lean + bend); // the waist is where it bends
+  const flat = (s, k) => solid(s.c, s.r, (x, y, z) => s.d(x, y, z * k) / k);
+  const onChest = (y) => y - HIP - 0.11;
+
+  legs.forEach(({ ankle: goal, knee: toward, toes, sole }, i) => {
+    const s = i ? 1 : -1;
+    const hip = outOf(pelvis, [s * 0.087, 0, 0]);
+    const [knee, ankle] = bendLimb(hip, goal, THIGH, THIGH, toward);
+    const cloth = shorts ? skin : bottomColor;
+    groups.push({
+      blend: 0.02,
+      parts: [
+        [bone(hip, knee, LIMB * 1.32, LIMB * 1.12), bottomColor],
+        [bone(knee, ankle, LIMB * (shorts ? 0.86 : 1.12), LIMB * (shorts ? 0.7 : 0.98)), cloth],
+      ],
+    });
+    // The foot's own frame has the sole at 0 and the ankle 0.15 above it.
+    const up = sole.map((v) => -v);
+    const foot = frameAt(goAlong(ankle, sole, 0.15), up, toes);
+    groups.push(...inFrame(foot, bareFoot(s, skin)));
+  });
+
+  const hem = 0.0;
+  const bellyColor = (x, y) => (y < hem ? bottomColor : topColor);
+  const chestColor = (x, y0, z) => {
+    const y = y0 + HIP + 0.11;
+    if (top === "tank" && (y > 0.945 || (y > 0.84 && Math.abs(x) > 0.105 + (0.945 - y) * 0.6))) return Math.abs(Math.abs(x) - 0.08) < 0.026 ? topColor : skin;
+    if (top === "hoodie" && z > 0.05 && y > 0.8 && Math.abs(Math.abs(x) - 0.035) < 0.011) return "#fffaf0";
+    return topColor;
+  };
+  groups.push({
+    blend: 0.09,
+    parts: [
+      ...inFrame(pelvis, [{ parts: [[flat(bone([0, 0.035, 0], [0, 0.12, 0.006], BELLY, BELLY), 1.15), bellyColor]] }])[0].parts,
+      ...inFrame(chest, [{ parts: [[flat(egg([0, 0.08, 0.01], [BELLY, BELLY * 0.9, BELLY]), 1.15), topColor], [flat(bone([-0.084, onChest(0.855), 0], [0.084, onChest(0.855), 0], 0.128), 1.15), chestColor]] }])[0].parts,
+    ],
+  });
+  groups.push(...inFrame(pelvis, [{ parts: [[bone([-0.07, -0.005, 0], [0.07, -0.005, 0], 0.15), bellyColor]] }]));
+  const onTop = [{ parts: [[bone([0, onChest(0.91), 0], [0, onChest(1.09), 0.01], 0.067), hair === "hijab" ? coverColor : skin]] }];
+  if (top === "hoodie") {
+    const y = onChest(0.99);
+    onTop.push({ blend: 0.05, parts: [[bone([-0.075, y + 0.01, -0.07], [0.075, y + 0.01, -0.07], 0.07), topColor], ...[-1, 1].map((s) => [bone([s * 0.1, y, 0], [s * 0.03, y - 0.025, 0.1], 0.036), topColor])] });
+  }
+  groups.push(...inFrame(chest, onTop));
+
+  arms.forEach(({ hand: goal, elbow: toward }, i) => {
+    const s = i ? 1 : -1;
+    const shoulder = outOf(chest, [s * 0.2, onChest(SHOULDER - 0.06), 0]);
+    const [elbow, hand] = bendLimb(shoulder, goal, UPPER_ARM, FOREARM, toward);
+    const wrist = goAlong(hand, sub(elbow, hand), 0.045);
+    const long = top === "long" || top === "hoodie";
+    const parts = [
+      [bone(shoulder, elbow, 0.076, 0.061), long ? topColor : skin],
+      [bone(elbow, wrist, 0.062, 0.053), long ? topColor : skin],
+    ];
+    if (top !== "tank") parts.push([bone(shoulder, mix3(shoulder, elbow, long ? 0.7 : 0.5), 0.083, long ? 0.076 : 0.088), topColor]);
+    groups.push({ blend: 0.02, parts }, { parts: [[egg(hand, [0.066, 0.066, 0.066]), skin]] });
+  });
+
+  // The head sits on the neck, and may look elsewhere than the chest does.
+  const neck = tipped(outOf(chest, [0, onChest(1.05), 0]), lean + bend + head[0]);
+  const [cos, sin] = [Math.cos(head[1]), Math.sin(head[1])];
+  const turned = { ...neck, x: neck.x.map((v, i) => v * cos - neck.z[i] * sin), z: neck.z.map((v, i) => v * cos + neck.x[i] * sin) };
+  const face = { ...turned, o: outOf(turned, [0, CLIMBER_HEAD[1] - 1.05, 0.02]) };
+  // Parts without a color only cut the head out when it's drawn alone.
+  groups.push(...inFrame(face, climberHead(look).filter((g) => g.parts.every(([, color]) => color))));
+  return { groups, face };
+};
+
+/* The stretches' positions. `view` is [turn, nod]: the side they're seen from.
+   `deeper` is the same position at the bottom of a breath, with only what
+   changes. `stick` runs between two points. `shift` is how far aside and back
+   from the middle of the mat it's done, in metres. */
+const STICK_COLOR = "#e0a45c";
+const STRETCH_POSES = {
+  pancake: {
+    shift: [0, 0.27],
+    view: [-0.22, -0.4],
+    ...{ hips: [0, 0.155, 0], lean: 0.85, bend: 0.3, head: [-0.75, 0.05] },
+    legs: [-1, 1].map((s) => ({ ankle: [s * 0.485, 0.085, 0.03], knee: [0, 1, 0], toes: [0, 1, 0.12], sole: [s * 0.95, 0, 0.3] })),
+    arms: [-1, 1].map((s) => ({ hand: [s * 0.2, 0.065, 0.72], elbow: [s, 0.3, 0] })),
+    deeper: { lean: 0.95, bend: 0.34, head: [-0.8, 0.1] },
+  },
+  figure4: {
+    shift: [0.13, 0],
+    view: [1.12, -0.42],
+    ...{ hips: [0, 0.16, 0.05], lean: -1.57, bend: 0, head: [0.06, 0] },
+    legs: [
+      { ankle: [0.03, 0.42, 0.05], knee: [-1, 0.25, -0.1], toes: [0.35, 0.75, 0.3], sole: [0.85, -0.2, 0.1] },
+      { ankle: [0.1, 0.4, 0.27], knee: [0, 1, -0.6], toes: [0, 1, 0.1], sole: [0, -0.1, 1] },
+    ],
+    arms: [
+      { hand: [-0.02, 0.27, 0.08], elbow: [-1, -0.2, 0] },
+      { hand: [0.17, 0.27, 0.08], elbow: [1, -0.2, 0] },
+    ],
+    deeper: {
+      legs: [
+        { ankle: [0.03, 0.43, 0.0], knee: [-1, 0.25, -0.1], toes: [0.35, 0.75, 0.3], sole: [0.85, -0.2, 0.1] },
+        { ankle: [0.1, 0.43, 0.22], knee: [0, 1, -0.8], toes: [0, 1, 0.1], sole: [0, -0.1, 1] },
+      ],
+    },
+  },
+  hipFlexor: {
+    shift: [0, 0.05],
+    view: [-1.0, -0.22],
+    ...{ hips: [0, 0.265, 0], lean: 0, bend: -0.05, head: [0, 0.3] },
+    legs: [
+      { ankle: [-0.1, 0.11, -0.33], knee: [0, -1, 0.1], toes: [0, -0.8, -0.6], sole: [0, 0.2, -1] },
+      { ankle: [0.11, 0.15, 0.28], knee: [0, 1, 0.6], toes: [0, 0, 1], sole: [0, -1, 0] },
+    ],
+    arms: [
+      { hand: [0.04, 0.4, 0.27], elbow: [-1, -0.5, 0] },
+      { hand: [0.17, 0.4, 0.27], elbow: [1, -0.5, 0] },
+    ],
+    deeper: { hips: [0, 0.24, 0.06], lean: -0.04 },
+  },
+  chest: {
+    view: [-0.5, -0.2],
+    ...{ hips: [0, HIP, 0], lean: -0.04, bend: -0.1, head: [0, 0.25] },
+    legs: [-1, 1].map((s) => ({ ankle: [s * 0.145, 0.15, 0], knee: [s * 0.3, 0, 1], toes: [s * 0.4, 0, 1], sole: [0, -1, 0] })),
+    arms: [-1, 1].map((s) => ({ hand: [s * 0.42, 0.63, -0.27], elbow: [s, 0, -0.4] })),
+    stick: [[-0.68, 0.63, -0.28], [0.68, 0.63, -0.28]],
+    deeper: { bend: -0.17, arms: [-1, 1].map((s) => ({ hand: [s * 0.42, 0.69, -0.32], elbow: [s, 0, -0.4] })), stick: [[-0.68, 0.69, -0.33], [0.68, 0.69, -0.33]] },
+  },
+  lats: {
+    shift: [0.16, 0],
+    view: [-1.05, -0.2],
+    ...{ hips: [0, 0.53, -0.12], lean: 1.05, bend: 0.12, head: [0.1, 0] },
+    legs: [-1, 1].map((s) => ({ ankle: [s * 0.12, 0.15, 0], knee: [0, 0, 1], toes: [s * 0.2, 0, 1], sole: [0, -1, 0] })),
+    arms: [-1, 1].map((s) => ({ hand: [s * 0.03, 1.12 + s * 0.045, 0.55], elbow: [s, 0.4, 0] })),
+    stick: [[0, 0, 0.68], [0, 1.24, 0.55]],
+    deeper: { hips: [0, 0.52, -0.16], lean: 1.17, bend: 0.18 },
+  },
+  angels: {
+    view: [-0.06, -0.16],
+    ...{ hips: [0, HIP, 0], lean: 0, bend: 0, head: [0, 0] },
+    legs: [-1, 1].map((s) => ({ ankle: [s * 0.14, 0.15, 0.04], knee: [s * 0.3, 0, 1], toes: [s * 0.3, 0, 1], sole: [0, -1, 0] })),
+    arms: [],
+  },
+};
+/* Arms on the wall: elbows low at 0, arms up in a Y at 1. */
+const ANGEL_STEPS = 6;
+const angelArms = (k) =>
+  [-1, 1].map((s) => {
+    const shoulder = [s * 0.2, SHOULDER - 0.06, 0];
+    const a = lerp(-0.62, 1.0, k); // the upper arm's angle above level
+    const elbow = goAlong(shoulder, [s * Math.cos(a), Math.sin(a), -0.05], UPPER_ARM);
+    const b = lerp(1.62, 1.22, k);
+    return { hand: goAlong(elbow, [s * Math.cos(b), Math.sin(b), -0.05], FOREARM), elbow: [s, -0.6, 0] };
+  });
+
+/* The climber doing stretches. Like createClimber, a piece is drawn when it's
+   first needed and then kept, one per call at most. `frame` is 0 or 1 for a
+   breath in or out, or the step of the wall angels. */
+const createStretcher = ({ w, h, feet, light }) => {
+  let kept = {};
+  let look = null;
+  let outfit = "";
+  const drawPose = (key, mirror, frame, scale) => {
+    const whole = STRETCH_POSES[key];
+    let pose = key === "angels" ? { ...whole, arms: angelArms(frame / (ANGEL_STEPS - 1)) } : { ...whole, ...(frame && whole.deeper) };
+    let [turn, nod] = pose.view;
+    if (mirror) [pose, turn] = [mirrorPose(pose), -turn];
+    const { groups, face } = bentClimber(look, pose);
+    if (pose.stick) groups.push({ parts: [[bone(...pose.stick, 0.021), STICK_COLOR]] });
+    const drawn = drawFigure(groups, { w, h, scale, origin: [w / 2, feet], turn, nod, light });
+    // Lying down, the face is on its side, and so are its marks.
+    const across = face.y[0] * Math.cos(turn) + face.y[2] * Math.sin(turn);
+    const marks = climberMarks(look).map((m) => ({ ...m, at: drawn.spot(outOf(face, m.p)) }));
+    return { ...drawn, marks, tilt: Math.abs(across) > 0.8 ? Math.sign(across) : 0 };
+  };
+  return {
+    dress: (next) => {
+      const key = JSON.stringify(next);
+      if (key !== outfit) kept = {};
+      outfit = key;
+      look = next;
+    },
+    draw: ({ key, mirror, frame, scale, blink }, put) => {
+      const idOf = (n) => `${key} ${!!mirror} ${n}`;
+      const id = idOf(frame);
+      // Nothing new to draw now? Then the next step of this one, ahead of time.
+      const missing = [frame, ...Array(key === "angels" ? ANGEL_STEPS : 2).keys()].find((n) => !kept[idOf(n)]);
+      if (missing != null) kept[idOf(missing)] = drawPose(key, mirror, missing, scale);
+      const shown = kept[id];
+      shown.pixels.forEach((c, o) => c && put(o % w, Math.floor(o / w), c));
+      for (const { at, stamp, colors, soft = 1 } of shown.marks) {
+        if (!at) continue;
+        const rows = stamp({ blink });
+        rows.forEach((row, j) =>
+          [...row].forEach((ch, i) => {
+            const [a, b] = [i - (row.length >> 1), j - (rows.length >> 1)];
+            const [x, y] = shown.tilt ? [at[0] - b * shown.tilt, at[1] + a * shown.tilt] : [at[0] + a, at[1] + b];
+            if (ch !== "." && shown.pixels[y * w + x]) put(x, y, hexColor(colors[ch]), soft);
+          })
+        );
+      }
+    },
+  };
+};
+
 /* ------------------------------ CHESTS ------------------------------ */
 /* The four chests as 3D shapes, half a metre or so wide, standing on the
    ground with their front toward +z. `open` is how far the lid is up, 0-1. */
@@ -17054,6 +17315,136 @@ const createCellar = (kit) => {
   };
 };
 
+/* ---- stretch: the studio ---- */
+/* The round clock's face is left empty: the page writes the time on it. */
+const STUDIO = { clock: { x: -0.86, y: 1.3, r: 0.42 }, x: 0.27, matZ: 0.78, wallZ: 0.2, window: { x0: 0.92, x1: 1.4, y0: 0.82, y1: 1.62 } };
+const createStudio = (kit) => {
+  const { part, tri, quad, box, beam, project, CAM } = kit;
+  const P = hexColors({
+    wall: "#d98f6c", dado: "#8f4f56", dadoB: "#854850", rail: "#f2d9b8", floor: "#c08a58", floorB: "#b27d4e", gap: "#7c4f38", wood: "#c99a64", woodB: "#b98952", woodD: "#7c4a34", black: "#2a1d33",
+    mat: "#6f5bb8", matB: "#6652ad", edge: "#ffc53d", teal: "#2fb5a8", pink: "#ff6f91", cream: "#f2e6cf", plant: "#5fae52", plantB: "#3f8a4c", pot: "#f2e6cf", stick: STICK_COLOR, rug: "#3f7f8c",
+  });
+  const PLAIN = "rail woodD black edge teal pink cream plant plantB pot stick rug".split(" ");
+  const materials = {
+    wall: () => P.wall,
+    dado: (x) => (((x + 9) / 0.14) % 1 < 0.07 ? P.black : ((x + 9) / 0.28) % 1 < 0.5 ? P.dado : P.dadoB),
+    floor: (x, y, z) => {
+      const row = Math.floor((z + 9) / 0.16);
+      return ((z + 9) / 0.16) % 1 < 0.07 || ((x + 9 + row * 0.37) / 0.9) % 1 < 0.012 ? P.gap : hash(row, Math.floor((x + 9 + row * 0.37) / 0.9)) > 0.5 ? P.floor : P.floorB;
+    },
+    wood: (x, y, z) => (noise(x * 4 + z * 3, y * 16) > 0.55 ? P.woodB : P.wood),
+    mat: (x, y, z) => (noise(x * 7, z * 7) > 0.55 ? P.matB : P.mat),
+    ...Object.fromEntries(PLAIN.map((name) => [name, () => P[name]])),
+  };
+  const { clock, x: cx, matZ, wallZ, window } = STUDIO;
+  const { x0, x1, y0, y1 } = window;
+  /* A rolled-up mat, seen from its end: rings of mat and shadow. */
+  const roll = (x, y, z, r, mat, core) => {
+    const rim = (q, n, deep) => [x + Math.cos((n / 14) * 2 * Math.PI) * q, y + r + Math.sin((n / 14) * 2 * Math.PI) * q, deep];
+    part();
+    for (let n = 0; n < 14; n++) quad(rim(r, n, z - 0.3), rim(r, n + 1, z - 0.3), rim(r, n + 1, z), rim(r, n, z), mat);
+    [mat, core, mat, core].forEach((color, ring) => {
+      const q = r * (1 - ring * 0.25);
+      part();
+      for (let n = 0; n < 14; n++) tri([x, y + r, z + ring * 0.002], rim(q, n, z + ring * 0.002), rim(q, n + 1, z + ring * 0.002), color);
+    });
+  };
+  const build = () => {
+    part();
+    quad([-2, 0, 3], [2, 0, 3], [2, 0, 0], [-2, 0, 0], "floor");
+    // the wall, around the window
+    part();
+    quad([-2, 0.5, 0], [x0, 0.5, 0], [x0, 3, 0], [-2, 3, 0], "wall");
+    quad([x1, 0.5, 0], [2, 0.5, 0], [2, 3, 0], [x1, 3, 0], "wall");
+    quad([x0, 0.5, 0], [x1, 0.5, 0], [x1, y0, 0], [x0, y0, 0], "wall");
+    quad([x0, y1, 0], [x1, y1, 0], [x1, 3, 0], [x0, 3, 0], "wall");
+    part();
+    quad([-2, 0, 0.004], [2, 0, 0.004], [2, 0.5, 0.004], [-2, 0.5, 0.004], "dado");
+    box(-2, 2, 0.5, 0.535, 0, 0.025, "rail");
+    box(-2, 2, 0, 0.07, 0, 0.025, "woodD");
+    windowFrame(kit, window);
+    // the mat, with a line along its edges
+    box(cx - 0.76, cx + 0.76, 0.002, 0.025, matZ - 0.38, matZ + 0.34, "mat");
+    for (const z of [matZ - 0.35, matZ + 0.3]) box(cx - 0.76, cx + 0.76, 0.025, 0.028, z, z + 0.015, "edge");
+    // under the clock: a bench with rolled mats, and a basket of blocks
+    box(-1.4, -0.52, 0.3, 0.35, 0.04, 0.4, "wood");
+    for (const x of [-1.36, -0.62]) box(x, x + 0.06, 0, 0.3, 0.08, 0.36, "woodD");
+    roll(-1.23, 0.35, 0.36, 0.09, "teal", "black");
+    roll(-1.04, 0.35, 0.36, 0.09, "pink", "dado");
+    roll(-1.135, 0.505, 0.36, 0.09, "edge", "woodD");
+    box(-0.86, -0.62, 0.35, 0.44, 0.1, 0.32, "stick");
+    box(-0.84, -0.6, 0.44, 0.53, 0.1, 0.32, "rug");
+    roll(-1.12, 0, 0.36, 0.11, "rug", "cream"); // the foam roller
+    // sticks leaning in the corner by the window
+    beam([0.8, 0.02, 0.2], [0.77, 1.15, 0.03], 0.014, "stick");
+    beam([0.86, 0.02, 0.22], [0.81, 1.05, 0.03], 0.014, "woodD");
+    // plants: one on the sill, one big one on the floor
+    const leafy = (pot, n, reach, tall, r) => {
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * 2 * Math.PI + 0.4;
+        const out = reach * (0.6 + 0.4 * hash(i, 4));
+        const mid = [pot[0] + Math.cos(a) * out * 0.5, pot[1] + tall * (0.8 + 0.3 * hash(i, 1)), pot[2] + Math.sin(a) * out * 0.35];
+        const tip = [pot[0] + Math.cos(a) * out, mid[1] - tall * 0.25 * hash(i, 2), pot[2] + Math.sin(a) * out * 0.7];
+        beam(pot, mid, 0.01, "plantB", r * 0.7);
+        beam(mid, tip, r, i % 2 ? "plant" : "plantB", 0.006);
+      }
+    };
+    beam([1.24, 0, 0.42], [1.24, 0.26, 0.42], 0.1, "pot", 0.13);
+    leafy([1.24, 0.26, 0.42], 11, 0.3, 0.42, 0.034);
+    beam([1.08, y0 - 0.06, 0.09], [1.08, y0 + 0.05, 0.09], 0.035, "pink", 0.045);
+    leafy([1.08, y0 + 0.05, 0.09], 7, 0.12, 0.13, 0.016);
+  };
+  const lamps = [{ p: [-0.7, 2.9, 2.6], aim: [0.2, 0.5, 0.4], power: 1.05, inner: 0.7, outer: 2, falloff: 0.09, color: [1, 0.9, 0.76] }];
+
+  const LIGHT = [-0.45, 0.8, 0.62];
+  const scaleAt = (z) => CAM.f / (CAM.z - z);
+  const size = { w: 190, h: 204, feet: 160 };
+  const stretcher = createStretcher({ ...size, light: LIGHT });
+  const climber = stageClimber({ at: project([cx, 0.03, matZ]), scale: scaleAt(matZ) });
+  let shown = false;
+  const drawStretch = (f, { look, pose: { key, mirror }, reach }, t, wind) => {
+    stretcher.dress(look);
+    const onWall = key === "angels";
+    const scale = scaleAt(onWall ? wallZ : matZ);
+    const [aside = 0, back = 0] = STRETCH_POSES[key].shift || [];
+    const [x0, y0] = project([cx + (mirror ? -aside : aside), onWall ? 0 : 0.03, onWall ? wallZ : matZ - back]).map(Math.round);
+    const [wide, deep] = { pancake: [0.62, 0.2], figure4: [0.62, 0.13], hipFlexor: [0.42, 0.13], lats: [0.5, 0.12] }[key] || [0.3, 0.07];
+    for (let y = Math.floor(-deep * scale); y <= deep * scale; y++)
+      for (let x = Math.floor(-wide * scale); x <= wide * scale; x++) if (Math.hypot(x / wide, y / deep) < scale) f.pixel(x0 + x, y0 + y + 1, SHADE, 0.32);
+    // Breathing is slow: four seconds in, four seconds out.
+    const frame = key === "angels" ? Math.round((reach ?? 0.5 - 0.5 * Math.cos((t / ANGEL_SECONDS) * 2 * Math.PI)) * (ANGEL_STEPS - 1)) : wind && t % 8 > 4 ? 1 : 0;
+    stretcher.draw({ key, mirror, frame, scale, blink: wind > 0 && t % 4.3 < 0.2 }, (x, y, c, a) => f.pixel(x0 - (size.w >> 1) + x, y0 - size.feet + y, c, a));
+  };
+  const animate = (f, T, t, wind, show) => {
+    drawWindowView(f, project, window, T, t);
+    if (!show) return;
+    const c = show.glow;
+    const [mx, my] = project([clock.x, clock.y, 0.05]).map(Math.round);
+    const R = Math.round(clock.r * scaleAt(0.05));
+    f.addLight((x, y, z, nx, ny, nz) => {
+      const [dx, dy, dz] = [clock.x - x, clock.y - y, 0.6 - z];
+      const d2 = 0.4 + dx * dx + dy * dy + dz * dz;
+      const k = Math.round((Math.max(0, 0.3 + 0.7 * ((dx * nx + dy * ny + dz * nz) / Math.sqrt(d2))) / d2) * 24) / 90;
+      return k > 0.02 ? [c[0] * k, c[1] * k, c[2] * k] : null;
+    });
+    // the clock: a wooden ring, a dark face, and a tick for every second
+    for (let y = -R - 2; y <= R + 3; y++)
+      for (let x = -R - 2; x <= R + 3; x++) {
+        const d = Math.hypot(x, y);
+        if (d <= R) f.pixel(mx + x, my + y, d > R - 3 ? (y < -Math.abs(x) * 0.4 ? P.rail : x + y > 0 ? P.woodB : P.wood) : d > R - 4 ? P.black : [0.075, 0.06, 0.15]);
+        else if (Math.hypot(x - 2, y - 3) <= R) f.pixel(mx + x, my + y, SHADE, 0.35);
+      }
+    for (let i = 0; i < show.ticks; i++) {
+      const a = (i / show.ticks) * 2 * Math.PI;
+      const lit = i < Math.round(show.progress * show.ticks);
+      drawPatch(f, Math.round(mx + Math.sin(a) * (R - 7)) - 1, Math.round(my - Math.cos(a) * (R - 7)) - 1, 2, 2, lit ? c : [0.24, 0.2, 0.36]);
+    }
+    if (shown) show.pose ? drawStretch(f, show, t, wind) : climber(f, show, t, wind);
+    shown = true;
+  };
+  return { ...{ materials, build, animate, lamps }, timeOfDay: roomTime, skyFill: 0.2, bounce: 0, shades: 90, lightSteps: 26 };
+};
+
 /* ---- log: base camp ---- */
 const CAMP_FIRE = [0.92, 0.02, -0.55];
 const CAMP_PLACE = [0.2, 0, 0.3]; // where the climber stands
@@ -17650,6 +18041,7 @@ const ROOMS = {
   quests: pageRoom("quests", "#4a2c2a", 226, { y: 1.25, z: 5, f: 460, horizon: 143 }, createQuestHall),
   stats: pageRoom("stats", "#4a2c34", 236, { y: 1.25, z: 5.4, f: 420, horizon: 122 }, createTrophyHall),
   timer: pageRoom("timer", "#433d60", 236, { y: 1.3, z: 5.2, f: 430, horizon: 104 }, createCellar),
+  stretch: pageRoom("stretch", "#b27d4e", 252, { y: 1.3, z: 5.2, f: 430, horizon: 104 }, createStudio),
   log: pageRoom("log", "#56703f", 226, { y: 1.2, z: 5.2, f: 440, horizon: 112 }, createCamp),
   charts: pageRoom("charts", "#2c2450", 236, { y: 1.2, z: 5, f: 430, horizon: 124 }, createObservatory),
   gym: pageRoom("gym", "#334689", 252, { y: 1.3, z: 6.2, f: 420, horizon: 144 }, createGymHall),
@@ -20404,6 +20796,7 @@ const MENU_ICONS = {
   wall: ["............", ".wwwwwwwwww.", ".w..a.....w.", ".w.aa..aa.w.", ".w.....aa.w.", ".w..a.....w.", ".w.aaa..a.w.", ".w..a...a.w.", ".w.....aa.w.", ".wwwwwwwwww.", "..w......w..", "..w......w.."],
   shop: ["............", ".aaaaaaaaaa.", ".awaawaawaa.", ".awaawaawaa.", "..w......w..", "..w.aa...w..", "..w.aa.wwww.", "..w....waaw.", "..w....waaw.", "..w....wwww.", ".wwwwwwwwww.", "............"],
   timer: ["....wwww....", ".....ww.....", "...wwwwww...", "..w......w..", ".w...a....w.", ".w...a....w.", ".w...a....w.", ".w...aaa..w.", ".w........w.", "..w......w..", "...wwwwww...", "............"],
+  stretch: ["............", ".....aa.....", ".w...aa...w.", ".ww......ww.", "..wwwwwwww..", "....wwww....", ".....ww.....", "....wwww....", "..www..www..", ".ww......ww.", "............", "aaaaaaaaaaaa"],
   stats: ["............", ".wwwwwwwwww.", "..wwwwwwww..", ".w.wwwwww.w.", ".w.waaaaw.w.", "..wwaaaaww..", "...waaaaw...", "....wwww....", ".....ww.....", ".....ww.....", "...wwwwww...", "............"],
   charts: ["............", ".w..........", ".w.......aa.", ".w.......aa.", ".w....aa.aa.", ".w....aa.aa.", ".w.aa.aa.aa.", ".w.aa.aa.aa.", ".w.aa.aa.aa.", ".w..........", ".wwwwwwwwww.", "............"],
   log: ["............", "..wwwwwwww..", "..waaaaaaw..", "..wwwwwwww..", "..w......w..", "..w.wwww.w..", "..w......w..", "..w.www..w..", "..w......w..", "..w.wwww.w..", "..wwwwwwww..", "............"],
@@ -20441,7 +20834,7 @@ const MenuButton = ({ name, label, color, badge, onClick }) => (
     }}
   >
     <MenuIcon name={name} color={color} />
-    <span style={pixelFont(9, C.bone)}>{label}</span>
+    <span style={{ ...pixelFont(8, C.bone), fontSize: "min(8px, 2.05vw)", letterSpacing: "-0.08em", whiteSpace: "nowrap" }}>{label}</span>
     {!!badge && <Badge>{badge}</Badge>}
   </button>
 );
@@ -20576,10 +20969,11 @@ function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) 
               LOG
             </button>
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 7 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: 5 }}>
             <MenuButton name="wall" label="WALL" color={C.cyan} badge={holdsWaiting} onClick={() => onGo("wall")} />
             <MenuButton name="shop" label="SHOP" color={C.gold} onClick={() => onGo("shop")} />
             <MenuButton name="timer" label="TIMER" color={C.magenta} onClick={() => onGo("timer")} />
+            <MenuButton name="stretch" label="STRETCH" color={C.violet} onClick={() => onGo("stretch")} />
             <MenuButton name="stats" label="STATS" color={C.gold} onClick={() => onGo("stats")} />
             <MenuButton name="charts" label="CHART" color={C.green} onClick={() => onGo("charts")} />
           </div>
@@ -20851,10 +21245,10 @@ const planMinutes = (plan, short) => stagesOf({ plan, short }).reduce((sum, stag
    you're tired, and otherwise whatever has waited longest. */
 const suggestPlan = (data, readiness) => {
   const now = today();
-  const daysSince = (test) => Math.min(Infinity, ...data.sessions.filter((s) => s.type !== "REST" && s.date <= now && test(s)).map((s) => daysBetween(s.date, now)));
+  const daysSince = (test) => Math.min(Infinity, ...data.sessions.filter((s) => !isRecovery(s) && s.date <= now && test(s)).map((s) => daysBetween(s.date, now)));
   const isHard = (s) => (s.plan ? GYM_PLANS[s.plan]?.isHard : s.type === "MAX HANGS" || s.type === "BOARD / SPRAY");
   if (readiness <= 4) return ["movement", "You're tired, so keep the climbs easy and climb them well."];
-  if ([1, 2, 3].every((n) => data.sessions.some((s) => s.type !== "REST" && daysBetween(s.date, now) === n && s.date < now)))
+  if ([1, 2, 3].every((n) => data.sessions.some((s) => !isRecovery(s) && daysBetween(s.date, now) === n && s.date < now)))
     return ["movement", "You've trained 3 days in a row. Take today off, or keep it very easy."];
   const waited = (plan) => daysSince((s) => s.plan === plan);
   const longest = (plans) => plans.reduce((a, b) => (waited(b) > waited(a) ? b : a));
@@ -22610,6 +23004,281 @@ function TimerTab({ data }) {
   );
 }
 
+/* --------------------------- STRETCHING ----------------------------- */
+/* Six stretches for the whole body, in this order, with the climber doing
+   them along. Ones with `sides` are held once on each: `sides[1]` is the
+   mirror image of the position. */
+const HOLD_SECONDS = 30;
+const ANGEL_REPS = 10;
+const ANGEL_SECONDS = 4; // up and down once
+const SETTLE_SECONDS = 8; // to get into the next position
+const SWITCH_SECONDS = 5; // to change sides
+const STRETCHES = [
+  { key: "pancake", name: "PANCAKE", feel: "Inner thighs and hamstrings", text: "Sit with your legs wide and your toes up. Fold forward from your hips, with a long back." },
+  {
+    ...{ key: "figure4", name: "FIGURE 4", feel: "Glutes and outer hips" },
+    sides: ["RIGHT ANKLE ON LEFT KNEE", "LEFT ANKLE ON RIGHT KNEE"],
+    text: "Lie on your back. Grab the thigh underneath with both hands and pull it toward your chest.",
+  },
+  {
+    ...{ key: "hipFlexor", name: "HIP FLEXOR", feel: "Front of the hip" },
+    sides: ["RIGHT KNEE DOWN", "LEFT KNEE DOWN"],
+    text: "Squeeze your glutes and push your hips forward. Keep your ribs down, so your back doesn't arch.",
+  },
+  { key: "chest", name: "CHEST STRETCH", feel: "Chest and front of the shoulders", text: "Hold a stick behind your back with your hands wide. Lift it away from you and push your chest out. A broomstick works." },
+  { key: "lats", name: "LAT STRETCH", feel: "Lats and armpits", text: "Stand the stick in front of you and hold it up high. Push your hips back and let your chest sink between your arms." },
+  { key: "angels", name: "WALL ANGELS", feel: "Shoulders and upper back", text: "Back, head and arms flat on the wall. Slide your arms up and down slowly, along with your climber.", reps: ANGEL_REPS },
+];
+/* The whole routine on one line of time: getting ready for something, then
+   doing it, each { stretch, side, seconds, from, isHold }. */
+const STRETCH_STEPS = [];
+STRETCHES.forEach((stretch) =>
+  (stretch.sides || [null]).forEach((_, side) => {
+    const add = (seconds, isHold) => STRETCH_STEPS.push({ stretch, side, seconds, isHold, from: STRETCH_STEPS.reduce((sum, s) => sum + s.seconds, 0) });
+    add(side ? SWITCH_SECONDS : SETTLE_SECONDS, false);
+    add(stretch.reps ? stretch.reps * ANGEL_SECONDS : HOLD_SECONDS, true);
+  })
+);
+const STRETCH_SECONDS = STRETCH_STEPS.reduce((sum, s) => sum + s.seconds, 0);
+const STRETCH_LOGGED_FROM = 120; // seconds; less than this wasn't the routine
+const STRETCH_AWAY_MS = 20000;
+
+function StretchTab({ data, persist }) {
+  const [picked, setPicked] = useState(0);
+  const [sound, setSound] = useState(true);
+  /* Where we are: `at` seconds into the routine when it was last started or
+     moved, and `since` when, or null while it's paused. `spent` leaves out what
+     was skipped. */
+  const [run, setRun] = useState(null);
+  const [result, setResult] = useState(null); // "logged" | "again" | "short", once it's over
+  const [, redraw] = useState(0);
+
+  const secondsIn = (r) => r.at + (r.since ? (Date.now() - r.since) / 1000 : 0);
+  const settled = (r, at = secondsIn(r)) => ({ at, since: r.since && Date.now(), spent: r.spent + (r.since ? (Date.now() - r.since) / 1000 : 0) });
+  const now = run ? Math.min(secondsIn(run), STRETCH_SECONDS) : 0;
+  const stepNo = STRETCH_STEPS.findLastIndex((s) => now >= s.from);
+  const step = STRETCH_STEPS[stepNo];
+  const isRunning = !!run?.since;
+  const stretch = run ? step.stretch : STRETCHES[picked];
+  const into = now - step.from;
+  const left = Math.max(1, Math.ceil(step.seconds - into));
+  const rep = Math.min(ANGEL_REPS, Math.floor(into / ANGEL_SECONDS) + 1);
+  const isCounting = run && step.isHold && stretch.reps;
+
+  const { show, act, tapClimber } = useClimber(data, { cups: NO_CUPS });
+  const beep = (freq, dur, gain) => sound && playTone(freq, dur, gain);
+  useWakeLock(isRunning);
+
+  // Redraws when the number on the clock changes.
+  useEffect(() => {
+    if (!isRunning) return;
+    let last = Math.floor(secondsIn(run));
+    const tick = () => {
+      const s = Math.floor(secondsIn(run));
+      if (s !== last) redraw(s);
+      last = s;
+    };
+    const timer = setInterval(tick, 100);
+    // Away for a moment is fine, but nobody stretches with the phone put away.
+    let hiddenAt = 0;
+    const onVisible = () => {
+      if (document.hidden) hiddenAt = Date.now();
+      else if (hiddenAt && Date.now() - hiddenAt > STRETCH_AWAY_MS) {
+        const gone = (hiddenAt - run.since) / 1000;
+        setRun({ at: run.at + gone, since: null, spent: run.spent + gone });
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [run]);
+
+  const isOver = !!run && now >= STRETCH_SECONDS;
+  useEffect(() => {
+    if (!isRunning || isOver) return;
+    if (step.isHold) beep(880, 0.25);
+    else {
+      beep(523);
+      const timer = setTimeout(() => beep(659, 0.14), 120);
+      return () => clearTimeout(timer);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stepNo, isRunning]);
+  useEffect(() => {
+    if (!isRunning || isOver) return;
+    if (left <= 3) beep(440, 0.05);
+    else if (isCounting && rep > 1 && Math.floor(into) % ANGEL_SECONDS === 0) beep(392, 0.05, 0.03);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [left]);
+
+  useEffect(() => {
+    if (!isOver) return;
+    const spent = settled(run).spent;
+    const isFirst = !data.sessions.some((s) => s.type === "STRETCH" && s.date === today());
+    const isEnough = spent >= STRETCH_LOGGED_FROM;
+    if (isEnough && isFirst) persist((prev) => ({ ...prev, sessions: [{ id: uid(), type: "STRETCH", date: today(), minutes: Math.max(1, Math.round(spent / 60)) }, ...prev.sessions] }));
+    setResult(!isEnough ? "short" : isFirst ? "logged" : "again");
+    setRun(null);
+    act("cheer");
+    if (sound) playJingle(QUEST_JINGLE);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOver]);
+
+  const start = () => {
+    setResult(null);
+    setRun({ at: 0, since: Date.now(), spent: 0 });
+    toTop();
+  };
+  const jump = (by) => {
+    // Back goes to the start of this one first, like on a music player.
+    const target = by > 0 ? STRETCH_STEPS[stepNo + 1] : STRETCH_STEPS[into > 3 ? stepNo : Math.max(0, stepNo - 1)];
+    setRun(settled(run, target ? target.from : STRETCH_SECONDS));
+  };
+  const stop = () => {
+    setPicked(STRETCHES.indexOf(stretch));
+    setRun(null);
+  };
+
+  const color = result ? C.green : !run ? C.violet : !isRunning ? C.boneDim : step.isHold ? C.gold : C.cyan;
+  Object.assign(show, {
+    glow: hexColor(color),
+    pose: result ? null : { key: stretch.key, mirror: run ? step.side === 1 : false },
+    ticks: isCounting ? ANGEL_REPS : run ? step.seconds : HOLD_SECONDS,
+    progress: result ? 1 : !run ? 0 : isCounting ? rep / ANGEL_REPS : (step.seconds - left + 1) / step.seconds,
+  });
+  // How far up the arms are: read by the scene on every frame.
+  const runRef = useRef(run);
+  runRef.current = run;
+  Object.defineProperty(show, "reach", {
+    get: () => {
+      if (!isCounting || !runRef.current) return run ? 0 : undefined;
+      return 0.5 - 0.5 * Math.cos(((secondsIn(runRef.current) - step.from) / ANGEL_SECONDS) * 2 * Math.PI);
+    },
+  });
+
+  const { view, grid } = ROOMS.stretch;
+  const [clockX, clockY] = viewPixel(view, [STUDIO.clock.x, STUDIO.clock.y, 0.05]);
+  const [standX, standY] = viewPixel(view, [STUDIO.x, 0, STUDIO.matZ]);
+  const label = result ? "DONE" : !run ? "SECONDS" : !isRunning ? "PAUSED" : isCounting ? "REPS" : step.isHold ? "HOLD" : step.side ? "SWITCH" : "GET SET";
+  const face = result ? "NICE" : isCounting ? rep : run ? left : stretch.reps ? `${stretch.reps}x` : HOLD_SECONDS;
+  const side = stretch.sides && (run ? stretch.sides[step.side] : "BOTH SIDES");
+  const upNext = run && STRETCH_STEPS.slice(stepNo + 1).find((s) => s.isHold && s.stretch !== stretch)?.stretch;
+  const current = run ? STRETCHES.indexOf(stretch) : result ? -1 : picked;
+  return (
+    <Page
+      def={ROOMS.stretch}
+      show={show}
+      spots={
+        <>
+          <div
+            style={{
+              ...{ position: "absolute", left: `${(clockX / grid[0]) * 100}%`, top: `${(clockY / grid[1]) * 100}%`, transform: "translate(-50%, -50%)" },
+              ...{ display: "flex", flexDirection: "column", alignItems: "center", gap: "0.5em", pointerEvents: "none" },
+            }}
+          >
+            <span style={boardText(5, color)}>{!run && !result && stretch.reps ? "REPS" : label}</span>
+            <span role="timer" style={boardText(String(face).length > 3 ? 11 : String(face).length > 2 ? 14 : 20, C.bone)}>{face}</span>
+            {isCounting && <span style={boardText(5, C.boneDim)}>OF {ANGEL_REPS}</span>}
+          </div>
+          {result && <SceneSpot grid={grid} label="Your climber" box={[standX - 34, standY - 150, standX + 34, standY]} onTap={tapClimber} />}
+        </>
+      }
+    >
+      <Panel style={{ padding: 14, marginBottom: 14 }} accent={color}>
+        {result ? (
+          <>
+            <div style={{ ...pixelFont(13, C.green), marginBottom: 10 }}>ALL STRETCHED</div>
+            <div style={{ ...textFont(19, C.bone), lineHeight: 1.1, marginBottom: 14 }}>
+              {
+                {
+                  logged: "It's in your log. Come back tomorrow: a few minutes most days beats an hour once a month.",
+                  again: "Second round today. It's already in your log.",
+                  short: "You skipped most of it, so this one isn't in your log.",
+                }[result]
+              }
+            </div>
+            <Btn onClick={() => setResult(null)} color={C.green} full>
+              Back to the list
+            </Btn>
+          </>
+        ) : (
+          <>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}>
+              <span style={pixelFont(13, color)}>{stretch.name}</span>
+              <span style={{ ...pixelFont(8, C.boneDim), whiteSpace: "nowrap" }}>{STRETCHES.indexOf(stretch) + 1}/{STRETCHES.length}</span>
+            </div>
+            {/* As tall with a side as without, so the buttons stay put. */}
+            <div style={{ ...pixelFont(9, C.cyan), margin: "10px 0 8px", minHeight: 9 }}>{side}</div>
+            <div style={{ ...textFont(19, C.bone), lineHeight: 1.1, minHeight: "3.3em" }}>{stretch.text}</div>
+            <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.1, margin: "6px 0 12px" }}>{upNext ? `Next: ${upNext.name.toLowerCase()}` : run ? "Last one" : `You feel it here: ${stretch.feel.toLowerCase()}`}</div>
+            <div style={{ display: "flex", gap: 8 }}>
+              {!run ? (
+                <span style={{ flex: 1 }}>
+                  <Btn onClick={start} color={C.magenta} full>
+                    Start — {Math.round(STRETCH_SECONDS / 60)} min
+                  </Btn>
+                </span>
+              ) : (
+                <>
+                  <Btn onClick={() => jump(-1)} color={C.violet} small>
+                    ◀
+                  </Btn>
+                  <span style={{ flex: 1 }}>
+                    <Btn onClick={() => setRun({ ...settled(run), since: isRunning ? null : Date.now() })} color={isRunning ? C.gold : C.green} full>
+                      {isRunning ? "Pause" : "Resume"}
+                    </Btn>
+                  </span>
+                  <Btn onClick={() => jump(1)} color={C.violet} small>
+                    ▶
+                  </Btn>
+                </>
+              )}
+              <Btn onClick={() => setSound(!sound)} color={sound ? C.cyan : C.panelHi} small>
+                {sound ? "🔊" : "🔇"}
+              </Btn>
+            </div>
+          </>
+        )}
+      </Panel>
+      {STRETCHES.map((s, n) => {
+        const isDone = result || (run && n < current);
+        return (
+          <SlimRow
+            key={s.key}
+            icon="stretch"
+            color={n === current ? color : C.panelHi}
+            title={s.name}
+            done={isDone}
+            note={isDone ? "DONE" : s.reps ? `${s.reps} REPS` : s.sides ? `2 x ${HOLD_SECONDS}s` : `${HOLD_SECONDS}s`}
+            onClick={() => {
+              if (run) return;
+              playTone(392);
+              setResult(null);
+              setPicked(n);
+              toTop();
+            }}
+          />
+        );
+      })}
+      {run && (
+        <div style={{ marginTop: 14 }}>
+          <Btn onClick={stop} color={C.boneDim} full>
+            Stop
+          </Btn>
+        </div>
+      )}
+      {!run && (
+        <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, margin: "14px 2px 0" }}>
+          You need a wall and a stick. Stretch until it pulls, not until it hurts, and keep breathing.
+        </div>
+      )}
+    </Page>
+  );
+}
+
 /* ----------------------------- LOG -------------------------------- */
 
 /* GitHub-style contribution grid — one column per week, one cell per
@@ -22749,7 +23418,7 @@ function LogTab({ data, persist, onGym }) {
 
   // The flags over the camp: one for each day of this week, Sunday first.
   const { show, act, tapClimber } = useClimber(data, { cups: NO_CUPS });
-  const trained = new Set(data.sessions.filter((s) => s.type !== "REST").map((s) => s.date));
+  const trained = new Set(data.sessions.filter((s) => !isRecovery(s)).map((s) => s.date));
   show.week = Array.from({ length: 7 }, (_, d) => {
     const day = new Date();
     day.setDate(day.getDate() - day.getDay() + d);
@@ -22954,9 +23623,11 @@ function LogTab({ data, persist, onGym }) {
                         {parts.join(" · ")}
                       </div>
                     )}
-                    <div style={{ fontFamily: "'VT323', monospace", fontSize: 17, color: C.gold }}>
-                      readiness {s.readiness}/10
-                    </div>
+                    {s.readiness != null && (
+                      <div style={{ fontFamily: "'VT323', monospace", fontSize: 17, color: C.gold }}>
+                        readiness {s.readiness}/10
+                      </div>
+                    )}
                     {s.note && (
                       <div
                         style={{
