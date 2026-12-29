@@ -168,12 +168,18 @@ const startTapper = async () => {
   const w = worker();
   await w.ask("start", { wasm, model: tap });
   let facing = null;
+  let line = Promise.resolve(); // one tap at a time, or two on different tiles would get each other's view
+  const ask = async (tile, taps) => {
+    if (facing !== tile) await w.ask("look", { view: tile.view });
+    facing = tile;
+    return w.ask("tap", { taps });
+  };
   return {
     stop: w.stop,
-    tap: async (tile, taps) => {
-      if (facing !== tile) await w.ask("look", { view: tile.view });
-      facing = tile;
-      return w.ask("tap", { taps });
+    tap: (tile, taps) => {
+      const answer = line.then(() => ask(tile, taps));
+      line = answer.catch(() => {});
+      return answer;
     },
   };
 };
@@ -295,14 +301,15 @@ const tapperOn = (finders, tapper, tiles) => ({
   edges: async (n, holds) => (await finders[n].ask("edges", { holds })).holds,
   stop: () => [...finders, tapper].forEach((w) => w.stop()),
 });
-/* For a wall scanned earlier. Each surface has its kept photo on a `canvas`. */
+/* For a wall scanned earlier, or a photo of a single boulder. Each surface has its photo on a `canvas`, and maybe `most`:
+   how much of it one hold can fill. */
 export const openTapper = async (surfaces, tell = () => {}) => {
   const finders = surfaces.map(worker);
   try {
     const seen = [];
-    for (const [n, { w, h, canvas }] of surfaces.entries()) {
+    for (const [n, { w, h, canvas, most }] of surfaces.entries()) {
       const photo = pixelsOf(canvas);
-      await finders[n].ask("reopen", { photo, w, h }, [photo.data.buffer]);
+      await finders[n].ask("reopen", { photo, w, h, most }, [photo.data.buffer]);
       seen.push({ canvas, tiles: tilesOf(canvas, w) });
     }
     await readTiles(seen, tell);

@@ -12,8 +12,10 @@ const familyOf = (k) => FAMILY[k] || 0;
 const familyOfHue = (h) => (h < 42 || h >= 330 ? 1 : h < 103 ? 2 : h < 170 ? 3 : h < 287 ? 4 : 5);
 const sum = (list, f) => list.reduce((s, v) => s + f(v), 0);
 
-/* `flat` is the flattened wall ({ data, width, height }), `found` what groupHolds() found on it. */
-export const createPicker = (flat, found) => {
+const MOST = 0.05; // of the picture: anything bigger is the wall itself
+/* `flat` is the flattened wall ({ data, width, height }), `found` what groupHolds() found on it. In a photo of a single
+   boulder a volume can fill more of the picture: `most` is how much. */
+export const createPicker = (flat, found, most = MOST) => {
   const { data, width: W, height: H } = flat;
   const outside = (px) => sum(px, (i) => (data[i * 4 + 3] ? 0 : 1)) > 0.3 * px.length; // beyond the photo's edge
   const rough = found.filter((r) => !outside(r.px));
@@ -116,7 +118,7 @@ export const createPicker = (flat, found) => {
           y0 = Math.min(y0, y);
           y1 = Math.max(y1, y);
         }
-      if (!n || n * k * k > 0.06 * W * H) continue; // nothing, or the wall itself
+      if (!n || n * k * k > 1.2 * most * W * H) continue; // nothing, or the wall itself
       const X = Math.max(0, Math.floor(tile.x + (x0 - 1) * k));
       const Y = Math.max(0, Math.floor(tile.y + (y0 - 1) * k));
       const w = Math.min(W, Math.ceil(tile.x + (x1 + 2) * k)) - X;
@@ -547,16 +549,19 @@ export const createPicker = (flat, found) => {
         ].some(([a, b]) => has(s, [x + a * U, y + b * U]))
       );
     const all = shapes.filter((s) => s.area > 40 * A2 && near(s)).sort((a, b) => a.area - b.area);
-    const small = all.filter((s) => s.area < 0.05 * W * H);
-    if (!small.length) return [];
+    const small = all.filter((s) => s.area < MOST * W * H);
+    const corners = (s) => outlineOf(s.m, s.w, s.h, 0.8).length;
+    const big = all.filter((s) => s.area >= MOST * W * H && s.area < most * W * H && s.solid > 0.6 && corners(s) < 110);
+    if (!small.length) return big.map((s) => asHold(named(s)));
     // a tap on the bolt finds the bolt itself: go up to the hold around it
     let pool = small;
     while (pool.slice(1).some((s) => pool[0].area < 0.2 * s.area && s.score > 0.5)) pool = pool.slice(1);
     const top = Math.max(...pool.map((s) => s.score));
     const pick = pool.find((s) => s.score > top - 0.06);
-    const rag = sum(outlineOf(pick.m, pick.w, pick.h, 0.8), () => 1);
+    const rag = corners(pick);
+    if (most > MOST && rag > 110) return [];
     if (pick.area > 0.004 * W * H && pick.solid < 0.55 && rag > 40) return []; // bare wall between holds
-    return [pick, ...small.filter((s) => s !== pick)].map((s) => asHold(named(s)));
+    return [pick, ...small.filter((s) => s !== pick), ...big].map((s) => asHold(named(s)));
   };
 
   const fromShape = ({ x, y, w, h, m }) => asHold(named(tidyShape({ x, y, w, h, m }, 1)));
