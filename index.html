@@ -4706,6 +4706,7 @@ const trainingXPBreakdown = (data, bw) => {
 const isRecovery = (s) => s.type === "REST" || s.type === "STRETCH";
 const isGymSession = (s) => s.type === "CLIMBING" || s.type === "BOARD / SPRAY";
 const isTop = (climb) => climb.r !== "fall";
+const movesIn = (circuits) => circuits.reduce((sum, c) => sum + c.moves, 0);
 const topsOf = (s) => s.climbs ? s.climbs.filter(isTop).length : Number(s.sent) || 0;
 const powerHourOf = (climbs) => {
   const tops = climbs.filter(isTop).filter((c, i, all) => !c.b || all.findIndex((o) => o.b === c.b) === i);
@@ -4724,35 +4725,39 @@ const newGymBests = (climbs, entries, date) => {
   ];
   return results.filter(([scale, field, value]) => value != null && entries.every((e) => e.scale !== scale || e[field] < value)).map(([scale, field, value]) => ({ id: uid(), scale, date, hand: "", note: "From a gym session", [field]: value }));
 };
-const triesByBoulder = (data) => {
+const triesByClimb = (data) => {
   const found = /* @__PURE__ */ new Map();
   [...data.sessions, data.gymSession].forEach(
-    (s) => (s?.climbs || []).forEach((c) => c.b && found.set(c.b, [...found.get(c.b) || [], c]))
+    (s) => [...s?.climbs || [], ...s?.circuits || []].forEach((c) => c.b && found.set(c.b, [...found.get(c.b) || [], c]))
   );
   found.forEach((tries) => tries.sort((a, b) => a.t - b.t));
   return found;
 };
-const lastTapIn = (session) => Math.max(session.stageAt, ...session.climbs.map((c) => c.t));
+const lastTapIn = (session) => Math.max(session.stageAt, ...[...session.climbs, ...session.circuits || []].map((c) => c.t));
 const isSessionOn = (session) => !!session && Date.now() - lastTapIn(session) < FORGOTTEN_MS;
 const withWallSession = (data, session) => {
   const entries = data.entries.filter((e) => e.session !== session.id);
   const others = data.sessions.filter((s) => s.id !== session.id);
-  const { climbs, date } = session;
-  if (!climbs.length) return { ...data, sessions: others, entries };
-  const minutes = Math.round((climbs[climbs.length - 1].t - climbs[0].t) / 6e4);
+  const { climbs, circuits = [], date } = session;
+  const times = [...climbs, ...circuits].map((c) => c.t);
+  if (!times.length) return { ...data, sessions: others, entries };
+  const minutes = Math.round((Math.max(...times) - Math.min(...times)) / 6e4);
   const bests = newGymBests(climbs, entries, date).map((e) => ({ ...e, session: session.id, note: "From my spray wall" }));
   return { ...data, sessions: [{ ...session, minutes: minutes || "" }, ...others], entries: [...entries, ...bests] };
 };
 const logWallClimb = (data, climb) => {
   const { gymSession } = data;
-  if (isSessionOn(gymSession)) return { ...data, gymSession: { ...gymSession, climbs: [...gymSession.climbs, climb] } };
+  const kind = climb.moves ? "circuits" : "climbs";
+  const withIt = (s) => ({ ...s, [kind]: [...s[kind] || [], climb] });
+  if (isSessionOn(gymSession)) return { ...data, gymSession: withIt(gymSession) };
   const date = localDateStr(new Date(climb.t));
   const session = data.sessions.find((s) => s.onWall && s.date === date) || { id: uid(), date, type: "BOARD / SPRAY", onWall: true, climbs: [], note: "" };
-  return withWallSession(data, { ...session, climbs: [...session.climbs, climb] });
+  return withWallSession(data, withIt(session));
 };
 const dropWallClimb = (data, b, t) => {
-  const without = (s) => ({ ...s, climbs: s.climbs.filter((c) => c.b !== b || c.t !== t) });
-  const isIn2 = (s) => s?.climbs?.some((c) => c.b === b && c.t === t);
+  const isIt = (c) => c.b === b && c.t === t;
+  const isIn2 = (s) => [...s?.climbs || [], ...s?.circuits || []].some(isIt);
+  const without = (s) => ({ ...s, climbs: s.climbs.filter((c) => !isIt(c)), ...s.circuits && { circuits: s.circuits.filter((c) => !isIt(c)) } });
   if (isIn2(data.gymSession)) return { ...data, gymSession: without(data.gymSession) };
   const session = data.sessions.find((s) => s.onWall && isIn2(s));
   return session ? withWallSession(data, without(session)) : data;
@@ -4770,10 +4775,12 @@ const SWAPS_PER_WEEK = 2;
 const quest = (id, skill, name, goal, text, tip, log) => ({ id, skill, name, goal, text, tip, xp: skill === "boss" ? 80 : 30, ...log });
 const daysBetween = (a, b) => Math.abs(Date.parse(b) - Date.parse(a)) / 864e5;
 const isFingerSession = (s) => ["MAX HANGS", "REPEATERS", "PINCH BLOCK"].includes(s.type);
-const wallTops = (d, wk) => {
+const wallSessions = (d, wk) => {
   const running = d.gymSession && weekKeyOf(localDateStr(new Date(d.gymSession.startedAt))) === wk ? [d.gymSession] : [];
-  return [...weekSessions(d.sessions, wk), ...running].flatMap((s) => s.climbs || []).filter((c) => c.b && isTop(c));
+  return [...weekSessions(d.sessions, wk), ...running];
 };
+const wallTops = (d, wk) => wallSessions(d, wk).flatMap((s) => s.climbs || []).filter((c) => c.b && isTop(c));
+const longCircuits = (d, wk) => wallSessions(d, wk).flatMap((s) => s.circuits || []).filter((c) => isTop(c) && c.moves >= 20);
 const loggedScale = (key) => ({ check: (d, bw, wk) => weekEntries(d.entries, wk).some((e) => e.scale === key) });
 const QUEST_POOL = [
   quest("mv_silent", "movement", "SILENT FEET", 10, "Climb 10 easy climbs without a sound from your feet.", "Watch the foothold until your shoe is on it. If you hear it, it doesn't count."),
@@ -4822,6 +4829,9 @@ const QUEST_POOL = [
   quest("en_sideways", "engine", "SIDEWAYS", 3, "Traverse for 5 minutes without stepping off, 3 times.", "Good for the end of a session. Keep out of other people's way."),
   quest("en_link", "engine", "LINK-UP", 4, "Top a climb, get down and start another one straight away. Do 4 pairs.", "Put the harder one second."),
   quest("en_pyramid", "engine", "PYRAMID", 10, "Climb a pyramid: 4 easy, 3 medium, 2 hard and 1 at your limit.", "Tap once per top. Take as many tries as you need on the last one."),
+  quest("en_circuit", "engine", "ROUND AND ROUND", 3, "Finish 3 circuits of 20 moves or more.", "Number the holds on one of your gym's walls, or follow one that's already there. Shake out on the good holds.", {
+    adds: (d, wk) => longCircuits(d, wk).length
+  }),
   quest("en_hour", "engine", "BEAT THE CLOCK", 1, "Do the POWER HOUR benchmark.", "Your 10 best sends in 60 minutes. A gym session fills it in for you.", loggedScale("powerHour")),
   quest("bd_push", "body", "THE OTHER HALF", 2, "Do 3 sets of push-ups and 3 sets of band pull-aparts, on 2 days.", "Climbing only pulls. Pushing keeps your shoulders and elbows happy."),
   quest("bd_hips", "body", "OPEN HIPS", 3, "Stretch your hips for 10 minutes, 3 times.", "Frog, deep lunge and pancake. Open hips bring you closer to the wall."),
@@ -5789,9 +5799,9 @@ function Iris({ control }) {
         root.classList.remove("cq-covered");
         canvas.style.pointerEvents = "none";
         const middle = [window.innerWidth / 2, window.innerHeight * 0.3];
-        const finished = await Promise.race([animate(IRIS_OPEN_MS, (k) => paint(Math.max(1e-3, k * k * (3 - 2 * k)), middle)), new Promise((done) => setTimeout(() => done(true), IRIS_OPEN_MS * 3))]);
+        const finished2 = await Promise.race([animate(IRIS_OPEN_MS, (k) => paint(Math.max(1e-3, k * k * (3 - 2 * k)), middle)), new Promise((done) => setTimeout(() => done(true), IRIS_OPEN_MS * 3))]);
         canvas.style.pointerEvents = "auto";
-        if (!finished) return;
+        if (!finished2) return;
         canvas.style.display = "none";
         leaving = setTimeout(() => root.classList.remove("cq-arriving"), 900);
       }
@@ -18405,11 +18415,11 @@ const SCAN_WORDS = {
 };
 const SCAN_SHARES = { load: [0, 0], find: [0, 0.06], read: [0.06, 0.24], outline: [0.24, 0.93], check: [0.93, 1] };
 const SCAN_MARK = "crimpquest-scanning";
-function ScanWall({ onDone, onClose }) {
+function ScanWall({ last, onDone, onClose }) {
   const [photo, setPhoto] = useState(null);
   const [marks, setMarks] = useState(null);
-  const [width, setWidth] = useState("3.6");
-  const [angle, setAngle] = useState("20");
+  const [width, setWidth] = useState(String(last?.width ?? 3.6));
+  const [angle, setAngle] = useState(String(last?.angle ?? 20));
   const [stage, setStage] = useState(null);
   const [error, setError] = useState("");
   const input = useRef(null);
@@ -18433,6 +18443,7 @@ function ScanWall({ onDone, onClose }) {
           [0.12, 0.8]
         ].map(([x, y]) => [x * w, y * h])
       );
+      if (last?.surfaces.length > 1) setFoot(true);
     } catch (err) {
       setError(err.message);
     }
@@ -18478,6 +18489,7 @@ function ScanWall({ onDone, onClose }) {
       );
       const wall = {
         ...{ v: 1, id: uid(), name: "My wall", made: Date.now(), width: metres, angle: degrees, picture: null },
+        ...last && { name: last.name, place: placeOf(last), season: seasonOf(last) + 1 },
         surfaces: await Promise.all(
           found.map(async ({ w, h, canvas, holds }) => ({
             w,
@@ -18513,10 +18525,10 @@ function ScanWall({ onDone, onClose }) {
   return /* @__PURE__ */ React.createElement(
     FullScreen,
     {
-      title: stage ? "SCANNING" : photo ? "MARK THE WALL" : "SCAN A WALL",
+      title: stage ? "SCANNING" : photo ? "MARK THE WALL" : last ? "NEW SEASON" : "SCAN A WALL",
       buttons: /* @__PURE__ */ React.createElement(Btn, { onClick: stage ? stop : onClose, color: C.boneDim, small: true }, stage ? "Stop" : "Close")
     },
-    /* @__PURE__ */ React.createElement(Sheet, null, error && /* @__PURE__ */ React.createElement(Note, { color: C.red }, error), stage ? /* @__PURE__ */ React.createElement("div", { style: { paddingTop: "18vh" } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(22, C.cyan), textAlign: "center", marginBottom: 22 } }, Math.round(share * 100), "%"), /* @__PURE__ */ React.createElement(XPBar, { pct: share, color: stage.step === "load" ? C.gold : C.cyan, segments: 24 }), /* @__PURE__ */ React.createElement("div", { role: "status", style: { ...textFont(20, C.bone), textAlign: "center", margin: "18px 0 8px" } }, SCAN_WORDS[stage.step]), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), textAlign: "center" } }, "Takes a minute or two. Keep the app open.")) : photo ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Note, null, "Drag the squares onto the four corners of the wall. A corner can lie outside the photo."), /* @__PURE__ */ React.createElement(CornerPicker, { photo, marks, onChange: setMarks }), /* @__PURE__ */ React.createElement(Field, { label: "FOOT PANEL UNDER IT, AT ANOTHER ANGLE" }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 6 } }, /* @__PURE__ */ React.createElement(Chip, { picked: !hasFoot, onClick: () => setFoot(false) }, "No"), /* @__PURE__ */ React.createElement(Chip, { picked: hasFoot, onClick: () => setFoot(true) }, "Yes"))), hasFoot && /* @__PURE__ */ React.createElement(Note, null, "The two extra squares go on the panel's bottom corners."), /* @__PURE__ */ React.createElement(WallMeasures, { width, angle, onWidth: setWidth, onAngle: setAngle }), /* @__PURE__ */ React.createElement(Note, null, "A good guess is fine. Both can be changed later."), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => input.current.click(), color: C.boneDim }, "Other photo"), /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: scan, color: C.green, full: true }, "Find the holds")))) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Note, { color: C.bone }, "One photo of the whole wall turns into a pixel art copy, with every hold on it."), /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 } }, [
+    /* @__PURE__ */ React.createElement(Sheet, null, error && /* @__PURE__ */ React.createElement(Note, { color: C.red }, error), stage ? /* @__PURE__ */ React.createElement("div", { style: { paddingTop: "18vh" } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(22, C.cyan), textAlign: "center", marginBottom: 22 } }, Math.round(share * 100), "%"), /* @__PURE__ */ React.createElement(XPBar, { pct: share, color: stage.step === "load" ? C.gold : C.cyan, segments: 24 }), /* @__PURE__ */ React.createElement("div", { role: "status", style: { ...textFont(20, C.bone), textAlign: "center", margin: "18px 0 8px" } }, SCAN_WORDS[stage.step]), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), textAlign: "center" } }, "Takes a minute or two. Keep the app open.")) : photo ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Note, null, "Drag the squares onto the four corners of the wall. A corner can lie outside the photo."), /* @__PURE__ */ React.createElement(CornerPicker, { photo, marks, onChange: setMarks }), /* @__PURE__ */ React.createElement(Field, { label: "FOOT PANEL UNDER IT, AT ANOTHER ANGLE" }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 6 } }, /* @__PURE__ */ React.createElement(Chip, { picked: !hasFoot, onClick: () => setFoot(false) }, "No"), /* @__PURE__ */ React.createElement(Chip, { picked: hasFoot, onClick: () => setFoot(true) }, "Yes"))), hasFoot && /* @__PURE__ */ React.createElement(Note, null, "The two extra squares go on the panel's bottom corners."), /* @__PURE__ */ React.createElement(WallMeasures, { width, angle, onWidth: setWidth, onAngle: setAngle }), /* @__PURE__ */ React.createElement(Note, null, "A good guess is fine. Both can be changed later."), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => input.current.click(), color: C.boneDim }, "Other photo"), /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: scan, color: C.green, full: true }, "Find the holds")))) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Note, { color: C.bone }, last ? `Scan ${last.name} with its new holds. Season ${seasonOf(last)} moves to your past seasons, with everything you climbed.` : "One photo of the whole wall turns into a pixel art copy, with every hold on it."), /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 } }, [
       "Stand in front of the middle of the wall, far enough back to see all four corners.",
       "Turn the lights on, and get people and pads out of the way.",
       "Get the foot panel in too, if there is one."
@@ -18815,7 +18827,7 @@ function FixHolds({ wall, open, onDone, onClose }) {
   };
   const count = holds.reduce((sum, l) => sum + l.length, 0);
   const users = hold ? bouldersOf(wall).filter((b) => b.holds.some((h) => h.id === hold.id || hold.also?.includes(h.id))).length : 0;
-  const inUse = users ? ` It's in ${users} boulder${users > 1 ? "s" : ""}.` : "";
+  const inUse = users ? ` It's in ${plural(users, "climb")}.` : "";
   const hint = msg || (looking.length ? "Looking..." : mode === "split" ? `Tap the middle of each hold in it. ${points.length ? `${points.length} so far.` : ""}` : mode === "join" ? "Tap the other part of the hold." : mode === "draw" ? "Draw around the hold with one finger. Two fingers move the wall." : mode === "color" ? "What color is it?" : mode === "check" ? `Is this one hold, outlined right? ${unsure.length} to check.` : hold ? `${hold.k[0].toUpperCase()}${hold.k.slice(1)} hold.${inUse}` : `${count} holds. Tap one to change it, or tap a hold that was missed.`);
   const small = (label2, onClick, color = C.gold, disabled) => /* @__PURE__ */ React.createElement(Btn, { key: label2, onClick, color, small: true, disabled }, label2);
   const back = small("Back", () => (setMode(null), setPoints([]), setMsg("")), C.boneDim);
@@ -18891,7 +18903,7 @@ function FixHolds({ wall, open, onDone, onClose }) {
     )
   );
 }
-function GymWallScreen({ wall: given, open: givenOpen, data, persist, onClose }) {
+function GymWallScreen({ wall: given, open: givenOpen, past: past2, data, persist, onNewSeason, onClose }) {
   const [wall, setWall] = useState(given);
   const [open, setOpen] = useState(givenOpen || null);
   const [view, setView] = useState(given.picture ? "wall" : "fix");
@@ -18901,6 +18913,8 @@ function GymWallScreen({ wall: given, open: givenOpen, data, persist, onClose })
   const [name, setName] = useState(given.name);
   const [width, setWidth] = useState(String(given.width));
   const [angle, setAngle] = useState(String(given.angle));
+  const [reset, setReset] = useState(resetOf(given));
+  const [isNew, setIsNew] = useState(false);
   const [sure, setSure] = useState(false);
   const [error, setError] = useState("");
   const openRef = useRef(open);
@@ -18954,10 +18968,10 @@ function GymWallScreen({ wall: given, open: givenOpen, data, persist, onClose })
       const { tapper, canvases } = openRef.current;
       const surfaces2 = [];
       for (const [n, s] of base.surfaces.entries()) {
-        const isNew = s.holds.some((h2) => h2.fresh);
-        const found = isNew && tapper ? await tapper.edges(n, bySize(s.holds)) : s.holds;
+        const isNew2 = s.holds.some((h2) => h2.fresh);
+        const found = isNew2 && tapper ? await tapper.edges(n, bySize(s.holds)) : s.holds;
         const tidy = found.map((h2, i) => {
-          const from = isNew && tapper ? bySize(s.holds)[i] : h2;
+          const from = isNew2 && tapper ? bySize(s.holds)[i] : h2;
           const { options, fresh, also, ...hold } = { ...h2, id: from.id };
           return hold;
         });
@@ -18997,7 +19011,7 @@ function GymWallScreen({ wall: given, open: givenOpen, data, persist, onClose })
     const [metres, degrees] = [readNumber(width), readNumber(angle)];
     if (!isWidth(metres)) return setError("The width has to be between 1 and 20 metres.");
     if (!isAngle(degrees)) return setError("The angle has to be between 0 and 75 degrees.");
-    const next = { ...wall, name: name.trim() || wall.name, width: metres, angle: degrees };
+    const next = { ...wall, name: name.trim() || wall.name, width: metres, angle: degrees, reset: reset || resetOf(wall) };
     if (metres !== wall.width || degrees !== wall.angle) {
       setWall(next);
       return build(next);
@@ -19049,30 +19063,71 @@ function GymWallScreen({ wall: given, open: givenOpen, data, persist, onClose })
       }
     )))));
   if (view === "about")
-    return /* @__PURE__ */ React.createElement(FullScreen, { title: "ABOUT THIS WALL", buttons: close }, /* @__PURE__ */ React.createElement(Sheet, null, error && /* @__PURE__ */ React.createElement(Note, { color: C.red }, error), /* @__PURE__ */ React.createElement(Field, { label: "NAME" }, /* @__PURE__ */ React.createElement("input", { "aria-label": "Name", value: name, maxLength: 30, onChange: (e) => setName(e.target.value), style: inputStyle })), /* @__PURE__ */ React.createElement(WallMeasures, { width, angle, onWidth: setWidth, onAngle: setAngle }), /* @__PURE__ */ React.createElement(Note, null, "A new width or angle builds the wall again."), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8, marginBottom: 40 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => (setError(""), setView("wall")), color: C.boneDim }, "Back"), /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: rename, color: C.green, full: true, disabled: !open }, "Save"))), /* @__PURE__ */ React.createElement(Btn, { onClick: erase, color: C.red, small: true }, !sure ? "Delete this wall" : bouldersOf(wall).length ? "Tap again: its boulders go too" : "Tap again to delete it")));
+    return /* @__PURE__ */ React.createElement(FullScreen, { title: "ABOUT THIS WALL", buttons: close }, /* @__PURE__ */ React.createElement(Sheet, null, error && /* @__PURE__ */ React.createElement(Note, { color: C.red }, error), /* @__PURE__ */ React.createElement(Field, { label: "NAME" }, /* @__PURE__ */ React.createElement("input", { "aria-label": "Name", value: name, maxLength: 30, onChange: (e) => setName(e.target.value), style: inputStyle })), !past2 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(WallMeasures, { width, angle, onWidth: setWidth, onAngle: setAngle }), /* @__PURE__ */ React.createElement(Note, null, "A new width or angle builds the wall again."), /* @__PURE__ */ React.createElement(Field, { label: "WHEN DOES THE GYM CHANGE THE HOLDS?" }, /* @__PURE__ */ React.createElement(
+      "input",
+      {
+        type: "date",
+        "aria-label": "Next reset",
+        value: reset,
+        onChange: (e) => setReset(e.target.value),
+        style: { ...inputStyle, colorScheme: "dark" }
+      }
+    ))), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8, marginBottom: 40 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => (setError(""), setView("wall")), color: C.boneDim }, "Back"), /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: rename, color: C.green, full: true, disabled: !open }, "Save"))), !past2 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Note, null, "All new holds? Scan the wall again. This season is kept, with its boulders and circuits."), /* @__PURE__ */ React.createElement(Btn, { onClick: () => onNewSeason(wall), color: C.cyan, small: true }, "Start a new season"), /* @__PURE__ */ React.createElement("div", { style: { height: 40 } })), /* @__PURE__ */ React.createElement(Btn, { onClick: erase, color: C.red, small: true }, !sure ? `Delete this ${past2 ? "season" : "wall"}` : bouldersOf(wall).length ? "Tap again: its climbs go too" : "Tap again to delete it")));
   const look = { asPhoto, picture, canvases: open?.canvases };
   const lookButton = /* @__PURE__ */ React.createElement(Btn, { key: "look", onClick: () => setAsPhoto(!asPhoto), color: C.cyan, small: true }, asPhoto ? "3D" : "Photo");
-  if (view === "boulders" || view === "new")
+  if (view in CLIMB_KINDS)
     return /* @__PURE__ */ React.createElement(
-      Boulders,
+      WallClimbs,
       {
-        ...{ wall, look, lookButton, data, persist },
-        start: view === "new" ? "new" : "list",
+        ...{ wall, look, lookButton, past: past2, data, persist, isNew },
+        kind: view,
         onSave: save,
         onClose: () => setView("wall")
       }
     );
-  const count = bouldersOf(wall).length;
-  return /* @__PURE__ */ React.createElement(FullScreen, { title: (wall.name || "My wall").toUpperCase(), buttons: [lookButton, close] }, error && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(18, C.red), padding: "0 10px 8px" } }, error), /* @__PURE__ */ React.createElement(WallStage, { ...{ wall, look }, label: asPhoto ? "The wall's photo" : "The wall in pixel art" }), /* @__PURE__ */ React.createElement(BottomPanel, null, /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => setView("new"), color: C.green, disabled: !picture }, "New boulder"), /* @__PURE__ */ React.createElement(Btn, { onClick: () => setView("boulders"), color: C.cyan, disabled: !picture || !count }, count ? `Boulders ${count}` : "Boulders")), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 6 } }, /* @__PURE__ */ React.createElement("span", { style: { ...textFont(17, C.boneDim), flex: 1, lineHeight: 1 } }, wallFacts(wall)), /* @__PURE__ */ React.createElement(Btn, { onClick: () => setView("fix"), color: C.gold, small: true, disabled: !open }, "Fix holds"), /* @__PURE__ */ React.createElement(Btn, { onClick: () => (setError(""), setView("about")), color: C.gold, small: true }, "Edit"))));
+  const go = (kind, making) => (setIsNew(making), setView(kind));
+  const isDue = !past2 && daysToReset(wall) <= 0;
+  return /* @__PURE__ */ React.createElement(FullScreen, { title: (wall.name || "My wall").toUpperCase(), buttons: [lookButton, close] }, error && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(18, C.red), padding: "0 10px 8px" } }, error), /* @__PURE__ */ React.createElement(WallStage, { ...{ wall, look }, label: asPhoto ? "The wall's photo" : "The wall in pixel art" }), /* @__PURE__ */ React.createElement(BottomPanel, null, past2 && /* @__PURE__ */ React.createElement(SeasonRecap, { wall, data }), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 } }, Object.keys(CLIMB_KINDS).map((kind) => {
+    const count = climbsOf(wall, kind).length;
+    return /* @__PURE__ */ React.createElement(Btn, { key: kind, onClick: () => go(kind, false), color: C.cyan, disabled: !picture || past2 && !count }, kind, "s", count ? ` ${count}` : "");
+  }), !past2 && Object.keys(CLIMB_KINDS).map((kind) => /* @__PURE__ */ React.createElement(Btn, { key: kind, onClick: () => go(kind, true), color: C.green, disabled: !picture }, "New ", kind))), isDue && /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 10 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => onNewSeason(wall), color: C.gold, full: true }, "New holds up? Start season ", seasonOf(wall) + 1)), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 6 } }, /* @__PURE__ */ React.createElement("span", { style: { ...textFont(17, C.boneDim), flex: 1, lineHeight: 1 } }, past2 ? wallFacts(wall) : seasonWords(wall)), !past2 && /* @__PURE__ */ React.createElement(Btn, { onClick: () => setView("fix"), color: C.gold, small: true, disabled: !open }, "Fix holds"), /* @__PURE__ */ React.createElement(Btn, { onClick: () => (setError(""), setView("about")), color: C.gold, small: true }, "Edit"))));
 }
 const bySize = (holds) => holds.slice().sort((a, b) => lineArea(b.line) - lineArea(a.line));
 const wallFacts = (wall) => `${wall.surfaces.reduce((sum, s) => sum + s.holds.length, 0)} holds \xB7 ${wall.width} m wide \xB7 ${wall.angle}\xB0`;
-const boulderFacts = (wall, tries) => {
+const climbFacts = (wall, tries) => {
   const all = bouldersOf(wall);
   if (!all.length) return wallFacts(wall);
+  const counts = Object.keys(CLIMB_KINDS).map((kind) => [climbsOf(wall, kind).length, kind]);
   const sent = all.filter((b) => tries.get(b.id)?.some(isTop)).length;
-  return `${all.length} boulder${all.length > 1 ? "s" : ""} \xB7 ${sent} sent`;
+  return [...counts.filter(([n]) => n).map(([n, kind]) => plural(n, kind)), `${sent} sent`].join(" \xB7 ");
 };
+const SEASON_DAYS = 56;
+const placeOf = (wall) => wall.place || wall.id;
+const seasonOf = (wall) => wall.season || 1;
+const resetOf = (wall) => wall.reset || localDateStr(new Date(wall.made + SEASON_DAYS * 864e5));
+const daysToReset = (wall) => Math.round((Date.parse(resetOf(wall)) - Date.parse(today())) / 864e5);
+const seasonWords = (wall) => {
+  const days = daysToReset(wall);
+  const when = days > 1 ? `resets in ${days} days` : days === 1 ? "resets tomorrow" : days === 0 ? "resets today" : "reset is due";
+  return `Season ${seasonOf(wall)} \xB7 ${when}`;
+};
+const endOf = (wall, walls) => {
+  const next = walls.filter((w) => w.picture && placeOf(w) === placeOf(wall) && seasonOf(w) > seasonOf(wall));
+  return next.length ? Math.min(...next.map((w) => w.made)) : null;
+};
+function SeasonRecap({ wall, data }) {
+  const all = bouldersOf(wall);
+  const tries = triesByClimb(data);
+  const own = all.flatMap((b) => tries.get(b.id) || []);
+  const grades = own.filter((c) => isTop(c) && c.g != null).map((c) => c.g);
+  const facts = [
+    [`${all.filter((b) => tries.get(b.id)?.some(isTop)).length}/${all.length}`, "SENT"],
+    [grades.length ? `V${Math.max(...grades)}` : "\u2013", "HARDEST"],
+    [new Set(own.map((c) => localDateStr(new Date(c.t)))).size, "DAYS"],
+    [own.length, "TRIES"]
+  ];
+  return /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 6, marginBottom: 10 } }, facts.map(([value, label2]) => /* @__PURE__ */ React.createElement("div", { key: label2, style: { background: C.bgDeep, padding: "10px 2px", textAlign: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(11, C.bone), marginBottom: 7 } }, value), /* @__PURE__ */ React.createElement("div", { style: pixelFont(6, C.boneDim) }, label2))));
+}
 function WallThumb({ wall }) {
   const [url, setUrl] = useState(null);
   const file = wall.picture?.image || wall.surfaces[0].photo;
@@ -19111,8 +19166,9 @@ function WallThumb({ wall }) {
 }
 function GymWalls({ data, persist, atGym, onCover }) {
   const [walls, setWalls] = useState(null);
-  const [scanning, setScanning] = useState(false);
+  const [scanning, setScanning] = useState(null);
   const [shown, setShown] = useState(null);
+  const [showPast, setShowPast] = useState(false);
   const [error, setError] = useState("");
   const load = () => gymWallShelf.list().then(setWalls, () => {
     setWalls([]);
@@ -19121,46 +19177,69 @@ function GymWalls({ data, persist, atGym, onCover }) {
   useEffect(() => {
     load();
   }, []);
-  const tries = useMemo(() => triesByBoulder(data), [data]);
-  const isCovering = scanning || !!shown;
+  const tries = useMemo(() => triesByClimb(data), [data]);
+  const isCovering = !!scanning || !!shown;
   useEffect(() => onCover(isCovering), [isCovering, onCover]);
   const close = () => {
     setShown(null);
-    setScanning(false);
+    setScanning(null);
     load();
   };
-  const listed = walls?.filter((w) => !atGym || w.picture);
-  if (atGym && !listed?.length) return null;
-  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: C.gold }, /* @__PURE__ */ React.createElement(PanelHead, { title: "MY GYM'S WALLS", note: walls?.length && !atGym ? `${walls.length} scanned` : "", color: C.gold }), listed?.map((wall) => /* @__PURE__ */ React.createElement(
+  const ends = new Map((walls || []).map((w) => [w, endOf(w, walls)]));
+  const current = (walls || []).filter((w) => !ends.get(w) && (!atGym || w.picture));
+  const past2 = atGym ? [] : (walls || []).filter((w) => ends.get(w));
+  if (atGym && !current.length) return null;
+  const row = (wall) => {
+    const end = ends.get(wall);
+    const isSoon = !end && daysToReset(wall) <= 7;
+    return /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        key: wall.id,
+        onClick: () => setShown({ wall }),
+        style: {
+          ...{ display: "flex", alignItems: "center", gap: 12, width: "100%", padding: 0, marginBottom: 12 },
+          ...{ textAlign: "left", background: "transparent", border: "none", cursor: "pointer" }
+        }
+      },
+      /* @__PURE__ */ React.createElement(WallThumb, { wall }),
+      /* @__PURE__ */ React.createElement("span", { style: { minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.bone), display: "block", lineHeight: 1.6, overflowWrap: "anywhere" } }, wall.name), wall.picture && /* @__PURE__ */ React.createElement("span", { style: { ...textFont(17, isSoon ? C.gold : C.bone), display: "block", lineHeight: 1.1 } }, end ? `Season ${seasonOf(wall)} \xB7 ${shortDate(wall.made)} to ${shortDate(end)}` : seasonWords(wall)), /* @__PURE__ */ React.createElement("span", { style: textFont(17, wall.picture ? C.boneDim : C.gold) }, wall.picture ? climbFacts(wall, tries) : "Not finished. Tap to go on."))
+    );
+  };
+  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: C.gold }, /* @__PURE__ */ React.createElement(PanelHead, { title: "MY GYM'S WALLS", note: current.length && !atGym ? `${current.length} scanned` : "", color: C.gold }), current.map(row), error ? /* @__PURE__ */ React.createElement(Note, { color: C.red }, error) : atGym ? null : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Btn, { onClick: () => setScanning({}), color: C.gold, full: true, disabled: !walls }, "Scan a wall"), walls?.length === 0 && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), marginTop: 10 } }, "Take a photo of a spray wall at your gym and get it here in pixel art.")), past2.length > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
     "button",
     {
-      key: wall.id,
-      onClick: () => setShown({ wall }),
+      onClick: () => setShowPast(!showPast),
+      "aria-expanded": showPast,
       style: {
-        display: "flex",
-        alignItems: "center",
-        gap: 12,
-        width: "100%",
-        padding: 0,
-        marginBottom: 12,
-        textAlign: "left",
-        background: "transparent",
-        border: "none",
-        cursor: "pointer"
+        ...{ display: "flex", width: "100%", justifyContent: "space-between", padding: "18px 0 10px", cursor: "pointer" },
+        ...{ background: "transparent", border: "none" }
       }
     },
-    /* @__PURE__ */ React.createElement(WallThumb, { wall }),
-    /* @__PURE__ */ React.createElement("span", { style: { minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.bone), display: "block", lineHeight: 1.6, overflowWrap: "anywhere" } }, wall.name), /* @__PURE__ */ React.createElement("span", { style: textFont(17, wall.picture ? C.boneDim : C.gold) }, wall.picture ? boulderFacts(wall, tries) : "Not finished. Tap to go on."))
-  )), error ? /* @__PURE__ */ React.createElement(Note, { color: C.red }, error) : atGym ? null : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Btn, { onClick: () => setScanning(true), color: C.gold, full: true, disabled: !walls }, "Scan a wall"), walls?.length === 0 && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), marginTop: 10 } }, "Take a photo of a spray wall at your gym and get it here in pixel art.")), scanning && /* @__PURE__ */ React.createElement(
+    /* @__PURE__ */ React.createElement("span", { style: pixelFont(8, C.boneDim) }, "PAST SEASONS ", past2.length),
+    /* @__PURE__ */ React.createElement("span", { style: pixelFont(8, C.boneDim) }, showPast ? "\u25B2" : "\u25BC")
+  ), showPast && past2.map(row)), scanning && /* @__PURE__ */ React.createElement(
     ScanWall,
     {
+      last: scanning.last,
       onClose: close,
       onDone: (wall, open) => {
         setShown({ wall, open });
-        setScanning(false);
+        setScanning(null);
       }
     }
-  ), shown && /* @__PURE__ */ React.createElement(GymWallScreen, { key: shown.wall.id, wall: shown.wall, open: shown.open, ...{ data, persist }, onClose: close }));
+  ), shown && /* @__PURE__ */ React.createElement(
+    GymWallScreen,
+    {
+      key: shown.wall.id,
+      ...{ data, persist, wall: shown.wall, open: shown.open, past: !!ends.get(shown.wall) },
+      onNewSeason: (last) => {
+        setShown(null);
+        setScanning({ last });
+      },
+      onClose: close
+    }
+  ));
 }
 const HOLD_ROLES = {
   start: { label: "Start", color: C.green, hint: "Tap the start hold, or both if there are two." },
@@ -19174,16 +19253,32 @@ const FOOT_RULES = {
   panel: { label: "Marked + foot panel", text: "Feet on marked holds and the foot panel" },
   any: { label: "Any hold", text: "Feet anywhere" }
 };
+const CIRCUIT_LEVELS = { easy: "Easy", medium: "Medium", hard: "Hard" };
+const RESTS = [60, 120, 180, 300];
+const LEAST_MOVES = 4;
+const tidyRoute = (holds) => holds.filter((h, i) => h.as !== "hand" || holds[i - 1]?.id !== h.id);
 const bouldersOf = (wall) => wall.boulders || [];
+const isCircuit = (climb) => climb.kind === "circuit";
+const climbsOf = (wall, kind) => bouldersOf(wall).filter((b) => isCircuit(b) === (kind === "circuit"));
+const movesOf = (circuit) => circuit.holds.filter((h) => h.as === "hand");
+const litMarks = (climb) => {
+  if (!isCircuit(climb)) return climb.holds;
+  const moves = movesOf(climb);
+  const marks = new Map(climb.holds.map((h) => [h.id, h.as]));
+  if (moves.length && !climb.loop) marks.set(moves[moves.length - 1].id, "finish");
+  if (moves.length) marks.set(moves[0].id, "start");
+  return [...marks].map(([id, as]) => ({ id, as }));
+};
 const holdsById = (wall) => new Map(
   wall.surfaces.flatMap((s, n) => s.holds.map((hold) => ({ n, hold }))).map((h, i) => [h.hold.id, { ...h, number: i + 1 }])
 );
-const lostHolds = (boulder, known) => boulder.holds.filter((h) => !known.has(h.id)).length;
+const lostHolds = (climb, known) => new Set(climb.holds.filter((h) => !known.has(h.id)).map((h) => h.id)).size;
 const followJoins = (boulders, surfaces2) => {
   const now = new Map(surfaces2.flatMap((s) => s.holds.flatMap((h) => (h.also || []).map((id) => [id, h.id]))));
   return boulders.map((b) => {
     const holds = b.holds.map((h) => ({ ...h, id: now.get(h.id) || h.id }));
-    return { ...b, holds: holds.filter((h, i) => holds.findIndex((o) => o.id === h.id) === i) };
+    const isDouble = (h, i) => isCircuit(b) ? holds[i - 1]?.id === h.id : holds.findIndex((o) => o.id === h.id) !== i;
+    return { ...b, holds: holds.filter((h, i) => !isDouble(h, i)) };
   });
 };
 const RING = [-2, -1, 0, 1, 2].flatMap((y) => [-2, -1, 0, 1, 2].map((x) => [x, y])).filter(([x, y]) => x * x + y * y < 6);
@@ -19245,7 +19340,79 @@ const spotlightPhoto = (g, scale, wall, canvases, known, marks, feet) => {
     });
   });
 };
-function WallStage({ wall, look: { asPhoto, picture, canvases }, marks, feet, onHold, label: label2 }) {
+const placesOnPhoto = (wall, known) => {
+  const tops = surfaceTops(wall.surfaces);
+  return new Map(
+    [...known].map(([id, { n, hold }]) => {
+      const { x, y } = lineBox(hold.line);
+      return [id, { x, y: y + tops[n], r: y - Math.min(...hold.line.map((p) => p[1])) }];
+    })
+  );
+};
+const placesInPicture = (wall, known) => {
+  const { w } = wall.picture;
+  const boxes = /* @__PURE__ */ new Map();
+  new Uint16Array(wall.picture.holdAt).forEach((a, i) => {
+    if (!a) return;
+    const [x, y] = [i % w, Math.floor(i / w)];
+    const b = boxes.get(a) || [x, y, x, y];
+    boxes.set(a, [Math.min(b[0], x), b[1], Math.max(b[2], x), y]);
+  });
+  return new Map(
+    [...known].flatMap(([id, { number }]) => {
+      const b = boxes.get(number);
+      return b ? [[id, { x: (b[0] + b[2] + 1) / 2, y: (b[1] + b[3] + 1) / 2, r: (b[3] - b[1] + 1) / 2 }]] : [];
+    })
+  );
+};
+const drawRoute = (g, scale, [w, h], { moves, loop }, places) => {
+  const stops = moves.map((m) => places.get(m.id));
+  const line = (points, dash) => {
+    g.beginPath();
+    points.forEach((p) => p && g.lineTo(p.x, p.y));
+    g.setLineDash(dash.map((v) => v / scale));
+    g.lineWidth = 1.5 / scale;
+    g.strokeStyle = "rgba(237,230,214,0.55)";
+    g.stroke();
+    g.setLineDash([]);
+  };
+  line(stops, []);
+  if (loop && stops.length > 2) line([stops[stops.length - 1], stops[0]], [4, 4]);
+  const numbers2 = /* @__PURE__ */ new Map();
+  moves.forEach((m, i) => numbers2.set(m.id, [...numbers2.get(m.id) || [], i + 1]));
+  const taken = [];
+  g.font = `${8 / scale}px 'Press Start 2P', monospace`;
+  g.textBaseline = "top";
+  numbers2.forEach((list, id) => {
+    const p = places.get(id);
+    if (!p) return;
+    const text = list.join("\xB7");
+    const [tw, th] = [text.length * (8 / scale) + 6 / scale, 14 / scale];
+    const off = p.r + th / 2;
+    const spots = [
+      [0, -off],
+      [tw / 2 + p.r, 0],
+      [0, off],
+      [-tw / 2 - p.r, 0],
+      [tw / 2, -off],
+      [-tw / 2, -off]
+    ].map(([dx, dy]) => [clamp(p.x + dx - tw / 2, 0, w - tw), clamp(p.y + dy - th / 2, 0, h - th)]);
+    const clash = ([x2, y2]) => taken.reduce(
+      (sum, [u, v, tu]) => sum + Math.max(0, Math.min(x2 + tw, u + tu) - Math.max(x2, u)) * Math.max(0, th - Math.abs(y2 - v)),
+      0
+    );
+    const [x, y] = spots.reduce((a, b) => clash(b) < clash(a) ? b : a);
+    taken.push([x, y, tw]);
+    const isLast = list.includes(moves.length) && !loop;
+    g.fillStyle = C.bgDeep;
+    g.fillRect(x - 1.5 / scale, y - 1.5 / scale, tw + 3 / scale, th + 3 / scale);
+    g.fillStyle = HOLD_ROLES[list[0] === 1 ? "start" : isLast ? "finish" : "hand"].color;
+    g.fillRect(x, y, tw, th);
+    g.fillStyle = C.bgDeep;
+    g.fillText(text, x + 3.5 / scale, y + 3.5 / scale);
+  });
+};
+function WallStage({ wall, look: { asPhoto, picture, canvases }, marks, route, feet, onHold, label: label2 }) {
   const known = useMemo(() => holdsById(wall), [wall]);
   const lit = useMemo(
     () => marks && picture && !asPhoto ? spotlight(picture, wall, known, marks, feet) : picture,
@@ -19254,11 +19421,16 @@ function WallStage({ wall, look: { asPhoto, picture, canvases }, marks, feet, on
   const tops = surfaceTops(wall.surfaces);
   const last = wall.surfaces.length - 1;
   const size = asPhoto ? [wall.surfaces[0].w, tops[last] + wall.surfaces[last].h] : [wall.picture?.w || 1, wall.picture?.h || 1];
+  const places = useMemo(
+    () => !route ? null : asPhoto ? placesOnPhoto(wall, known) : wall.picture && placesInPicture(wall, known),
+    [!route, asPhoto, wall, known]
+  );
   const paint = (g, scale) => {
-    if (!asPhoto) return lit && g.drawImage(lit, 0, 0);
-    if (!canvases) return null;
-    if (marks) return spotlightPhoto(g, scale, wall, canvases, known, marks, feet);
-    return canvases.forEach((c, n) => g.drawImage(c, 0, tops[n], wall.surfaces[n].w, wall.surfaces[n].h));
+    if (!asPhoto) lit && g.drawImage(lit, 0, 0);
+    else if (!canvases) return;
+    else if (marks) spotlightPhoto(g, scale, wall, canvases, known, marks, feet);
+    else canvases.forEach((c, n) => g.drawImage(c, 0, tops[n], wall.surfaces[n].w, wall.surfaces[n].h));
+    if (route && places) drawRoute(g, scale, size, route, places);
   };
   const onTap = (x, y, reach) => {
     if (asPhoto) {
@@ -19301,27 +19473,88 @@ const Stars = ({ count, size, onRate }) => /* @__PURE__ */ React.createElement("
     /* @__PURE__ */ React.createElement(Star, { on: n <= count, size })
   ) : /* @__PURE__ */ React.createElement(Star, { key: n, on: n <= count, size })
 ));
-const boulderState = (tries = []) => {
+const climbState = (climb, tries = []) => {
   const top = tries.find(isTop);
+  if (top && isCircuit(climb)) return { key: "sent", label: "DONE", color: C.green, top };
   if (top)
     return { key: "sent", label: top.r === "flash" ? "FLASHED" : "SENT", color: top.r === "flash" ? C.gold : C.green, top };
   if (tries.length) return { key: "project", label: "PROJECT", color: C.magenta };
   return { key: "new", label: "NEW", color: C.boneDim };
 };
+const mostMoves = (tries = []) => Math.max(0, ...tries.map((c) => c.moves || 0));
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const shortDate = (t) => new Date(t).toLocaleDateString(void 0, { day: "numeric", month: "short" });
 const BottomPanel = ({ children }) => /* @__PURE__ */ React.createElement("div", { style: { flexShrink: 0, padding: 10, background: C.panel, borderTop: `3px solid ${C.panelHi}` } }, children);
-function SetBoulder({ wall, look, lookButton, boulder, number, grade: usual, onSave, onDelete, onClose }) {
+const CloseBtn = ({ onClick, label: label2 = "Close" }) => /* @__PURE__ */ React.createElement(Btn, { onClick, color: C.boneDim, small: true }, label2);
+function ClimbDetails({ title, about, onChange, placeholder, hasPanel, children, onBack, onCancel, onSave, onDelete }) {
+  const [sure, setSure] = useState(false);
+  return /* @__PURE__ */ React.createElement(FullScreen, { title, buttons: /* @__PURE__ */ React.createElement(CloseBtn, { onClick: onCancel, label: "Cancel" }) }, /* @__PURE__ */ React.createElement(Sheet, null, /* @__PURE__ */ React.createElement(Field, { label: "NAME" }, /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      "aria-label": "Name",
+      value: about.name,
+      maxLength: 30,
+      placeholder,
+      onChange: (e) => onChange({ name: e.target.value }),
+      style: inputStyle
+    }
+  )), children, /* @__PURE__ */ React.createElement(Field, { label: "WHERE CAN YOUR FEET GO?" }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 } }, Object.entries(FOOT_RULES).map(
+    ([key, { label: label2 }]) => (key !== "panel" || hasPanel) && /* @__PURE__ */ React.createElement(Chip, { key, picked: about.feet === key, onClick: () => onChange({ feet: key }) }, label2)
+  ))), /* @__PURE__ */ React.createElement(Field, { label: "NOTES" }, /* @__PURE__ */ React.createElement(
+    "textarea",
+    {
+      "aria-label": "Notes",
+      value: about.note,
+      rows: 3,
+      maxLength: 400,
+      placeholder: "beta, the crux, anything to remember",
+      onChange: (e) => onChange({ note: e.target.value }),
+      style: { ...inputStyle, resize: "vertical", display: "block" }
+    }
+  )), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8, margin: "18px 0 40px" } }, /* @__PURE__ */ React.createElement(Btn, { onClick: onBack, color: C.boneDim }, "Back"), /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: onSave, color: C.green, full: true }, "Save"))), onDelete && /* @__PURE__ */ React.createElement(Btn, { onClick: () => sure ? onDelete() : setSure(true), color: C.red, small: true }, sure ? "Tap again to delete it" : "Delete it")));
+}
+const useAbout = (climb, usual) => {
+  const [about, setAbout] = useState({ name: "", note: "", ...usual, ...climb });
+  return [about, (change) => setAbout((prev) => ({ ...prev, ...change }))];
+};
+const finished = (about, placeholder, holds) => ({
+  ...{ id: uid(), stars: 0, made: Date.now(), ...about, holds },
+  ...{ name: about.name.trim() || placeholder, note: about.note.trim() }
+});
+const ModeRow = ({ modes, mode, onPick }) => /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: `repeat(${Object.keys(modes).length}, minmax(0, 1fr))`, gap: 6 } }, Object.entries(modes).map(([key, { label: label2, color, count }]) => /* @__PURE__ */ React.createElement(
+  "button",
+  {
+    key,
+    "aria-pressed": mode === key,
+    onClick: () => onPick(key),
+    style: {
+      ...pixelFont(8, mode === key ? C.bgDeep : color),
+      ...{ padding: "10px 2px", lineHeight: 1.7, textTransform: "uppercase", cursor: "pointer" },
+      background: mode === key ? color : C.bgDeep,
+      border: `3px solid ${color}`
+    }
+  },
+  label2,
+  /* @__PURE__ */ React.createElement("br", null),
+  count
+)));
+const Hint = ({ msg, children }) => /* @__PURE__ */ React.createElement(
+  "div",
+  {
+    role: "status",
+    style: { ...textFont(18, msg ? C.gold : C.bone), lineHeight: 1.05, height: 38, marginBottom: 6, overflow: "hidden" }
+  },
+  msg || children
+);
+function SetBoulder({ wall, look, lookButton, climb: boulder, number, usual, onSave, onDelete, onClose }) {
   const known = useMemo(() => holdsById(wall), [wall]);
   const [marks, setMarks] = useState(() => boulder ? boulder.holds.filter((h) => known.has(h.id)) : []);
   const [as, setAs] = useState("start");
-  const [feet, setFeet] = useState(boulder?.feet || "marked");
-  const [grade, setGrade] = useState(boulder ? boulder.grade : usual);
-  const [name, setName] = useState(boulder?.name || "");
-  const [note, setNote] = useState(boulder?.note || "");
+  const [about, change] = useAbout(boulder, { feet: "marked", grade: usual?.grade ?? 3 });
   const [naming, setNaming] = useState(false);
-  const [sure, setSure] = useState(false);
   const [msg, setMsg] = useState("");
   const count = (role, list = marks) => list.filter((m) => m.as === role).length;
+  const title = boulder ? "CHANGE BOULDER" : "NEW BOULDER";
   const onHold = (id) => {
     setMsg("");
     if (!id) return;
@@ -19343,39 +19576,23 @@ function SetBoulder({ wall, look, lookButton, boulder, number, grade: usual, onS
     }
     return setNaming(true);
   };
-  const save = () => onSave({
-    ...{ id: uid(), stars: 0, made: Date.now(), ...boulder },
-    ...{ name: name.trim() || `Boulder ${number}`, grade, feet, note: note.trim(), holds: marks }
-  });
   if (naming)
-    return /* @__PURE__ */ React.createElement(FullScreen, { title: boulder ? "CHANGE BOULDER" : "NEW BOULDER", buttons: /* @__PURE__ */ React.createElement(CloseBtn, { onClick: onClose, label: "Cancel" }) }, /* @__PURE__ */ React.createElement(Sheet, null, /* @__PURE__ */ React.createElement(Field, { label: "NAME" }, /* @__PURE__ */ React.createElement(
-      "input",
+    return /* @__PURE__ */ React.createElement(
+      ClimbDetails,
       {
-        "aria-label": "Name",
-        value: name,
-        maxLength: 30,
+        ...{ title, about, onChange: change, onDelete: boulder && onDelete },
         placeholder: `Boulder ${number}`,
-        onChange: (e) => setName(e.target.value),
-        style: inputStyle
-      }
-    )), /* @__PURE__ */ React.createElement(Field, { label: "GRADE" }, /* @__PURE__ */ React.createElement(GradeStepper, { grade, onChange: setGrade })), /* @__PURE__ */ React.createElement(Field, { label: "WHERE CAN YOUR FEET GO?" }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 } }, Object.entries(FOOT_RULES).map(
-      ([key, { label: label2 }]) => (key !== "panel" || wall.surfaces.length > 1) && /* @__PURE__ */ React.createElement(Chip, { key, picked: feet === key, onClick: () => setFeet(key) }, label2)
-    ))), /* @__PURE__ */ React.createElement(Field, { label: "NOTES" }, /* @__PURE__ */ React.createElement(
-      "textarea",
-      {
-        "aria-label": "Notes",
-        value: note,
-        rows: 3,
-        maxLength: 400,
-        placeholder: "beta, the crux, anything to remember",
-        onChange: (e) => setNote(e.target.value),
-        style: { ...inputStyle, resize: "vertical", display: "block" }
-      }
-    )), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8, margin: "18px 0 40px" } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => setNaming(false), color: C.boneDim }, "Back"), /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: save, color: C.green, full: true }, "Save"))), boulder && /* @__PURE__ */ React.createElement(Btn, { onClick: () => sure ? onDelete() : setSure(true), color: C.red, small: true }, sure ? "Tap again to delete it" : "Delete this boulder")));
+        hasPanel: wall.surfaces.length > 1,
+        onBack: () => setNaming(false),
+        onCancel: onClose,
+        onSave: () => onSave(finished(about, `Boulder ${number}`, marks))
+      },
+      /* @__PURE__ */ React.createElement(Field, { label: "GRADE" }, /* @__PURE__ */ React.createElement(GradeStepper, { grade: about.grade, onChange: (grade) => change({ grade }) }))
+    );
   return /* @__PURE__ */ React.createElement(
     FullScreen,
     {
-      title: boulder ? "CHANGE BOULDER" : "NEW BOULDER",
+      title,
       buttons: [
         lookButton,
         /* @__PURE__ */ React.createElement(CloseBtn, { key: "close", onClick: onClose, label: "Cancel" }),
@@ -19383,66 +19600,165 @@ function SetBoulder({ wall, look, lookButton, boulder, number, grade: usual, onS
       ]
     },
     /* @__PURE__ */ React.createElement(WallStage, { ...{ wall, look, marks, onHold }, feet: "any", label: "The wall. Tap holds to add them to the boulder" }),
-    /* @__PURE__ */ React.createElement(BottomPanel, null, /* @__PURE__ */ React.createElement(
-      "div",
+    /* @__PURE__ */ React.createElement(BottomPanel, null, /* @__PURE__ */ React.createElement(Hint, { msg }, HOLD_ROLES[as].hint), /* @__PURE__ */ React.createElement(
+      ModeRow,
       {
-        role: "status",
-        style: { ...textFont(18, msg ? C.gold : C.bone), lineHeight: 1.05, height: 38, marginBottom: 6, overflow: "hidden" }
-      },
-      msg || HOLD_ROLES[as].hint
-    ), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 6 } }, Object.entries(HOLD_ROLES).map(([key, { label: label2, color }]) => /* @__PURE__ */ React.createElement(
-      "button",
-      {
-        key,
-        "aria-pressed": as === key,
-        onClick: () => (setAs(key), setMsg("")),
-        style: {
-          ...pixelFont(8, as === key ? C.bgDeep : color),
-          ...{ padding: "10px 2px", lineHeight: 1.7, textTransform: "uppercase", cursor: "pointer" },
-          background: as === key ? color : C.bgDeep,
-          border: `3px solid ${color}`
-        }
-      },
-      label2,
-      /* @__PURE__ */ React.createElement("br", null),
-      count(key)
-    ))))
+        modes: Object.fromEntries(Object.entries(HOLD_ROLES).map(([key, role]) => [key, { ...role, count: count(key) }])),
+        mode: as,
+        onPick: (key) => (setAs(key), setMsg(""))
+      }
+    ))
   );
 }
-const CloseBtn = ({ onClick, label: label2 = "Close" }) => /* @__PURE__ */ React.createElement(Btn, { onClick, color: C.boneDim, small: true }, label2);
-function BoulderScreen({ wall, look, lookButton, boulder, tries = [], data, persist, onRate, onEdit, onClose }) {
-  const [msg, setMsg] = useState("");
-  const [latest, setLatest] = useState(null);
-  useWakeLock(true);
+const CIRCUIT_MODES = {
+  hand: { label: "Moves", color: C.cyan, hint: "Tap the holds in the order you climb them. A hold can come back later." },
+  foot: { label: "Foot", color: C.gold, hint: HOLD_ROLES.foot.hint },
+  off: { label: "Take out", color: C.red, hint: "Tap a hold to take it out. The numbers after it move up." }
+};
+function SetCircuit({ wall, look, lookButton, climb: circuit, number, usual, onSave, onDelete, onClose }) {
   const known = useMemo(() => holdsById(wall), [wall]);
-  const state = boulderState(tries);
-  const lost = lostHolds(boulder, known);
+  const [past2, setPast] = useState([]);
+  const [holds, setHolds] = useState(() => circuit ? tidyRoute(circuit.holds.filter((h) => known.has(h.id))) : []);
+  const [mode, setMode] = useState("hand");
+  const [about, change] = useAbout(circuit, {
+    ...{ kind: "circuit", feet: "any", loop: false, level: "medium", rest: usual?.rest || 180 }
+  });
+  const [naming, setNaming] = useState(false);
+  const [msg, setMsg] = useState("");
+  const shown = useMemo(() => ({ ...about, kind: "circuit", holds }), [about, holds]);
+  const marks = useMemo(() => litMarks(shown), [shown]);
+  const moves = movesOf(shown);
+  const feet = holds.filter((h) => h.as === "foot");
+  const title = circuit ? "CHANGE CIRCUIT" : "NEW CIRCUIT";
+  const move = (next) => {
+    setPast((p) => [...p, holds]);
+    setHolds(next);
+    playTone(392);
+  };
+  const onHold = (id) => {
+    setMsg("");
+    if (!id) return;
+    const isMove = moves.some((m) => m.id === id);
+    if (mode === "off") return holds.some((h) => h.id === id) ? move(tidyRoute(holds.filter((h) => h.id !== id))) : null;
+    if (mode === "foot") {
+      if (isMove) return setMsg("That one is part of the moves already.");
+      const without = feet.filter((h) => h.id !== id);
+      return move([...moves, ...without.length < feet.length ? without : [...feet, { id, as: "foot" }]]);
+    }
+    if (moves[moves.length - 1]?.id === id) return setMsg("That's the move before. Undo takes it back.");
+    return move([...moves, { id, as: "hand" }, ...feet.filter((h) => h.id !== id)]);
+  };
+  const undo = () => {
+    setHolds(past2[past2.length - 1]);
+    setPast((p) => p.slice(0, -1));
+    setMsg("");
+  };
+  const goOn = () => moves.length < LEAST_MOVES ? setMsg(`Tap at least ${LEAST_MOVES} moves first.`) : setNaming(true);
+  if (naming)
+    return /* @__PURE__ */ React.createElement(
+      ClimbDetails,
+      {
+        ...{ title, about, onChange: change, onDelete: circuit && onDelete },
+        placeholder: `Circuit ${number}`,
+        hasPanel: wall.surfaces.length > 1,
+        onBack: () => setNaming(false),
+        onCancel: onClose,
+        onSave: () => onSave(finished(about, `Circuit ${number}`, holds))
+      },
+      /* @__PURE__ */ React.createElement(Field, { label: `AFTER MOVE ${moves.length}` }, /* @__PURE__ */ React.createElement(
+        ChipRow,
+        {
+          options: [
+            [false, "It ends"],
+            [true, "Back to 1, for laps"]
+          ],
+          value: about.loop,
+          onPick: (loop) => change({ loop })
+        }
+      )),
+      /* @__PURE__ */ React.createElement(Field, { label: "HOW HARD IS IT?" }, /* @__PURE__ */ React.createElement(ChipRow, { options: Object.entries(CIRCUIT_LEVELS), value: about.level, onPick: (level) => change({ level }) })),
+      /* @__PURE__ */ React.createElement(Field, { label: "REST BETWEEN GOES" }, /* @__PURE__ */ React.createElement(ChipRow, { options: RESTS.map((s) => [s, `${s / 60} min`]), value: about.rest, onPick: (rest) => change({ rest }) }))
+    );
+  return /* @__PURE__ */ React.createElement(
+    FullScreen,
+    {
+      title,
+      buttons: [
+        lookButton,
+        /* @__PURE__ */ React.createElement(CloseBtn, { key: "close", onClick: onClose, label: "Cancel" }),
+        /* @__PURE__ */ React.createElement(Btn, { key: "next", onClick: goOn, color: C.green, small: true }, "Next")
+      ]
+    },
+    /* @__PURE__ */ React.createElement(
+      WallStage,
+      {
+        ...{ wall, look, marks, onHold },
+        route: { moves, loop: about.loop },
+        feet: "any",
+        label: "The wall. Tap holds to add them to the circuit"
+      }
+    ),
+    /* @__PURE__ */ React.createElement(BottomPanel, null, /* @__PURE__ */ React.createElement(Hint, { msg }, CIRCUIT_MODES[mode].hint), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 6 } }, /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(
+      ModeRow,
+      {
+        modes: {
+          hand: { ...CIRCUIT_MODES.hand, count: moves.length },
+          foot: { ...CIRCUIT_MODES.foot, count: feet.length },
+          off: { ...CIRCUIT_MODES.off, count: "\xD7" }
+        },
+        mode,
+        onPick: (key) => (setMode(key), setMsg(""))
+      }
+    )), /* @__PURE__ */ React.createElement(Btn, { onClick: undo, color: C.gold, small: true, disabled: !past2.length }, "Undo")))
+  );
+}
+const ChipRow = ({ options, value, onPick }) => /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 } }, options.map(([key, label2]) => /* @__PURE__ */ React.createElement(Chip, { key: label2, picked: value === key, onClick: () => onPick(key) }, label2)));
+const ClimbHead = ({ mark, state, stars, onRate }) => /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 12, marginBottom: 4, minHeight: 34 } }, /* @__PURE__ */ React.createElement("span", { style: pixelFont(18, C.bone) }, mark), /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(8, C.bgDeep), padding: "5px 6px 4px", background: state.color } }, state.label), /* @__PURE__ */ React.createElement("span", { style: { marginLeft: "auto", marginRight: onRate ? -5 : 0 } }, /* @__PURE__ */ React.createElement(Stars, { count: stars, size: 18, onRate })));
+const ClimbNotes = ({ climb, known, children }) => {
+  const lost = lostHolds(climb, known);
+  const line = { ...textFont(17, C.boneDim), lineHeight: 1.1, marginTop: 3 };
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { style: line }, children), climb.note && /* @__PURE__ */ React.createElement("div", { style: { ...line, maxHeight: 58, overflowY: "auto", whiteSpace: "pre-wrap" } }, climb.note), lost > 0 && /* @__PURE__ */ React.createElement("div", { style: { ...line, color: C.red } }, lost === 1 ? "One of its holds isn't" : `${lost} of its holds aren't`, " on the wall any more."));
+};
+const Results = ({ children }) => /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridAutoFlow: "column", gridAutoColumns: "minmax(0, 1fr)", gap: 6, margin: "10px 0 8px" } }, children);
+const useTries = (climb, data, persist) => {
+  const [latest, setLatest] = useState(null);
+  return {
+    log: (entry) => {
+      const t = Date.now();
+      persist((prev) => logWallClimb(prev, { ...entry, t, b: climb.id }));
+      setLatest(t);
+      return isSessionOn(data.gymSession) ? "In your gym session." : "In your training log.";
+    },
+    undo: latest ? () => {
+      persist((prev) => dropWallClimb(prev, climb.id, latest));
+      setLatest(null);
+    } : null
+  };
+};
+function BoulderScreen({ wall, look, lookButton, climb: boulder, tries = [], past: past2, data, persist, onRate, onEdit, onClose }) {
+  const [msg, setMsg] = useState("");
+  const { log, undo } = useTries(boulder, data, persist);
+  useWakeLock(!past2);
+  const known = useMemo(() => holdsById(wall), [wall]);
+  const state = climbState(boulder, tries);
   const tops = tries.filter(isTop).length;
-  const count = `${tries.length} ${tries.length === 1 ? "try" : "tries"}`;
+  const count = plural(tries.length, "try", "tries");
   const history = !tries.length ? "Not tried yet" : !state.top ? `${count}, no send yet` : `${state.top.r === "flash" ? "Flashed" : "Sent"} ${shortDate(state.top.t)}${tops > 1 ? ` \xB7 ${tops} sends` : ""} \xB7 ${count}`;
-  const hardestSoFar = (scale, inGym) => Math.max(
+  const hardestSoFar = (scale) => Math.max(
     -1,
     ...data.entries.filter((e) => e.scale === scale).map((e) => e.grade),
-    ...inGym ? data.gymSession.climbs.filter((c) => scale === "send" ? isTop(c) : c.r === "flash").map((c) => c.g) : []
+    ...(isSessionOn(data.gymSession) ? data.gymSession.climbs : []).filter((c) => scale === "send" ? isTop(c) : c.r === "flash").map((c) => c.g)
   );
-  const log = (r) => {
-    const climb = { g: boulder.grade, r, t: Date.now(), b: boulder.id };
-    const inGym = isSessionOn(data.gymSession);
-    const scale = r === "fall" ? null : ["send", "flash"].find((key) => (key === "send" || r === "flash") && climb.g > hardestSoFar(key, inGym));
-    persist((prev) => logWallClimb(prev, climb));
-    setLatest(climb.t);
+  const add = (r) => {
+    const g = boulder.grade;
+    const scale = r === "fall" ? null : ["send", "flash"].find((key) => (key === "send" || r === "flash") && g > hardestSoFar(key));
+    const where = log({ g, r });
     if (r === "fall") playTone(220);
     else if (state.top) playTone(659.25);
     else playJingle(scale ? LEVEL_UP_JINGLE : QUEST_JINGLE);
-    const where = inGym ? "In your gym session." : "In your training log.";
     if (r === "fall") return setMsg(`Next time. ${where}`);
-    if (scale) return setMsg(`New record: ${SCALES[scale].name} V${climb.g}!`);
+    if (scale) return setMsg(`New record: ${SCALES[scale].name} V${g}!`);
     return setMsg(`${r === "flash" ? "Flashed it!" : state.top ? "Again!" : "Sent it!"} ${where}`);
-  };
-  const undo = () => {
-    persist((prev) => dropWallClimb(prev, boulder.id, latest));
-    setLatest(null);
-    setMsg("Taken back.");
   };
   const results = Object.entries(CLIMB_RESULTS).filter(([key]) => key !== "flash" || !tries.length);
   return /* @__PURE__ */ React.createElement(
@@ -19452,41 +19768,102 @@ function BoulderScreen({ wall, look, lookButton, boulder, tries = [], data, pers
       buttons: [lookButton, /* @__PURE__ */ React.createElement(CloseBtn, { key: "close", onClick: onClose, label: "Back" })]
     },
     /* @__PURE__ */ React.createElement(WallStage, { ...{ wall, look }, marks: boulder.holds, feet: boulder.feet, label: `${boulder.name} on the wall` }),
-    /* @__PURE__ */ React.createElement(BottomPanel, null, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 12, marginBottom: 4 } }, /* @__PURE__ */ React.createElement("span", { style: pixelFont(18, C.bone) }, "V", boulder.grade), /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(8, C.bgDeep), padding: "5px 6px 4px", background: state.color } }, state.label), /* @__PURE__ */ React.createElement("span", { style: { marginLeft: "auto", marginRight: -5 } }, /* @__PURE__ */ React.createElement(Stars, { count: boulder.stars, size: 18, onRate }))), /* @__PURE__ */ React.createElement("div", { role: "status", style: { ...textFont(18, msg ? C.gold : C.bone), lineHeight: 1.1 } }, msg || history), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.1, margin: "2px 0 0" } }, FOOT_RULES[boulder.feet].text), boulder.note && /* @__PURE__ */ React.createElement(
-      "div",
-      {
-        style: {
-          ...textFont(17, C.boneDim),
-          lineHeight: 1.1,
-          marginTop: 4,
-          maxHeight: 58,
-          overflowY: "auto",
-          whiteSpace: "pre-wrap"
-        }
-      },
-      boulder.note
-    ), lost > 0 && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.red), lineHeight: 1.1, marginTop: 4 } }, lost === 1 ? "One of its holds isn't" : `${lost} of its holds aren't`, " on the wall any more."), /* @__PURE__ */ React.createElement(
-      "div",
-      {
-        style: {
-          display: "grid",
-          gridTemplateColumns: `repeat(${results.length}, minmax(0, 1fr))`,
-          gap: 6,
-          margin: "10px 0 8px"
-        }
-      },
-      results.map(([key, { label: label2, color }]) => /* @__PURE__ */ React.createElement(Btn, { key, color, onClick: () => log(key) }, label2))
-    ), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between" } }, /* @__PURE__ */ React.createElement(Btn, { onClick: undo, color: C.gold, small: true, disabled: !latest }, "Undo"), /* @__PURE__ */ React.createElement(Btn, { onClick: onEdit, color: C.gold, small: true }, "Edit")))
+    /* @__PURE__ */ React.createElement(BottomPanel, null, /* @__PURE__ */ React.createElement(ClimbHead, { mark: `V${boulder.grade}`, ...{ state, stars: boulder.stars, onRate: past2 ? null : onRate } }), /* @__PURE__ */ React.createElement("div", { role: "status", style: { ...textFont(18, msg ? C.gold : C.bone), lineHeight: 1.1 } }, msg || history), /* @__PURE__ */ React.createElement(ClimbNotes, { climb: boulder, known }, FOOT_RULES[boulder.feet].text), !past2 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Results, null, results.map(([key, { label: label2, color }]) => /* @__PURE__ */ React.createElement(Btn, { key, color, onClick: () => add(key) }, label2))), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between" } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => (undo(), setMsg("Taken back.")), color: C.gold, small: true, disabled: !undo }, "Undo"), /* @__PURE__ */ React.createElement(Btn, { onClick: onEdit, color: C.gold, small: true }, "Edit"))))
   );
 }
-function BoulderThumb({ wall, picture, known, boulder }) {
+const Stepper = ({ value, least, onChange, children }) => /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 10, marginTop: 10 } }, [-1, 1].map((by) => /* @__PURE__ */ React.createElement(
+  "button",
+  {
+    key: by,
+    className: "cq-btn",
+    "aria-label": by < 0 ? "Fewer" : "More",
+    onClick: () => onChange(clamp(value + by, least, 99)),
+    style: {
+      ...pixelFont(14, C.bone),
+      ...{ order: by, width: 48, height: 40, padding: 0, background: C.panelHi, border: "none", cursor: "pointer" }
+    }
+  },
+  by < 0 ? "\u2212" : "+"
+)), /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.bone), flex: 1, textAlign: "center", lineHeight: 1.5 } }, children));
+function CircuitScreen({ wall, look, lookButton, climb: circuit, tries = [], past: past2, data, persist, onRate, onEdit, onClose }) {
+  const [msg, setMsg] = useState("");
+  const [laps, setLaps] = useState(1);
+  const [falling, setFalling] = useState(null);
+  const [restUntil, setRestUntil] = useState(0);
+  const { log, undo } = useTries(circuit, data, persist);
+  const now = useNow();
+  useWakeLock(!past2);
+  useAlarm(restUntil);
+  const known = useMemo(() => holdsById(wall), [wall]);
+  const marks = useMemo(() => litMarks(circuit), [circuit]);
+  const moves = movesOf(circuit);
+  const best = mostMoves(tries);
+  const state = climbState(circuit, tries);
+  const resting = restUntil > now;
+  const inWords = (n) => {
+    const full = Math.floor(n / moves.length);
+    const rest = n % moves.length;
+    if (!circuit.loop) return `${n} of ${moves.length} moves`;
+    return [full && plural(full, "lap"), rest && plural(rest, "move")].filter(Boolean).join(" + ");
+  };
+  const history = tries.length ? `Best: ${inWords(best)} \xB7 ${plural(tries.length, "go", "goes")}` : "Not tried yet";
+  const add = (r, count, full) => {
+    const where = log({ r, moves: count, laps: full });
+    setFalling(null);
+    setRestUntil(Date.now() + circuit.rest * 1e3);
+    if (count > best) playJingle(state.top || r === "fall" ? QUEST_JINGLE : LEVEL_UP_JINGLE);
+    else playTone(r === "fall" ? 220 : 659.25);
+    setMsg(count > best && tries.length ? `Your best on it: ${inWords(count)}!` : `${plural(count, "move")}. ${where}`);
+  };
+  const onHold = (id) => {
+    const options = moves.flatMap((m, i) => m.id === id ? [i + 1] : []);
+    if (!options.length) return;
+    if (options.length > 1) return setFalling({ ...falling, options });
+    add("fall", falling.laps * moves.length + options[0], falling.laps);
+  };
+  const facts = [
+    CIRCUIT_LEVELS[circuit.level],
+    circuit.loop ? "goes round" : "ends at the top number",
+    FOOT_RULES[circuit.feet].text.toLowerCase()
+  ].join(" \xB7 ");
+  return /* @__PURE__ */ React.createElement(
+    FullScreen,
+    {
+      title: circuit.name.toUpperCase(),
+      buttons: [lookButton, /* @__PURE__ */ React.createElement(CloseBtn, { key: "close", onClick: onClose, label: "Back" })]
+    },
+    /* @__PURE__ */ React.createElement(
+      WallStage,
+      {
+        ...{ wall, look, marks, feet: circuit.feet, onHold: falling ? onHold : null },
+        route: { moves, loop: circuit.loop },
+        label: `${circuit.name} on the wall`
+      }
+    ),
+    /* @__PURE__ */ React.createElement(BottomPanel, null, falling ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Hint, { msg: falling.options && "That hold comes up more than once. Which time?" }, "Tap the last hold you held", circuit.loop ? ", after setting how many full laps came first." : "."), falling.options ? /* @__PURE__ */ React.createElement(
+      ChipRow,
+      {
+        options: falling.options.map((n) => [n, `Move ${n}`]),
+        onPick: (n) => add("fall", falling.laps * moves.length + n, falling.laps)
+      }
+    ) : circuit.loop && /* @__PURE__ */ React.createElement(Stepper, { value: falling.laps, least: 0, onChange: (n) => setFalling({ laps: n }) }, plural(falling.laps, "FULL LAP", "FULL LAPS")), /* @__PURE__ */ React.createElement("div", { style: { height: 10 } }), /* @__PURE__ */ React.createElement(CloseBtn, { onClick: () => setFalling(null), label: "Back" })) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
+      ClimbHead,
+      {
+        mark: plural(moves.length, "MOVE", "MOVES"),
+        ...{ state, stars: circuit.stars, onRate: past2 ? null : onRate }
+      }
+    ), /* @__PURE__ */ React.createElement("div", { role: "status", style: { ...textFont(18, msg ? C.gold : C.bone), lineHeight: 1.1 } }, msg || history), /* @__PURE__ */ React.createElement(ClimbNotes, { climb: circuit, known }, facts), !past2 && /* @__PURE__ */ React.createElement(React.Fragment, null, circuit.loop && /* @__PURE__ */ React.createElement(Stepper, { value: laps, least: 1, onChange: setLaps }, plural(laps, "LAP", "LAPS"), " \xB7 ", laps * moves.length, " MOVES"), /* @__PURE__ */ React.createElement(Results, null, /* @__PURE__ */ React.createElement(Btn, { color: C.green, onClick: () => add("send", laps * moves.length, laps) }, "Finished"), /* @__PURE__ */ React.createElement(Btn, { color: C.boneDim, onClick: () => (setMsg(""), setFalling({ laps: 0 })) }, "Came off")), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", gap: 6 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => (undo(), setMsg("Taken back."), setRestUntil(0)), color: C.gold, small: true, disabled: !undo }, "Undo"), /* @__PURE__ */ React.createElement(Btn, { onClick: () => setRestUntil(resting ? 0 : Date.now() + circuit.rest * 1e3), color: C.cyan, small: true }, resting ? `Resting ${clock(Math.min(restUntil - now, circuit.rest * 1e3))}` : `Rest ${clock(circuit.rest * 1e3)}`), /* @__PURE__ */ React.createElement(Btn, { onClick: onEdit, color: C.gold, small: true }, "Edit")))))
+  );
+}
+function ClimbThumb({ wall, picture, known, climb }) {
   const canvas = useRef(null);
   useEffect(() => {
     if (!picture) return;
-    const lit = spotlight(picture, wall, known, boulder.holds, "marked");
+    const marks = litMarks(climb);
+    const lit = spotlight(picture, wall, known, marks, "marked");
     const { w, h } = wall.picture;
     const at = new Uint16Array(wall.picture.holdAt);
-    const own = new Set(boulder.holds.map((m) => known.get(m.id)?.number));
+    const own = new Set(marks.map((m) => known.get(m.id)?.number));
     let [x0, y0, x1, y1] = [w, h, 0, 0];
     at.forEach((a, i) => {
       if (!a || !own.has(a)) return;
@@ -19498,7 +19875,7 @@ function BoulderThumb({ wall, picture, known, boulder }) {
     const g = canvas.current.getContext("2d");
     g.imageSmoothingQuality = "high";
     g.drawImage(lit, x, y, side, side, 0, 0, 144, 144);
-  }, [wall, picture, known, boulder]);
+  }, [wall, picture, known, climb]);
   return /* @__PURE__ */ React.createElement(
     "canvas",
     {
@@ -19509,91 +19886,104 @@ function BoulderThumb({ wall, picture, known, boulder }) {
     }
   );
 }
-const BOULDER_SORTS = {
-  newest: { label: "Newest", by: (a, b) => b.made - a.made },
-  hardest: { label: "Hardest", by: (a, b) => b.grade - a.grade || b.made - a.made },
-  best: { label: "Top rated", by: (a, b) => (b.stars || 0) - (a.stars || 0) || b.made - a.made }
+const byNewest = (a, b) => b.made - a.made;
+const CLIMB_KINDS = {
+  boulder: {
+    ...{ one: "boulder", sent: "Sent", Set: SetBoulder, Screen: BoulderScreen },
+    of: (b) => b.grade,
+    order: (a, b) => a - b,
+    name: (g) => `V${g}`,
+    big: ["Hardest", (a, b) => b.grade - a.grade || byNewest(a, b)]
+  },
+  circuit: {
+    ...{ one: "circuit", sent: "Done", Set: SetCircuit, Screen: CircuitScreen },
+    of: (c) => c.level,
+    order: (a, b) => Object.keys(CIRCUIT_LEVELS).indexOf(a) - Object.keys(CIRCUIT_LEVELS).indexOf(b),
+    name: (level) => CIRCUIT_LEVELS[level],
+    big: ["Longest", (a, b) => movesOf(b).length - movesOf(a).length || byNewest(a, b)]
+  }
 };
-function Boulders({ wall, look, lookButton, start, data, persist, onSave, onClose }) {
+function WallClimbs({ kind, isNew, wall, look, lookButton, past: past2, data, persist, onSave, onClose }) {
+  const { one, sent, Set: SetOne, Screen, of, order, name, big } = CLIMB_KINDS[kind];
   const [shown, setShown] = useState(null);
-  const [setting, setSetting] = useState(start === "new");
+  const [setting, setSetting] = useState(isNew);
   const [state, setState] = useState("all");
-  const [grades, setGrades] = useState([]);
+  const [groups, setGroups] = useState([]);
   const [sort, setSort] = useState("newest");
   const known = useMemo(() => holdsById(wall), [wall]);
-  const tries = useMemo(() => triesByBoulder(data), [data]);
-  const all = bouldersOf(wall);
-  const boulder = all.find((b) => b.id === shown);
-  const put = (boulders) => onSave({ ...wall, boulders });
-  const swap = (next) => put(all.map((b) => b.id === next.id ? next : b));
+  const tries = useMemo(() => triesByClimb(data), [data]);
+  const all = climbsOf(wall, kind);
+  const climb = all.find((b) => b.id === shown);
+  const put = (change) => onSave({ ...wall, boulders: change(bouldersOf(wall)) });
+  const swap = (next) => put((list2) => list2.map((b) => b.id === next.id ? next : b));
   if (setting)
     return /* @__PURE__ */ React.createElement(
-      SetBoulder,
+      SetOne,
       {
-        ...{ wall, look, lookButton, boulder },
+        ...{ wall, look, lookButton, climb },
         number: all.length + 1,
-        grade: all.length ? all[all.length - 1].grade : 3,
+        usual: all[all.length - 1],
         onSave: (next) => {
-          if (boulder) swap(next);
-          else put([...all, next]);
+          if (climb) swap(next);
+          else put((list2) => [...list2, next]);
           setSetting(false);
           setShown(next.id);
         },
         onDelete: () => {
-          put(all.filter((b) => b !== boulder));
+          put((list2) => list2.filter((b) => b !== climb));
           setSetting(false);
           setShown(null);
         },
-        onClose: () => start === "new" && !boulder ? onClose() : setSetting(false)
+        onClose: () => isNew && !climb ? onClose() : setSetting(false)
       }
     );
-  if (boulder)
+  if (climb)
     return /* @__PURE__ */ React.createElement(
-      BoulderScreen,
+      Screen,
       {
-        ...{ wall, look, lookButton, boulder, data, persist },
-        key: boulder.id,
-        tries: tries.get(boulder.id),
-        onRate: (stars) => swap({ ...boulder, stars }),
+        ...{ wall, look, lookButton, climb, past: past2, data, persist },
+        key: climb.id,
+        tries: tries.get(climb.id),
+        onRate: (stars) => swap({ ...climb, stars }),
         onEdit: () => setSetting(true),
         onClose: () => setShown(null)
       }
     );
-  const states = new Map(all.map((b) => [b, boulderState(tries.get(b.id))]));
+  const sorts = {
+    newest: ["Newest", byNewest],
+    big,
+    best: ["Top rated", (a, b) => (b.stars || 0) - (a.stars || 0) || byNewest(a, b)]
+  };
+  const states = new Map(all.map((b) => [b, climbState(b, tries.get(b.id))]));
   const counts = { all: all.length, project: 0, new: 0, sent: 0 };
   states.forEach((s) => counts[s.key]++);
-  const there = [...new Set(all.map((b) => b.grade))].sort((a, b) => a - b);
-  const wanted = grades.filter((g) => there.includes(g));
-  const list = all.filter((b) => (state === "all" || states.get(b).key === state) && (!wanted.length || wanted.includes(b.grade))).sort(BOULDER_SORTS[sort].by);
+  const there = [...new Set(all.map(of))].sort(order);
+  const wanted = groups.filter((g) => there.includes(g));
+  const list = all.filter((b) => (state === "all" || states.get(b).key === state) && (!wanted.length || wanted.includes(of(b)))).sort(sorts[sort][1]);
   const row = (children) => /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 6, overflowX: "auto", marginBottom: 8 } }, children);
-  return /* @__PURE__ */ React.createElement(FullScreen, { title: "BOULDERS", buttons: /* @__PURE__ */ React.createElement(CloseBtn, { onClick: onClose, label: "Back" }) }, /* @__PURE__ */ React.createElement(Sheet, null, /* @__PURE__ */ React.createElement(Btn, { onClick: () => setSetting(true), color: C.green, full: true }, "New boulder"), /* @__PURE__ */ React.createElement("div", { style: { height: 12 } }), all.length > 1 && row(
-    [
-      ["all", "All"],
-      ["project", "Projects"],
-      ["new", "New"],
-      ["sent", "Sent"]
-    ].map(([key, label2]) => /* @__PURE__ */ React.createElement(Chip, { key, picked: state === key, onClick: () => setState(key) }, label2, " ", counts[key]))
+  return /* @__PURE__ */ React.createElement(FullScreen, { title: `${one.toUpperCase()}S`, buttons: /* @__PURE__ */ React.createElement(CloseBtn, { onClick: onClose, label: "Back" }) }, /* @__PURE__ */ React.createElement(Sheet, null, !past2 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Btn, { onClick: () => setSetting(true), color: C.green, full: true }, "New ", one), /* @__PURE__ */ React.createElement("div", { style: { height: 12 } })), all.length > 1 && row(
+    Object.entries({ all: "All", project: "Projects", new: "New", sent }).map(([key, label2]) => /* @__PURE__ */ React.createElement(Chip, { key, picked: state === key, onClick: () => setState(key) }, label2, " ", counts[key]))
   ), there.length > 1 && row(
     there.map((g) => /* @__PURE__ */ React.createElement(
       Chip,
       {
         key: g,
         picked: wanted.includes(g),
-        onClick: () => setGrades(wanted.includes(g) ? wanted.filter((o) => o !== g) : [...wanted, g])
+        onClick: () => setGroups(wanted.includes(g) ? wanted.filter((o) => o !== g) : [...wanted, g])
       },
-      "V",
-      g
+      name(g)
     ))
   ), all.length > 2 && row(
-    Object.entries(BOULDER_SORTS).map(([key, { label: label2 }]) => /* @__PURE__ */ React.createElement(Chip, { key, picked: sort === key, onClick: () => setSort(key) }, label2))
+    Object.entries(sorts).map(([key, [label2]]) => /* @__PURE__ */ React.createElement(Chip, { key, picked: sort === key, onClick: () => setSort(key) }, label2))
   ), /* @__PURE__ */ React.createElement("div", { style: { height: 6 } }), list.map((b) => {
     const { label: label2, color, key } = states.get(b);
-    const own = tries.get(b.id)?.length || 0;
+    const own = tries.get(b.id) || [];
+    const more = isCircuit(b) ? own.length > 0 && ` \xB7 best ${plural(mostMoves(own), "move")}` : key === "project" && ` \xB7 ${plural(own.length, "try", "tries")}`;
     return /* @__PURE__ */ React.createElement(
       "button",
       {
         key: b.id,
-        "data-boulder": "",
+        "data-climb": "",
         onClick: () => setShown(b.id),
         style: {
           ...{
@@ -19608,11 +19998,11 @@ function Boulders({ wall, look, lookButton, start, data, persist, onSave, onClos
           ...{ background: C.panel, border: "none", borderLeft: `5px solid ${color}`, cursor: "pointer" }
         }
       },
-      /* @__PURE__ */ React.createElement(BoulderThumb, { ...{ wall, known }, picture: look.picture, boulder: b }),
-      /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(9, C.bone), display: "block", lineHeight: 1.5, overflowWrap: "anywhere" } }, b.name), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(17, color), display: "block", margin: "3px 0 5px" } }, label2, key === "project" && ` \xB7 ${own} ${own === 1 ? "try" : "tries"}`, lostHolds(b, known) > 0 && /* @__PURE__ */ React.createElement("span", { style: { color: C.red } }, " \xB7 hold gone")), b.stars > 0 && /* @__PURE__ */ React.createElement(Stars, { count: b.stars, size: 12 })),
-      /* @__PURE__ */ React.createElement("span", { style: pixelFont(14, C.bone) }, "V", b.grade)
+      /* @__PURE__ */ React.createElement(ClimbThumb, { ...{ wall, known }, picture: look.picture, climb: b }),
+      /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(9, C.bone), display: "block", lineHeight: 1.5, overflowWrap: "anywhere" } }, b.name), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(17, color), display: "block", margin: "3px 0 5px" } }, label2, more, lostHolds(b, known) > 0 && !past2 && /* @__PURE__ */ React.createElement("span", { style: { color: C.red } }, " \xB7 hold gone")), b.stars > 0 && /* @__PURE__ */ React.createElement(Stars, { count: b.stars, size: 12 })),
+      /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(14, C.bone), textAlign: "right" } }, isCircuit(b) ? movesOf(b).length : name(b.grade), isCircuit(b) && /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(7, C.boneDim), display: "block", marginTop: 6 } }, "MOVES"))
     );
-  }), !list.length && /* @__PURE__ */ React.createElement(Note, null, all.length ? "None like that." : "No boulders yet. Make up the first one!")));
+  }), !list.length && /* @__PURE__ */ React.createElement(Note, null, all.length ? "None like that." : `No ${one}s yet. Make up the first one!`)));
 }
 function WallTab({ data, persist, trainingLevel }) {
   const [editing, setEditing] = useState(false);
@@ -21620,7 +22010,7 @@ const FORGOTTEN_MS = 4 * 36e5;
 function SessionEnd({ data, session, plan, persist, onDone, onBack }) {
   const [note, setNote] = useState("");
   const [asking, setAsking] = useState(false);
-  const { climbs } = session;
+  const { climbs, circuits = [] } = session;
   const [endedAt] = useState(() => {
     const last = lastTapIn(session);
     return Date.now() - last > FORGOTTEN_MS ? last : Date.now();
@@ -21630,7 +22020,7 @@ function SessionEnd({ data, session, plan, persist, onDone, onBack }) {
   const tops = climbs.filter(isTop);
   const [bests] = useState(() => newGymBests(climbs, data.entries, date));
   const save = () => {
-    const done = { id: uid(), date, type: "CLIMBING", plan: session.plan, minutes, climbs, readiness: session.readiness, note };
+    const done = { id: uid(), date, type: "CLIMBING", plan: session.plan, minutes, climbs, ...circuits.length && { circuits }, readiness: session.readiness, note };
     persist((prev) => prev.gymSession ? { ...prev, gymSession: null, sessions: [done, ...prev.sessions], entries: [...prev.entries, ...bests] } : prev);
     playJingle(LEVEL_UP_JINGLE);
     onDone();
@@ -21644,7 +22034,8 @@ function SessionEnd({ data, session, plan, persist, onDone, onBack }) {
     ["TIME", `${minutes} min`],
     ["SENT", tops.length],
     ["HARDEST", tops.length ? `V${Math.max(...tops.map((c) => c.g))}` : "\u2013"],
-    ["FLASHED", tops.length ? `${Math.round(100 * tops.filter((c) => c.r === "flash").length / tops.length)}%` : "\u2013"]
+    ["FLASHED", tops.length ? `${Math.round(100 * tops.filter((c) => c.r === "flash").length / tops.length)}%` : "\u2013"],
+    ...circuits.length ? [["CIRCUITS", circuits.length], ["CIRCUIT MOVES", movesIn(circuits)]] : []
   ];
   return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14 }, accent: plan.color }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(14, plan.color), textAlign: "center", margin: "8px 0 18px" } }, "GOOD WORK!"), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 14 } }, facts.map(([label2, value]) => /* @__PURE__ */ React.createElement("div", { key: label2, style: { background: C.bgDeep, padding: 12, textAlign: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(14, C.bone), marginBottom: 8 } }, value), /* @__PURE__ */ React.createElement("div", { style: pixelFont(7, C.boneDim) }, label2)))), bests.map((e) => /* @__PURE__ */ React.createElement("div", { key: e.scale, style: { display: "flex", justifyContent: "space-between", background: C.gold, padding: "10px 12px", marginBottom: 8, ...pixelFont(9, C.bgDeep) } }, /* @__PURE__ */ React.createElement("span", null, "NEW ", SCALES[e.scale].name), /* @__PURE__ */ React.createElement("span", null, SCALES[e.scale].fmt(SCALES[e.scale].metric(e))))), /* @__PURE__ */ React.createElement(Field, { label: "NOTE" }, /* @__PURE__ */ React.createElement("input", { style: inputStyle, value: note, onChange: (e) => setNote(e.target.value), placeholder: "what worked, what didn't, what's next" })), /* @__PURE__ */ React.createElement(Btn, { onClick: save, color: plan.color, full: true }, "Save session"), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", marginTop: 12 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: onBack, color: C.boneDim, small: true }, "Keep climbing"), /* @__PURE__ */ React.createElement(Btn, { onClick: drop, color: C.red, small: true }, asking ? "Really delete it?" : "Don't save")));
 }
@@ -22817,7 +23208,8 @@ const sessionSummary = (s) => {
     s.load,
     s.minutes && `${s.minutes} min`,
     tops > 0 && `${tops} sent`,
-    best >= 0 && `best V${best}`
+    best >= 0 && `best V${best}`,
+    s.circuits?.length && `${movesIn(s.circuits)} moves in circuits`
   ].filter(Boolean);
 };
 function LogTab({ data, persist, onGym }) {
