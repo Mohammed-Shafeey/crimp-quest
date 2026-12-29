@@ -5343,6 +5343,7 @@ const inputStyle = {
 const PAGE_NAMES = {
   profile: "PROFILE",
   stats: "STATS",
+  climbs: "MY CLIMBS",
   wall: "WALL",
   shop: "SHOP",
   timer: "TIMER",
@@ -5606,7 +5607,7 @@ function CrimpQuest() {
     trainingLevel >= TRAINING_LEVEL_MAX ? "Max training level reached." : `${nextThresh - trainingXP} XP to Training Lvl ${trainingLevel + 1}.`,
     " ",
     "From logging sessions, hitting new ranks, and training consistency \u2014 separate from Rank Level."
-  ))), page === "wall" && /* @__PURE__ */ React.createElement(WallTab, { data, persist, trainingLevel }), page === "shop" && /* @__PURE__ */ React.createElement(ShopTab, { data, persist }), page === "timer" && /* @__PURE__ */ React.createElement(TimerTab, { data }), page === "stretch" && /* @__PURE__ */ React.createElement(StretchTab, { data, persist }), page === "log" && /* @__PURE__ */ React.createElement(LogTab, { data, persist, onGym: () => switchPage("gym") }), page === "gym" && /* @__PURE__ */ React.createElement(GymTab, { data, bw, persist, onDone: back }), page === "quests" && /* @__PURE__ */ React.createElement(QuestsTab, { data, bw, persist, onChest: () => switchPage("profile") }), page === "charts" && /* @__PURE__ */ React.createElement(ChartsPage, { data, bw }), over);
+  ))), page === "climbs" && /* @__PURE__ */ React.createElement(ClimbsTab, { data, persist }), page === "wall" && /* @__PURE__ */ React.createElement(WallTab, { data, persist, trainingLevel }), page === "shop" && /* @__PURE__ */ React.createElement(ShopTab, { data, persist }), page === "timer" && /* @__PURE__ */ React.createElement(TimerTab, { data }), page === "stretch" && /* @__PURE__ */ React.createElement(StretchTab, { data, persist }), page === "log" && /* @__PURE__ */ React.createElement(LogTab, { data, persist, onGym: () => switchPage("gym") }), page === "gym" && /* @__PURE__ */ React.createElement(GymTab, { data, bw, persist, onDone: back }), page === "quests" && /* @__PURE__ */ React.createElement(QuestsTab, { data, bw, persist, onChest: () => switchPage("profile") }), page === "charts" && /* @__PURE__ */ React.createElement(ChartsPage, { data, bw }), over);
 }
 function Shell({ children }) {
   return /* @__PURE__ */ React.createElement("div", { style: { minHeight: "100vh", background: C.bg, position: "relative" } }, /* @__PURE__ */ React.createElement("style", null, `
@@ -16959,7 +16960,128 @@ const createGearRoom = (kit) => {
     lampSkips: ["glow"]
   };
 };
+const CLIMBS_PLACE = [-0.17, 0, 0.42];
+const CLIMBS_FRAME = { x0: -1.36, x1: -0.54, y0: 1, y1: 1.76 };
+const CLIMBS_BOARD = { x0: 0.22, x1: 1.34, y0: 0.6, y1: 1.79 };
+const FRAMED = [58, 53];
+const PINNED = 34;
+const PIN_SLOTS = [
+  [142, 71],
+  [186, 69],
+  [144, 118],
+  [185, 117]
+].map(([x, y]) => ({ x, y, w: PINNED + 6, h: PINNED + 11 }));
+const createPhotoCorner = (kit) => {
+  const { part, tri, quad, box: box2, beam, project, CAM } = kit;
+  const P = hexColors({
+    wall: "#3f7f80",
+    wallB: "#3a7778",
+    gap: "#2c5d63",
+    rail: "#e8d3a8",
+    floor: "#a8704a",
+    floorB: "#9a6442",
+    seam: "#6b4034",
+    wood: "#c99a64",
+    woodB: "#b98952",
+    woodD: "#7c4a34",
+    black: "#241d36",
+    cork: "#c8935c",
+    corkB: "#b8824e",
+    corkC: "#d6a56e",
+    mount: "#f2e6cf",
+    steel: "#aeb6d0",
+    red: "#d2483f",
+    gold: "#ffc53d",
+    blue: "#3a7fc0",
+    pink: "#ff6f91",
+    cream: "#f2e6cf",
+    rug: "#7a4f8f",
+    rugB: "#6d4582",
+    glow: "#ffe2a0"
+  });
+  const PLAIN = "rail woodD black mount steel red gold blue pink cream glow".split(" ");
+  const materials = {
+    wall: (x, y) => y < 0.62 && (x + 9) / 0.16 % 1 < 0.08 ? P.gap : y < 0.62 ? P.wallB : P.wall,
+    floor: (x, y, z) => {
+      const row = Math.floor((z + 9) / 0.17);
+      return (z + 9) / 0.17 % 1 < 0.07 || (x + 9 + row * 0.41) / 0.95 % 1 < 0.012 ? P.seam : hash(row, Math.floor((x + 9 + row * 0.41) / 0.95)) > 0.5 ? P.floor : P.floorB;
+    },
+    wood: (x, y, z) => noise(x * 4 + z * 3, y * 16) > 0.55 ? P.woodB : P.wood,
+    cork: (x, y) => [P.corkB, P.cork, P.cork, P.corkC][Math.floor(hash(Math.floor(x * 60), Math.floor(y * 60)) * 4)],
+    rug: (x, y, z) => (z + 9) / 0.12 % 1 < 0.5 ? P.rug : P.rugB,
+    ...Object.fromEntries(PLAIN.map((name) => [name, () => P[name]]))
+  };
+  const framed = ({ x0, x1, y0, y1 }, inside, edge) => {
+    box2(x0, x1, y0, y1, 4e-3, 0.012, inside);
+    part();
+    box2(x0 - edge, x1 + edge, y1, y1 + edge, 0, 0.022, "wood");
+    box2(x0 - edge, x1 + edge, y0 - edge, y0, 0, 0.022, "wood");
+    box2(x0 - edge, x0, y0, y1, 0, 0.022, "wood");
+    box2(x1, x1 + edge, y0, y1, 0, 0.022, "wood");
+  };
+  const build = () => {
+    part();
+    quad([-2, 0, 3], [2, 0, 3], [2, 0, 0], [-2, 0, 0], "floor");
+    part();
+    quad([-2, 0, 0], [2, 0, 0], [2, 3, 0], [-2, 3, 0], "wall");
+    box2(-2, 2, 0.62, 0.65, 0, 7e-3, "rail");
+    box2(-2, 2, 0, 0.07, 0, 0.025, "woodD");
+    framed(CLIMBS_FRAME, "mount", 0.045);
+    framed(CLIMBS_BOARD, "cork", 0.04);
+    box2(-0.75, 0.42, 2e-3, 0.014, 0.16, 0.7, "rug");
+    const [x, z] = [-1.02, 0.42];
+    for (const [a, b] of [[-0.2, 0.12], [0.2, 0.12], [0.02, -0.2]]) beam([x + a, 0, z + b], [x, 0.62, z], 0.013, "black", 0.017);
+    beam([x, 0.6, z], [x, 0.7, z], 0.022, "steel");
+    box2(x - 0.115, x + 0.115, 0.7, 0.86, z - 0.05, z + 0.05, "black");
+    box2(x - 0.115, x + 0.115, 0.735, 0.755, z - 0.052, z + 0.052, "red");
+    box2(x - 0.045, x + 0.045, 0.86, 0.895, z - 0.035, z + 0.035, "black");
+    box2(x + 0.065, x + 0.1, 0.86, 0.875, z - 0.02, z + 0.02, "red");
+    beam([x, 0.78, z + 0.05], [x, 0.78, z + 0.12], 0.052, "steel");
+    for (const [r, mat] of [[0.052, "steel"], [0.036, "blue"]]) {
+      const rim = (n) => [x + Math.cos(n / 12 * 2 * Math.PI) * r, 0.78 + Math.sin(n / 12 * 2 * Math.PI) * r, z + (mat === "blue" ? 0.124 : 0.121)];
+      part();
+      for (let n = 0; n < 12; n++) tri([x, 0.78, rim(0)[2]], rim(n), rim(n + 1), mat);
+    }
+    box2(0.28, 1.3, 0.3, 0.35, 0.05, 0.38, "wood");
+    for (const at of [0.33, 1.19]) box2(at, at + 0.06, 0, 0.3, 0.09, 0.34, "woodD");
+    ropePile(kit, [0.53, 0.35, 0.22], 0.14, 5, "pink", "cream");
+    box2(0.76, 1, 0.35, 0.47, 0.12, 0.32, "blue");
+    for (let i = 0; i < 4; i++) box2(0.78, 0.98, 0.47, 0.5 + 0.012 * (i % 2), 0.14 + i * 0.045, 0.15 + i * 0.045, "cream");
+    rock(kit, [1.14, 0.44, 0.22], [0.13, 0.1, 0.12], 5, "gold", 0.03);
+  };
+  const lamps = [
+    { p: [-0.5, 2.9, 2.7], aim: [0.05, 0.9, 0.2], power: 1.1, inner: 0.7, outer: 1.9, falloff: 0.07, color: [1, 0.92, 0.8] }
+  ];
+  const climber = stageClimber({ at: project([CLIMBS_PLACE[0], 0.014, CLIMBS_PLACE[2]]), scale: CAM.f / (CAM.z - CLIMBS_PLACE[2]) });
+  let shown = false;
+  const paper = P.mount.map((v) => Math.min(1, v * 1.02));
+  const animate = (f, T, t, wind, show) => {
+    if (!show) return;
+    const { x0, x1, y0, y1 } = CLIMBS_FRAME;
+    const [mx, my] = project([(x0 + x1) / 2, (y0 + y1) / 2, 0.02]).map(Math.round);
+    if (show.framed) {
+      const { w, h } = show.framed;
+      const [left, top] = [mx - (w >> 1), my - (h >> 1)];
+      drawPatch(f, left - 1, top - 1, w + 2, h + 2, SHADE, 0.55);
+      drawPicture(f, show.framed, left, top);
+    } else drawIcon(f, "wall", mx - 18, my - 18, 3, P.cork, P.wood);
+    PIN_SLOTS.forEach(({ x, y, w, h }, n) => {
+      const pin = show.pins[n];
+      if (!pin) return;
+      drawPatch(f, x + 2, y + 3, w, h, SHADE, 0.32);
+      drawPatch(f, x, y, w, h, paper);
+      if (pin.picture) drawPicture(f, pin.picture, x + 3, y + 3);
+      drawTiny(f, pin.label, x + w / 2, y + h - 7, SHADE);
+      drawPatch(f, x + (w >> 1) - 1, y - 2, 3, 3, hexColor(pin.color));
+      f.pixel(x + (w >> 1) - 1, y - 2, [1, 1, 1], 0.6);
+    });
+    if (shown) climber(f, show, t, wind);
+    shown = true;
+  };
+  return { ...{ materials, build, animate, lamps }, timeOfDay: roomTime, skyFill: 0.2, bounce: 0, shades: 90, lightSteps: 26 };
+};
 const ROOMS = {
+  climbs: pageRoom("climbs", "#8a5a48", 248, { y: 1.25, z: 5.2, f: 430, horizon: 110 }, createPhotoCorner),
   quests: pageRoom("quests", "#4a2c2a", 226, { y: 1.25, z: 5, f: 460, horizon: 143 }, createQuestHall),
   stats: pageRoom("stats", "#4a2c34", 236, { y: 1.25, z: 5.4, f: 420, horizon: 122 }, createTrophyHall),
   timer: pageRoom("timer", "#433d60", 236, { y: 1.3, z: 5.2, f: 430, horizon: 104 }, createCellar),
@@ -19171,7 +19293,7 @@ function WallThumb({ wall }) {
     )
   );
 }
-function GymWalls({ data, persist, atGym, onCover }) {
+function GymWalls({ data, persist, atGym, onCover, onWalls, opener }) {
   const [walls, setWalls] = useState(null);
   const [scanning, setScanning] = useState(null);
   const [shown, setShown] = useState(null);
@@ -19194,6 +19316,9 @@ function GymWalls({ data, persist, atGym, onCover }) {
   };
   const ends = new Map((walls || []).map((w) => [w, endOf(w, walls)]));
   const current = (walls || []).filter((w) => !ends.get(w) && (!atGym || w.picture));
+  const [first] = current;
+  useEffect(() => onWalls?.(first), [first, onWalls]);
+  if (opener) opener.current = (wall) => setShown({ wall });
   const past2 = atGym ? [] : (walls || []).filter((w) => ends.get(w));
   if (atGym && !current.length) return null;
   const row = (wall) => {
@@ -20048,7 +20173,7 @@ const cardShelf = (() => {
   const run = databaseOf("crimp-quest-cards", ["cards", "photos"]);
   const put = (cards, photos, { photo: photo2, ...card }) => {
     cards.put(card);
-    if (photo2) photos.put({ id: card.id, ...photo2 });
+    if (photo2) photos.put({ ...photo2, id: card.id });
   };
   const list = async () => (await run("readonly", (cards) => cards.getAll())).sort(newestFirst);
   const photo = (id) => run("readonly", (_, photos) => photos.get(id));
@@ -20338,7 +20463,7 @@ const CardThumb = ({ card, side = 72 }) => {
   return url ? /* @__PURE__ */ React.createElement("img", { src: url, alt: "", style: box2 }) : /* @__PURE__ */ React.createElement("span", { style: box2 });
 };
 const NEWEST_CARDS = 4;
-function BoulderCards({ data, persist, onCover }) {
+function BoulderCards({ data, persist, onCover, onCards, opener }) {
   const [cards, setCards] = useState([]);
   const [canStore, setCanStore] = useState(true);
   const [isListed, setIsListed] = useState(false);
@@ -20385,6 +20510,8 @@ function BoulderCards({ data, persist, onCover }) {
     cardShelf.put(next).catch(() => {
     });
   };
+  useEffect(() => onCards?.(cards), [cards, onCards]);
+  if (opener) opener.current = open;
   const pick = () => input.current.click();
   const newest = cards.filter((c) => !c.boulders[0].gone).slice(0, NEWEST_CARDS);
   const problem = error && /* @__PURE__ */ React.createElement(Note, { color: C.red }, error);
@@ -20461,9 +20588,99 @@ function BoulderCards({ data, persist, onCover }) {
     }
   ));
 }
+const useSmallPictures = (files, [w, h], isSquare) => {
+  const [made, setMade] = useState(() => /* @__PURE__ */ new Map());
+  useEffect(() => {
+    let isOn = true;
+    for (const file of files) {
+      if (!file || made.has(file)) continue;
+      canvasFrom(file).then((photo) => {
+        const k = Math[isSquare ? "max" : "min"](w / photo.width, h / photo.height);
+        const size = [Math.min(w, Math.round(photo.width * k)), Math.min(h, Math.round(photo.height * k))];
+        const [wide, high] = [photo.width * k, photo.height * k];
+        const small = drawnOn(...size, (g) => {
+          g.imageSmoothingQuality = "high";
+          g.drawImage(photo, (size[0] - wide) / 2, (size[1] - high) / 2, wide, high);
+        });
+        const { data } = small.getContext("2d").getImageData(0, 0, ...size);
+        if (isOn) setMade((now) => new Map(now).set(file, { w: size[0], h: size[1], data }));
+      }).catch(() => {
+      });
+    }
+    return () => {
+      isOn = false;
+    };
+  }, files);
+  return files.map((file) => made.get(file));
+};
+function ClimbsTab({ data, persist }) {
+  const [isWallOpen, setIsWallOpen] = useState(false);
+  const [isCardOpen, setIsCardOpen] = useState(false);
+  const [wall, setWall] = useState(null);
+  const [cards, setCards] = useState([]);
+  const openWall = useRef(null);
+  const openCard = useRef(null);
+  const { show, tapClimber } = useClimber(data, { cups: NO_CUPS });
+  const tries = useMemo(() => triesByClimb(data), [data]);
+  const pinned = cards.filter((c) => !c.boulders[0].gone).slice(0, PIN_SLOTS.length);
+  const [framed] = useSmallPictures([wall?.picture?.image], FRAMED);
+  const pictures = useSmallPictures(
+    PIN_SLOTS.map((_, n) => pinned[n]?.thumb),
+    [PINNED, PINNED],
+    true
+  );
+  show.framed = framed;
+  show.pins = pinned.map(({ boulders: [b] }, n) => ({
+    picture: pictures[n],
+    label: `V${b.grade}`,
+    color: climbState(b, tries.get(b.id)).color
+  }));
+  const { view, grid } = ROOMS.climbs;
+  const [standX, standY] = viewPixel(view, CLIMBS_PLACE);
+  const corner = (x, y) => viewPixel(view, [x, y, 0.02]);
+  const { x0, x1, y0, y1 } = CLIMBS_FRAME;
+  return /* @__PURE__ */ React.createElement(
+    Page,
+    {
+      def: ROOMS.climbs,
+      show,
+      idle: isWallOpen || isCardOpen,
+      spots: /* @__PURE__ */ React.createElement(React.Fragment, null, wall && /* @__PURE__ */ React.createElement(
+        SceneSpot,
+        {
+          grid,
+          label: wall.name,
+          box: [...corner(x0, y1), ...corner(x1, y0)],
+          onTap: () => openWall.current(wall)
+        }
+      ), pinned.map((c, n) => {
+        const { x, y, w, h } = PIN_SLOTS[n];
+        return /* @__PURE__ */ React.createElement(
+          SceneSpot,
+          {
+            key: c.id,
+            grid,
+            label: `Pinned: ${c.boulders[0].name}`,
+            box: [x, y, x + w, y + h],
+            onTap: () => openCard.current(c.id)
+          }
+        );
+      }), /* @__PURE__ */ React.createElement(
+        SceneSpot,
+        {
+          grid,
+          label: "Your climber",
+          box: [standX - 24, standY - 152, standX + 24, standY + 4],
+          onTap: tapClimber
+        }
+      ))
+    },
+    /* @__PURE__ */ React.createElement(BoulderCards, { data, persist, onCover: setIsCardOpen, onCards: setCards, opener: openCard }),
+    /* @__PURE__ */ React.createElement(GymWalls, { data, persist, onCover: setIsWallOpen, onWalls: setWall, opener: openWall })
+  );
+}
 function WallTab({ data, persist, trainingLevel }) {
   const [editing, setEditing] = useState(false);
-  const [covered, setCovered] = useState(false);
   const [preview, setPreview] = useState(null);
   const isUnlocked = (key) => trainingLevel >= WALL_DEFS[key].unlockLevel || (data.openWalls || []).includes(key);
   const ownWall = data.activeWall in WALL_DEFS && isUnlocked(data.activeWall) ? data.activeWall : "backyard";
@@ -20484,7 +20701,7 @@ function WallTab({ data, persist, trainingLevel }) {
       Page,
       {
         def: wallDef,
-        idle: editing || covered,
+        idle: editing,
         renders,
         below: true,
         overlap: 0,
@@ -20537,8 +20754,6 @@ function WallTab({ data, persist, trainingLevel }) {
         },
         locked ? `Reach Training Level ${wallDef.unlockLevel} to climb on this wall.` : waiting ? `${waiting} hold${waiting === 1 ? "" : "s"} waiting to go up.` : "No holds waiting. Open chests or visit the shop for more."
       )),
-      /* @__PURE__ */ React.createElement(GymWalls, { data, persist, onCover: setCovered }),
-      /* @__PURE__ */ React.createElement(BoulderCards, { data, persist, onCover: setCovered }),
       editing && /* @__PURE__ */ React.createElement(WallEditor, { data, persist, def: wallDef, onClose: () => setEditing(false) })
     )
   );
@@ -22006,6 +22221,7 @@ const MENU_ICONS = {
   body: ["............", "............", "..ww....ww..", ".waw....waw.", ".waw....waw.", ".wawwwwwwaw.", ".wawwwwwwaw.", ".waw....waw.", ".waw....waw.", "..ww....ww..", "............", "............"],
   boss: ["............", "..wwwwwwww..", ".wwwwwwwwww.", ".waawwwwaaw.", ".waaawwaaaw.", ".waawwwwaaw.", ".wwwwaawwww.", "..wwwwwwww..", "...ww..ww...", "...wwwwww...", "...w.ww.w...", "............"],
   send: ["............", "..w.........", "..waaaaaaa..", "..waaaaaaaa.", "..waaaaaaa..", "..waaaaaa...", "..w.........", "..w.........", "..w.........", "..w.........", ".www........", "............"],
+  climbs: ["............", "......aaa...", "......aaaa..", "......w.....", ".....www....", ".....wwww...", "...w.www.w..", "..www.w.www.", "..wwwwwwwww.", ".wwwwwwwwwww", "wwwwwwwwwwww", "............"],
   wall: ["............", ".wwwwwwwwww.", ".w..a.....w.", ".w.aa..aa.w.", ".w.....aa.w.", ".w..a.....w.", ".w.aaa..a.w.", ".w..a...a.w.", ".w.....aa.w.", ".wwwwwwwwww.", "..w......w..", "..w......w.."],
   shop: ["............", ".aaaaaaaaaa.", ".awaawaawaa.", ".awaawaawaa.", "..w......w..", "..w.aa...w..", "..w.aa.wwww.", "..w....waaw.", "..w....waaw.", "..w....wwww.", ".wwwwwwwwww.", "............"],
   timer: ["....wwww....", ".....ww.....", "...wwwwww...", "..w......w..", ".w...a....w.", ".w...a....w.", ".w...a....w.", ".w...aaa..w.", ".w........w.", "..w......w..", "...wwwwww...", "............"],
@@ -22084,7 +22300,7 @@ function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) 
     },
     /* @__PURE__ */ React.createElement("span", { style: { width: 38, flexShrink: 0, background: "#4a4480", border: `2px solid ${C.cyan}`, padding: "2px 2px 0" } }, /* @__PURE__ */ React.createElement(HeadPicture, { look })),
     /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.bone), display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, data.profile.name || "CLIMBER"), /* @__PURE__ */ React.createElement("span", { style: { display: "flex", alignItems: "center", gap: 8, margin: "7px 0 0" } }, /* @__PURE__ */ React.createElement("span", { style: pixelFont(8, C.magenta) }, "LV ", trainingLevel), /* @__PURE__ */ React.createElement("span", { style: { flex: 1, height: 7, background: C.bgDeep, border: `1px solid ${C.panelHi}` } }, /* @__PURE__ */ React.createElement("span", { style: { display: "block", height: "100%", width: `${trainingPct * 100}%`, background: C.magenta } }))), title && /* @__PURE__ */ React.createElement("span", { style: { ...textFont(15, RARITY[title.rarity].color), display: "block", marginTop: 3, lineHeight: 1 } }, title.name))
-  ), /* @__PURE__ */ React.createElement("span", { style: { ...menuPanel, ...pixelFont(10, C.gold), display: "flex", alignItems: "center", gap: 6, padding: "0 10px" } }, /* @__PURE__ */ React.createElement(CoinIcon, null), " ", data.coins ?? 50), /* @__PURE__ */ React.createElement("button", { onClick: () => onGo("items"), title: "Settings", "aria-label": "Settings", style: { ...menuPanel, ...pixelFont(14, C.boneDim), width: 40, padding: 0, cursor: "pointer" } }, "\u2699")), /* @__PURE__ */ React.createElement("h1", { className: "cq-logo", style: { ...pixelFont(24, C.bone), textAlign: "center", margin: "22px 0 0", textShadow: `3px 3px 0 ${C.magenta}, 6px 6px 0 ${C.bgDeep}`, pointerEvents: "none" } }, "CRIMP QUEST")), /* @__PURE__ */ React.createElement("div", { className: "cq-from-below", style: { position: "absolute", left: 0, right: 0, bottom: 0, padding: "0 12px max(14px, env(safe-area-inset-bottom))", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 10 } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", pointerEvents: "none" } }, unlocked.length > 1 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { style: { pointerEvents: "auto" } }, arrow(-1, "Previous scene")), /* @__PURE__ */ React.createElement("span", { style: { pointerEvents: "auto" } }, arrow(1, "Next scene")))), err && /* @__PURE__ */ React.createElement("div", { style: { ...menuPanel, ...textFont(17, C.red), borderColor: C.red, padding: 10 } }, err), quests.week && /* @__PURE__ */ React.createElement("button", { onClick: () => onGo("quests"), style: { ...menuPanel, display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", cursor: "pointer", textAlign: "left" } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(8, C.green), whiteSpace: "nowrap" } }, "QUESTS ", quests.done.length, "/", quests.all.length), nextQuest && /* @__PURE__ */ React.createElement(MenuIcon, { name: nextQuest.skill, color: SKILLS[nextQuest.skill].color, size: 16 }), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(18, C.bone), flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1 } }, nextQuest ? nextQuest.name : "All done this week"), nextQuest && nextQuest.goal > 1 && /* @__PURE__ */ React.createElement("span", { style: pixelFont(8, C.gold) }, nextQuest.count, "/", nextQuest.goal)), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 7 } }, /* @__PURE__ */ React.createElement(
+  ), /* @__PURE__ */ React.createElement("span", { style: { ...menuPanel, ...pixelFont(10, C.gold), display: "flex", alignItems: "center", gap: 6, padding: "0 10px" } }, /* @__PURE__ */ React.createElement(CoinIcon, null), " ", data.coins ?? 50), /* @__PURE__ */ React.createElement("button", { onClick: () => onGo("items"), title: "Settings", "aria-label": "Settings", style: { ...menuPanel, ...pixelFont(14, C.boneDim), width: 40, padding: 0, cursor: "pointer" } }, "\u2699")), /* @__PURE__ */ React.createElement("h1", { className: "cq-logo", style: { ...pixelFont(24, C.bone), textAlign: "center", margin: "22px 0 0", textShadow: `3px 3px 0 ${C.magenta}, 6px 6px 0 ${C.bgDeep}`, pointerEvents: "none" } }, "CRIMP QUEST")), /* @__PURE__ */ React.createElement("div", { className: "cq-from-below", style: { position: "absolute", left: 0, right: 0, bottom: 0, padding: "0 12px max(14px, env(safe-area-inset-bottom))", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 10 } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", pointerEvents: "none" } }, unlocked.length > 1 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { style: { pointerEvents: "auto" } }, arrow(-1, "Previous scene")), /* @__PURE__ */ React.createElement("span", { style: { pointerEvents: "auto" } }, arrow(1, "Next scene")))), err && /* @__PURE__ */ React.createElement("div", { style: { ...menuPanel, ...textFont(17, C.red), borderColor: C.red, padding: 10 } }, err), quests.week && /* @__PURE__ */ React.createElement("button", { onClick: () => onGo("quests"), style: { ...menuPanel, display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", cursor: "pointer", textAlign: "left" } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(8, C.green), whiteSpace: "nowrap" } }, "QUESTS ", quests.done.length, "/", quests.all.length), nextQuest && /* @__PURE__ */ React.createElement(MenuIcon, { name: nextQuest.skill, color: SKILLS[nextQuest.skill].color, size: 16 }), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(18, C.bone), flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1 } }, nextQuest ? nextQuest.name : "All done this week"), nextQuest && nextQuest.goal > 1 && /* @__PURE__ */ React.createElement("span", { style: pixelFont(8, C.gold) }, nextQuest.count, "/", nextQuest.goal)), /* @__PURE__ */ React.createElement(
     "button",
     {
       className: "cq-btn",
@@ -22092,15 +22308,20 @@ function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) 
       style: { ...pixelFont(13, C.bgDeep), padding: "17px 6px 15px", background: C.magenta, border: "none", borderTop: "4px solid #ff86ae", borderBottom: "4px solid #a81f51", cursor: "pointer" }
     },
     data.gymSession ? "KEEP CLIMBING" : "GYM SESSION"
-  ), /* @__PURE__ */ React.createElement(
+  ), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 7, marginTop: -3 } }, [
+    ["climbs", "MY CLIMBS", C.cyan],
+    ["log", "LOG", C.gold]
+  ].map(([id, label2, color]) => /* @__PURE__ */ React.createElement(
     "button",
     {
+      key: id,
       className: "cq-btn",
-      onClick: () => onGo("log"),
-      style: { ...pixelFont(13, C.bone), padding: "17px 18px 15px", background: C.panelHi, border: "none", borderTop: "4px solid #4a4080", borderBottom: `4px solid ${C.bgDeep}`, cursor: "pointer" }
+      onClick: () => onGo(id),
+      style: { ...pixelFont(10, C.bone), display: "flex", alignItems: "center", justifyContent: "center", gap: 8, padding: "8px 4px 6px", background: C.panelHi, border: "none", borderTop: "4px solid #4a4080", borderBottom: `4px solid ${C.bgDeep}`, cursor: "pointer" }
     },
-    "LOG"
-  )), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: 5 } }, /* @__PURE__ */ React.createElement(MenuButton, { name: "wall", label: "WALL", color: C.cyan, badge: holdsWaiting, onClick: () => onGo("wall") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "shop", label: "SHOP", color: C.gold, onClick: () => onGo("shop") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "timer", label: "TIMER", color: C.magenta, onClick: () => onGo("timer") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "stretch", label: "STRETCH", color: C.violet, onClick: () => onGo("stretch") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "stats", label: "STATS", color: C.gold, onClick: () => onGo("stats") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "charts", label: "CHART", color: C.green, onClick: () => onGo("charts") })))));
+    /* @__PURE__ */ React.createElement(MenuIcon, { name: id, color, size: 24 }),
+    label2
+  ))), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: 5 } }, /* @__PURE__ */ React.createElement(MenuButton, { name: "wall", label: "WALL", color: C.cyan, badge: holdsWaiting, onClick: () => onGo("wall") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "shop", label: "SHOP", color: C.gold, onClick: () => onGo("shop") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "timer", label: "TIMER", color: C.magenta, onClick: () => onGo("timer") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "stretch", label: "STRETCH", color: C.violet, onClick: () => onGo("stretch") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "stats", label: "STATS", color: C.gold, onClick: () => onGo("stats") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "charts", label: "CHART", color: C.green, onClick: () => onGo("charts") })))));
 }
 const QUEST_JINGLE = [659.25, 783.99, 1046.5];
 const StepBar = ({ count, goal, color, height = 10 }) => /* @__PURE__ */ React.createElement("span", { role: "img", "aria-label": `${count} of ${goal}`, style: { display: "flex", gap: 2, flex: 1 } }, Array.from({ length: goal }, (_, i) => /* @__PURE__ */ React.createElement("span", { key: i, style: { flex: 1, height, background: i < count ? color : C.bgDeep, boxShadow: i < count ? "inset 0 -3px 0 rgba(0,0,0,0.35)" : "none" } })));
