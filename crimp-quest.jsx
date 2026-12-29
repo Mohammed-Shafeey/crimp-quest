@@ -13976,14 +13976,14 @@ const FOREARM = 0.255; // to the middle of the hand
 /* A pose is { hips, lean, bend, head: [nod, turn], legs, arms }, right side
    first. Angles are in radians: `lean` tips the hips forward, `bend` the chest
    on top of that. A leg is { ankle, knee, toes, sole }, an arm { hand, elbow }:
-   a place, and the directions the joint and the foot point in. `mirror` swaps
-   left and right. */
+   a place, and the directions the joint and the foot point in. With a head this
+   big, arms don't reach past it: `reach` makes them that much longer. */
 const mirrored = ([x, y, z]) => [-x, y, z];
 const mirrorPose = (pose) => {
   const swap = (limbs) => [...limbs].reverse().map((limb) => Object.fromEntries(Object.entries(limb).map(([k, v]) => [k, mirrored(v)])));
   return { ...pose, legs: swap(pose.legs), arms: swap(pose.arms), head: [pose.head[0], -pose.head[1]] };
 };
-const bentClimber = (look, { hips, lean, bend, head, legs, arms }) => {
+const bentClimber = (look, { hips, lean, bend, head, legs, arms, reach = 1 }) => {
   const { skin, top, topColor, bottomColor, hair, coverColor } = look;
   const shorts = look.bottom === "shorts";
   const groups = [];
@@ -14036,7 +14036,7 @@ const bentClimber = (look, { hips, lean, bend, head, legs, arms }) => {
   arms.forEach(({ hand: goal, elbow: toward }, i) => {
     const s = i ? 1 : -1;
     const shoulder = outOf(chest, [s * 0.2, onChest(SHOULDER - 0.06), 0]);
-    const [elbow, hand] = bendLimb(shoulder, goal, UPPER_ARM, FOREARM, toward);
+    const [elbow, hand] = bendLimb(shoulder, goal, UPPER_ARM * reach, FOREARM * reach, toward);
     const wrist = goAlong(hand, sub(elbow, hand), 0.045);
     const long = top === "long" || top === "hoodie";
     const parts = [
@@ -14113,13 +14113,13 @@ const STRETCH_POSES = {
     deeper: { bend: -0.17, arms: [-1, 1].map((s) => ({ hand: [s * 0.42, 0.69, -0.32], elbow: [s, 0, -0.4] })), stick: [[-0.68, 0.69, -0.33], [0.68, 0.69, -0.33]] },
   },
   lats: {
-    shift: [0.16, 0],
-    view: [-1.05, -0.2],
-    ...{ hips: [0, 0.53, -0.12], lean: 1.05, bend: 0.12, head: [0.1, 0] },
+    shift: [0.3, 0],
+    view: [-1.2, -0.24],
+    ...{ hips: [0, 0.53, -0.1], lean: 1.29, bend: 0.17, head: [-0.04, 0], reach: 1.62 },
     legs: [-1, 1].map((s) => ({ ankle: [s * 0.12, 0.15, 0], knee: [0, 0, 1], toes: [s * 0.2, 0, 1], sole: [0, -1, 0] })),
-    arms: [-1, 1].map((s) => ({ hand: [s * 0.03, 1.12 + s * 0.045, 0.55], elbow: [s, 0.4, 0] })),
-    stick: [[0, 0, 0.68], [0, 1.24, 0.55]],
-    deeper: { hips: [0, 0.52, -0.16], lean: 1.17, bend: 0.18 },
+    arms: [-1, 1].map((s) => ({ hand: [s * 0.04, 0.92 + s * 0.05, 0.93], elbow: [s, 0.5, 0] })),
+    stick: [[0, 0, 0.98], [0, 1.16, 0.93]],
+    deeper: { hips: [0, 0.515, -0.15], lean: 1.37, bend: 0.23, head: [-0.1, 0] },
   },
   angels: {
     view: [-0.06, -0.16],
