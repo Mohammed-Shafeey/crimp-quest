@@ -26445,6 +26445,61 @@ const WORKOUT_ICONS = [
   "stats",
 ];
 /* Changing a session, or making one. */
+/* When every block starts, counted from the beginning. */
+const blockStarts = (blocks) => {
+  let at = 0;
+  return blocks.map((b) => {
+    const start = at;
+    at += blockMinutes(b);
+    return `${Math.floor(start / 60)}:${String(start % 60).padStart(2, "0")}`;
+  });
+};
+/* Warming up, cooling down and stretching are low hills next to the real work. */
+const isGentle = (b) => b.kind === "stretch" || /WARM|COOL/i.test(blockName(b));
+/* How a session's time is spent, from left to right. */
+const SessionBar = ({ blocks }) => (
+  <div aria-hidden="true" style={{ display: "flex", alignItems: "flex-end", gap: 2, height: 24, marginBottom: 10 }}>
+    {blocks.map((b) => (
+      <span
+        key={b.id}
+        style={{
+          flex: Math.max(3, blockMinutes(b)),
+          height: isGentle(b) ? 9 : 24,
+          background: blockIcon(b).color,
+          opacity: isGentle(b) ? 0.6 : 1,
+        }}
+      />
+    ))}
+  </div>
+);
+/* The line down the side of a session: when a block starts, and a knot on the line. */
+const RailMark = ({ time, color, isFirst, isLast, knot, width = 54 }) => (
+  <span aria-hidden="true" style={{ position: "relative", flexShrink: 0, width, alignSelf: "stretch" }}>
+    <span
+      style={{
+        position: "absolute",
+        right: 9,
+        width: 4,
+        top: isFirst ? knot : 0,
+        bottom: isLast ? `calc(100% - ${knot}px)` : 0,
+        background: "#4b3f8a",
+      }}
+    />
+    <span
+      style={{
+        position: "absolute",
+        right: 5,
+        top: knot - 6,
+        width: 12,
+        height: 12,
+        background: color,
+        boxShadow: `0 0 0 2px ${C.panel}`,
+      }}
+    />
+    <span style={{ ...textFont(16, C.boneDim), position: "absolute", left: 0, top: knot - 8, lineHeight: 1 }}>{time}</span>
+  </span>
+);
+
 function WorkoutEditor({ data, workout, isNew, onSave, onDelete, onReset, onClose }) {
   const [draft, setDraft] = useState(workout);
   const [open, setOpen] = useState(null); // the block being changed
@@ -26455,6 +26510,7 @@ function WorkoutEditor({ data, workout, isNew, onSave, onDelete, onReset, onClos
     setDraft((prev) => ({ ...prev, ...next }));
   };
   const { blocks } = draft;
+  const starts = blockStarts(blocks);
   const setBlocks = (next) => change({ blocks: next });
   const move = (n, by) => {
     const next = [...blocks];
@@ -26564,61 +26620,60 @@ function WorkoutEditor({ data, workout, isNew, onSave, onDelete, onReset, onClos
           <span style={pixelFont(9, draft.color)}>BLOCKS</span>
           <span style={textFont(17, C.boneDim)}>about {minutesOfBlocks(blocks)} min</span>
         </div>
+        <SessionBar blocks={blocks} />
         {blocks.map((b, n) => {
           const { icon, color } = blockIcon(b);
           const isOpen = open === b.id;
           return (
-            <div
-              key={b.id}
-              data-block={b.kind}
-              data-id={b.id}
-              style={{ background: C.panel, borderLeft: `5px solid ${color}`, marginBottom: 6 }}
-            >
-              <div style={{ display: "flex", alignItems: "center" }}>
-                <button
-                  onClick={() => setOpen(isOpen ? null : b.id)}
-                  aria-expanded={isOpen}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 10,
-                    flex: 1,
-                    minWidth: 0,
-                    padding: "10px 0 10px 10px",
-                    background: "transparent",
-                    border: "none",
-                    cursor: "pointer",
-                    textAlign: "left",
-                  }}
-                >
-                  <MenuIcon name={icon} color={color} size={20} />
-                  <span style={{ flex: 1, minWidth: 0 }}>
-                    <span style={{ ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 }}>{blockName(b)}</span>
-                    <span style={{ ...textFont(16, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 3 }}>
-                      {blockWords(b)}
+            <div key={b.id} style={{ display: "flex" }}>
+              <RailMark time={starts[n]} color={color} isFirst={n === 0} isLast={n === blocks.length - 1} knot={26} />
+              <div data-block={b.kind} data-id={b.id} style={{ flex: 1, minWidth: 0, background: C.panel, marginBottom: 6 }}>
+                <div style={{ display: "flex", alignItems: "center" }}>
+                  <button
+                    onClick={() => setOpen(isOpen ? null : b.id)}
+                    aria-expanded={isOpen}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 10,
+                      flex: 1,
+                      minWidth: 0,
+                      padding: "10px 0 10px 10px",
+                      background: "transparent",
+                      border: "none",
+                      cursor: "pointer",
+                      textAlign: "left",
+                    }}
+                  >
+                    <MenuIcon name={icon} color={color} size={20} />
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <span style={{ ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 }}>{blockName(b)}</span>
+                      <span style={{ ...textFont(16, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 3 }}>
+                        {blockWords(b)}
+                      </span>
                     </span>
-                  </span>
-                </button>
-                {small("▲", `Move up: ${blockName(b)}`, () => move(n, -1), n === 0)}
-                {small("▼", `Move down: ${blockName(b)}`, () => move(n, 1), n === blocks.length - 1)}
-              </div>
-              {isOpen && (
-                <div style={{ padding: "6px 12px 12px" }}>
-                  <BlockFields block={b} onChange={(next) => setBlocks(blocks.map((o) => (o === b ? next : o)))} />
-                  <div style={{ display: "flex", justifyContent: "space-between", marginTop: 4 }}>
-                    <Btn
-                      onClick={() => setBlocks([...blocks.slice(0, n + 1), { ...b, id: uid() }, ...blocks.slice(n + 1)])}
-                      color={C.panelHi}
-                      small
-                    >
-                      Copy
-                    </Btn>
-                    <Btn onClick={() => setBlocks(blocks.filter((o) => o !== b))} color={C.red} small>
-                      Take out
-                    </Btn>
-                  </div>
+                  </button>
+                  {small("▲", `Move up: ${blockName(b)}`, () => move(n, -1), n === 0)}
+                  {small("▼", `Move down: ${blockName(b)}`, () => move(n, 1), n === blocks.length - 1)}
                 </div>
-              )}
+                {isOpen && (
+                  <div style={{ padding: "6px 12px 12px" }}>
+                    <BlockFields block={b} onChange={(next) => setBlocks(blocks.map((o) => (o === b ? next : o)))} />
+                    <div style={{ display: "flex", justifyContent: "space-between", marginTop: 4 }}>
+                      <Btn
+                        onClick={() => setBlocks([...blocks.slice(0, n + 1), { ...b, id: uid() }, ...blocks.slice(n + 1)])}
+                        color={C.panelHi}
+                        small
+                      >
+                        Copy
+                      </Btn>
+                      <Btn onClick={() => setBlocks(blocks.filter((o) => o !== b))} color={C.red} small>
+                        Take out
+                      </Btn>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           );
         })}
@@ -26743,6 +26798,7 @@ function WorkoutPicker({ data, persist, onStretch }) {
   const week = slot && !slot.done ? slot.week : null;
   const isEasy = !!week && week.kind === EASY_WEEK && !isTestDay(workout);
   const blocks = workout ? withAims(data, blocksInWeek(workout, week, isShort), isEasy) : [];
+  const starts = blockStarts(blocks);
   const { show } = useGymHall(data, workout ? zoneOf(workout) : GYM_ZONES[0], false);
   const pick = ({ id }, key) => {
     playTone(392);
@@ -26863,21 +26919,32 @@ function WorkoutPicker({ data, persist, onStretch }) {
               />
             )}
           </div>
-          <div style={{ marginTop: 12 }}>
-            {blocks.map((b) => (
-              <div
-                key={b.id}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  gap: 10,
-                  padding: "4px 0",
-                  borderTop: `1px solid ${C.panelHi}`,
-                  ...textFont(18, C.bone),
-                }}
-              >
-                <span>{blockName(b)}</span>
-                <span style={{ color: C.boneDim, textAlign: "right" }}>{blockWords(b)}</span>
+          <div style={{ marginTop: 14 }}>
+            <SessionBar blocks={blocks} />
+            {blocks.map((b, n) => (
+              <div key={b.id} style={{ display: "flex" }}>
+                <RailMark
+                  time={starts[n]}
+                  color={blockIcon(b).color}
+                  isFirst={n === 0}
+                  isLast={n === blocks.length - 1}
+                  knot={15}
+                />
+                <div
+                  style={{
+                    ...textFont(18, C.bone),
+                    flex: 1,
+                    minWidth: 0,
+                    display: "flex",
+                    flexWrap: "wrap",
+                    justifyContent: "space-between",
+                    gap: "0 10px",
+                    padding: "4px 0",
+                  }}
+                >
+                  <span>{blockName(b)}</span>
+                  <span style={{ color: C.boneDim }}>{blockWords(b)}</span>
+                </div>
               </div>
             ))}
           </div>
@@ -27037,7 +27104,10 @@ const WeekStrip = ({ slots, sunday, picked, onPick }) => (
 
 /* Another day for a session, with what that means for the ones around it. */
 function MoveScreen({ data, slot, persist, onClose }) {
-  const days = WEEKDAYS.map((_, i) => addDays(slot.week.sunday, i)).filter((date) => date >= today());
+  const now = today();
+  const week = WEEKDAYS.map((_, i) => addDays(slot.week.sunday, i));
+  const days = week.filter((date) => date >= now);
+  const others = slotsOf(data, slot.week.sunday).filter((s) => s.key !== slot.key && !s.isOff);
   const looks = days.map((date) => ({ date, ...dayFor(data, slot, date) }));
   const best = looks.filter((l) => l.date !== slot.date && l.score === 2)[0];
   const along = slot.isOff ? null : restMoved(data, slot);
@@ -27056,42 +27126,45 @@ function MoveScreen({ data, slot, persist, onClose }) {
       }
     >
       <Sheet>
-        <Note>Pick a day in the same week. Hard sessions work best with a day off in between.</Note>
-        {looks.map((look) => {
-          const isNow = look.date === slot.date && !slot.isOff;
+        <Note>Pick a new day. Hard sessions work best with a day off in between.</Note>
+        {week.map((date, i) => {
+          const look = looks.find((l) => l.date === date);
+          const isNow = date === slot.date && !slot.isOff;
+          const there = isNow ? slot : others.find((s) => (s.done ? s.done.date : s.date) === date);
+          const color = look ? [C.red, C.gold, C.green][look.score] : C.panelHi;
           return (
-            <button
-              key={look.date}
-              className="cq-btn"
-              onClick={() => put([{ ...slot, to: look.date }])}
-              style={{
-                ...{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 12,
-                  width: "100%",
-                  marginBottom: 6,
-                  padding: 12,
-                  textAlign: "left",
-                  cursor: "pointer",
-                },
-                ...{
+            <div key={date} style={{ display: "flex", opacity: look ? 1 : 0.5 }}>
+              <RailMark
+                width={66}
+                time={dayMonth(date).toLowerCase()}
+                color={color}
+                isFirst={i === 0}
+                isLast={i === 6}
+                knot={26}
+              />
+              <button
+                className="cq-btn"
+                disabled={!look}
+                onClick={() => put([{ ...slot, to: date }])}
+                style={{
+                  ...{ display: "flex", alignItems: "center", gap: 12, flex: 1, minWidth: 0, minHeight: 52, marginBottom: 6 },
+                  ...{ padding: "8px 12px", textAlign: "left", cursor: look ? "pointer" : "default" },
                   background: isNow ? C.panelHi : C.panel,
-                  border: "none",
-                  borderLeft: `5px solid ${[C.red, C.gold, C.green][look.score]}`,
-                },
-              }}
-            >
-              <span style={{ flex: 1, minWidth: 0 }}>
-                <span style={{ ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 }}>
-                  {dayName(look.date).toUpperCase()} {dayMonth(look.date)}
+                  border: `2px solid ${isNow ? slot.workout.color : "transparent"}`,
+                }}
+              >
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span style={{ ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 }}>
+                    {dayName(date).toUpperCase()}
+                  </span>
+                  <span style={{ ...textFont(17, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 3 }}>
+                    {isNow ? "Planned here now" : look ? look.text : there?.done ? `${there.workout.name}, done` : "Over"}
+                  </span>
                 </span>
-                <span style={{ ...textFont(17, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 4 }}>{look.text}</span>
-              </span>
-              <span style={{ ...pixelFont(8, isNow ? C.boneDim : C.green), whiteSpace: "nowrap" }}>
-                {isNow ? "PLANNED" : look === best ? "BEST" : ""}
-              </span>
-            </button>
+                {look && look === best && <span style={pixelFont(8, C.green)}>BEST</span>}
+                {there && <MenuIcon name={there.workout.icon} color={there.workout.color} size={22} />}
+              </button>
+            </div>
           );
         })}
         {along && (
@@ -27118,6 +27191,371 @@ function MoveScreen({ data, slot, persist, onClose }) {
   );
 }
 
+/* ---- the year as a mountain range ---- */
+/* Time goes from left to right, and the height is how hard a week is: every part climbs for three weeks and comes down in
+   the easy one. Where the climber stands is today, and a flag is a goal. */
+const RANGE_W = 180;
+const WEEK_HEIGHTS = [0.52, 0.74, 1, 0.3];
+const WEEK_OFF_HEIGHT = 0.12;
+const programSundays = (program) => {
+  const end = sundayOfWeek(program, program.focus.length * PART_WEEKS - 1);
+  const list = [];
+  for (let day = program.start; day <= end; day = addDays(day, 7)) list.push(day);
+  return list;
+};
+/* Where a day is on the way, from 0 to 1. */
+const alongProgram = (program, sundays, date) =>
+  date < program.start ? 0 : Math.min(1, daysBetween(program.start, date) / (sundays.length * 7));
+const partOfWeek = (program, sunday) =>
+  Math.floor(
+    (Math.round(daysBetween(program.start, sunday) / 7) - program.breaks.filter((b) => b >= program.start && b < sunday).length) /
+      PART_WEEKS
+  );
+const mountainRange = (program, sundays, tall) => {
+  const weeks = sundays.map((sunday) => {
+    const week = programWeek(program, sunday);
+    const part = Math.min(partOfWeek(program, sunday), program.focus.length - 1);
+    const grown = 0.72 + 0.28 * (program.focus.length > 1 ? part / (program.focus.length - 1) : 1);
+    return { part, top: week?.isBreak ? WEEK_OFF_HEIGHT : WEEK_HEIGHTS[week.kind] * grown, grown };
+  });
+  const columns = Array.from({ length: RANGE_W }, (_, x) => {
+    const at = ((x + 0.5) / RANGE_W) * weeks.length;
+    const week = weeks[Math.floor(at)];
+    const [a, b] = [Math.floor(at - 0.5), Math.ceil(at - 0.5)].map((i) => (i < 0 ? 0.1 : (weeks[i] || weeks.at(-1)).top));
+    const t = at - 0.5 - Math.floor(at - 0.5);
+    const top = lerp(a, b, t) * tall + (hash(x >> 1, 7) - 0.5) * tall * 0.07;
+    return { part: week.part, isDown: b < a, top: Math.max(2, Math.round(top)), snow: week.grown * 0.8 * tall };
+  });
+  return columns;
+};
+function YearRange({ program, goals = [], look, picked, height = 64 }) {
+  const canvasRef = useRef(null);
+  const sundays = programSundays(program);
+  const now = today();
+  const at = alongProgram(program, sundays, now);
+  const isOn = now >= program.start && at < 1;
+  const flags = goals
+    .filter((g) => g.by >= program.start && g.by <= addDays(sundays.at(-1), 6))
+    .map((g) => ({ x: alongProgram(program, sundays, g.by), color: GOAL_KINDS[g.kind].color }));
+  const tall = height - 20;
+  const columns = mountainRange(program, sundays, tall);
+  const key = JSON.stringify([columns, picked, flags, at, height]);
+  useEffect(() => {
+    const image = new ImageData(RANGE_W, height);
+    const put = (x, y, c) =>
+      x >= 0 && x < RANGE_W && y >= 0 && y < height && image.data.set([...c.map((v) => v * 255), 255], (y * RANGE_W + x) * 4);
+    const [night, dusk, white] = [C.bgDeep, "#33285f", C.bone].map(hexColor);
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < RANGE_W; x++) {
+        // the sky, dithered from night to dusk, and mountains far away
+        const t = (y / height) * 5;
+        const band = Math.floor(t) + (t % 1 > ((x + y) % 2 ? 0.66 : 0.33) ? 1 : 0);
+        put(x, y, mix3(night, dusk, band / 5));
+        if (hash(x, y) > 0.995 && y < height * 0.6) put(x, y, mix3(dusk, white, 0.6));
+        const far = height * 0.36 + 5 * Math.sin(x / 11) + 4 * Math.sin(x / 5.3 + 1);
+        if (height - y < far) put(x, y, mix3(night, dusk, 0.62));
+      }
+    const done = Math.floor(at * RANGE_W);
+    const [lit, shade, valley] = ["#9a97b8", "#3d3a66", "#2a2450"].map(hexColor);
+    columns.forEach(({ part, isDown, top, snow }, x) => {
+      const isPicked = picked == null || part === picked;
+      for (let h = 0; h < top; h++) {
+        // rock, lit from the left, that fades into the mist of the valley, with ragged snow on top
+        const grain = (hash(x >> 1, h >> 1) - 0.5) * 0.22 + (((x + h) % 2) - 0.5) * 0.06;
+        const isSnow = h > snow - 3 + hash(x >> 1, 3) * 5;
+        const face = isSnow
+          ? mix3(white, shade, isDown ? 0.42 : 0.04)
+          : mix3(shade, lit, clamp((isDown ? 0.12 : 0.68) + grain, 0, 1));
+        const rock = mix3(valley, face, clamp((h / tall) * 1.5 + 0.12, 0, 1));
+        put(x, height - 1 - h, isPicked ? rock : mix3(valley, rock, 0.55));
+      }
+      // the way so far, without gaps where it's steep
+      if (isOn && x < done) {
+        const before = columns[x - 1]?.top ?? top;
+        for (let h = Math.min(top, before + 1); h <= Math.max(top, before - 1); h++) put(x, height - 1 - h, hexColor(C.gold));
+      }
+    });
+    flags.forEach(({ x, color }) => {
+      const px = clamp(Math.round(x * RANGE_W), 1, RANGE_W - 8);
+      const foot = height - 1 - columns[px].top;
+      const c = hexColor(color);
+      for (let k = 0; k < 12; k++) put(px, foot - k, white);
+      for (let k = 0; k < 6; k++) for (let j = 0; j < 6 - Math.abs(k - 2.5) * 1.6; j++) put(px + 1 + j, foot - 11 + k, c);
+    });
+    canvasRef.current.getContext("2d").putImageData(image, 0, 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  const column = columns[clamp(Math.floor(at * RANGE_W), 0, RANGE_W - 1)];
+  return (
+    <span style={{ position: "relative", display: "block" }}>
+      <canvas
+        ref={canvasRef}
+        width={RANGE_W}
+        height={height}
+        style={{ display: "block", width: "100%", imageRendering: "pixelated" }}
+      />
+      {isOn && (
+        <span
+          style={{
+            ...{ position: "absolute", width: 24, left: `clamp(0px, calc(${at * 100}% - 12px), calc(100% - 24px))` },
+            bottom: `${(100 * (column.top + 1)) / height}%`,
+          }}
+        >
+          <HeadPicture look={look} />
+        </span>
+      )}
+    </span>
+  );
+}
+/* The range with its months, and a button on every part. */
+function ProgramRange({ program, goals, look, picked, onPick }) {
+  const sundays = programSundays(program);
+  const share = (n) => `${(100 * n) / sundays.length}%`;
+  const parts = program.focus.map((key, part) => {
+    const [from, to] = [sundayOfWeek(program, part * PART_WEEKS), sundayOfWeek(program, (part + 1) * PART_WEEKS - 1)];
+    return {
+      key,
+      part,
+      left: sundays.indexOf(from),
+      weeks: sundays.indexOf(to) - sundays.indexOf(from) + 1,
+      from,
+      to: addDays(to, 6),
+    };
+  });
+  const months = sundays.flatMap((sunday, n) => {
+    const last = addDays(sunday, 6);
+    if (n > sundays.length * 0.95) return [];
+    return n === 0 || last.slice(8) <= "07" ? [{ n, name: MONTH_ABBR[Number(last.slice(5, 7)) - 1] }] : [];
+  });
+  const every = Math.ceil(months.length / 13);
+  const { left, weeks } = parts[picked];
+  return (
+    <div style={{ position: "relative", marginBottom: 2 }}>
+      <YearRange {...{ program, goals, look, picked }} />
+      <div style={{ position: "relative", height: 8, background: C.bgDeep }}>
+        {parts.map((p) => (
+          <span
+            key={p.part}
+            style={{
+              position: "absolute",
+              top: 2,
+              bottom: 0,
+              left: share(p.left),
+              width: `calc(${share(p.weeks)} - 2px)`,
+              background: p.part === picked ? C.bone : FOCUS[p.key].color,
+            }}
+          />
+        ))}
+      </div>
+      <div style={{ position: "relative", height: 20, overflow: "hidden" }}>
+        {months.map(({ n, name }, i) =>
+          i % every || (i === 0 && months[1]?.n < 3) ? null : (
+            <span key={n} style={{ ...textFont(14, C.boneDim), position: "absolute", left: share(n), top: 3 }}>
+              {name.toLowerCase()}
+            </span>
+          )
+        )}
+      </div>
+      {parts.map((p) => (
+        <button
+          key={p.part}
+          data-part={p.part}
+          aria-label={`Part ${p.part + 1}, ${FOCUS[p.key].name.toLowerCase()}, ${dayMonth(p.from).toLowerCase()} to ${dayMonth(p.to).toLowerCase()}`}
+          aria-pressed={p.part === picked}
+          onClick={() => onPick(p.part)}
+          style={{
+            position: "absolute",
+            top: 0,
+            bottom: 0,
+            left: share(p.left),
+            width: share(p.weeks),
+            padding: 0,
+            background: "transparent",
+            border: "none",
+            cursor: "pointer",
+          }}
+        />
+      ))}
+      {/* points at the part below */}
+      <span
+        aria-hidden="true"
+        style={{
+          position: "absolute",
+          bottom: -2,
+          left: `calc(${share(left + weeks / 2)} - 8px)`,
+          borderLeft: "8px solid transparent",
+          borderRight: "8px solid transparent",
+          borderBottom: `8px solid ${FOCUS[program.focus[picked]].color}`,
+        }}
+      />
+    </div>
+  );
+}
+
+const weekGrid = { display: "grid", gridTemplateColumns: "44px repeat(7, minmax(0, 1fr))", gap: 3 };
+/* Four bars for how hard a week is. */
+const EFFORT = [2, 3, 4, 1];
+const EffortBars = ({ kind, color }) => (
+  <span style={{ display: "flex", alignItems: "flex-end", gap: 2, height: 10 }}>
+    {[1, 2, 3, 4].map((n) => (
+      <span key={n} style={{ width: 5, height: 1 + n * 2.2, background: n <= EFFORT[kind] ? color : C.panelHi }} />
+    ))}
+  </span>
+);
+/* The weeks of a part, as a calendar. */
+function PartCalendar({ data, program, part, picked, onPick }) {
+  const now = today();
+  const { color } = FOCUS[program.focus[part]];
+  const planned = { ...data, program };
+  const sundays = programSundays(program).filter((s) => partOfWeek(program, s) === part);
+  return (
+    <div style={{ display: "grid", gap: 3 }}>
+      <div style={weekGrid}>
+        <span />
+        {WEEKDAYS.map((day) => (
+          <span key={day} style={{ ...pixelFont(7, C.boneDim), textAlign: "center", padding: "2px 0" }}>
+            {day[0]}
+          </span>
+        ))}
+      </div>
+      {sundays.map((sunday) => {
+        const week = programWeek(program, sunday);
+        const isNow = sunday === sundayOf(now);
+        const slots = slotsOf(planned, sunday);
+        return (
+          <div
+            key={sunday}
+            style={{
+              ...weekGrid,
+              padding: "2px 0",
+              background: isNow ? C.panelHi : "transparent",
+              boxShadow: isNow ? `0 0 0 2px ${C.panelHi}` : "none",
+            }}
+          >
+            <span style={{ display: "flex", flexDirection: "column", justifyContent: "center", gap: 4 }}>
+              <span style={{ ...textFont(15, isNow ? C.gold : C.boneDim), lineHeight: 1 }}>{dayMonth(sunday).toLowerCase()}</span>
+              {!week.isBreak && <EffortBars kind={week.kind} color={color} />}
+            </span>
+            {week.isBreak ? (
+              <span
+                style={{
+                  ...pixelFont(8, C.boneDim),
+                  gridColumn: "2 / -1",
+                  display: "grid",
+                  placeItems: "center",
+                  height: 38,
+                  background: C.bgDeep,
+                }}
+              >
+                WEEK OFF
+              </span>
+            ) : (
+              WEEKDAYS.map((_, i) => {
+                const date = addDays(sunday, i);
+                const slot = slots.find((s) => !s.isOff && (s.done ? s.done.date : s.date) === date);
+                const goal = (data.goals || []).find((g) => g.by === date);
+                const { workout, done, isExtra } = slot || {};
+                const isPicked = slot && slot.key === picked;
+                const line = isPicked ? C.bone : date === now ? C.gold : isExtra && !done ? C.boneDim : "transparent";
+                return (
+                  <button
+                    key={i}
+                    disabled={!slot}
+                    aria-label={`${dayName(date)} ${dayMonth(date).toLowerCase()}: ${slot ? workout.name + (done ? ", done" : "") : "rest"}${goal ? `, goal ${goalTitle(goal)}` : ""}`}
+                    aria-pressed={!!isPicked}
+                    onClick={() => onPick(slot)}
+                    style={{
+                      ...{
+                        position: "relative",
+                        display: "grid",
+                        placeItems: "center",
+                        height: 38,
+                        padding: 0,
+                        cursor: slot ? "pointer" : "default",
+                      },
+                      background: done ? workout.color : slot ? (isNow ? C.panel : C.panelHi) : C.bgDeep,
+                      border: `2px ${isExtra && !done && !isPicked ? "dashed" : "solid"} ${line}`,
+                      opacity: slot && !done && date < now ? 0.45 : 1,
+                    }}
+                  >
+                    {slot && <MenuIcon name={workout.icon} color={done ? textOn(workout.color) : workout.color} size={20} />}
+                    {goal && (
+                      <span style={{ position: "absolute", ...(slot ? { top: -3, right: -3 } : {}) }}>
+                        <MenuIcon name="send" color={C.gold} size={slot ? 12 : 20} />
+                      </span>
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+/* Which days to train. Tapping one goes from rest to training to the bonus day, if there's none yet, and back. */
+function WeekPicker({ program, onChange }) {
+  const { days, extra } = program;
+  const tap = (day) => {
+    if (day === extra) return onChange({ extra: null });
+    if (!days.includes(day)) return onChange({ days: [...days, day].sort() });
+    if (days.length === 1) return;
+    onChange({ days: days.filter((d) => d !== day), ...(extra == null && { extra: day }) });
+  };
+  const isClose = days.some((d) => days.includes((d + 1) % 7));
+  return (
+    <div style={{ marginBottom: 18 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: 4, marginBottom: 8 }}>
+        {WEEKDAYS.map((day, i) => {
+          const as = i === extra ? "BONUS" : days.includes(i) ? "TRAIN" : "REST";
+          const isOn = as === "TRAIN";
+          return (
+            <button
+              key={day}
+              aria-label={`${day}: ${as.toLowerCase()}`}
+              onClick={() => tap(i)}
+              style={{
+                ...{
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  gap: 9,
+                  padding: "10px 0 9px",
+                  cursor: "pointer",
+                },
+                background: isOn ? C.green : as === "BONUS" ? C.panelHi : C.bgDeep,
+                border: `2px ${as === "BONUS" ? "dashed" : "solid"} ${as === "BONUS" ? C.green : isOn ? C.green : C.panelHi}`,
+              }}
+            >
+              <span style={pixelFont(8, isOn ? C.bgDeep : C.bone)}>{day}</span>
+              <span style={{ ...textFont(15, isOn ? C.bgDeep : as === "BONUS" ? C.green : C.boneDim), lineHeight: 1 }}>
+                {as.toLowerCase()}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <Note color={isClose ? C.gold : C.boneDim}>
+        {isClose
+          ? "Some of these days are back to back. Hard sessions work best with a day off in between."
+          : "Tap a day to change it. The bonus day is for when you feel like it."}
+      </Note>
+    </div>
+  );
+}
+
+const PROGRAM_LENGTHS = [
+  [3, "3 months"],
+  [6, "6 months"],
+  [13, "1 year"],
+];
+const StepTitle = ({ children, note }) => (
+  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", margin: "6px 0 10px" }}>
+    <span style={pixelFont(9, C.green)}>{children}</span>
+    <span style={textFont(17, C.boneDim)}>{note}</span>
+  </div>
+);
 /* Making a program, or changing the one that's on. */
 function ProgramScreen({ data, persist, onClose }) {
   const now = today();
@@ -27128,23 +27566,72 @@ function ProgramScreen({ data, persist, onClose }) {
     from: now,
     start: weekdayOf(now) < 2 ? thisSunday : addDays(thisSunday, 7),
   }));
-  const [open, setOpen] = useState(null); // a part
-  const [asking, setAsking] = useState(false);
   const program = data.program || draft;
   const change = (next) => (isNew ? setDraft((prev) => ({ ...prev, ...next })) : changeProgram(persist, next));
-  const week = programWeek(program, now);
-  const workouts = workoutsOf(data).filter((w) => w.blocks.length);
   const { days, extra, focus } = program;
-  const isClose = days.some((d) => days.includes((d + 1) % 7));
-  const partNow = isNew
-    ? -1
-    : week?.isBreak
-      ? programWeek({ ...program, breaks: program.breaks.filter((b) => b !== thisSunday) }, now)?.part
-      : week?.part;
-  const isPast = (part) => !isNew && sundayOfWeek(program, (part + 1) * PART_WEEKS - 1) < thisSunday;
-  const isLive = !isNew && now >= program.start;
   const isOffNow = program.breaks.includes(thisSunday);
   const lastDay = addDays(sundayOfWeek(program, focus.length * PART_WEEKS - 1), 6);
+  const isLive = !isNew && now >= program.start && now <= lastDay;
+  const partNow = isLive ? partOfWeek(program, thisSunday) : -1;
+  const [shown, setShown] = useState(Math.max(0, partNow));
+  const [picked, setPicked] = useState(null); // a planned session's key
+  const [moving, setMoving] = useState(null);
+  const [asking, setAsking] = useState(false);
+  const part = Math.min(shown, focus.length - 1);
+  const go = (next) => {
+    playTone(392);
+    setShown(clamp(next, 0, focus.length - 1));
+    setPicked(null);
+  };
+
+  const key = focus[part];
+  const { name, color, icon, text } = FOCUS[key];
+  const from = sundayOfWeek(program, part * PART_WEEKS);
+  const to = addDays(sundayOfWeek(program, (part + 1) * PART_WEEKS - 1), 6);
+  const isOver = !isNew && to < now;
+  const first = Math.max(0, isLive ? partNow : !isNew && now > lastDay ? focus.length : 0); // that can still change
+  const due = (data.goals || []).filter((g) => g.by >= from && g.by <= to);
+  const swap = (by) => {
+    const next = [...focus];
+    [next[part], next[part + by]] = [next[part + by], next[part]];
+    change({ focus: next });
+    go(part + by);
+  };
+
+  const workouts = workoutsOf(data).filter((w) => w.blocks.length);
+  const slot = picked && slotsOf({ ...data, program }, picked.split(":")[0]).find((s) => s.key === picked);
+  const plan = weekPlan(program, key);
+  const list = days.map((_, i) => plan.week[i % plan.week.length]);
+  const setSession = (id) => {
+    const at = Number(picked.split(":")[1]);
+    const next = at < days.length ? { week: list.map((o, i) => (i === at ? id : o)) } : { extra: id };
+    change({ weeks: { ...program.weeks, [key]: { ...plan, ...next } } });
+  };
+  const arrow = (by) => (
+    <button
+      aria-label={by < 0 ? "Part before" : "Part after"}
+      disabled={!focus[part + by]}
+      onClick={() => go(part + by)}
+      style={{
+        ...pixelFont(12, focus[part + by] ? C.bone : C.panelHi),
+        width: 40,
+        height: 44,
+        padding: 0,
+        flexShrink: 0,
+        background: "transparent",
+        border: "none",
+        cursor: "pointer",
+      }}
+    >
+      {by < 0 ? "◀" : "▶"}
+    </button>
+  );
+  const weekPart = (
+    <>
+      <StepTitle note={`${plural(days.length, "day")}${extra != null ? " + 1" : ""}`}>YOUR WEEK</StepTitle>
+      <WeekPicker program={program} onChange={change} />
+    </>
+  );
   return (
     <FullScreen
       title={isNew ? "NEW PROGRAM" : "YOUR PROGRAM"}
@@ -27162,7 +27649,6 @@ function ProgramScreen({ data, persist, onClose }) {
                 onClose();
               }}
               color={C.green}
-              disabled={!days.length || !focus.length}
               small
             >
               Start
@@ -27172,144 +27658,138 @@ function ProgramScreen({ data, persist, onClose }) {
       }
     >
       <Sheet>
-        <Note>
-          Parts of 4 weeks: 3 that build up, then an easy one with a test at the end. Weights go up by themselves when all your
-          sets work out.
-        </Note>
-        <Chips
-          label="TRAINING DAYS"
-          options={WEEKDAYS.map((day, i) => [i, day])}
-          value={days}
-          onPick={(day) => {
-            const next = days.includes(day) ? days.filter((d) => d !== day) : [...days, day].sort();
-            if (next.length) change({ days: next, ...(day === extra && { extra: null }) });
-          }}
-        />
-        {isClose && (
-          <Note color={C.gold}>Some of these days are back to back. Hard sessions work best with a day off in between.</Note>
-        )}
-        <Chips
-          label="BONUS DAY, WHEN YOU FEEL LIKE IT"
-          options={[[null, "None"], ...WEEKDAYS.map((day, i) => [i, day]).filter(([i]) => !days.includes(i))]}
-          value={extra}
-          onPick={(day) => change({ extra: day })}
-        />
         {isNew && (
-          <Chips
-            label="START"
-            options={[
-              [thisSunday, "This week"],
-              [addDays(thisSunday, 7), "Next week"],
-            ]}
-            value={draft.start}
-            onPick={(start) => change({ start })}
-          />
+          <>
+            {weekPart}
+            <Pair>
+              <Chips
+                label="START"
+                options={[
+                  [thisSunday, "This week"],
+                  [addDays(thisSunday, 7), "Next week"],
+                ]}
+                value={draft.start}
+                onPick={(start) => change({ start })}
+              />
+              <Chips
+                label="HOW LONG"
+                options={PROGRAM_LENGTHS}
+                value={focus.length}
+                onPick={(n) => change({ focus: [...focus, ...YEAR_OF_FOCUS.slice(focus.length)].slice(0, n) })}
+              />
+            </Pair>
+          </>
         )}
-        <div style={{ display: "flex", justifyContent: "space-between", margin: "14px 0 10px" }}>
-          <span style={pixelFont(9, C.green)}>THE PARTS</span>
-          <span style={textFont(17, C.boneDim)}>
-            until {dayMonth(lastDay).toLowerCase()} {lastDay.slice(0, 4)}
-          </span>
-        </div>
-        {focus.map((key, part) => {
-          const { name, color, icon, text } = FOCUS[key];
-          const from = sundayOfWeek(program, part * PART_WEEKS);
-          const to = addDays(sundayOfWeek(program, (part + 1) * PART_WEEKS - 1), 6);
-          const isOpenPart = open === part;
-          const isOver = isPast(part);
-          const due = (data.goals || []).filter((g) => g.by >= from && g.by <= to);
-          const plan = weekPlan(program, key);
-          const setPlan = (next) => change({ weeks: { ...program.weeks, [key]: { ...plan, ...next } } });
-          const list = days.map((_, i) => plan.week[i % plan.week.length]);
-          const pickOne = (label, value, onPick) => (
-            <Field key={label} label={label}>
-              <select aria-label={label} style={inputStyle} value={value} onChange={(e) => onPick(e.target.value)}>
-                {!workouts.some((w) => w.id === value) && <option value={value}>Nothing</option>}
-                {workouts.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          );
-          return (
-            <div
-              key={part}
-              data-part={part}
-              style={{ background: C.panel, borderLeft: `5px solid ${color}`, marginBottom: 6, opacity: isOver ? 0.55 : 1 }}
-            >
-              <button
-                onClick={() => !isOver && setOpen(isOpenPart ? null : part)}
-                aria-expanded={isOpenPart}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  width: "100%",
-                  padding: 10,
-                  background: "transparent",
-                  border: "none",
-                  cursor: "pointer",
-                  textAlign: "left",
-                }}
-              >
-                <MenuIcon name={icon} color={color} size={20} />
-                <span style={{ flex: 1, minWidth: 0 }}>
-                  <span style={{ ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 }}>{name}</span>
-                  <span style={{ ...textFont(16, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 3 }}>
-                    {dayMonth(from).toLowerCase()} to {dayMonth(to).toLowerCase()}
-                  </span>
-                  {due.map((g) => (
-                    <span key={g.id} style={{ ...textFont(16, C.gold), display: "block", lineHeight: 1.1, marginTop: 3 }}>
-                      goal on {dayMonth(g.by).toLowerCase()}: {goalTitle(g)}
-                    </span>
-                  ))}
-                </span>
-                <span style={pixelFont(8, isOver ? C.boneDim : C.gold)}>{part === partNow ? "NOW" : isOver ? "DONE" : ""}</span>
-              </button>
-              {isOpenPart && (
-                <div style={{ padding: "2px 12px 12px" }}>
-                  <Note>{text}</Note>
-                  <Chips
-                    label="FOCUS"
-                    options={Object.entries(FOCUS).map(([k, f]) => [k, f.name])}
-                    value={key}
-                    onPick={(next) => change({ focus: focus.map((f, i) => (i === part ? next : f)) })}
-                  />
-                  <div style={{ ...pixelFont(8, color), margin: "4px 0 8px" }}>IN EVERY {name} WEEK</div>
-                  {list.map((id, i) =>
-                    pickOne(WEEKDAYS[[...days].sort()[i]], id, (next) =>
-                      setPlan({ week: list.map((o, k) => (k === i ? next : o)) })
-                    )
-                  )}
-                  {extra != null && pickOne(`${WEEKDAYS[extra]} (BONUS)`, plan.extra, (next) => setPlan({ extra: next }))}
+        <StepTitle note={`${fullDate(program.start)} to ${fullDate(lastDay)}`}>THE WAY</StepTitle>
+        <ProgramRange {...{ program, goals: data.goals, look: climberLook(data.profile), picked: part, onPick: go }} />
+        <div style={{ background: C.panel, borderTop: `4px solid ${color}`, padding: "4px 10px 12px", marginBottom: 12 }}>
+          <div style={{ display: "flex", alignItems: "center", margin: "0 -8px 8px" }}>
+            {arrow(-1)}
+            <span style={{ flex: 1, minWidth: 0, textAlign: "center" }}>
+              <span style={{ ...pixelFont(11, color), display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
+                <MenuIcon name={icon} color={color} size={18} /> {name}
+              </span>
+              <span style={{ ...textFont(17, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 5 }}>
+                part {part + 1} of {focus.length} · {dayMonth(from).toLowerCase()} to {dayMonth(to).toLowerCase()}
+              </span>
+            </span>
+            {arrow(1)}
+          </div>
+          <PartCalendar {...{ data, program, part, picked }} onPick={(s) => setPicked(s.key === picked ? null : s.key)} />
+          <div style={{ marginTop: 12 }}>
+            {due.map((g) => (
+              <Note key={g.id} color={C.gold}>
+                Goal on {dayMonth(g.by).toLowerCase()}: {goalTitle(g)}
+              </Note>
+            ))}
+            {slot ? (
+              <div style={{ background: C.bgDeep, padding: 12 }}>
+                <div style={{ ...pixelFont(9, slot.workout.color), lineHeight: 1.5 }}>{slot.workout.name}</div>
+                <Note>
+                  {dayName(slot.date)} {dayMonth(slot.date).toLowerCase()}, {WEEK_KINDS[slot.week.kind].name.toLowerCase()} week
+                  {slot.done ? ", done" : ""}
+                </Note>
+                {slot.workout.id === "check" ? (
+                  <Note>Every part ends with this test.</Note>
+                ) : (
+                  !isOver && (
+                    <Field label={`EVERY ${dayName(slot.first).toUpperCase()} IN ${name} WEEKS`}>
+                      <select
+                        aria-label="Session"
+                        style={inputStyle}
+                        value={slot.workout.id}
+                        onChange={(e) => setSession(e.target.value)}
+                      >
+                        {workouts.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.name}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  )
+                )}
+                {!isNew && isOpen(slot) && slot.week.sunday >= thisSunday && (
+                  <Btn onClick={() => setMoving(slot)} color={C.panelHi} small>
+                    Move just this one
+                  </Btn>
+                )}
+              </div>
+            ) : (
+              <Note>{text}. Tap a session to change it.</Note>
+            )}
+            {!isOver && (
+              <div style={{ marginTop: 12 }}>
+                <Chips
+                  label="FOCUS OF THIS PART"
+                  options={Object.entries(FOCUS).map(([k, f]) => [k, f.name])}
+                  value={key}
+                  onPick={(next) => {
+                    change({ focus: focus.map((f, i) => (i === part ? next : f)) });
+                    setPicked(null);
+                  }}
+                />
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  <Btn onClick={() => swap(-1)} color={C.panelHi} disabled={part <= first} small>
+                    ◀ Earlier
+                  </Btn>
+                  <Btn onClick={() => swap(1)} color={C.panelHi} disabled={part === focus.length - 1} small>
+                    Later ▶
+                  </Btn>
+                  <Btn
+                    onClick={() => {
+                      change({ focus: [...focus.slice(0, part + 1), key, ...focus.slice(part + 1)] });
+                      setPicked(null);
+                      setShown(part + 1);
+                    }}
+                    color={C.panelHi}
+                    small
+                  >
+                    + 4 weeks
+                  </Btn>
                   {focus.length > 1 && (
                     <Btn
                       onClick={() => {
                         change({ focus: focus.filter((_, i) => i !== part) });
-                        setOpen(null);
+                        setPicked(null);
                       }}
-                      color={C.red}
+                      color={C.panelHi}
                       small
                     >
                       Take out
                     </Btn>
                   )}
                 </div>
-              )}
-            </div>
-          );
-        })}
-        <div style={{ margin: "12px 0 24px" }}>
-          <Btn onClick={() => change({ focus: [...focus, "strength"] })} color={C.cyan} full>
-            + Add 4 weeks
-          </Btn>
+              </div>
+            )}
+          </div>
         </div>
-        {!isNew && (
+        {isNew ? (
+          <Note>Weights go up by themselves when all your sets work out. Every fourth week is easy and ends with a test.</Note>
+        ) : (
           <>
-            {isLive && (week || isOffNow) && (
-              <>
+            {isLive && (
+              <div style={{ marginBottom: 18 }}>
                 <Btn
                   onClick={() =>
                     change({
@@ -27323,8 +27803,9 @@ function ProgramScreen({ data, persist, onClose }) {
                 </Btn>
                 <div style={{ height: 8 }} />
                 <Note>For when you're sick, sore or away. Everything after it moves back a week.</Note>
-              </>
+              </div>
             )}
+            {weekPart}
             <Btn
               onClick={() => {
                 if (!asking) return setAsking(true);
@@ -27339,6 +27820,7 @@ function ProgramScreen({ data, persist, onClose }) {
           </>
         )}
       </Sheet>
+      {moving && <MoveScreen data={data} slot={moving} persist={persist} onClose={() => setMoving(null)} />}
     </FullScreen>
   );
 }
@@ -27379,17 +27861,28 @@ function ProgramPanel({ data, slots, picked, onPick, onOpen }) {
   const total = program.focus.length * PART_WEEKS;
   return (
     <Panel style={{ padding: 12 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 12 }}>
-        <span style={{ minWidth: 0 }}>
-          <span style={{ ...pixelFont(10, color), display: "block", lineHeight: 1.4 }}>{name}</span>
-          <span style={{ ...textFont(17, C.boneDim), display: "block", marginTop: 3 }}>
-            {WEEK_KINDS[week.kind].name.toLowerCase()} week · {week.n + 1} of {total}
+      <button
+        onClick={onOpen}
+        aria-label="Program"
+        style={{
+          display: "block",
+          width: "100%",
+          padding: 0,
+          marginBottom: 10,
+          background: "transparent",
+          border: "none",
+          textAlign: "left",
+          cursor: "pointer",
+        }}
+      >
+        <span style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, marginBottom: 8 }}>
+          <span style={pixelFont(10, color)}>{name}</span>
+          <span style={textFont(17, C.boneDim)}>
+            {WEEK_KINDS[week.kind].name.toLowerCase()} week · {week.n + 1} of {total} ▶
           </span>
         </span>
-        <Btn onClick={onOpen} color={C.panelHi} small>
-          Program
-        </Btn>
-      </div>
+        <YearRange program={program} goals={data.goals} look={climberLook(data.profile)} picked={week.part} height={36} />
+      </button>
       <WeekStrip slots={slots} sunday={week.sunday} picked={picked} onPick={onPick} />
       {slots.some((s) => s.isOff) && (
         <div style={{ ...textFont(17, C.boneDim), marginTop: 10 }}>
