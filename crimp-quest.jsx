@@ -13668,10 +13668,6 @@ const CLIMBER_ARMS = {
     [-0.45, 1, 0.12, -0.05, 1, 0.1],
     [1, 0.1, 0.12, 0.35, 0.8, 0.2],
   ],
-  hang: [
-    [-0.42, 1, 0.12, 0.06, 1, 0.02],
-    [0.42, 1, 0.12, -0.06, 1, 0.02],
-  ],
   cheer: [
     [-0.7, 0.75, 0.1, -0.25, 1, 0.1],
     [0.7, 0.75, 0.1, 0.25, 1, 0.1],
@@ -13680,6 +13676,53 @@ const CLIMBER_ARMS = {
 const goAlong = (p, v, len) => {
   const n = normalize(v);
   return p.map((q, i) => q + n[i] * len);
+};
+
+/* What's worn, around the body of someone who stands at 0. */
+const legLoop = (hip, knee, { wide, legs, legTrim }) => {
+  const c = mix3(hip, knee, 0.68);
+  const d = normalize(sub(knee, hip));
+  const half = wide ? 0.052 : 0.033;
+  const along = (x, y, z) => (x - c[0]) * d[0] + (y - c[1]) * d[1] + (z - c[2]) * d[2];
+  const loop = solid(c, 0.15, (x, y, z) => {
+    const t = along(x, y, z);
+    const r = Math.hypot(x - c[0] - d[0] * t, y - c[1] - d[1] * t, z - c[2] - d[2] * t);
+    return Math.max(Math.abs(t + 0.25 * (z - c[2])) - half, r - LIMB * 1.42) * 0.85;
+  });
+  return { parts: [[loop, (x, y, z) => (Math.abs(along(x, y, z) + 0.25 * (z - c[2])) > half - 0.012 ? legTrim : legs)]] };
+};
+const strapsOf = (gear) => {
+  const straps = gear.harness?.chest && gear.harness;
+  return (x, y, z) => {
+    if (!straps || z < 0) return null;
+    const across = 0.045 + (y - 0.6) * 0.17;
+    if (Math.abs(Math.abs(x) - across) < 0.02) return y > 0.86 ? straps.trim : straps.belt;
+    return Math.abs(y - 0.79) < 0.014 && Math.abs(x) < across ? straps.belt : null;
+  };
+};
+const wornOnHips = (gear) => {
+  const groups = [];
+  if (gear.harness) {
+    const { belt, trim, belay, gear: racks } = gear.harness;
+    const y0 = HIP + 0.05;
+    const R = 0.196;
+    const band = solid([0, y0, 0], 0.21, (x, y, z) => Math.max(Math.hypot(x, z * 1.1) - R, Math.abs(y - y0) - 0.042) * 0.85);
+    groups.push({ parts: [[band, (x, y) => (Math.abs(y - y0) > 0.027 ? trim : belt)]] });
+    groups.push({ parts: [[bone([0, y0 - 0.01, 0.178], [0, y0 - 0.14, 0.168], 0.019), belay], [bone([0.045, y0, 0.176], [0.066, y0, 0.172], 0.02), "#d8dbe6"]] });
+    for (const s of [-1, 1]) {
+      const c = [s * 0.19, y0 - 0.055, 0.03];
+      const loop = solid(c, 0.07, (x, y, z) => Math.hypot(Math.hypot(y - c[1], z - c[2]) - 0.045, x - c[0]) - 0.012);
+      groups.push({ parts: [[loop, racks]] });
+    }
+    if (gear.harness.chest) groups.push({ parts: [[egg([0, 0.79, 0.168], [0.024, 0.024, 0.016]), "#d8dbe6"]] });
+  }
+  if (gear.chalk) {
+    const shape = typeof gear.chalk === "function" ? gear.chalk() : bagShape(gear.chalk);
+    const at = [0.243, HIP - 0.085, -0.035];
+    groups.push(...placeGroups(shape, at, 0.5));
+    groups.push({ parts: [[bone([0.19, HIP + 0.05, -0.02], [0.225, HIP + 0.02, -0.03], 0.012), "#d8dbe6"]] });
+  }
+  return groups;
 };
 
 const climberBody = (look, gear, pose) => {
@@ -13706,32 +13749,14 @@ const climberBody = (look, gear, pose) => {
       groups.push({ parts: [[bone(at, goAlong(at, sub(knee, hip), 0.03), 0.098), bottomColor]] });
     }
     groups.push(...placeGroups(gear.shoes ? shoeShape(gear.shoes) : bareFoot(s, skin), [ankle[0], 0, -0.01], s * 0.42));
-    if (gear.harness) {
-      const c = mix3(hip, knee, 0.68);
-      const d = normalize(sub(knee, hip));
-      const half = gear.harness.wide ? 0.052 : 0.033;
-      const along = (x, y, z) => (x - c[0]) * d[0] + (y - c[1]) * d[1] + (z - c[2]) * d[2];
-      const loop = solid(c, 0.15, (x, y, z) => {
-        const t = along(x, y, z);
-        const r = Math.hypot(x - c[0] - d[0] * t, y - c[1] - d[1] * t, z - c[2] - d[2] * t);
-        return Math.max(Math.abs(t + 0.25 * (z - c[2])) - half, r - LIMB * 1.42) * 0.85;
-      });
-      const { legs: color, legTrim } = gear.harness;
-      groups.push({ parts: [[loop, (x, y, z) => (Math.abs(along(x, y, z) + 0.25 * (z - c[2])) > half - 0.012 ? legTrim : color)]] });
-    }
+    if (gear.harness) groups.push(legLoop(hip, knee, gear.harness));
   });
 
   // torso
   const flat = (s, k) => solid(s.c, s.r, (x, y, z) => s.d(x, y, z * k) / k);
   // Shirts hang loose, unless there's a harness over them.
   const hem = gear.harness ? HIP + 0.02 : HIP - 0.03;
-  const straps = gear.harness?.chest && gear.harness;
-  const strapAt = (x, y, z) => {
-    if (!straps || z < 0) return null;
-    const across = 0.045 + (y - 0.6) * 0.17;
-    if (Math.abs(Math.abs(x) - across) < 0.02) return y > 0.86 ? straps.trim : straps.belt;
-    return Math.abs(y - 0.79) < 0.014 && Math.abs(x) < across ? straps.belt : null;
-  };
+  const strapAt = strapsOf(gear);
   const belly = (x, y, z) => strapAt(x, y, z) || (y < hem ? bottomColor : topColor);
   const chest = (x, y, z) => {
     const over = strapAt(x, y, z);
@@ -13755,26 +13780,7 @@ const climberBody = (look, gear, pose) => {
   }
   groups.push({ parts: [[bone([0, 0.91, 0], [0, 1.09, 0.01], 0.067), hair === "hijab" ? coverColor : skin]] });
 
-  if (gear.harness) {
-    const { belt, trim, belay, gear: racks } = gear.harness;
-    const y0 = HIP + 0.05;
-    const R = 0.196;
-    const band = solid([0, y0, 0], 0.21, (x, y, z) => Math.max(Math.hypot(x, z * 1.1) - R, Math.abs(y - y0) - 0.042) * 0.85);
-    groups.push({ parts: [[band, (x, y) => (Math.abs(y - y0) > 0.027 ? trim : belt)]] });
-    groups.push({ parts: [[bone([0, y0 - 0.01, 0.178], [0, y0 - 0.14, 0.168], 0.019), belay], [bone([0.045, y0, 0.176], [0.066, y0, 0.172], 0.02), "#d8dbe6"]] });
-    for (const s of [-1, 1]) {
-      const c = [s * 0.19, y0 - 0.055, 0.03];
-      const loop = solid(c, 0.07, (x, y, z) => Math.hypot(Math.hypot(y - c[1], z - c[2]) - 0.045, x - c[0]) - 0.012);
-      groups.push({ parts: [[loop, racks]] });
-    }
-    if (straps) groups.push({ parts: [[egg([0, 0.79, 0.168], [0.024, 0.024, 0.016]), "#d8dbe6"]] });
-  }
-  if (gear.chalk) {
-    const shape = typeof gear.chalk === "function" ? gear.chalk() : bagShape(gear.chalk);
-    const at = [0.243, HIP - 0.085, -0.035];
-    groups.push(...placeGroups(shape, at, 0.5));
-    groups.push({ parts: [[bone([0.19, HIP + 0.05, -0.02], [0.225, HIP + 0.02, -0.03], 0.012), "#d8dbe6"]] });
-  }
+  groups.push(...wornOnHips(gear));
 
   CLIMBER_ARMS[pose].forEach((arm, i) => {
     const s = i ? 1 : -1;
@@ -14024,7 +14030,7 @@ const getScene = (def, unfinished = false) => {
 /* climberBody can only stand. For a stretch, the same body is built around
    joints instead: hips and chest each have a frame ({ o, x, y, z }: a place
    and three directions), and knees and elbows bend to where feet and hands
-   are. Everything is posed facing +z and barefoot, without gear. */
+   are. Everything is posed facing +z, and barefoot without `gear`. */
 const frameAt = (o, y, z) => {
   const up = normalize(y);
   const across = normalize(cross(up, z));
@@ -14069,10 +14075,10 @@ const FOREARM = 0.255; // to the middle of the hand
    longer. */
 const mirrored = ([x, y, z]) => [-x, y, z];
 const mirrorPose = (pose) => {
-  const swap = (limbs) => [...limbs].reverse().map((limb) => Object.fromEntries(Object.entries(limb).map(([k, v]) => [k, mirrored(v)])));
-  return { ...pose, legs: swap(pose.legs), arms: swap(pose.arms), head: [pose.head[0], -pose.head[1]] };
+  const swap = (limbs) => [...limbs].reverse().map((limb) => Object.fromEntries(Object.entries(limb).map(([k, v]) => [k, Array.isArray(v) ? mirrored(v) : v])));
+  return { ...pose, hips: mirrored(pose.hips), legs: swap(pose.legs), arms: swap(pose.arms), head: [pose.head[0], -pose.head[1]], ...(pose.side && { side: pose.side.map((v) => -v) }) };
 };
-const bentClimber = (look, { hips, lean, bend, head, legs, arms, reach = 1, side = [0, 0, 0] }) => {
+const bentClimber = (look, { hips, lean, bend, head, legs, arms, reach = 1, side = [0, 0, 0] }, gear = {}) => {
   const { skin, top, topColor, bottomColor, hair, coverColor } = look;
   const shorts = look.bottom === "shorts";
   const groups = [];
@@ -14096,13 +14102,17 @@ const bentClimber = (look, { hips, lean, bend, head, legs, arms, reach = 1, side
     // The foot's own frame has the sole at 0 and the ankle 0.15 above it.
     const up = sole.map((v) => -v);
     const foot = frameAt(goAlong(ankle, sole, 0.15), up, toes);
-    groups.push(...inFrame(foot, bareFoot(s, skin)));
+    groups.push(...inFrame(foot, gear.shoes ? shoeShape(gear.shoes) : bareFoot(s, skin)));
+    if (gear.harness) groups.push(legLoop(hip, knee, gear.harness));
   });
 
-  const hem = 0.0;
-  const bellyColor = (x, y) => (y < hem ? bottomColor : topColor);
+  const hem = gear.harness ? 0.02 : 0;
+  const strapAt = strapsOf(gear);
+  const bellyColor = (x, y, z) => strapAt(x, y + HIP, z) || (y < hem ? bottomColor : topColor);
   const chestColor = (x, y0, z) => {
     const y = y0 + HIP + 0.11;
+    const over = strapAt(x, y, z);
+    if (over) return over;
     if (top === "tank" && (y > 0.945 || (y > 0.84 && Math.abs(x) > 0.105 + (0.945 - y) * 0.6))) return Math.abs(Math.abs(x) - 0.08) < 0.026 ? topColor : skin;
     if (top === "hoodie" && z > 0.05 && y > 0.8 && Math.abs(Math.abs(x) - 0.035) < 0.011) return "#fffaf0";
     return topColor;
@@ -14114,7 +14124,8 @@ const bentClimber = (look, { hips, lean, bend, head, legs, arms, reach = 1, side
       ...inFrame(chest, [{ parts: [[flat(egg([0, 0.08, 0.01], [BELLY, BELLY * 0.9, BELLY]), 1.15), topColor], [flat(bone([-0.084, onChest(0.855), 0], [0.084, onChest(0.855), 0], 0.128), 1.15), chestColor]] }])[0].parts,
     ],
   });
-  groups.push(...inFrame(pelvis, [{ parts: [[bone([-0.07, -0.005, 0], [0.07, -0.005, 0], 0.15), bellyColor]] }]));
+  groups.push(...inFrame(pelvis, [{ parts: [[bone([-0.07, -0.005, 0], [0.07, -0.005, 0], gear.harness ? 0.142 : 0.15), bellyColor]] }]));
+  groups.push(...inFrame({ ...pelvis, o: outOf(pelvis, [0, -HIP, 0]) }, wornOnHips(gear)));
   const onTop = [{ parts: [[bone([0, onChest(0.91), 0], [0, onChest(1.09), 0.01], 0.067), hair === "hijab" ? coverColor : skin]] }];
   if (top === "hoodie") {
     const y = onChest(0.99);
@@ -14230,17 +14241,21 @@ const angelArms = (k) =>
 
 /* The climber doing stretches. Like createClimber, a piece is drawn when it's
    first needed and then kept, one per call at most. `frame` is 0 or 1 for a
-   breath in or out, or the step of the wall angels. */
-const createStretcher = ({ w, h, feet, light }) => {
+   breath in or out, or the step of the wall angels. `poses` may be others, and
+   those may have `things(way)`: shapes that come with them, where `way` is -1
+   if they're mirrored. */
+const createStretcher = ({ w, h, feet, light, poses = STRETCH_POSES }) => {
   let kept = {};
   let look = null;
+  let gear = {};
   let outfit = "";
   const drawPose = (key, mirror, frame, scale) => {
-    const whole = STRETCH_POSES[key];
+    const whole = poses[key];
     let pose = key === "angels" ? { ...whole, arms: angelArms(frame / (ANGEL_STEPS - 1)) } : { ...whole, ...(frame && whole.deeper) };
     let [turn, nod] = pose.view;
     if (mirror) [pose, turn] = [mirrorPose(pose), -turn];
-    const { groups, face } = bentClimber(look, pose);
+    const { groups, face } = bentClimber(look, pose, gear);
+    if (pose.things) groups.push(...pose.things(mirror ? -1 : 1));
     if (pose.stick) groups.push({ parts: [[bone(...pose.stick, 0.021), STICK_COLOR]] });
     const drawn = drawFigure(groups, { w, h, scale, origin: [w / 2, feet], turn, nod, light });
     // Lying down, the face is on its side, and so are its marks.
@@ -14249,11 +14264,12 @@ const createStretcher = ({ w, h, feet, light }) => {
     return { ...drawn, marks, tilt: Math.abs(across) > 0.8 ? Math.sign(across) : 0 };
   };
   return {
-    dress: (next) => {
-      const key = JSON.stringify(next);
+    dress: (next, worn = {}) => {
+      const key = JSON.stringify([next, worn.ids]);
       if (key !== outfit) kept = {};
       outfit = key;
       look = next;
+      gear = worn;
     },
     draw: ({ key, mirror, frame, scale, blink }, put) => {
       const idOf = (n) => `${key} ${!!mirror} ${n}`;
@@ -14977,21 +14993,20 @@ const CLIMBER_MOODS = {
   admire: { look: "down", seconds: 1.6 },
 };
 /* The climber standing at pixel `at`, `scale` pixels per metre. Returns what
-   draws them: `tint` is the light on them, white if left out. They can hang
-   by their hands, or stand `shift` pixels from their place. */
-const HANG_LIFT = 0.16; // metres between their feet and the floor
+   draws them: `tint` is the light on them, white if left out. They can stand
+   `shift` pixels from their place. */
 const stageClimber = ({ at, scale }) => {
   const [homeX, homeY] = at.map(Math.round);
   const u = scale / 95;
   const size = { w: 2 * Math.round(62 * u), h: Math.round(170 * u) };
   const climber = createClimber({ ...size, scale, feet: size.h - 8, light: [-0.45, 0.8, 0.62] });
-  return (f, { look, gear, mood, since, hanging, shift = [0, 0] }, t, wind, tint) => {
+  return (f, { look, gear, mood, since, shift = [0, 0] }, t, wind, tint) => {
     climber.dress(look, gear);
     const [standX, ground] = [homeX + shift[0], homeY];
-    const standY = homeY + shift[1] - (hanging ? Math.round(HANG_LIFT * scale) : 0);
+    const standY = homeY + shift[1];
     for (let y = Math.floor(-4 * u); y <= 5 * u; y++)
       for (let x = Math.floor(-30 * u); x <= 34 * u; x++)
-        if (Math.hypot((x / u - 2) / 31, y / u / 4.6) < 1) f.pixel(standX + x, ground + y, SHADE, hanging ? 0.25 : 0.38);
+        if (Math.hypot((x / u - 2) / 31, y / u / 4.6) < 1) f.pixel(standX + x, ground + y, SHADE, 0.38);
     const busy = mood && since < CLIMBER_MOODS[mood].seconds;
     const doing = busy ? CLIMBER_MOODS[mood] : {};
     const glance = t % 17;
@@ -14999,7 +15014,7 @@ const stageClimber = ({ at, scale }) => {
     const hop = wind && doing.hop ? Math.round(4 * u * Math.abs(Math.sin(since * 8))) : 0;
     climber.draw(
       {
-        pose: hanging ? "hang" : doing.pose,
+        pose: doing.pose,
         look: doing.look || idle,
         joy: doing.joy,
         lift: wind && Math.sin(t * 1.8) > 0.2 ? 1 : 0,
@@ -17285,9 +17300,9 @@ const createCellar = (kit) => {
   const P = hexColors({
     brick: "#6a4a6e", brickB: "#5e4164", brickC: "#785478", mortar: "#3d2b4a", floor: "#4a4468", floorB: "#433d60", gap: "#2a2444", ply: "#c99a64", plyB: "#bb8b56", bolt: "#5a3a34",
     wood: "#b5764a", woodB: "#a4683f", woodD: "#6d4030", black: "#1b1730", steel: "#7d86a8", mat: "#2fb5a8", matB: "#289c92", stripe: "#ffc53d", red: "#d2483f", blue: "#3a7fc0", orange: "#ff8a3c",
-    face: "#0e0b1d", cream: "#f2e6cf", chalk: "#fbf8f0", pipe: "#9a6a4a",
+    face: "#0e0b1d", cream: "#f2e6cf", chalk: "#fbf8f0", pipe: "#9a6a4a", edge: "#e8bd84",
   });
-  const PLAIN = "woodD black steel stripe red blue orange face cream chalk pipe".split(" ");
+  const PLAIN = "edge woodD black steel stripe red blue orange face cream chalk pipe".split(" ");
   const materials = {
     brick: (x, y) => {
       const row = Math.floor(y / 0.1);
@@ -17329,6 +17344,9 @@ const createCellar = (kit) => {
     }
     box(rigX - 0.6, rigX + 0.6, 1.86, 1.96, rigZ - 0.1, rigZ - 0.01, "wood");
     box(rigX - 0.46, rigX + 0.46, grip - 0.01, 1.87, rigZ - 0.09, rigZ - 0.05, "ply");
+    // a board of wooden edges, for when there's no training tool to put there
+    box(rigX - 0.36, rigX + 0.36, 1.6, 1.8, rigZ - 0.05, rigZ - 0.02, "wood");
+    for (const y of [1.61, 1.73]) box(rigX - 0.36, rigX + 0.36, y, y + 0.035, rigZ - 0.02, rigZ + 0.03, "edge");
     box(rigX - 0.8, Math.min(1.9, rigX + 0.8), 0.004, 0.06, rigZ - 0.32, rigZ + 0.5, "mat");
     // under the scoreboard: a shelf of weights, chalk and tape
     box(-1.42, 0.02, 0.4, 0.45, 0.03, 0.34, "wood");
@@ -17360,7 +17378,24 @@ const createCellar = (kit) => {
     { p: [LAMP[0] - 0.1, 2.9, 1.7], aim: [rigX, 0.7, 0.3], power: 1.25, inner: 0.45, outer: 0.95, falloff: 0.06, color: [1, 0.88, 0.7] },
     { p: [-1.1, 2.8, 2.4], aim: [-0.8, 0.8, 0], power: 0.6, inner: 0.5, outer: 1, falloff: 0.05, color: [0.8, 0.82, 1] },
   ];
-  const climber = stageClimber({ at: project([rigX, 0.06, rigZ]), scale: CAM.f / (CAM.z - rigZ) });
+  const scale = CAM.f / (CAM.z - rigZ);
+  const [matX, matY] = project([rigX, 0.06, rigZ]).map(Math.round);
+  const climber = stageClimber({ at: [matX, matY], scale });
+  const size = { w: 170, h: 226, feet: 212 };
+  let trainer = null;
+  /* The climber at work, and what they do it with. */
+  const drawTraining = (f, { look, gear, exercise: { ex, mirror }, isOn }, t, wind, tint) => {
+    trainer = trainer || createStretcher({ ...size, light: [-0.45, 0.8, 0.62], poses: TIMER_POSES });
+    trainer.dress(look, gear);
+    const { shift: [aside, up] = [0, 0], shadow: [wide, deep, dark] } = TIMER_POSES[ex];
+    const x0 = matX + Math.round((mirror ? -aside : aside) * scale);
+    for (let y = Math.floor(-deep * scale); y <= deep * scale; y++)
+      for (let x = Math.floor(-wide * scale); x <= wide * scale; x++)
+        if (Math.hypot(x / wide, y / deep) < scale) f.pixel(x0 + x, matY + y, SHADE, dark);
+    trainer.draw({ key: ex, mirror, frame: wind && !isOn && t % 3 > 1.6 ? 1 : 0, scale, blink: wind > 0 && t % 4.3 < 0.2 }, (x, y, c, a) =>
+      f.pixel(x0 - (size.w >> 1) + x, matY - size.feet + y - Math.round(up * scale), tint ? c.map((v, i) => v * tint[i]) : c, a)
+    );
+  };
   let shown = false;
   const animate = (f, T, t, wind, show) => {
     f.halo([LAMP[0], LAMP[1] - 0.03, LAMP[2]], 30, [1, 0.85, 0.5], 0.26);
@@ -17368,7 +17403,7 @@ const createCellar = (kit) => {
     // the scoreboard lights the cellar in the color of what's on
     if (show.glow) {
       const c = show.glow;
-      const beat = wind && show.hanging ? 0.88 + 0.12 * Math.sin(t * 6) : 1;
+      const beat = wind && show.isOn ? 0.88 + 0.12 * Math.sin(t * 6) : 1;
       const [lx, ly, lz] = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, 0.75];
       f.addLight((x, y, z, nx, ny, nz) => {
         const [dx, dy, dz] = [lx - x, ly - y, lz - z];
@@ -17391,7 +17426,8 @@ const createCellar = (kit) => {
       const [cx, foot] = project([rigX, grip + 0.17, rigZ]).map(Math.round);
       drawPicture(f, show.tool, cx - (show.tool.w >> 1), foot - (show.tool.h >> 1));
     }
-    if (shown) climber(f, show, t, wind, show.glow && show.glow.map((v) => 0.93 + 0.07 * v));
+    const tint = show.glow && show.glow.map((v) => 0.93 + 0.07 * v);
+    if (shown) show.exercise ? drawTraining(f, show, t, wind, tint) : climber(f, show, t, wind, tint);
     shown = true;
   };
   return {
@@ -25057,7 +25093,7 @@ const StepBar = ({ count, goal, color, height = 10 }) => (
 );
 
 /* A quest with everything to do it: what, how, and a button to count. */
-function QuestCard({ quest: q, onCount, onSwap }) {
+function QuestCard({ quest: q, look, onCount, onSwap }) {
   const { color, label } = SKILLS[q.skill];
   const isBoss = q.skill === "boss";
   const add = () => {
@@ -25073,7 +25109,7 @@ function QuestCard({ quest: q, onCount, onSwap }) {
   return (
     <div style={{ background: C.panel, borderLeft: `5px solid ${color}`, padding: 12, marginBottom: 10, boxShadow: isBoss ? `0 0 0 2px ${color}` : "none", opacity: q.done ? 0.75 : 1 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
-        <MenuIcon name={q.skill} color={color} size={isBoss ? 40 : 26} />
+        <ExercisePicture ex={pictureOfQuest(q)} look={look} color={color} badge={q.skill} />
         <span style={{ flex: 1, minWidth: 0 }}>
           <span style={{ ...pixelFont(7, color), display: "block", marginBottom: 6 }}>{isBoss ? "BOSS OF THE WEEK" : label}</span>
           <span style={{ ...pixelFont(isBoss ? 12 : 10, C.bone), display: "block", lineHeight: 1.3 }}>{q.name}</span>
@@ -25167,6 +25203,7 @@ function QuestsTab({ data, bw, persist, onChest }) {
       <QuestCard
         key={current.id}
         quest={current}
+        look={climberLook(data.profile)}
         onCount={(by) => persist((prev) => countQuest(prev, weekKey, current.id, by))}
         onSwap={swaps > 0 ? () => persist((prev) => swapQuest(prev, weekKey, current.id)) : null}
       />
@@ -25398,7 +25435,8 @@ const dumbbell = (c, axis, r = 0.082) =>
 const mat = (half, deep, color = "#3f7fd0", z = 0) => ({ parts: [[brick([0, -0.022, z], [half, 0.022, deep], 0.02), color]] });
 const LYING = 1.45; // tipped forward this far, a body is level
 
-/* What each picture shows, from a look: { groups, view, pose }. With a `pose`, it's the climber. */
+/* What each picture shows, from a look: { groups, view, pose }. With a `pose`, it's the climber, in `shoes` or barefoot.
+   `tilt` leans everything over, and `watch` is where a stopwatch goes, `big` times its size. */
 const EXERCISE_PICTURES = {
   maxHangs: ({ skin, sleeve }) => ({
     view: { turn: 0.55, nod: -0.34, at: [0, 0.2, 0], wide: 0.98 },
@@ -25625,8 +25663,8 @@ function curlPicture({ skin, sleeve, cloth }, palm) {
   };
 }
 /* A stopwatch, for hangs against the clock. */
-const stopwatch = (c) => {
-  const [r, thick] = [0.15, 0.035];
+const stopwatch = (c, big = 1) => {
+  const [r, thick] = [0.15 * big, 0.035 * big];
   const face = (x, y, z) => {
     const [a, b] = [x - c[0], y - c[1]];
     const d = Math.hypot(a, b) / r;
@@ -25641,22 +25679,1539 @@ const stopwatch = (c) => {
   ];
 };
 
+/* ---- drills and steps ---- */
+/* A flat shape with corners at `points`, `deep` through. For signs: arrows, stars, a lightning bolt. */
+const prism = (points, deep, c = [0, 0, 0]) => {
+  const n = points.length;
+  return solid(c, Math.hypot(deep, ...[0, 1].map((k) => Math.max(...points.map((p) => Math.abs(p[k]))))), (X, Y, Z) => {
+    const [x, y] = [X - c[0], Y - c[1]];
+    let far = Infinity;
+    let side = 1;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const [[ax, ay], [bx, by]] = [points[i], points[j]];
+      const [ex, ey, wx, wy] = [bx - ax, by - ay, x - ax, y - ay];
+      const t = clamp((wx * ex + wy * ey) / (ex * ex + ey * ey), 0, 1);
+      far = Math.min(far, Math.hypot(wx - ex * t, wy - ey * t));
+      const [a, b, d] = [y >= ay, y < by, ex * wy > ey * wx];
+      if ((a && b && d) || (!a && !b && !d)) side = -side;
+    }
+    return (overlap(side * far + 0.012, Math.abs(Z - c[2]) - deep + 0.012) - 0.012) * 0.9;
+  });
+};
+const [HOLD_RED, HOLD_GREEN, HOLD_CYAN, HOLD_PINK, SIGN_GOLD] = ["#ef4a4f", "#3fcf74", "#2ec9d6", "#ff62a8", "#ffc93d"];
+const sized = (points, k) => points.map((p) => p.map((v) => v * k));
+const BOLT = [
+  [0.12, 1],
+  [-0.62, -0.12],
+  [-0.08, -0.12],
+  [-0.22, -1],
+  [0.6, 0.24],
+  [0.06, 0.24],
+  [0.42, 1],
+];
+const STAR_SHAPE = Array.from({ length: 10 }, (_, i) => {
+  const [a, r] = [(i * Math.PI) / 5, i % 2 ? 0.46 : 1];
+  return [Math.sin(a) * r, Math.cos(a) * r];
+});
+const TICK = [
+  [-0.95, 0.05],
+  [-0.55, 0.42],
+  [-0.25, 0.1],
+  [0.6, 0.95],
+  [1, 0.55],
+  [-0.25, -0.7],
+];
+const sign = (points, k, c, color, deep = 0.05) => ({ parts: [[prism(sized(points, k), deep, c), color]] });
+/* An arrow along some points. */
+const arrow = (points, r, color) => {
+  const [before, end] = points.slice(-2);
+  return [
+    {
+      parts: smoothLine(points)
+        .slice(1)
+        .map((p, i, line) => [bone(i ? line[i - 1] : points[0], p, r), color]),
+    },
+    { parts: [[bone(end, goAlong(end, sub(end, before), r * 2.6), r * 2.5, 0.004), color]] },
+  ];
+};
+const curved = (c, r, from, to, z = 0) =>
+  Array.from({ length: 9 }, (_, i) => {
+    const a = lerp(from, to, i / 8);
+    return [c[0] + Math.sin(a) * r, c[1] + Math.cos(a) * r, c[2] + z];
+  });
+
+/* A piece of wall behind z = 0.3, with holds: [x, y, half as big, color, how flat]. */
+const WALL_Z = 0.3;
+const GYM_WALL = "#a49fd0";
+const wallPiece = ([x0, x1], [y0, y1], color = GYM_WALL) => {
+  const [cx, cy] = [(x0 + x1) / 2, (y0 + y1) / 2];
+  const wooden = color === PINE && wood(PINE, PINE_STREAK, 0.35);
+  const nut = darker(color, 0.55);
+  const paint = (x, y, z) => {
+    if (z > WALL_Z + 0.01) return darker(color, 0.7);
+    const [a, b] = [x, y].map((v) => ((v + 5) / 0.2) % 1);
+    return Math.hypot(a - 0.5, b - 0.5) < 0.11 ? nut : wooden ? wooden(x, y, z) : color;
+  };
+  return { parts: [[brick([cx, cy, WALL_Z + 0.035], [(x1 - x0) / 2, (y1 - y0) / 2, 0.035], 0.014), paint]] };
+};
+const wallHold = ([x, y, r = 0.06, color = HOLD_CYAN, flat = 0.6]) => ({
+  parts: [
+    [egg([x, y, WALL_Z - r * 0.25], [r * 1.25, r * flat * 1.2, r * 1.1]), color],
+    [egg([x, y - r * 0.3, WALL_Z], [r * 1.4, r * flat * 1.5, r * 0.5]), color],
+  ],
+});
+/* Someone on that wall, seen from behind. `hands` and `feet` are where they hold on: right first, as [x, y]. */
+const onWall = ({ hips, side, lean = 0.04, bend = 0, head = [-0.2, 0], hands, feet, elbows = [], knees = [], reach = 1.12 }) => ({
+  ...{ hips, lean, bend, head, reach, side },
+  legs: feet.map(({ 0: x, 1: y, 2: z = WALL_Z - 0.17 }, i) => {
+    const s = i ? 1 : -1;
+    return { ankle: [x, y + 0.13, z], knee: knees[i] || [s * 1.1, 0.2, 0.5], toes: [s * 0.45, -0.1, 1], sole: [0, -1, 0.05] };
+  }),
+  arms: hands.map(({ 0: x, 1: y, 2: z = WALL_Z - 0.1 }, i) => ({
+    hand: [x, y, z],
+    elbow: elbows[i] || [i ? 1 : -1, -0.7, -0.2],
+  })),
+});
+const WALL_SHOES = {
+  upper: "#2467b4",
+  rand: "#2b2b34",
+  heel: "#2467b4",
+  patch: "#f08a2c",
+  tie: "velcro",
+  strap: "#f0a531",
+  loop: "#f08a2c",
+};
+const shoeAt = (at, toes, sole, big = 1) =>
+  inFrame(
+    {
+      ...frameAt(
+        at,
+        sole.map((v) => -v),
+        toes
+      ),
+    },
+    shoeShape(WALL_SHOES).map(({ blend, parts }) => ({
+      blend: blend && blend * big,
+      parts: parts.map(([s, color]) => [
+        solid(
+          s.c.map((v) => v * big),
+          s.r * big,
+          (x, y, z) => s.d(x / big, y / big, z / big) * big
+        ),
+        typeof color === "function" ? (x, y, z) => color(x / big, y / big, z / big) : color,
+      ]),
+    }))
+  );
+/* How far each finger is bent when a hand makes a sign. */
+const FIST = [1.45, 1.6, 0.9];
+const fistThumb = [
+  [0.1, 0.09, -0.05],
+  [0.1, 0.18, -0.13],
+  [0.02, 0.22, -0.17],
+];
+const BACK_VIEW = { turn: Math.PI + 0.42, nod: -0.06 };
+const climbing = (
+  pose,
+  { x = [-0.68, 0.68], y = [0.02, 1.5], holds = [], hold = HOLD_CYAN, wall, foot = 0.045, tilt, view = BACK_VIEW, more = [] }
+) => ({
+  ...{ view, tilt, shoes: WALL_SHOES },
+  groups: [
+    wallPiece(x, y, wall),
+    ...pose.hands.map(([a, b, , r = 0.065]) => wallHold([a, b, r, hold])),
+    ...pose.feet.filter((p) => p[2] == null).map(([a, b]) => wallHold([a, b - 0.02, foot, hold])),
+    ...holds.map(wallHold),
+    ...more,
+  ],
+  pose: onWall(pose),
+});
+const standing = (more) => ({ hips: [0, HIP, 0], lean: 0, bend: -0.03, head: [0, 0], legs: FEET_FLAT(0.14), ...more });
+const SEATED = {
+  ...{ hips: [0, 0.155, -0.1], lean: -0.05, bend: 0.12, head: [0.05, 0] },
+  legs: [-1, 1].map((s) => ({ ankle: [s * 0.13, 0.15, 0.3], knee: [s * 0.4, 1, 0.2], toes: [s * 0.3, 0, 1], sole: [0, -1, 0] })),
+};
+
+const DRILL_PICTURES = {
+  // getting warm
+  rope: () => ({
+    view: { turn: -0.35, nod: -0.05 },
+    groups: [
+      cord(
+        [
+          [-0.44, 0.6, 0.06],
+          [-0.66, 0.95, 0],
+          [-0.42, 1.5, -0.04],
+          [0, 1.66, -0.06],
+          [0.42, 1.5, -0.04],
+          [0.66, 0.95, 0],
+          [0.44, 0.6, 0.06],
+        ],
+        0.032,
+        HOLD_RED,
+        "#ffd9d2"
+      ),
+      ...[-1, 1].map((s) => ({ parts: [[bone([s * 0.36, 0.6, 0.06], [s * 0.47, 0.6, 0.06], 0.03), SIGN_GOLD]] })),
+      { parts: [[brick([0, -0.02, 0], [0.32, 0.018, 0.2], 0.015), "#3f7fd0"]] },
+    ],
+    pose: standing({
+      hips: [0, HIP + 0.15, 0],
+      legs: [-1, 1].map((s) => ({
+        ankle: [s * 0.1, 0.29, -0.04],
+        knee: [s * 0.2, 0, 1],
+        toes: [s * 0.2, -0.6, 1],
+        sole: [0, -1, -0.4],
+      })),
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.38, 0.62, 0.06], elbow: [s * 0.5, 0, -1] })),
+    }),
+  }),
+  circles: () => ({
+    view: { turn: -0.3, nod: -0.05 },
+    groups: [-1, 1].flatMap((s) => arrow(curved([s * 0.56, 0.93, 0.02], 0.25, s * -1.2, s * 3.4), 0.038, SIGN_GOLD)),
+    pose: standing({ arms: [-1, 1].map((s) => ({ hand: [s * 0.6, 0.94, 0], elbow: [s * 0.1, 1, 0] })) }),
+  }),
+  easyHang: () => ({
+    view: { turn: Math.PI + 0.75, nod: -0.2 },
+    groups: [
+      { parts: [[brick([0, 1.36, 0.27], [0.42, 0.13, 0.04], 0.02), wood(PINE, PINE_STREAK, 0.5)]] },
+      { parts: [[brick([0, 1.29, 0.2], [0.38, 0.036, 0.06], 0.012), wood("#f8dcae", PINE, 0.5)]] },
+      { parts: [[brick([0, -0.02, 0.05], [0.4, 0.02, 0.32], 0.015), "#3f7fd0"]] },
+    ],
+    pose: {
+      ...{ hips: [0, 0.44, -0.08], lean: 0.1, bend: 0.02, head: [-0.2, 0], reach: 1.2 },
+      legs: FEET_FLAT(0.13, 0.06),
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.23, 1.34, 0.14], elbow: [s, 0, -0.2] })),
+    },
+  }),
+  easyClimb: () =>
+    climbing(
+      {
+        hips: [0, 0.68, 0.04],
+        hands: [
+          [-0.26, 1.34, , 0.1],
+          [0.27, 1.12, , 0.1],
+        ],
+        feet: [
+          [-0.2, 0.2],
+          [0.22, 0.36],
+        ],
+      },
+      {
+        hold: HOLD_GREEN,
+        foot: 0.085,
+        holds: [
+          [0.1, 1.4, 0.09, HOLD_GREEN],
+          [-0.34, 0.72, 0.09, HOLD_GREEN],
+        ],
+      }
+    ),
+  upDown: () =>
+    climbing(
+      {
+        hips: [-0.12, 0.68, 0.04],
+        hands: [
+          [-0.34, 1.3, , 0.1],
+          [0.14, 1.14, , 0.1],
+        ],
+        feet: [
+          [-0.3, 0.2],
+          [0.08, 0.34],
+        ],
+      },
+      {
+        ...{ hold: HOLD_GREEN, foot: 0.085 },
+        more: [
+          ...arrow(
+            [
+              [0.42, 0.8, 0.2],
+              [0.42, 1.1, 0.2],
+              [0.42, 1.3, 0.2],
+            ],
+            0.034,
+            SIGN_GOLD
+          ),
+          ...arrow(
+            [
+              [0.6, 1.36, 0.2],
+              [0.6, 1.0, 0.2],
+              [0.6, 0.86, 0.2],
+            ],
+            0.034,
+            "#fff4d6"
+          ),
+        ],
+      }
+    ),
+  // on the board
+  board: () =>
+    climbing(
+      {
+        hips: [0, 0.68, -0.02],
+        lean: 0.02,
+        hands: [
+          [-0.28, 1.3],
+          [0.24, 1.2],
+        ],
+        feet: [
+          [-0.24, 0.2],
+          [0.24, 0.24],
+        ],
+      },
+      {
+        ...{ wall: PINE, tilt: -0.5, view: { turn: Math.PI + 0.85, nod: -0.02 } },
+        holds: [
+          [-0.42, 0.9, 0.05, HOLD_PINK],
+          [0.42, 0.9, 0.05, SIGN_GOLD],
+          [0, 1.4, 0.06, HOLD_RED],
+          [0.44, 1.36, 0.045, HOLD_GREEN],
+          [-0.45, 0.5, 0.045, HOLD_GREEN],
+          [0.02, 0.5, 0.045, HOLD_PINK],
+        ],
+      }
+    ),
+  toes: () => ({
+    view: { turn: -2.2, nod: -0.16, at: [0, 0.24, 0.26], wide: 1.02 },
+    groups: [
+      ...placeGroups([wallPiece([-0.6, 0.6], [-0.4, 1])], [0, 0, 0.3]),
+      {
+        blend: 0.03,
+        parts: [
+          [egg([0, -0.02, 0.5], [0.2, 0.1, 0.15]), HOLD_CYAN],
+          [egg([0, -0.07, 0.58], [0.25, 0.15, 0.06]), HOLD_CYAN],
+        ],
+      },
+      ...shoeAt([0, 0.2, 0.05], [0, -0.28, 1], [0, -1, -0.28], 2),
+      ...arrow(
+        [
+          [0.02, 0.78, 0.46],
+          [0.02, 0.6, 0.46],
+          [0.02, 0.42, 0.46],
+        ],
+        0.034,
+        SIGN_GOLD
+      ),
+    ],
+  }),
+  limit: () =>
+    climbing(
+      {
+        hips: [0.02, 0.62, 0.02],
+        side: [0.16, 0.12, 0],
+        hands: [
+          [-0.36, 0.98, , 0.05],
+          [0.34, 1.42, , 0.05],
+        ],
+        feet: [
+          [-0.12, 0.16],
+          [0.4, 0.42],
+        ],
+        elbows: [
+          [-1, 0.2, -0.4],
+          [1, 0, -0.2],
+        ],
+        reach: 1.3,
+      },
+      {
+        hold: HOLD_RED,
+        foot: 0.035,
+        holds: [
+          [-0.52, 1.36, 0.04, HOLD_RED],
+          [0.1, 1.42, 0.03, HOLD_RED],
+          [0.56, 0.86, 0.035, HOLD_RED],
+        ],
+        wall: "#6f6a99",
+        tilt: -0.24,
+      }
+    ),
+  crimp: ({ skin, sleeve }) => ({
+    view: { turn: 0.5, nod: -0.3, at: [0, 0.18, 0], wide: 0.78 },
+    groups: [
+      ...placeGroups([{ parts: [[brick([0, 0.2, -0.24], [0.7, 0.7, 0.05], 0.01), "#6f6a99"]] }], [0, 0, 0]),
+      {
+        parts: [
+          [egg([0, 0.235, -0.16], [0.17, 0.055, 0.075]), HOLD_RED],
+          [egg([0, 0.2, -0.2], [0.2, 0.09, 0.05]), HOLD_RED],
+        ],
+      },
+      ...crimpHand(0, 1, skin, sleeve),
+    ],
+  }),
+  chalk: ({ skin, sleeve }) => ({
+    view: { turn: -0.35, nod: -0.36, at: [0, 0.17, 0], wide: 1.0 },
+    groups: [
+      {
+        blend: 0.02,
+        parts: [
+          [
+            bone([0, -0.12, 0], [0, 0.1, 0], 0.24, 0.27),
+            (x, y, z) => (y > 0.13 ? CHALK : z > 0 && Math.hypot(x, y + 0.04) < 0.09 ? SIGN_GOLD : "#e0408a"),
+          ],
+        ],
+      },
+      { parts: [[roundPlate([0, 0.2, 0], [0, 1, 0], 0.29, 0.045, 0.2), "#8c2a7d"]] },
+      { blend: 0.05, parts: [[egg([0, 0.18, 0], [0.22, 0.05, 0.22]), CHALK]] },
+      ...gripHand({
+        at: [0.05, 0.62, 0],
+        up: [-0.1, -1, 0.05],
+        back: [0, 0.05, 1],
+        s: 1,
+        curl: [0.3, 0.45, 0.3],
+        thumb: [
+          [0.1, 0.1, -0.03],
+          [0.14, 0.19, -0.05],
+          [0.13, 0.27, -0.07],
+        ],
+        arm: [0.1, -1, 0.05],
+        skin,
+        sleeve,
+      }),
+      ...[
+        [-0.36, 0.42, 0.06],
+        [0.36, 0.36, 0.04],
+        [-0.26, 0.56, 0.035],
+        [0.3, 0.52, 0.045],
+      ].map(([x, y, r]) => ({ parts: [[egg([x, y, 0], [r, r, r]), CHALK]] })),
+    ],
+  }),
+  rest: () => ({
+    view: { turn: -0.6, nod: -0.24 },
+    groups: [mat(0.42, 0.42, "#3f7fd0", 0.06)],
+    pose: { ...SEATED, arms: [-1, 1].map((s) => ({ hand: [s * 0.2, 0.4, 0.24], elbow: [s, 0, -0.3] })) },
+    watch: [0.5, 0.74, 0.2],
+    big: 1.35,
+  }),
+  stop: () => ({
+    view: { turn: -0.62, nod: -0.16 },
+    shoes: WALL_SHOES,
+    groups: [
+      ...inFrame(frameAt([0, 0, -0.4], [0, 1, 0], [0, 0, -1]), [
+        wallPiece([-0.5, 0.5], [0.1, 1.6]),
+        ...[
+          [0.2, 1.4, 0.08, HOLD_RED],
+          [-0.25, 1.24, 0.06, HOLD_RED],
+          [0.3, 0.8, 0.06, HOLD_RED],
+          [-0.2, 0.55, 0.05, HOLD_RED],
+        ].map(wallHold),
+      ]),
+      mat(0.5, 0.5, "#3f7fd0", 0),
+    ],
+    pose: {
+      ...{ hips: [0, 0.62, 0.02], lean: -0.42, bend: 0.2, head: [0.12, 0] },
+      legs: [
+        { ankle: [-0.18, 0.5, 0.38], knee: [-0.3, 1, 0.3], toes: [-0.2, 0.5, 1], sole: [0, -0.6, 1] },
+        { ankle: [0.2, 0.36, 0.3], knee: [0.4, 1, 0.4], toes: [0.2, 0.3, 1], sole: [0, -0.9, 0.6] },
+      ],
+      arms: [
+        { hand: [-0.5, 1.26, 0.06], elbow: [-1, 0, 0] },
+        { hand: [0.52, 1.2, 0.12], elbow: [1, 0, 0] },
+      ],
+    },
+  }),
+  solid: () => ({
+    view: { turn: -0.3, nod: -0.1 },
+    groups: [
+      sign(TICK, 0.3, [0.02, 1.36, 0.36], HOLD_GREEN, 0.06),
+      ...inFrame(frameAt([0, 0, 0], [0, 1, 0], [0, 0, -1]), [
+        wallPiece([-0.5, 0.5], [0, 1.62]),
+        ...[
+          [-0.3, 0.3, 0.09, SIGN_GOLD],
+          [0.24, 0.56, 0.09, SIGN_GOLD],
+          [-0.2, 0.84, 0.09, SIGN_GOLD],
+          [0.3, 1.02, 0.08, SIGN_GOLD],
+        ].map(wallHold),
+      ]),
+    ],
+  }),
+  feetOn: () =>
+    climbing(
+      {
+        hips: [0.02, 0.62, -0.06],
+        lean: 0.2,
+        hands: [
+          [-0.24, 1.36, , 0.09],
+          [0.24, 1.36, , 0.09],
+        ],
+        feet: [
+          [-0.16, 0.2, -0.2],
+          [0.18, 0.28, -0.26],
+        ],
+        knees: [
+          [-0.2, 0.3, 1],
+          [0.2, 0.3, 1],
+        ],
+        reach: 1.4,
+      },
+      {
+        hold: HOLD_PINK,
+        holds: [
+          [-0.26, 0.34, 0.06, HOLD_PINK],
+          [0.24, 0.42, 0.06, HOLD_PINK],
+        ],
+        tilt: -0.3,
+        view: { turn: Math.PI + 1.0, nod: -0.02 },
+      }
+    ),
+  quiet: ({ skin }) => ({
+    view: { turn: -0.25, nod: -0.02, at: [0, 0.98, 0], wide: 0.86 },
+    groups: [{ parts: [[bone([0.05, 0.99, 0.3], [0.0, 1.13, 0.3], 0.03, 0.024), skin]] }],
+    pose: standing({
+      arms: [
+        { hand: [-0.33, 0.62, 0.02], elbow: [-1, 0, -0.5] },
+        { hand: [0.05, 0.99, 0.3], elbow: [0.7, -1, 0.1] },
+      ],
+    }),
+  }),
+  flag: () =>
+    climbing(
+      {
+        hips: [0.06, 0.64, 0.05],
+        side: [-0.12, -0.05, 0],
+        hands: [
+          [-0.18, 1.36, , 0.08],
+          [0.3, 1.06, , 0.08],
+        ],
+        feet: [
+          [-0.42, 0.42, 0.05],
+          [0.16, 0.2],
+        ],
+        knees: [
+          [0, 0.3, 1],
+          [1.1, 0.2, 0.5],
+        ],
+      },
+      { hold: HOLD_CYAN, foot: 0.07 }
+    ),
+  hips: () =>
+    climbing(
+      {
+        hips: [0.02, 0.64, 0.08],
+        side: [0.2, 0.05, 0],
+        hands: [
+          [-0.36, 0.98, , 0.08],
+          [0.32, 1.44, , 0.08],
+        ],
+        feet: [
+          [-0.3, 0.2],
+          [0.26, 0.3],
+        ],
+        knees: [
+          [-1, 0.2, 0.4],
+          [-0.9, -0.5, 0.7],
+        ],
+        reach: 1.25,
+      },
+      { hold: "#a35cf0", foot: 0.07 }
+    ),
+  read: () => ({
+    view: { turn: Math.PI - 0.62, nod: -0.05 },
+    groups: [
+      ...placeGroups(
+        [
+          wallPiece([-0.62, 0.42], [0, 1.6]),
+          ...[
+            [-0.4, 0.3],
+            [-0.16, 0.6],
+            [-0.44, 0.9],
+            [-0.1, 1.16],
+            [-0.36, 1.42],
+            [0.24, 0.4],
+            [0.28, 1.3],
+          ].map(([x, y]) => wallHold([x, y, 0.08, HOLD_RED])),
+        ],
+        [0, 0, 0.3]
+      ),
+    ],
+    pose: standing({
+      ...{ hips: [0.16, HIP, -0.2], head: [-0.16, -0.2] },
+      legs: FEET_FLAT(0.14, -0.2).map((leg, i) => ({ ...leg, ankle: [leg.ankle[0] + 0.16, 0.15, -0.2 + i * 0.03] })),
+      arms: [
+        { hand: [-0.2, 1.22, 0.2], elbow: [-1, -0.6, 0], reach: 1.1 },
+        { hand: [0.5, 0.62, -0.16], elbow: [1, 0, -0.6] },
+      ],
+    }),
+  }),
+  pick: ({ skin, sleeve }) => ({
+    view: { turn: 0.42, nod: -0.1, at: [0.02, 0.18, 0], wide: 1.22 },
+    groups: [
+      ...[
+        [-0.4, 0.5, HOLD_RED],
+        [0.02, 0.56, SIGN_GOLD],
+        [0.42, 0.44, HOLD_CYAN],
+      ].map(([x, y, color]) => ({
+        blend: 0.02,
+        parts: [
+          [egg([x, y, -0.1], [0.15, 0.1, 0.1]), color],
+          [egg([x, y - 0.04, -0.14], [0.17, 0.12, 0.05]), color],
+        ],
+      })),
+      ...gripHand({
+        at: [0.02, -0.18, 0.1],
+        up: [0, 1, -0.1],
+        back: [0, 0.1, 1],
+        s: 1,
+        curl: [[0.06, 0.05, 0.03], FIST, FIST, FIST],
+        thumb: fistThumb,
+        arm: [0.12, -1, 0.05],
+        skin,
+        sleeve,
+      }),
+    ],
+  }),
+  crux: () => ({
+    view: { turn: 0.35, nod: -0.16, at: [0.03, 0, 0], wide: 0.94 },
+    groups: [
+      {
+        blend: 0.02,
+        parts: [
+          [egg([0, 0.04, -0.12], [0.16, 0.1, 0.1]), HOLD_RED],
+          [egg([0, 0, -0.16], [0.2, 0.14, 0.05]), HOLD_RED],
+        ],
+      },
+      ...inFrame(facing([-0.02, 0.06, 0.12], 0.35, -0.16), [
+        { parts: [[roundPlate([0, 0, 0], [0, 0, 1], 0.28, 0.035, 0.225), SIGN_GOLD]] },
+        { parts: [[bone([0.2, -0.2, 0], [0.4, -0.4, 0], 0.04, 0.05), "#8a5530"]] },
+      ]),
+    ],
+  }),
+  again: () => ({
+    view: { turn: 0.3, nod: -0.16, at: [0, 0, 0], wide: 1.0 },
+    groups: [
+      {
+        blend: 0.02,
+        parts: [
+          [egg([0, 0.02, 0], [0.19, 0.13, 0.12]), HOLD_GREEN],
+          [egg([0, -0.03, -0.06], [0.22, 0.16, 0.05]), HOLD_GREEN],
+        ],
+      },
+      ...arrow(curved([0, 0, 0.02], 0.36, 0.45, 2.55), 0.042, SIGN_GOLD),
+      ...arrow(curved([0, 0, 0.02], 0.36, 0.45 + Math.PI, 2.55 + Math.PI), 0.042, SIGN_GOLD),
+    ],
+  }),
+  good: ({ skin, sleeve }) => ({
+    view: { turn: -0.2, nod: -0.14, at: [0, 0.03, 0], wide: 0.9 },
+    groups: gripHand({
+      ...{ at: [-0.2, -0.04, 0], up: [1, 0, 0], back: [0, 0, 1], s: -1, curl: FIST },
+      ...{
+        thumb: [
+          [0.12, 0.1, -0.03],
+          [0.24, 0.14, -0.03],
+          [0.34, 0.12, -0.03],
+        ],
+        arm: [0, -1, 0],
+        skin,
+        sleeve,
+      },
+    }),
+  }),
+  // showing off
+  play: () => ({
+    view: { turn: Math.PI - 0.5, nod: 0.02 },
+    shoes: WALL_SHOES,
+    groups: [
+      ...[-1, 1].map((s) => ({
+        blend: 0.02,
+        parts: [[egg([s * 0.13, 1.44, 0], [0.11, 0.09, 0.12]), s > 0 ? SIGN_GOLD : HOLD_PINK]],
+      })),
+      { parts: [[brick([0, 1.55, 0], [0.42, 0.05, 0.28], 0.02), GYM_WALL]] },
+    ],
+    pose: {
+      ...{ hips: [0, 0.98, 0], lean: Math.PI, bend: 0, head: [0, 0] },
+      legs: [-1, 1].map((s) => ({ ankle: [s * 0.12, 1.36, -0.02], knee: [0, 0, 1], toes: [0, 0.35, 1], sole: [0, 1, -0.35] })),
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.46, 0.22, 0.05], elbow: [s, 0.2, 0] })),
+    },
+  }),
+  hug: () =>
+    climbing(
+      {
+        hips: [0, 0.6, -0.02],
+        hands: [
+          [-0.36, 1.12, 0.16],
+          [0.36, 1.12, 0.16],
+        ],
+        feet: [
+          [-0.2, 0.18],
+          [0.2, 0.18],
+        ],
+        elbows: [
+          [-1, 0, -0.3],
+          [1, 0, -0.3],
+        ],
+        reach: 1.2,
+      },
+      {
+        ...{ foot: 0.07, hold: HOLD_PINK },
+        more: [{ blend: 0.03, parts: [[egg([0, 1.14, 0.26], [0.46, 0.4, 0.2]), HOLD_PINK]] }],
+        ...{ view: { turn: Math.PI + 0.6, nod: -0.08 } },
+      }
+    ),
+  jump: () =>
+    climbing(
+      {
+        hips: [0.06, 0.8, -0.12],
+        side: [0.34, 0.12, 0],
+        hands: [
+          [0.2, 1.56, 0.1],
+          [0.46, 1.52, 0.1],
+        ],
+        feet: [
+          [-0.42, 0.52, -0.26],
+          [-0.14, 0.32, -0.2],
+        ],
+        knees: [
+          [-0.4, 0, 1],
+          [0.3, -0.2, 1],
+        ],
+        reach: 1.35,
+      },
+      {
+        y: [0.02, 1.78],
+        hold: SIGN_GOLD,
+        holds: [
+          [0.34, 1.62, 0.17, SIGN_GOLD],
+          [-0.34, 0.26, 0.12, SIGN_GOLD],
+          [-0.4, 0.92, 0.1, SIGN_GOLD],
+        ],
+        view: { turn: Math.PI + 0.42, nod: -0.04 },
+      }
+    ),
+  wakeUp: () => ({
+    view: { turn: 0.32, nod: -0.14, at: [0, 0.02, 0], wide: 0.98 },
+    groups: [
+      {
+        parts: [
+          [
+            roundPlate([0, 0, 0], [0, 0, 1], 0.27, 0.09),
+            (x, y, z) =>
+              z < 0.07 || Math.hypot(x, y) > 0.225
+                ? HOLD_RED
+                : Math.hypot(x, y) < 0.03
+                  ? "#2b2440"
+                  : [0, 1, 2, 3].some((k) => Math.hypot(x - Math.sin(k * 1.571) * 0.18, y - Math.cos(k * 1.571) * 0.18) < 0.024)
+                    ? "#8f86b0"
+                    : "#fbf4e4",
+          ],
+        ],
+      },
+      {
+        parts: [
+          [bone([0, 0, 0.1], [0, 0.14, 0.1], 0.02), "#2b2440"],
+          [bone([0, 0, 0.1], [0.1, 0.05, 0.1], 0.02), "#2b2440"],
+        ],
+      },
+      ...[-1, 1].flatMap((s) => [
+        { parts: [[egg([s * 0.19, 0.3, 0], [0.11, 0.085, 0.1], 0), SIGN_GOLD]] },
+        { parts: [[bone([s * 0.16, -0.22, 0], [s * 0.23, -0.34, 0], 0.034), CHROME]] },
+      ]),
+      { parts: [[bone([0, 0.27, 0], [0, 0.38, 0], 0.022, 0.04), CHROME]] },
+    ],
+  }),
+  bolt: () => ({
+    view: { turn: 0.45, nod: -0.16, at: [0, 0, 0], wide: 0.98 },
+    groups: [sign(BOLT, 0.4, [0, 0, 0], SIGN_GOLD, 0.08)],
+  }),
+  // going on for long
+  mileage: () => ({
+    view: { turn: 0.34, nod: -0.06, at: [0, 0, 0], wide: 1.26 },
+    groups: placeGroups(
+      [
+        wallPiece([-0.54, 0.54], [-0.48, 0.48]),
+        ...[HOLD_GREEN, SIGN_GOLD, HOLD_CYAN, HOLD_PINK].flatMap((color, i) =>
+          [0, 1, 2, 3].map((k) => wallHold([-0.38 + i * 0.25 + (k % 2 ? 0.05 : -0.04), -0.35 + k * 0.23, 0.062, color]))
+        ),
+      ].map((g) => inFrame(frameAt([0, 0, 0], [0, 1, 0], [0, 0, -1]), [g])[0]),
+      [0, 0, 0.3]
+    ),
+  }),
+  breathe: () => ({
+    view: { turn: -0.75, nod: 0, at: [0, 1.06, 0.14], wide: 1.06 },
+    groups: [
+      [0.36, 1.06, 0.05],
+      [0.47, 1.1, 0.07],
+      [0.6, 1.08, 0.09],
+    ].map(([z, y, r]) => ({
+      blend: 0.03,
+      parts: [
+        [egg([0, y, z], [r, r * 0.8, r]), "#dff3ff"],
+        [egg([0, y + r * 0.5, z + r * 0.6], [r * 0.7, r * 0.6, r * 0.7]), "#dff3ff"],
+      ],
+    })),
+    pose: standing({ arms: [-1, 1].map((s) => ({ hand: [s * 0.32, 0.6, 0], elbow: [s, 0, -0.4] })) }),
+  }),
+  shake: () =>
+    climbing(
+      {
+        hips: [0.04, 0.64, 0.0],
+        hands: [
+          [-0.42, 0.56, -0.06],
+          [0.24, 1.4, , 0.11],
+        ],
+        feet: [
+          [-0.2, 0.2],
+          [0.24, 0.26],
+        ],
+        elbows: [
+          [-1, 0, -0.4],
+          [1, 0, -0.2],
+        ],
+        reach: 1.3,
+      },
+      { hold: HOLD_GREEN, foot: 0.08, holds: [[-0.2, 1.36, 0.08, HOLD_GREEN]] }
+    ),
+  flame: () => ({
+    view: { turn: 0.25, nod: -0.1, at: [0, 0.02, 0], wide: 1.0 },
+    groups: [
+      {
+        blend: 0.09,
+        parts: [
+          [egg([0, -0.14, 0], [0.24, 0.22, 0.18]), "#ff7a2c"],
+          [bone([0.02, 0, 0], [0.06, 0.36, 0], 0.17, 0.015), "#ff7a2c"],
+          [bone([-0.12, -0.05, 0], [-0.2, 0.2, 0], 0.11, 0.015), "#ff7a2c"],
+          [bone([0.14, -0.08, 0], [0.24, 0.12, 0], 0.09, 0.015), "#ff7a2c"],
+        ],
+      },
+      {
+        blend: 0.05,
+        parts: [
+          [egg([0, -0.18, 0.12], [0.14, 0.13, 0.1]), "#ffe066"],
+          [bone([0, -0.12, 0.13], [0.02, 0.1, 0.12], 0.1, 0.012), "#ffe066"],
+        ],
+      },
+    ],
+  }),
+  // sending
+  project: () =>
+    climbing(
+      {
+        hips: [-0.06, 0.66, 0.0],
+        side: [0.1, 0.1, 0],
+        hands: [
+          [-0.34, 1.08],
+          [0.18, 1.42, 0.1],
+        ],
+        feet: [
+          [-0.3, 0.2],
+          [0.18, 0.3],
+        ],
+        elbows: [
+          [-1, -0.2, -0.3],
+          [1, 0, -0.2],
+        ],
+        reach: 1.2,
+      },
+      { y: [0.02, 1.76], hold: HOLD_RED, wall: "#6f6a99", more: [sign(STAR_SHAPE, 0.17, [0.5, 1.5, 0.22], SIGN_GOLD, 0.05)] }
+    ),
+  link: () => ({
+    view: { turn: 0.3, nod: -0.62, roll: 0.5, at: [0, 0, 0], wide: 0.9 },
+    groups: [-1, 1].map((s) => {
+      const line = Array.from({ length: 17 }, (_, i) => {
+        const a = (i / 16) * Math.PI * 2;
+        const [u, v] = [Math.cos(a) * 0.13 + Math.sign(Math.cos(a)) * 0.08, Math.sin(a) * 0.13];
+        return [s * 0.17 + u, s > 0 ? v : 0, s > 0 ? 0 : v];
+      });
+      return { parts: line.slice(1).map((p, i) => [bone(line[i], p, 0.045), s > 0 ? SIGN_GOLD : HOLD_CYAN]) };
+    }),
+  }),
+  victory: () => ({
+    view: { turn: -0.3, nod: -0.1 },
+    shoes: WALL_SHOES,
+    groups: [
+      { parts: [[brick([0, -0.12, 0], [0.46, 0.12, 0.26], 0.02), GYM_WALL]] },
+      ...[
+        [-0.28, -0.1, HOLD_PINK],
+        [0.05, -0.15, SIGN_GOLD],
+        [0.32, -0.09, HOLD_CYAN],
+      ].map(([x, y, color]) => ({ parts: [[egg([x, y, 0.27], [0.08, 0.05, 0.06]), color]] })),
+      sign(STAR_SHAPE, 0.12, [-0.5, 1.0, 0], SIGN_GOLD, 0.035),
+      sign(STAR_SHAPE, 0.09, [0.52, 0.84, 0], SIGN_GOLD, 0.03),
+    ],
+    pose: standing({
+      head: [-0.1, 0.1],
+      reach: 1.2,
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.42, 1.48, 0.04], elbow: [s, 0.2, 0] })),
+    }),
+  }),
+  coolDown: () => ({
+    view: { turn: -0.65, nod: -0.26 },
+    groups: [mat(0.5, 0.5, "#7a55d8", 0.12)],
+    pose: {
+      ...{ hips: [0, 0.155, -0.12], lean: 0.5, bend: 0.3, head: [-0.5, 0.05], reach: 1.2 },
+      legs: [
+        { ankle: [-0.2, 0.09, 0.44], knee: [0, 1, 0], toes: [0, 1, 0.12], sole: [-0.1, 0, 1] },
+        { ankle: [0.06, 0.1, 0.12], knee: [1, 0.2, 0.3], toes: [-0.6, 0, 0.6], sole: [-1, 0, 0] },
+      ],
+      arms: [
+        { hand: [-0.24, 0.24, 0.5], elbow: [-1, 0.4, 0] },
+        { hand: [-0.12, 0.24, 0.5], elbow: [1, 0.4, 0] },
+      ],
+    },
+  }),
+  // tests
+  fourByFour: () => ({
+    view: { turn: 0.36, nod: -0.1, at: [0, 0, 0], wide: 1.1 },
+    groups: [
+      { parts: [[brick([0, 0, -0.06], [0.44, 0.44, 0.045], 0.03), wood(PINE, PINE_STREAK, 0.4)]] },
+      ...[0, 1, 2, 3].flatMap((i) =>
+        [0, 1, 2, 3].map((k) => ({
+          parts: [
+            [egg([-0.3 + i * 0.2, 0.3 - k * 0.2, 0], [0.074, 0.06, 0.07]), [HOLD_RED, SIGN_GOLD, HOLD_GREEN, HOLD_CYAN][k]],
+          ],
+        }))
+      ),
+    ],
+  }),
+  // more for the practice of the week
+  hover: () =>
+    climbing(
+      {
+        hips: [-0.02, 0.66, 0.02],
+        hands: [
+          [-0.42, 1.24, -0.02, 0.11],
+          [0.28, 1.06, , 0.08],
+        ],
+        feet: [
+          [-0.24, 0.22],
+          [0.22, 0.22],
+        ],
+        reach: 1.1,
+      },
+      { hold: HOLD_CYAN, foot: 0.07, view: { turn: Math.PI - 0.95, nod: -0.06 } }
+    ),
+  longArms: () =>
+    climbing(
+      {
+        ...{
+          hips: [0, 0.52, -0.08],
+          lean: 0.16,
+          hands: [
+            [-0.26, 1.34, , 0.1],
+            [0.26, 1.34, , 0.1],
+          ],
+          feet: [
+            [-0.34, 0.34],
+            [0.34, 0.34],
+          ],
+        },
+        ...{
+          knees: [
+            [-1.4, 0.6, -0.1],
+            [1.4, 0.6, -0.1],
+          ],
+          elbows: [
+            [-1, 0, -0.1],
+            [1, 0, -0.1],
+          ],
+          reach: 1.42,
+        },
+      },
+      { hold: "#ff8f3a", foot: 0.07, view: { turn: Math.PI + 0.12, nod: -0.06 } }
+    ),
+  fork: () => ({
+    view: { turn: 0.3, nod: -0.16, at: [0, 0, 0], wide: 1.02 },
+    groups: [
+      {
+        blend: 0.02,
+        parts: [
+          [egg([0, -0.28, 0], [0.16, 0.11, 0.1]), HOLD_RED],
+          [egg([0, -0.32, -0.05], [0.19, 0.13, 0.05]), HOLD_RED],
+        ],
+      },
+      ...arrow(
+        [
+          [-0.03, -0.12, 0],
+          [-0.08, 0.06, 0],
+          [-0.24, 0.24, 0],
+        ],
+        0.045,
+        SIGN_GOLD
+      ),
+      ...arrow(
+        [
+          [0.03, -0.12, 0],
+          [0.08, 0.06, 0],
+          [0.24, 0.24, 0],
+        ],
+        0.045,
+        HOLD_CYAN
+      ),
+    ],
+  }),
+  binoculars: () => ({
+    view: { turn: 0.55, nod: -0.3, at: [0, 0, 0], wide: 0.94 },
+    groups: [
+      ...[-1, 1].flatMap((s) => [
+        { parts: [[bone([s * 0.15, 0, -0.26], [s * 0.15, 0, 0.0], 0.075, 0.09), "#3a3356"]] },
+        {
+          parts: [
+            [
+              roundPlate([s * 0.17, 0, 0.14], [0, 0, 1], 0.145, 0.13),
+              (x, y, z) =>
+                z < 0.262
+                  ? z > 0.2 || z < 0.05
+                    ? SIGN_GOLD
+                    : "#4a4270"
+                  : Math.hypot(x - s * 0.17, y) > 0.115
+                    ? SIGN_GOLD
+                    : Math.hypot(x - s * 0.17 + 0.035, y - 0.04) < 0.03
+                      ? "#e9fbff"
+                      : "#3f8fd8",
+            ],
+          ],
+        },
+      ]),
+      { parts: [[brick([0, 0.02, -0.02], [0.08, 0.04, 0.1], 0.02), "#3a3356"]] },
+    ],
+  }),
+  palms: ({ skin, sleeve }) => ({
+    view: { turn: 0.42, nod: -0.28, at: [0, 0.18, 0], wide: 0.98 },
+    groups: [
+      { parts: [[brick([0, 0.2, -0.16], [0.6, 0.6, 0.05], 0.01), GYM_WALL]] },
+      ...gripHand({
+        at: [0, 0, -0.02],
+        up: [0, 1, -0.08],
+        back: [0, 0.08, 1],
+        s: 1,
+        curl: [0.04, 0.04, 0.02],
+        spread: 0.16,
+        thumb: [
+          [0.11, 0.08, -0.01],
+          [0.19, 0.14, -0.01],
+          [0.24, 0.2, -0.02],
+        ],
+        arm: [0.05, -1, 0.35],
+        skin,
+        sleeve,
+      }),
+    ],
+  }),
+  hook: () => ({
+    view: { turn: -2.2, nod: -0.14, at: [0, 0.2, 0.1], wide: 1.1 },
+    groups: [
+      ...placeGroups([wallPiece([-0.6, 0.6], [-0.5, 1])], [0, 0, 0.02]),
+      {
+        blend: 0.03,
+        parts: [
+          [egg([0, -0.02, 0.18], [0.2, 0.11, 0.15]), HOLD_PINK],
+          [egg([0, -0.06, 0.28], [0.24, 0.16, 0.05]), HOLD_PINK],
+        ],
+      },
+      ...shoeAt([0, 0.1, 0.1], [0.1, 0.75, -0.75], [0, -0.75, -0.75], 1.9),
+    ],
+  }),
+  camera: () => ({
+    view: { turn: 0.38, nod: -0.16, at: [0.02, 0, 0], wide: 0.92 },
+    groups: [
+      { parts: [[brick([0, 0, 0], [0.32, 0.2, 0.09], 0.03), (x, y) => (y > 0.1 ? "#d8d4ea" : "#3a3356")]] },
+      {
+        parts: [
+          [brick([-0.17, 0.225, 0], [0.09, 0.035, 0.06], 0.012), "#d8d4ea"],
+          [bone([0.2, 0.2, 0], [0.2, 0.245, 0], 0.045), HOLD_RED],
+        ],
+      },
+      {
+        parts: [
+          [
+            roundPlate([0.02, -0.02, 0.12], [0, 0, 1], 0.145, 0.06),
+            (x, y, z) => {
+              const d = Math.hypot(x - 0.02, y + 0.02);
+              return z < 0.165 || d > 0.115
+                ? CHROME
+                : d > 0.085
+                  ? "#2b2440"
+                  : Math.hypot(x + 0.02, y - 0.02) < 0.028
+                    ? "#e9fbff"
+                    : "#3f8fd8";
+            },
+          ],
+        ],
+      },
+    ],
+  }),
+  memory: () => ({
+    hidesFace: true,
+    view: { turn: -0.25, nod: 0, at: [0, 1.12, 0], wide: 1.12 },
+    groups: [
+      ...[
+        [0.3, 1.32, 0.035],
+        [0.37, 1.41, 0.05],
+      ].map(([x, y, r]) => ({ parts: [[egg([x, y, 0.1], [r, r, r]), "#f4f1ff"]] })),
+      {
+        parts: [
+          [
+            solid(
+              [0, 1.175, 0.01],
+              0.32,
+              (x, y, z) => Math.max(Math.hypot(x / 1.02, z - 0.01) - 0.262, Math.abs(y - 1.175) - 0.05) * 0.85
+            ),
+            "#8c2a7d",
+          ],
+        ],
+      },
+    ],
+    pose: standing({ arms: [-1, 1].map((s) => ({ hand: [s * 0.32, 0.6, 0], elbow: [s, 0, -0.4] })) }),
+  }),
+  setter: () => ({
+    view: { turn: 0.5, nod: -0.2, at: [0.02, 0.06, 0], wide: 1.06 },
+    groups: [
+      { blend: 0.02, parts: [[egg([-0.26, 0.2, 0], [0.17, 0.13, 0.13]), HOLD_GREEN]] },
+      { parts: [[bone([-0.1, 0.18, 0.04], [0.06, 0.14, 0.04], 0.022), CHROME]] },
+      {
+        parts: [
+          [bone([0.06, 0.14, 0.04], [0.34, 0.08, 0.04], 0.07, 0.085), "#ffb52e"],
+          [bone([0.06, 0.14, 0.04], [0.1, 0.132, 0.04], 0.052), "#3a3356"],
+        ],
+      },
+      {
+        parts: [
+          [bone([0.3, 0.07, 0.04], [0.26, -0.2, 0.04], 0.07), "#3a3356"],
+          [brick([0.255, -0.27, 0.04], [0.11, 0.05, 0.075], 0.02), "#ffb52e"],
+        ],
+      },
+    ],
+  }),
+  sideways: () =>
+    climbing(
+      {
+        hips: [0.0, 0.58, 0.02],
+        side: [0.1, 0, 0],
+        hands: [
+          [-0.5, 0.98, , 0.08],
+          [0.24, 0.98, , 0.08],
+        ],
+        feet: [
+          [-0.38, 0.2],
+          [0.22, 0.2],
+        ],
+        reach: 1.15,
+      },
+      {
+        y: [0.02, 1.62],
+        hold: SIGN_GOLD,
+        foot: 0.07,
+        more: arrow(
+          [
+            [0.5, 1.46, 0.2],
+            [0, 1.46, 0.2],
+            [-0.42, 1.46, 0.2],
+          ],
+          0.036,
+          "#fff4d6"
+        ),
+        view: { turn: Math.PI + 0.3, nod: -0.06 },
+      }
+    ),
+  pyramid: () => ({
+    view: { turn: 0.5, nod: -0.24, at: [0, 0, 0], wide: 1.16 },
+    groups: [
+      [4, HOLD_GREEN],
+      [3, SIGN_GOLD],
+      [2, "#ff8f3a"],
+      [1, HOLD_RED],
+    ].flatMap(([n, color], row) =>
+      Array.from({ length: n }, (_, i) => ({
+        parts: [[brick([(i - (n - 1) / 2) * 0.25, -0.3 + row * 0.2, 0], [0.118, 0.092, 0.118], 0.024), color]],
+      }))
+    ),
+  }),
+  numbers: () => ({
+    view: { turn: 0.34, nod: -0.08, at: [0, 0, 0], wide: 1.2 },
+    groups: [
+      { parts: [[brick([0, 0, -0.1], [0.5, 0.44, 0.04], 0.02), GYM_WALL]] },
+      ...Array.from({ length: 8 }, (_, i) => (i / 8) * Math.PI * 2).map((a, i) => ({
+        parts: [[egg([Math.sin(a) * 0.32, Math.cos(a) * 0.29, -0.03], [0.07, 0.055, 0.06]), i ? HOLD_CYAN : HOLD_GREEN]],
+      })),
+      ...arrow(curved([0, 0, -0.02], 0.14, 0.3, 5.3), 0.03, SIGN_GOLD),
+    ],
+  }),
+  clock: () => ({ view: { turn: 0.36, nod: -0.16, at: [0, 0.03, 0], wide: 0.46 }, groups: stopwatch([0, 0, 0]) }),
+  boss: () => ({
+    view: { turn: 0.38, nod: -0.12, at: [0, -0.01, 0], wide: 0.98 },
+    groups: [
+      {
+        blend: 0.06,
+        parts: [
+          [egg([0, 0.08, 0], [0.29, 0.26, 0.25]), "#f1ecdc"],
+          [brick([0, -0.18, 0.05], [0.15, 0.09, 0.13], 0.05), "#f1ecdc"],
+        ],
+      },
+      ...[-1, 1].map((s) => ({ parts: [[egg([s * 0.115, 0.04, 0.22], [0.08, 0.085, 0.05]), "#2b1b33"]] })),
+      ...[-1, 1].map((s) => ({ parts: [[egg([s * 0.115, 0.04, 0.262], [0.026, 0.026, 0.02]), HOLD_RED]] })),
+      { parts: [[egg([0, -0.09, 0.24], [0.028, 0.045, 0.03]), "#2b1b33"]] },
+      ...[-0.09, -0.03, 0.03, 0.09].map((x) => ({ parts: [[bone([x, -0.25, 0.16], [x, -0.19, 0.185], 0.007), "#8f8674"]] })),
+      ...[-1, 1].map((s) => ({
+        blend: 0.02,
+        parts: [
+          [bone([s * 0.24, 0.22, 0], [s * 0.36, 0.34, 0], 0.06, 0.045), HOLD_RED],
+          [bone([s * 0.36, 0.34, 0], [s * 0.33, 0.44, 0], 0.045, 0.008), HOLD_RED],
+        ],
+      })),
+    ],
+  }),
+  sleep: () => ({
+    view: { turn: 0.5, nod: -0.36 },
+    groups: [
+      { parts: [[brick([0, 0.06, 0], [0.62, 0.1, 0.34], 0.04), "#3f7fd0"]] },
+      { blend: 0.02, parts: [[egg([-0.42, 0.22, 0], [0.16, 0.08, 0.24]), "#fbf4e4"]] },
+      { blend: 0.03, parts: [[brick([0.16, 0.2, 0], [0.46, 0.08, 0.35], 0.06), "#a35cf0"]] },
+      sign(
+        [
+          [-1, 1],
+          [1, 1],
+          [1, 0.6],
+          [-0.35, -0.6],
+          [1, -0.6],
+          [1, -1],
+          [-1, -1],
+          [-1, -0.6],
+          [0.35, 0.6],
+          [-1, 0.6],
+        ],
+        0.11,
+        [-0.2, 0.56, 0],
+        "#fff4d6",
+        0.03
+      ),
+      sign(
+        [
+          [-1, 1],
+          [1, 1],
+          [1, 0.6],
+          [-0.35, -0.6],
+          [1, -0.6],
+          [1, -1],
+          [-1, -1],
+          [-1, -0.6],
+          [0.35, 0.6],
+          [-1, 0.6],
+        ],
+        0.15,
+        [0.12, 0.8, 0],
+        "#fff4d6",
+        0.035
+      ),
+    ],
+  }),
+  trophy: () => ({
+    view: { turn: 0.4, nod: -0.16, at: [0, 0, 0], wide: 1.04 },
+    groups: [
+      {
+        blend: 0.02,
+        parts: [
+          [bone([0, 0.02, 0], [0, 0.28, 0], 0.1, 0.21), (x, y, z) => (y > 0.36 ? "#b5720c" : SIGN_GOLD)],
+          [bone([0, -0.22, 0], [0, 0, 0], 0.04), SIGN_GOLD],
+        ],
+      },
+      ...[-1, 1].map((s) =>
+        cord(
+          [
+            [s * 0.18, 0.3, 0],
+            [s * 0.34, 0.28, 0],
+            [s * 0.3, 0.1, 0],
+            [s * 0.12, 0.02, 0],
+          ],
+          0.028,
+          SIGN_GOLD
+        )
+      ),
+      {
+        parts: [
+          [brick([0, -0.32, 0], [0.18, 0.08, 0.16], 0.02), "#5a3a34"],
+          [brick([0, -0.225, 0], [0.12, 0.03, 0.11], 0.015), SIGN_GOLD],
+        ],
+      },
+    ],
+  }),
+};
+/* Every picture there is: exercises, drills and steps, and the stretches under their own names. */
+const TRAINING_PICTURES = {
+  ...EXERCISE_PICTURES,
+  ...DRILL_PICTURES,
+  ...Object.fromEntries(
+    Object.entries(STRETCH_POSES).map(([key, { view, stick, ...pose }]) => [
+      `stretch-${key}`,
+      () => ({
+        view: { turn: view[0], nod: view[1] },
+        groups: stick ? [{ parts: [[bone(...stick, 0.034), STICK_COLOR]] }] : [],
+        pose: key === "angels" ? { ...pose, arms: angelArms(0.5) } : pose,
+      }),
+    ])
+  ),
+};
+
+/* Which picture goes with some words: the first that fits. The climber's own steps get theirs the same way. */
+const STEP_WORDS = [
+  [/up and down|down.?climb|climb down/, "upDown"],
+  [/on the floor|easy hang/, "easyHang"],
+  [/pulse|\bskip|\bjog|\brow for|rowing|\brun\b|\bbike|rope/, "rope"],
+  [/stretch|cool/, "coolDown"],
+  [/shoulders|wrists|circles?\b/, "circles"],
+  [/no small holds|warm.?up climbs/, "easyClimb"],
+  [/^rest|^take .*(rest|break)|rest until|sit down/, "rest"],
+  [/cutting loose|feet (on|cut)|cut loose/, "feetOn"],
+  [/sound|silent|quiet/, "quiet"],
+  [/\btoes?\b|footwork|foothold/, "toes"],
+  [/feels? (like|easy)/, "good"],
+  [/crux|talk through|every hand/, "crux"],
+  [/bad at|weakness|slop|squeeze|compression/, "hug"],
+  [/repeat|do it again/, "again"],
+  [/^(pick|choose)/, "pick"],
+  [/\bmoves\b.*\blink|\blink/, "link"],
+  [/hardest|crimp|single move|small holds/, "crimp"],
+  [/\bjump|dyno|leap/, "jump"],
+  [/flash|\bfast\b|\bspeed|sharp/, "bolt"],
+  [/^(stop|fell)|\bfall(ing)?\b(?! early)/, "stop"],
+  [/finish, but|pump|burn/, "flame"],
+  [/\btries\b|\btry\b|chalk/, "chalk"],
+  [/you can always do|mileage|easy climbs|lots of/, "mileage"],
+  [/breath/, "breathe"],
+  [/\bboard|kilter|moon|tension|spray/, "board"],
+  [/grades? (under|below|lower)|\bsends?\b/, "solid"],
+  [/ground|\bread\b|\blook\b|stand back/, "read"],
+  [/favou?rite|victory|celebrat/, "victory"],
+  [/\bfun\b|\bplay/, "play"],
+  [/pull.?ups?/, "pullUps"],
+  [/push.?ups?/, "pushUps"],
+  [/repeaters/, "repeaters"],
+  [/one.?arm/, "oneArmHangs"],
+  [/lock.?offs?/, "lockOffs"],
+  [/pinch/, "pinchBlock"],
+  [/\bhangs?\b|fingerboard|hangboard/, "maxHangs"],
+  [/leg raises|\bcore\b|\babs\b/, "legRaises"],
+  [/plank/, "plank"],
+  [/sideways|travers/, "sideways"],
+  [/slab|palms/, "palms"],
+  [/hook/, "hook"],
+  [/film|video/, "camera"],
+  [/circuit/, "numbers"],
+  [/\brest\b|\bbreak\b/, "rest"],
+  [/minutes?|seconds?|clock/, "clock"],
+];
+/* The same for the names of blocks, before it's down to the words above. */
+const BLOCK_WORDS = [
+  [/board/, "board"],
+  [/warm/, "flame"],
+  [/limit|hard moves/, "limit"],
+  [/solid|sends$/, "solid"],
+  [/repeats/, "again"],
+  [/wake/, "wakeUp"],
+  [/\bsky/, "jump"],
+  [/engine/, "shake"],
+  [/^read/, "crux"],
+  [/project/, "project"],
+  [/4.?[x×].?4|four by four/, "fourByFour"],
+];
+const SKILL_PICTURES = { movement: "flag", reading: "read", power: "jump", engine: "shake", body: "plank", boss: "boss" };
+const TEST_PICTURES = {
+  ...{ cleanFeet: "toes", dyno: "jump", fourByFour: "fourByFour", powerHour: "wakeUp", flash: "bolt" },
+  ...{ oneArm: "oneArmHangs", twoArm: "maxHangs", pinch: "pinchBlock", repeaters: "repeaters" },
+};
+const pictureOfWords = (words, text) => words.find(([fits]) => fits.test(text.toLowerCase().trim()))?.[1];
+const pictureOfBlock = (b) =>
+  b.kind === "exercise"
+    ? EXERCISE_PICTURES[b.ex]
+      ? b.ex
+      : "own"
+    : b.kind === "stretch"
+      ? `stretch-${b.keys[0] || "angels"}`
+      : TEST_PICTURES[b.tests?.[0]] ||
+        pictureOfWords(BLOCK_WORDS, b.name || "") ||
+        (b.board && "board") ||
+        SKILL_PICTURES[b.skill] ||
+        pictureOfWords(STEP_WORDS, b.name || "") ||
+        { climb: "easyClimb", test: "trophy" }[b.kind] ||
+        "clock";
+const pictureOfStep = (text, b) => pictureOfWords(STEP_WORDS, text) || pictureOfBlock(b);
+/* The drills of the week. */
+const QUEST_PICTURES = {
+  ...{ mv_silent: "quiet", mv_glue: "toes", mv_ways: "pick", mv_repeat: "good", mv_hips: "hips", mv_flag: "flag" },
+  ...{ mv_straight: "longArms", mv_hover: "hover", mv_slab: "palms", mv_hook: "hook", mv_down: "upDown" },
+  ...{ rd_exact: "read", rd_flash: "bolt", rd_onetry: "chalk", rd_crux: "crux", rd_beta: "binoculars", rd_film: "camera" },
+  ...{ rd_memory: "memory", rd_planb: "fork", rd_setter: "setter", rd_commit: "project" },
+  ...{ pw_dynos: "jump", pw_throws: "stop", pw_dead: "victory", pw_coord: "play", pw_limit: "crimp", pw_rest: "rest" },
+  ...{ pw_board: "board", pw_cut: "feetOn", pw_squeeze: "hug", pw_fast: "bolt" },
+  ...{ en_4x4: "fourByFour", en_yoyo: "upDown", en_arc: "clock", en_mileage: "mileage", en_minute: "wakeUp", en_shake: "shake" },
+  ...{ en_sideways: "sideways", en_link: "link", en_pyramid: "pyramid", en_circuit: "numbers", en_hour: "flame" },
+  ...{ bd_push: "pushUps", bd_hips: "stretch-pancake", bd_limber: "stretch-angels", bd_core: "legRaises", bd_warmup: "rope" },
+  ...{ bd_wrists: "wristCurls", bd_fingers: "maxHangs", bd_rest: "sleep", bd_best: "trophy" },
+  ...{ bs_grudge: "boss", bs_nemesis: "hug", bs_final: "trophy", bs_decathlon: "mileage", bs_choice: "pick", bs_giant: "limit" },
+  ...{ bs_ten: "solid", bs_leap: "jump" },
+};
+const pictureOfQuest = (q) => QUEST_PICTURES[q.id] || SKILL_PICTURES[q.skill];
+
+/* ---- on the timer ---- */
+/* How the climber does an exercise in the cellar, at the board or on the mat. Like a stretch: `view` is where it's seen
+   from, `deeper` the other end of a rep, `shift` how far it's moved to put the hands on the board. `shadow` is [half as
+   wide, half as deep, how dark]. Where one hand works, it's the left one. */
+const AIR = [0.27, 0.05, 0.25];
+const onFloor = (shape) => ({ shadow: [0.62, 0.1, 0.36], ...shape });
+const upright = (pose) => ({
+  view: [-0.42, -0.2],
+  shadow: [0.32, 0.05, 0.38],
+  ...{ hips: [0, HIP, 0], lean: 0, bend: -0.03, head: [0, 0.1] },
+  legs: FEET_FLAT(0.15),
+  ...pose,
+});
+const TWO_HANDS = {
+  view: [Math.PI + 0.12, -0.04],
+  shadow: AIR,
+  ...{ hips: [0, 0.66, 0], lean: 0, bend: -0.03, head: [-0.16, 0], reach: 1.42 },
+  legs: LOOSE_LEGS(0.29),
+  arms: [-1, 1].map((s) => ({ hand: [s * 0.24, 1.7, 0.1], elbow: [s, 0, -0.2] })),
+};
+/* Lifted off the floor with one hand, with what's in it. */
+const oneHandLift = (things) =>
+  upright({
+    arms: [
+      { hand: [-0.3, 0.62, 0.02], elbow: [-1, 0, -0.5] },
+      { hand: [0.33, 0.56, 0.05], elbow: [0.6, 0, -1], reach: 1.04 },
+    ],
+    things: (way) => things([way * 0.33, 0.56, 0.05]),
+  });
+const TIMER_POSES = {
+  maxHangs: TWO_HANDS,
+  repeaters: TWO_HANDS,
+  oneArmHangs: {
+    view: [Math.PI + 0.16, -0.04],
+    shadow: AIR,
+    shift: [0.12, 0.08],
+    ...EXERCISE_PICTURES.oneArmHangs({}).pose,
+    ...{ hips: [0.2, 0.61, 0], side: [-0.36, -0.22, -0.2] },
+    arms: [
+      { hand: [-0.2, 0.52, 0], elbow: [-1, 0, -0.5], reach: 1 },
+      { hand: [0.36, BAR_AT - 0.06, 0.1], elbow: [1, 0, -0.2] },
+    ],
+    legs: [
+      { ankle: [0.14, 0.24, -0.1], knee: [-0.1, 0, 1], toes: [-0.1, -0.55, 1], sole: [0, -1, -0.45] },
+      { ankle: [0.31, 0.28, -0.02], knee: [0.3, 0, 1], toes: [0.2, -0.55, 1], sole: [0, -1, -0.45] },
+    ],
+  },
+  pullUps: {
+    ...TWO_HANDS,
+    ...{ hips: [0, 1.0, 0], bend: -0.12, reach: 1.1 },
+    legs: LOOSE_LEGS(0.62),
+    arms: [-1, 1].map((s) => ({ hand: [s * 0.36, 1.6, 0.14], elbow: [s, -1, 0.1] })),
+    deeper: {
+      ...{ hips: [0, 0.66, 0], bend: -0.03, reach: 1.42 },
+      legs: LOOSE_LEGS(0.29),
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.36, 1.6, 0.14], elbow: [s, 0, -0.2] })),
+    },
+  },
+  lockOffs: {
+    view: [Math.PI - 0.2, -0.04],
+    shadow: AIR,
+    ...mirrorPose({
+      ...{ hips: [-0.13, 1.06, 0.02], lean: -0.04, bend: 0, side: [0.42, 0.14, -0.06], head: [-0.1, 0], reach: 1.1 },
+      legs: [
+        { ankle: [-0.2, 0.72, -0.12], knee: [-0.35, 0, 1], toes: [-0.1, -0.55, 1], sole: [0, -1, -0.45] },
+        { ankle: [-0.04, 0.69, -0.02], knee: [0.1, 0, 1], toes: [0.1, -0.55, 1], sole: [0, -1, -0.45] },
+      ],
+      arms: [
+        { hand: [-0.27, 1.6, 0.16], elbow: [-1, -1, 0] },
+        { hand: [0.42, 1.02, 0.05], elbow: [0.6, 0.4, -0.6] },
+      ],
+    }),
+  },
+  legRaises: {
+    ...TWO_HANDS,
+    view: [-0.75, -0.08],
+    arms: [-1, 1].map((s) => ({ hand: [s * 0.28, 1.66, 0], elbow: [s, 0, -0.1] })),
+    things: () => [pullBar(0.42, 1.66, 0)],
+    ...{ lean: -0.12, bend: 0.12, head: [0.02, 0] },
+    legs: [-1, 1].map((s) => ({ ankle: [s * 0.085, 0.75, 0.42], knee: [0, 1, 0.1], toes: [0, 0.6, 1], sole: [0, -0.5, 1] })),
+    deeper: { lean: 0, bend: 0, legs: LOOSE_LEGS(0.33, 0) },
+  },
+  edgeLifts: oneHandLift(([x, y, z]) => [
+    { parts: [[brick([x, y - 0.075, z], [0.05, 0.03, 0.07], 0.012), wood(PINE, PINE_STREAK, 0.5)]] },
+    ...hungWeight([x, y - 0.36, z], [x, y - 0.1, z], 0.13),
+  ]),
+  pinchBlock: oneHandLift(([x, y, z]) => [
+    { parts: [[brick([x, y - 0.085, z], [0.042, 0.06, 0.08], 0.012), wood(PINE, PINE_STREAK, 0.5)]] },
+    ...hungWeight([x, y - 0.38, z], [x, y - 0.13, z], 0.13),
+  ]),
+  rows: {
+    view: [-0.95, -0.12],
+    shadow: [0.36, 0.06, 0.38],
+    ...EXERCISE_PICTURES.rows({}).pose,
+    things: () => [-1, 1].flatMap((s) => dumbbell([s * 0.27, 0.56, 0.16], [0, 0, 1], 0.1)),
+    deeper: {
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.24, 0.34, 0.3], elbow: [s * 0.35, 0.8, -1] })),
+      things: () => [-1, 1].flatMap((s) => dumbbell([s * 0.24, 0.34, 0.3], [0, 0, 1], 0.1)),
+    },
+  },
+  ...Object.fromEntries(
+    [
+      ["wristCurls", 1],
+      ["reverseCurls", -1],
+      ["fingerCurls", 1],
+    ].map(([ex, palm]) => {
+      const held = (y, z) => ({
+        arms: [-1, 1].map((s) => ({ hand: [s * 0.2, y, z], elbow: [s * 0.6, -0.2, -1] })),
+        things: () =>
+          dumbbell([0, y + palm * 0.02, z + 0.03], [1, 0, 0], 0.085).concat(
+            [
+              { parts: [[bone([-0.42, y + palm * 0.02, z + 0.03], [0.42, y + palm * 0.02, z + 0.03], 0.022), CHROME]] },
+              ...[-1, 1].map((s) => weightPlate([s * 0.38, y + palm * 0.02, z + 0.03], [1, 0, 0], 0.11, 0.034, IRON)),
+            ].slice(0, 3)
+          ),
+      });
+      return [ex, upright({ ...held(0.72, 0.3), deeper: held(0.64, 0.3) })];
+    })
+  ),
+  press: upright({
+    head: [0, 0],
+    reach: 1.3,
+    arms: [-1, 1].map((s) => ({ hand: [s * 0.36, 1.5, 0.05], elbow: [s, 0, 0.2] })),
+    things: () => [-1, 1].flatMap((s) => dumbbell([s * 0.36, 1.5, 0.05], [1, 0, 0.1], 0.1)),
+    deeper: {
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.4, 1.08, 0.06], elbow: [s, -1, 0.2] })),
+      things: () => [-1, 1].flatMap((s) => dumbbell([s * 0.4, 1.08, 0.06], [1, 0, 0.1], 0.1)),
+    },
+  }),
+  pullAparts: upright({
+    ...{ bend: -0.06, reach: 1.05 },
+    arms: [-1, 1].map((s) => ({ hand: [s * 0.6, 0.9, 0.2], elbow: [s * 0.2, -1, 0] })),
+    things: () => [{ parts: [[bone([-0.6, 0.9, 0.2], [0.6, 0.9, 0.2], 0.021), PLATE_RED]] }],
+    deeper: {
+      bend: 0,
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.26, 0.9, 0.44], elbow: [s * 0.3, -1, 0] })),
+      things: () => [{ parts: [[bone([-0.27, 0.9, 0.44], [0.27, 0.9, 0.44], 0.026), PLATE_RED]] }],
+    },
+  }),
+  pushUps: onFloor({
+    view: [-1.25, -0.2],
+    ...EXERCISE_PICTURES.pushUps({}).pose,
+    deeper: {
+      ...{ hips: [0, 0.27, -0.05], lean: 1.42 },
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.24, 0.065, 0.36], elbow: [s * 0.6, 0.6, -1] })),
+    },
+  }),
+  hollow: onFloor({ shift: [-0.24, 0], view: [-0.95, -0.24], ...EXERCISE_PICTURES.hollow({}).pose }),
+  plank: onFloor({ view: [-1.25, -0.2], ...EXERCISE_PICTURES.plank({}).pose }),
+};
+
 const PICTURE_W = 72;
 const PICTURE_H = 64;
-/* An exercise's picture as { w, h, data }. */
+/* A picture as { w, h, data }. */
 const drawExercise = (ex, look, width = PICTURE_W, height = PICTURE_H) => {
   const { skin, top, topColor, bottomColor } = look;
-  const { groups, view, pose, watch } = EXERCISE_PICTURES[ex]({
+  const {
+    groups,
+    view,
+    pose,
+    watch,
+    big: watchSize,
+    shoes,
+    tilt,
+    hidesFace,
+  } = TRAINING_PICTURES[ex]({
     skin,
     sleeve: top === "long" || top === "hoodie" ? topColor : null,
     cloth: bottomColor,
   });
   const { turn = 0, nod = 0, roll = 0, at, wide } = view;
-  const body = pose && bentClimber(look, pose);
+  const body = pose && bentClimber(look, pose, { shoes });
+  // a wall that leans over takes the climber with it
+  const leaning = (all) => (tilt ? inFrame(tipped([0, 0, 0], tilt), all) : all);
   const all = [
-    ...groups,
-    ...(body ? body.groups : []),
-    ...(watch ? inFrame(facing(watch, turn, nod), stopwatch([0, 0, 0])) : []),
+    ...leaning([...groups, ...(body ? body.groups : [])]),
+    ...(watch ? inFrame(facing(watch, turn, nod), stopwatch([0, 0, 0], watchSize)) : []),
   ];
   const draw = (w, h, scale, origin, light) =>
     drawFigure(all, { turn, nod, roll, w, h, scale, origin, light, vivid: !pose, ledge: pose ? 0.045 : 0.026 });
@@ -25677,7 +27232,7 @@ const drawExercise = (ex, look, width = PICTURE_W, height = PICTURE_H) => {
     middle = [width / 2 + (w / 2 - (x0 + x1 + 1) / 2) * zoom, height / 2 + (h - 30 - (y0 + y1 + 1) / 2) * zoom];
   }
   const { pixels, spot } = draw(width, height, scale, middle, ITEM_LIGHT);
-  if (body) {
+  if (body && !tilt && !hidesFace) {
     // the face: two eyes and a mouth, as small as the head is
     const big = Math.max(1, Math.round(scale / 40));
     const dot = ([x, y, z], w, h, color) => {
@@ -25707,7 +27262,8 @@ const EXERCISE_AIMS = {
 };
 /* Drawn once it's about to scroll into view, and kept for as long as the climber looks the same. */
 const exercisePictures = new Map();
-function ExercisePicture({ ex, look, color, aim = "strength", small }) {
+/* `badge` is the little sign on it: what an exercise trains, unless it's told otherwise. */
+function ExercisePicture({ ex, look, color, aim = "strength", badge = EXERCISE_AIMS[aim], small }) {
   const canvasRef = useRef(null);
   const { skin, hair, hairColor, coverColor, beard, top, topColor, bottom, bottomColor } = look;
   const key = JSON.stringify([ex, skin, hair, hairColor, coverColor, beard, top, topColor, bottom, bottomColor]);
@@ -25727,7 +27283,7 @@ function ExercisePicture({ ex, look, color, aim = "strength", small }) {
         observer.disconnect();
         takeTurn(() => {
           if (!live) return;
-          if (exercisePictures.size > 80) exercisePictures.clear();
+          if (exercisePictures.size > 160) exercisePictures.clear();
           if (!exercisePictures.has(key)) exercisePictures.set(key, drawExercise(ex, look));
           show();
         });
@@ -25761,18 +27317,20 @@ function ExercisePicture({ ex, look, color, aim = "strength", small }) {
         height={PICTURE_H}
         style={{ display: "block", width: "100%", height: "100%", imageRendering: "pixelated" }}
       />
-      <span
-        style={{
-          position: "absolute",
-          right: small ? -7 : -10,
-          bottom: small ? -3 : 0,
-          display: "block",
-          padding: 2,
-          background: C.bgDeep,
-        }}
-      >
-        <MenuIcon name={EXERCISE_AIMS[aim]} color={color} size={small ? 12 : 18} />
-      </span>
+      {badge && (
+        <span
+          style={{
+            position: "absolute",
+            right: small ? -7 : -10,
+            bottom: small ? -3 : 0,
+            display: "block",
+            padding: 2,
+            background: C.bgDeep,
+          }}
+        >
+          <MenuIcon name={badge} color={color} size={small ? 12 : 18} />
+        </span>
+      )}
     </span>
   );
 }
@@ -26732,6 +28290,7 @@ const BLOCK_KINDS = {
   test: { label: "Test", icon: "stats", color: C.gold, text: "A benchmark, saved with your progress" },
   free: { label: "Anything else", icon: "timer", color: C.green, text: "A clock and your own notes" },
 };
+const KIND_PICTURES = { climb: "easyClimb", exercise: "maxHangs", stretch: "stretch-pancake", test: "trophy", free: "clock" };
 const newBlock = (kind) => ({
   id: uid(),
   kind,
@@ -26754,6 +28313,17 @@ const HowTo = ({ block, look }) => {
   );
 };
 const blockIcon = (b) => (b.kind === "exercise" ? EXERCISE_GROUPS[exerciseOf(b).group] : BLOCK_KINDS[b.kind]);
+
+/* A block's picture. Only exercises have a sign on theirs. */
+const BlockPicture = ({ block, look }) => (
+  <ExercisePicture
+    ex={pictureOfBlock(block)}
+    look={look}
+    color={blockIcon(block).color}
+    {...(block.kind === "exercise" ? { aim: exerciseOf(block).aim } : { badge: null })}
+    small
+  />
+);
 
 const IconRow = ({ icon, picture, color, title, note, onClick }) => (
   <button
@@ -26851,7 +28421,8 @@ function BlockPicker({ data, onPick, onClose }) {
         {Object.entries(BLOCK_KINDS).map(([kind, { label, icon, color, text }]) => (
           <IconRow
             key={kind}
-            {...{ icon, color }}
+            color={color}
+            picture={<ExercisePicture {...{ ex: KIND_PICTURES[kind], look: climberLook(data.profile), color, badge: icon }} />}
             title={label.toUpperCase()}
             note={text}
             onClick={() => (kind === "exercise" ? setIsExercise(true) : onPick(newBlock(kind)))}
@@ -27245,7 +28816,7 @@ function WorkoutEditor({ data, workout, isNew, onSave, onDelete, onReset, onClos
         </div>
         <SessionBar blocks={blocks} />
         {blocks.map((b, n) => {
-          const { icon, color } = blockIcon(b);
+          const { color } = blockIcon(b);
           const isOpen = open === b.id;
           return (
             <div key={b.id} style={{ display: "flex" }}>
@@ -27268,14 +28839,7 @@ function WorkoutEditor({ data, workout, isNew, onSave, onDelete, onReset, onClos
                       textAlign: "left",
                     }}
                   >
-                    {b.kind === "exercise" ? (
-                      <ExercisePicture
-                        {...{ ex: EXERCISE_PICTURES[b.ex] ? b.ex : "own", look, color, aim: exerciseOf(b).aim }}
-                        small
-                      />
-                    ) : (
-                      <MenuIcon name={icon} color={color} size={20} />
-                    )}
+                    <BlockPicture block={b} look={look} />
                     <span style={{ flex: 1, minWidth: 0 }}>
                       <span style={{ ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 }}>{blockName(b)}</span>
                       <span style={{ ...textFont(16, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 3 }}>
@@ -27558,8 +29122,9 @@ function WorkoutPicker({ data, persist, onStretch }) {
                   color={blockIcon(b).color}
                   isFirst={n === 0}
                   isLast={n === blocks.length - 1}
-                  knot={15}
+                  knot={26}
                 />
+                <BlockPicture block={b} look={climberLook(data.profile)} />
                 <div
                   style={{
                     ...textFont(18, C.bone),
@@ -27567,9 +29132,13 @@ function WorkoutPicker({ data, persist, onStretch }) {
                     minWidth: 0,
                     display: "flex",
                     flexWrap: "wrap",
+                    alignItems: "center",
+                    alignContent: "center",
                     justifyContent: "space-between",
                     gap: "0 10px",
-                    padding: "4px 0",
+                    minHeight: 50,
+                    paddingLeft: 10,
+                    lineHeight: 1.1,
                   }}
                 >
                   <span>{blockName(b)}</span>
@@ -28732,23 +30301,14 @@ const SessionNav = ({ data, session, change, at, onGo, onEnd, onLeave }) => {
     </>
   );
 };
-const StepList = ({ steps, color }) =>
+/* The steps of a block, each with its picture: [text, picture]. */
+const StepList = ({ steps, look }) =>
   steps.length > 0 && (
-    <ul
-      style={{
-        ...textFont(20, C.bone),
-        lineHeight: 1.12,
-        listStyle: "none",
-        padding: 0,
-        margin: "14px 0 0",
-        display: "grid",
-        gap: 8,
-      }}
-    >
-      {steps.map((line) => (
-        <li key={line} style={{ display: "flex", gap: 8 }}>
-          <span aria-hidden="true" style={{ width: 8, height: 8, marginTop: 7, flexShrink: 0, background: color }} />
-          {line}
+    <ul style={{ listStyle: "none", padding: 0, margin: "14px 0 0", display: "grid", gap: 8 }}>
+      {steps.map(([text, picture], i) => (
+        <li key={i} style={{ ...textFont(20, C.bone), lineHeight: 1.12, display: "flex", alignItems: "center", gap: 8 }}>
+          <ExercisePicture ex={picture} look={look} badge={null} small />
+          <span style={{ flex: 1, minWidth: 0 }}>{text}</span>
         </li>
       ))}
     </ul>
@@ -28825,6 +30385,7 @@ function ClimbStage({ data, bw, persist, session, block, change, at, doneAtStart
   const resting = session.restUntil > now;
   const over = now >= stageEnd;
   const { act, hall } = useSessionHall(data, session);
+  const look = climberLook(data.profile);
 
   // This week's quest of the block's kind. Once it's done, another drill of
   // the same kind takes its place, without a counter.
@@ -28845,7 +30406,10 @@ function ClimbStage({ data, bw, persist, session, block, change, at, doneAtStart
       <Panel style={{ padding: 14, marginBottom: 14 }} accent={session.color}>
         <SessionHead session={session} at={at} onGo={onGo} />
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-          <h2 style={{ ...pixelFont(15, C.bone), lineHeight: 1.35, margin: 0 }}>{blockName(block)}</h2>
+          <span style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
+            <BlockPicture block={block} look={look} />
+            <h2 style={{ ...pixelFont(15, C.bone), lineHeight: 1.35, margin: 0, flex: 1, minWidth: 0 }}>{blockName(block)}</h2>
+          </span>
           <span style={pixelFont(18, over ? C.green : session.color)}>
             {over ? "TIME!" : clock(Math.min(stageEnd - now, minutes * 60000))}
           </span>
@@ -28854,8 +30418,8 @@ function ClimbStage({ data, bw, persist, session, block, change, at, doneAtStart
         {block.kind === "stretch" ? (
           <>
             <StepList
-              steps={block.keys.map((key) => STRETCHES.find((s) => s.key === key).name.toLowerCase())}
-              color={session.color}
+              steps={block.keys.map((key) => [STRETCHES.find((s) => s.key === key).name.toLowerCase(), `stretch-${key}`])}
+              look={look}
             />
             <div style={{ marginTop: 16 }}>
               <Btn onClick={onStretch} color={C.violet} full>
@@ -28864,7 +30428,7 @@ function ClimbStage({ data, bw, persist, session, block, change, at, doneAtStart
             </div>
           </>
         ) : (
-          <StepList steps={block.steps} color={session.color} />
+          <StepList steps={block.steps.map((text) => [text, pictureOfStep(text, block)])} look={look} />
         )}
         {(block.tests || []).map((key) => (
           <StageTest key={key} scale={SCALES[key]} entries={data.entries} bw={bw} since={session.startedAt} persist={persist} />
@@ -28892,13 +30456,20 @@ function ClimbStage({ data, bw, persist, session, block, change, at, doneAtStart
 
       {drill ? (
         <div style={{ background: C.panel, borderLeft: `5px solid ${SKILLS[drill.skill].color}`, padding: 12, marginBottom: 14 }}>
-          <div style={{ ...pixelFont(7, SKILLS[drill.skill].color), marginBottom: 7 }}>FOR PRACTICE</div>
-          <div style={{ ...pixelFont(10, C.bone), marginBottom: 8 }}>{drill.name}</div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+            <ExercisePicture ex={pictureOfQuest(drill)} look={look} color={SKILLS[drill.skill].color} badge={drill.skill} />
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span style={{ ...pixelFont(7, SKILLS[drill.skill].color), display: "block", marginBottom: 7 }}>FOR PRACTICE</span>
+              <span style={{ ...pixelFont(10, C.bone), display: "block", lineHeight: 1.3 }}>{drill.name}</span>
+            </span>
+          </div>
           <div style={{ ...textFont(20, C.bone), lineHeight: 1.1 }}>{drill.text}</div>
           <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.1, marginTop: 6 }}>{drill.tip}</div>
         </div>
       ) : (
-        mine && <QuestCard quest={mine} onCount={(by) => persist((prev) => countQuest(prev, week.weekKey, mine.id, by))} />
+        mine && (
+          <QuestCard quest={mine} look={look} onCount={(by) => persist((prev) => countQuest(prev, week.weekKey, mine.id, by))} />
+        )
       )}
 
       {hasClimbs && <ClimbCounter climbs={session.climbs} onChange={count} board={block.board} />}
@@ -29052,10 +30623,12 @@ function ExerciseStage({ data, session, block, change, at, onGo, onEnd, onLeave 
   const [phaseName, phaseColor] = isOver ? ["ALL DONE", C.green] : PHASES[phase] || [isTimed ? "SECONDS" : "REPS", color];
   const total = { ready: GET_READY, on: block.n, off: block.off, rest: hand === "R" ? SWITCH_HANDS : block.rest }[phase];
   // Not spread: `show` reads the clock each time it's asked.
+  const isAtWork = TIMER_POSES[block.ex] && (isTimed ? phase === "on" : phase === "wait" && !isOver);
   Object.assign(show, {
     glow: hexColor(phaseColor),
     progress: isOver ? 1 : total ? clamp((total - left + 1) / total, 0, 1) : 0,
-    hanging: phase === "on" && !!def.isHang,
+    isOn: phase === "on",
+    exercise: isAtWork ? { ex: block.ex, mirror: hand === "R" } : null,
   });
   const face = isOver
     ? "NICE"
