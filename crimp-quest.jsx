@@ -5433,6 +5433,8 @@ const XPBar = ({ pct, color, segments = 20 }) => {
   );
 };
 
+/* Dark text on bright colors, light text on dark ones. */
+const textOn = (color) => (hexColor(color).reduce((a, b) => a + b) < 1 ? C.bone : C.bgDeep);
 const Btn = ({ children, onClick, color = C.magenta, small, disabled, full }) => (
   <button
     onClick={onClick}
@@ -5444,7 +5446,7 @@ const Btn = ({ children, onClick, color = C.magenta, small, disabled, full }) =>
       lineHeight: 1.6,
       padding: small ? "8px 10px" : "12px 14px",
       background: disabled ? C.panelHi : color,
-      color: disabled ? C.boneDim : C.bgDeep,
+      color: disabled ? C.boneDim : textOn(color),
       border: "none",
       borderTop: `3px solid rgba(255,255,255,0.35)`,
       borderLeft: `3px solid rgba(255,255,255,0.35)`,
@@ -5500,6 +5502,21 @@ const inputStyle = {
   fontSize: 20,
   outline: "none",
 };
+
+/* The frame is drawn around the field instead of by it: iPhones add a date
+   field's own padding and border to its width, and it would stick out. */
+const DateInput = ({ value, onChange, ...rest }) => (
+  <div style={{ ...inputStyle, padding: "0 8px", overflow: "hidden" }}>
+    <input
+      {...{ ...rest, type: "date", value }}
+      onChange={(e) => onChange(e.target.value)}
+      style={{
+        ...{ ...inputStyle, display: "block", minWidth: 0, height: 41, margin: 0, padding: 0, border: "none" },
+        ...{ appearance: "none", WebkitAppearance: "none", colorScheme: "dark" },
+      }}
+    />
+  </div>
+);
 
 /* ============================== APP =============================== */
 
@@ -5894,6 +5911,8 @@ function Shell({ children }) {
             transparent 1px, transparent 3px);
         }
         input, select, textarea { border-radius: 0 !important; }
+        ::-webkit-date-and-time-value { text-align: left; margin: 0; }
+        input[type="range"] { margin: 0; }
         @media (max-height: 720px) { .cq-logo { display: none; } } /* it would cover the climber's face */
         .cq-rays { animation: cqspin 14s linear infinite; }
         @keyframes cqspin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
@@ -20755,13 +20774,7 @@ function GymWallScreen({ wall: given, open: givenOpen, past, data, persist, onNe
               <WallMeasures width={width} angle={angle} onWidth={setWidth} onAngle={setAngle} />
               <Note>A new width or angle builds the wall again.</Note>
               <Field label="WHEN DOES THE GYM CHANGE THE HOLDS?">
-                <input
-                  type="date"
-                  aria-label="Next reset"
-                  value={reset}
-                  onChange={(e) => setReset(e.target.value)}
-                  style={{ ...inputStyle, colorScheme: "dark" }}
-                />
+                <DateInput aria-label="Next reset" value={reset} onChange={setReset} />
               </Field>
             </>
           )}
@@ -26355,12 +26368,7 @@ function EntryForm({ scale, onSave, onCancel }) {
       )}
 
       <Field label="DATE">
-        <input
-          type="date"
-          style={inputStyle}
-          value={date}
-          onChange={(e) => setDate(e.target.value)}
-        />
+        <DateInput aria-label="Date" value={date} onChange={setDate} />
       </Field>
 
       <Field label="NOTE (readiness, conditions...)">
@@ -27559,12 +27567,7 @@ function LogTab({ data, persist, onGym }) {
         </Field>
 
         <Field label="DATE">
-          <input
-            type="date"
-            style={inputStyle}
-            value={form.date}
-            onChange={(e) => setForm({ ...form, date: e.target.value })}
-          />
+          <DateInput aria-label="Date" value={form.date} onChange={(date) => setForm({ ...form, date })} />
         </Field>
 
         {!isRest && (
