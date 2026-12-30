@@ -292,15 +292,6 @@ const GYM_SCALES = ["send", "flash", "powerHour", "fourByFour", "dyno", "cleanFe
 const FINGER_SCALES = ["repeaters", "twoArm", "oneArm", "pinch"];
 const SCALE_ORDER = [...GYM_SCALES, ...FINGER_SCALES];
 
-const SESSION_TYPES = [
-  "MAX HANGS",
-  "REPEATERS",
-  "PINCH BLOCK",
-  "BOARD / SPRAY",
-  "CLIMBING",
-  "REST",
-];
-
 /* --------------------------- RARITY -------------------------------- */
 /* Shared across titles now, and future cosmetics/loot later — one
    source of truth for the color+label so the loot system can reuse it. */
@@ -4784,6 +4775,8 @@ const trainingXPBreakdown = (data, bw) => {
 
    Goes on a circuit are kept apart, in the session's `circuits`, since they
    have no grade: { b, r: "send" | "fall", moves, laps, t }. */
+/* A session has one main `type`. What else was in it stands in `also`. */
+const hasType = (s, type) => s.type === type || !!s.also?.includes(type);
 const isRecovery = (s) => s.type === "REST" || s.type === "STRETCH";
 const isGymSession = (s) => s.type === "CLIMBING" || s.type === "BOARD / SPRAY";
 const isTop = (climb) => climb.r !== "fall";
@@ -4822,7 +4815,7 @@ const triesByClimb = (data) => {
   return found;
 };
 /* Whether a guided session is going on, and wasn't just forgotten. */
-const lastTapIn = (session) => Math.max(session.stageAt, ...[...session.climbs, ...(session.circuits || [])].map((c) => c.t));
+const lastTapIn = (session) => Math.max(session.stageAt, ...[...session.climbs, ...(session.circuits || []), ...Object.values(session.work || {}).flat()].map((c) => c.t));
 const isSessionOn = (session) => !!session && Date.now() - lastTapIn(session) < FORGOTTEN_MS;
 const withWallSession = (data, session) => {
   const entries = data.entries.filter((e) => e.session !== session.id);
@@ -4878,7 +4871,18 @@ const SWAPS_PER_WEEK = 2;
 const quest = (id, skill, name, goal, text, tip, log) => ({ id, skill, name, goal, text, tip, xp: skill === "boss" ? 80 : 30, ...log });
 
 const daysBetween = (a, b) => Math.abs(Date.parse(b) - Date.parse(a)) / 86400000;
-const isFingerSession = (s) => ["MAX HANGS", "REPEATERS", "PINCH BLOCK"].includes(s.type);
+const isFingerSession = (s) => ["MAX HANGS", "REPEATERS", "PINCH BLOCK"].some((type) => hasType(s, type));
+/* On how many days of a week each of these exercises had 3 sets or more. */
+const daysWith = (d, wk, ...exercises) => {
+  const sets = {};
+  weekSessions(d.sessions, wk).forEach((s) =>
+    s.work?.forEach((w) => {
+      const day = (sets[s.date] = sets[s.date] || {});
+      day[w.ex] = (day[w.ex] || 0) + w.sets.length;
+    })
+  );
+  return Object.values(sets).filter((day) => exercises.every((ex) => day[ex] >= 3)).length;
+};
 /* What was sent on scanned walls in a week, the session going on included. */
 const wallSessions = (d, wk) => {
   const running = d.gymSession && weekKeyOf(localDateStr(new Date(d.gymSession.startedAt))) === wk ? [d.gymSession] : [];
@@ -4921,7 +4925,7 @@ const QUEST_POOL = [
   quest("pw_limit", "power", "THE IMPOSSIBLE MOVE", 3, "Pick 3 moves you can't do. Give each 5 real tries.", "Rest 3 minutes between tries. Getting closer is the win here."),
   quest("pw_rest", "power", "PATIENCE", 10, "Rest 3 full minutes before 10 hard tries.", "Strength comes back slowly. Most climbers rest half as long as they should."),
   quest("pw_board", "power", "BOARD MEETING", 8, "Send 8 climbs on a board or spray wall.", "Pull hard with your toes. On a board, when your feet cut, it's usually over.", {
-    adds: (d, wk) => wallTops(d, wk).length,
+    adds: (d, wk) => wallTops(d, wk).length + wallSessions(d, wk).flatMap((s) => s.climbs || []).filter((c) => c.on && isTop(c)).length,
   }),
   quest("pw_cut", "power", "CUT LOOSE", 8, "Let your feet swing off on purpose 8 times, and place them again with control.", "Big holds only. Tighten your stomach before you let go with your feet."),
   quest("pw_squeeze", "power", "BEAR HUG", 5, "Send 5 climbs on slopers, pinches or big shapes you have to squeeze.", "Stay under the hold and keep your hips close. Squeeze from your chest, not just your hands."),
@@ -4943,14 +4947,20 @@ const QUEST_POOL = [
   }),
   quest("en_hour", "engine", "BEAT THE CLOCK", 1, "Do the POWER HOUR benchmark.", "Your 10 best sends in 60 minutes. A gym session fills it in for you.", loggedScale("powerHour")),
 
-  quest("bd_push", "body", "THE OTHER HALF", 2, "Do 3 sets of push-ups and 3 sets of band pull-aparts, on 2 days.", "Climbing only pulls. Pushing keeps your shoulders and elbows happy."),
-  quest("bd_hips", "body", "OPEN HIPS", 3, "Stretch your hips for 10 minutes, 3 times.", "Frog, deep lunge and pancake. Open hips bring you closer to the wall."),
-  quest("bd_limber", "body", "LOOSEN UP", 3, "Do the STRETCH routine on 3 days.", "It's five minutes, on the main menu. Best when you're warm, so right after climbing.", {
-    count: (d, wk) => new Set(weekSessions(d.sessions, wk).filter((s) => s.type === "STRETCH").map((s) => s.date)).size,
+  quest("bd_push", "body", "THE OTHER HALF", 2, "Do 3 sets of push-ups and 3 sets of band pull-aparts, on 2 days.", "Climbing only pulls. Pushing keeps your shoulders and elbows happy.", {
+    adds: (d, wk) => daysWith(d, wk, "pushUps", "pullAparts"),
   }),
-  quest("bd_core", "body", "HOLLOW", 2, "Do 3 rounds of leg raises and hollow holds, on 2 days.", "This is what keeps your feet on when the wall gets steep."),
+  quest("bd_hips", "body", "OPEN HIPS", 3, "Stretch your hips for 10 minutes, 3 times.", "Frog, deep lunge and pancake. Open hips bring you closer to the wall."),
+  quest("bd_limber", "body", "LOOSEN UP", 3, "Do the STRETCH routine on 3 days.", "It's five minutes, on the Train page. Best when you're warm, so right after climbing.", {
+    count: (d, wk) => new Set(weekSessions(d.sessions, wk).filter((s) => hasType(s, "STRETCH")).map((s) => s.date)).size,
+  }),
+  quest("bd_core", "body", "HOLLOW", 2, "Do 3 rounds of leg raises and hollow holds, on 2 days.", "This is what keeps your feet on when the wall gets steep.", {
+    adds: (d, wk) => daysWith(d, wk, "legRaises", "hollow"),
+  }),
   quest("bd_warmup", "body", "NO COLD STARTS", 3, "Warm up for 15 minutes before you climb hard, 3 times.", "Get your pulse up, move your shoulders and wrists, then 5 climbs that slowly get harder."),
-  quest("bd_wrists", "body", "BULLETPROOF WRISTS", 3, "Do 3 sets of wrist curls, up and down, on 3 days.", "Light weight, slow on the way down. It's insurance for your fingers and elbows."),
+  quest("bd_wrists", "body", "BULLETPROOF WRISTS", 3, "Do 3 sets of wrist curls, up and down, on 3 days.", "Light weight, slow on the way down. It's insurance for your fingers and elbows.", {
+    adds: (d, wk) => daysWith(d, wk, "wristCurls", "reverseCurls"),
+  }),
   quest("bd_fingers", "body", "STEEL FINGERS", 1, "Log 2 finger sessions this week, with a day off in between.", "Hangs, repeaters or pinch block. Fingers get stronger on the day off.", {
     check: (d, bw, wk) => {
       const days = weekSessions(d.sessions, wk).filter(isFingerSession).map((s) => s.date);
@@ -5159,7 +5169,9 @@ const seed = () => ({
   entries: [],
   sessions: [],
   quests: [], // one per week (see WEEKLY QUESTS)
-  gymSession: null, // the gym session going on right now (see GYM SESSION)
+  gymSession: null, // the session going on right now (see TRAINING)
+  workouts: [], // the climber's own sessions, and changed starters
+  hiddenWorkouts: [], // ids of starters that were thrown out
   loot: defaultLoot(), // opened chest items: [{ id, rarity, slot, date, itemId?, name?, image?, color? }]
   wallHolds: [], // placed holds: [{ id, lootItemId, x, y }] — x/y are 0-1 fractions of the wall image
   customItems: [], // user-added catalog items: [{ id, slot, rarity, name, image, w, h }]
@@ -5334,9 +5346,7 @@ const localDateStr = (d) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const today = () => localDateStr(new Date());
 
-/* Shared short WebAudio blip for passive feedback (XP toast, level-up
-   reveal) — separate from TimerTab's own beep, which has its own local
-   mute toggle scoped to the timer only. */
+/* One short WebAudio blip, for all the app's sounds. */
 let sharedAudioCtx = null;
 const playTone = (freq, dur = 0.09, gain = 0.05) => {
   try {
@@ -5526,10 +5536,8 @@ const PAGE_NAMES = {
   climbs: "MY CLIMBS",
   wall: "WALL",
   shop: "SHOP",
-  timer: "TIMER",
-  stretch: "STRETCH",
   log: "LOG",
-  gym: "GYM",
+  gym: "TRAIN",
   quests: "QUESTS",
   charts: "CHARTS",
   items: "SETTINGS",
@@ -5883,10 +5891,8 @@ export default function CrimpQuest() {
       {page === "climbs" && <ClimbsTab data={data} persist={persist} />}
       {page === "wall" && <WallTab data={data} persist={persist} trainingLevel={trainingLevel} />}
       {page === "shop" && <ShopTab data={data} persist={persist} />}
-      {page === "timer" && <TimerTab data={data} />}
-      {page === "stretch" && <StretchTab data={data} persist={persist} />}
-      {page === "log" && <LogTab data={data} persist={persist} onGym={() => switchPage("gym")} />}
-      {page === "gym" && <GymTab data={data} bw={bw} persist={persist} onDone={back} />}
+      {page === "log" && <LogTab data={data} persist={persist} />}
+      {page === "gym" && <TrainTab data={data} bw={bw} persist={persist} onDone={back} />}
       {page === "quests" && <QuestsTab data={data} bw={bw} persist={persist} onChest={() => switchPage("profile")} />}
       {page === "charts" && <ChartsPage data={data} bw={bw} />}
       {over}
@@ -18024,7 +18030,7 @@ const createGymHall = (kit) => {
     GYM_ZONES.forEach((zone, i) => {
       const [cx, cy] = project([zoneX(i), 2.1, 0.345]).map(Math.round);
       const lit = i === on || !show?.only;
-      drawIcon(f, PLAN_ICONS[zone] || zone, cx - 12, cy - 13, 2, [1, 1, 1], mix3(tone[i], SHADE, 0.72), lit ? 1 : 0.5);
+      drawIcon(f, zone === "test" ? "stats" : zone, cx - 12, cy - 13, 2, [1, 1, 1], mix3(tone[i], SHADE, 0.72), lit ? 1 : 0.5);
       if (i === on) f.halo([zoneX(i), 2.55, 0.4], 20, [1, 0.95, 0.8], 0.4);
     });
     if (!show) return;
@@ -25015,7 +25021,7 @@ function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) 
             onClick={() => onGo("gym")}
             style={{ ...pixelFont(13, C.bgDeep), padding: "17px 6px 15px", background: C.magenta, border: "none", borderTop: "4px solid #ff86ae", borderBottom: "4px solid #a81f51", cursor: "pointer" }}
           >
-            {data.gymSession ? "KEEP CLIMBING" : "GYM SESSION"}
+            {data.gymSession ? "KEEP TRAINING" : "TRAIN"}
           </button>
           <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 7, marginTop: -3 }}>
             {[
@@ -25033,11 +25039,9 @@ function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) 
               </button>
             ))}
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: 5 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 5 }}>
             <MenuButton name="wall" label="WALL" color={C.cyan} badge={holdsWaiting} onClick={() => onGo("wall")} />
             <MenuButton name="shop" label="SHOP" color={C.gold} onClick={() => onGo("shop")} />
-            <MenuButton name="timer" label="TIMER" color={C.magenta} onClick={() => onGo("timer")} />
-            <MenuButton name="stretch" label="STRETCH" color={C.violet} onClick={() => onGo("stretch")} />
             <MenuButton name="stats" label="STATS" color={C.gold} onClick={() => onGo("stats")} />
             <MenuButton name="charts" label="CHART" color={C.green} onClick={() => onGo("charts")} />
           </div>
@@ -25212,115 +25216,1114 @@ function QuestsTab({ data, bw, persist, onChest }) {
   );
 }
 
-/* --------------------------- GYM SESSION ---------------------------- */
-/* A guided session: pick a plan, go through its stages, tap in the climbs.
-   While it runs it lives in the save, so locking the phone or closing the app
-   loses nothing:
-     { plan, short, readiness, startedAt, stage, stageAt, restUntil, climbs }
+/* ----------------------------- TRAINING ------------------------------- */
+/* All training is a session, and a session is a list of blocks. Every block has an `id` and a `kind`:
+     climb     { name, minutes, rest, skill, board, steps }: climbs get counted. `rest` is the pause between tries, in seconds,
+               `skill` brings in this week's quest of that kind, and `board` is one of BOARDS, or none for the gym's walls
+     exercise  { ex, sets, n, reps, off, rest, edge, kg }: `ex` is one of EXERCISES, `n` the seconds or reps, `reps` the hangs
+               in a set of repeaters with `off` seconds between them. Without `kg` it's what was used last time
+     stretch   { keys, seconds }
+     test      { tests, minutes, rest, steps }: opens benchmarks
+     free      { name, minutes, steps }: anything else, with a clock
+   In the STARTERS, `short` is how long a block is in the short version, 0 leaving it out.
 
-   A stage's `minutes` are for the full and for the short version; 0 leaves it
-   out. `skill` brings in this week's quest of that kind, `tests` opens
-   benchmarks, `rest` is the pause between tries, in seconds. */
+   `data.workouts` has the climber's own sessions: { id, name, color, icon, isHard, blocks }. A starter that was
+   changed is in there too, with its own id, and takes the original's place. `data.hiddenWorkouts` are starters thrown out.
+
+   The session going on lives in the save, so locking the phone or closing the app loses nothing:
+     { plan, name, color, isHard, blocks, readiness, startedAt, stage, stageAt, restUntil, setAt, climbs, circuits, stretched,
+       work: { blockId: [{ n, kg, h, t }] } }
+   `setAt` is when the next set of an exercise starts, or this one did, and `h` the hand.
+   In the log, `work` is a list: [{ ex, name, edge, hold, sets }]. */
+const BOARDS = { kilter: "Kilter", other: "Other board" };
+const EXERCISE_GROUPS = {
+  fingers: { label: "FINGERS", color: C.magenta, icon: "body" },
+  pull: { label: "PULLING", color: C.cyan, icon: "power" },
+  arms: { label: "FOREARMS", color: C.gold, icon: "engine" },
+  push: { label: "PUSHING", color: C.green, icon: "movement" },
+  core: { label: "CORE", color: C.violet, icon: "stretch" },
+  own: { label: "YOUR OWN", color: C.bone, icon: "log" },
+};
+/* `unit`: held for seconds, or done in reps. `load`: weight on top of your own, a weight you lift, or none. `sides`: one arm
+   at a time. `type`: what it counts as in the log and for quests. The rest is what a new block starts with. */
+const EXERCISES = {
+  maxHangs: {
+    ...{ name: "MAX HANGS", group: "fingers", unit: "s", load: "added", type: "MAX HANGS", isHang: true },
+    ...{ sets: 5, n: 7, rest: 180, edge: 20 },
+    how: "Both hands, half crimp, shoulders pulled down. Pick a weight you could hold for about 3 seconds longer.",
+  },
+  oneArmHangs: {
+    ...{ name: "ONE-ARM HANGS", group: "fingers", unit: "s", load: "added", type: "MAX HANGS", isHang: true, sides: true },
+    ...{ sets: 4, n: 7, rest: 180, edge: 20 },
+    how: "Take weight off with a pulley or a band until you can hold it for the whole time. Keep your shoulder pulled in.",
+  },
+  repeaters: {
+    ...{ name: "REPEATERS", group: "fingers", unit: "s", load: "added", type: "REPEATERS", isHang: true },
+    ...{ sets: 5, n: 7, reps: 6, off: 3, rest: 150, edge: 15 },
+    how: "7 seconds on, 3 off. The last hang of a set should be hard, but you should still finish it.",
+  },
+  edgeLifts: {
+    ...{ name: "ONE-HAND LIFTS", group: "fingers", unit: "s", load: "lifted", type: "MAX HANGS", sides: true },
+    ...{ sets: 5, n: 7, rest: 120, edge: 20 },
+    how: "Lift a weight off the floor with one hand on an edge block. Straight arm, stand up with your legs.",
+  },
+  pinchBlock: {
+    ...{ name: "PINCH BLOCK", group: "fingers", unit: "s", load: "lifted", type: "PINCH BLOCK", sides: true },
+    ...{ sets: 5, n: 10, rest: 120, edge: 55 },
+    how: "Lift it off the floor and hold it. Squeeze with your thumb, wrist straight.",
+  },
+  pullUps: {
+    ...{ name: "PULL-UPS", group: "pull", unit: "reps", load: "added", isHang: true, sets: 4, n: 5, rest: 180 },
+    how: "From straight arms to chin over the bar. Add weight once all sets feel easy.",
+  },
+  lockOffs: {
+    ...{ name: "LOCK-OFFS", group: "pull", unit: "s", load: "added", isHang: true, sides: true, sets: 3, n: 5, rest: 120 },
+    how: "Hold your chin over the bar with one arm. Use the other one, or a band, to help as much as you need.",
+  },
+  rows: {
+    ...{ name: "ROWS", group: "pull", unit: "reps", load: "lifted", sets: 3, n: 8, rest: 90 },
+    how: "Pull your elbows back and squeeze your shoulder blades together.",
+  },
+  wristCurls: {
+    ...{ name: "WRIST CURLS", group: "arms", unit: "reps", load: "lifted", sets: 3, n: 15, rest: 60 },
+    how: "Forearm on your thigh, palm up. Curl the weight up, then let it down slowly.",
+  },
+  reverseCurls: {
+    ...{ name: "REVERSE WRIST CURLS", group: "arms", unit: "reps", load: "lifted", sets: 3, n: 15, rest: 60 },
+    how: "Forearm on your thigh, palm down. Go light: this side is weaker, and it keeps your elbows healthy.",
+  },
+  fingerCurls: {
+    ...{ name: "FINGER CURLS", group: "arms", unit: "reps", load: "lifted", sets: 3, n: 12, rest: 90 },
+    how: "Let the bar roll down to your fingertips, then curl your fingers closed again.",
+  },
+  pushUps: {
+    ...{ name: "PUSH-UPS", group: "push", unit: "reps", load: "added", sets: 3, n: 12, rest: 90 },
+    how: "Body in one straight line, elbows close to your sides.",
+  },
+  press: {
+    ...{ name: "SHOULDER PRESS", group: "push", unit: "reps", load: "lifted", sets: 3, n: 8, rest: 90 },
+    how: "Push up over your head without arching your back.",
+  },
+  pullAparts: {
+    ...{ name: "BAND PULL-APARTS", group: "push", unit: "reps", sets: 3, n: 15, rest: 60 },
+    how: "Arms straight out in front. Pull the band apart until it touches your chest.",
+  },
+  legRaises: {
+    ...{ name: "LEG RAISES", group: "core", unit: "reps", isHang: true, sets: 3, n: 8, rest: 60 },
+    how: "Hang from the bar and lift your legs without swinging. Bent knees are easier.",
+  },
+  hollow: {
+    ...{ name: "HOLLOW HOLD", group: "core", unit: "s", sets: 3, n: 30, rest: 60 },
+    how: "On your back, lower back pressed into the floor, arms and legs just off it.",
+  },
+  plank: {
+    ...{ name: "PLANK", group: "core", unit: "s", sets: 3, n: 45, rest: 60 },
+    how: "On your elbows, body in one straight line. Squeeze your glutes.",
+  },
+  own: { name: "MY EXERCISE", group: "own", unit: "reps", load: "lifted", sets: 3, n: 10, rest: 90, how: "" },
+};
+const exerciseOf = (block) => {
+  const known = EXERCISES[block.ex] || EXERCISES.own;
+  if (known !== EXERCISES.own) return known;
+  const { name, unit = known.unit, load, sides } = block;
+  return { ...known, name: name || known.name, unit, load, sides };
+};
+const newExercise = (ex) => {
+  const { sets, n, reps, off, rest, edge, name, unit, load } = EXERCISES[ex];
+  const asked = { sets, n, reps, off, rest, edge, ...(ex === "own" && { name, unit, load }) };
+  return { id: uid(), kind: "exercise", ex, ...Object.fromEntries(Object.entries(asked).filter(([, v]) => v !== undefined)) };
+};
+/* Repeaters count hangs, everything else what its unit says. */
+const isRepeater = (block) => exerciseOf(block).unit === "s" && block.reps > 1;
+
+const tidyKg = (kg) => `${Math.round(Math.abs(kg) * 100) / 100} kg`;
+const kgWords = (load, kg) => {
+  if (!load) return "";
+  if (load === "lifted") return kg ? tidyKg(kg) : "";
+  return !kg ? "bodyweight" : kg > 0 ? `+${tidyKg(kg)}` : `${tidyKg(kg)} of help`;
+};
+const inMinutes = (seconds) =>
+  seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} min`;
+const blockName = (b) =>
+  b.kind === "exercise"
+    ? exerciseOf(b).name
+    : b.kind === "stretch"
+      ? "STRETCH"
+      : b.name || (b.kind === "test" ? SCALES[b.tests[0]].name : "CLIMB");
+/* What a block asks for, in a few words. */
+const blockWords = (b) => {
+  if (b.kind === "stretch") return `${plural(b.keys.length, "stretch", "stretches")}, ${b.seconds} s each`;
+  if (b.kind !== "exercise") return `${b.minutes} min`;
+  const { unit, load, sides } = exerciseOf(b);
+  return [
+    isRepeater(b) ? `${b.sets} × ${b.reps} × ${b.n} s` : `${b.sets} × ${b.n}${unit === "s" ? " s" : ""}`,
+    sides && "each side",
+    b.edge && `${b.edge} mm`,
+    b.kg != null && kgWords(load, b.kg),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+};
+const SECONDS_PER_REP = 4;
+const SWITCH_HANDS = 20; // seconds between left and right
+const setSeconds = (b) =>
+  isRepeater(b) ? b.reps * (b.n + b.off) - b.off : exerciseOf(b).unit === "s" ? b.n : b.n * SECONDS_PER_REP;
+const blockMinutes = (b) => {
+  if (b.kind === "stretch") return Math.max(1, Math.round(stretchSeconds(stretchSteps(b.keys, b.seconds)) / 60));
+  if (b.kind !== "exercise") return b.minutes;
+  const once = setSeconds(b) + 8;
+  const set = exerciseOf(b).sides ? 2 * once + SWITCH_HANDS : once;
+  return Math.max(1, Math.round((b.sets * set + (b.sets - 1) * b.rest) / 60));
+};
+
 const WARM_UP = {
+  kind: "climb",
   name: "WARM UP",
-  minutes: [15, 10],
-  steps: ["Get your pulse up: skip, jog or row for 3 minutes.", "Circle your shoulders, hips and wrists.", "Climb 5 climbs, each a little harder than the last. No small holds yet."],
+  minutes: 15,
+  short: 10,
+  steps: [
+    "Get your pulse up: skip, jog or row for 3 minutes.",
+    "Circle your shoulders, hips and wrists.",
+    "Climb 5 climbs, each a little harder than the last. No small holds yet.",
+  ],
+};
+const LONG_WARM_UP = { ...WARM_UP, minutes: 20, short: 15 };
+const FINGER_WARM_UP = {
+  kind: "free",
+  name: "WARM UP",
+  minutes: 12,
+  short: 10,
+  steps: [
+    "Get your pulse up: skip, jog or row for 3 minutes.",
+    "Circle your shoulders and wrists, then open and close your hands 20 times.",
+    "5 easy hangs with your feet on the floor. Start on big holds, end on the edge you'll use.",
+  ],
 };
 const COOL_DOWN = {
+  kind: "climb",
   name: "COOL DOWN",
-  minutes: [5, 5],
+  minutes: 5,
+  short: 5,
   steps: ["One very easy climb, up and down.", "Stretch your forearms, chest and hips for a minute each."],
 };
-const GYM_PLANS = {
-  movement: {
-    name: "TECHNIQUE DAY",
-    color: C.cyan,
+const climbBlock = (name, minutes, short, more) => ({ kind: "climb", name, minutes, short, ...more });
+const exerciseBlock = (ex, more) => ({ ...newExercise(ex), ...more });
+const STARTERS = [
+  {
+    ...{ id: "board", name: "BOARD DAY", color: C.gold, icon: "wall", isHard: true },
+    line: "Few climbs, all of them hard.",
+    blocks: [
+      LONG_WARM_UP,
+      climbBlock("BOARD WARM UP", 10, 10, {
+        board: "kilter",
+        rest: 90,
+        steps: ["5 or 6 board climbs, starting four grades under your best.", "Pull with your toes from the first one."],
+      }),
+      climbBlock("LIMIT BOULDERS", 40, 25, {
+        board: "kilter",
+        rest: 240,
+        steps: [
+          "Pick 3 or 4 climbs at your best grade or harder.",
+          "Up to 6 good tries on each. Rest 4 minutes, even if you feel ready.",
+          "Stop when you fall lower than you did before.",
+        ],
+      }),
+      climbBlock("SOLID SENDS", 15, 0, {
+        board: "kilter",
+        rest: 120,
+        steps: ["4 climbs two grades under your best.", "Do each one twice, the second time without your feet cutting loose."],
+      }),
+      exerciseBlock("pullUps", { short: 0 }),
+      COOL_DOWN,
+    ],
+  },
+  {
+    ...{ id: "fingers", name: "FINGER DAY", color: C.magenta, icon: "body", isHard: true },
+    line: "Strong fingers, strong pull.",
+    blocks: [
+      FINGER_WARM_UP,
+      exerciseBlock("oneArmHangs"),
+      exerciseBlock("pullUps", { n: 4 }),
+      exerciseBlock("pinchBlock", { sets: 4 }),
+      exerciseBlock("wristCurls", { short: 0 }),
+      exerciseBlock("reverseCurls", { short: 0 }),
+    ],
+  },
+  {
+    ...{ id: "repeaters", name: "REPEATER DAY", color: C.green, icon: "engine", isHard: true },
+    line: "Fingers that last.",
+    blocks: [
+      FINGER_WARM_UP,
+      exerciseBlock("repeaters"),
+      exerciseBlock("pullUps", { sets: 3, n: 8, rest: 120 }),
+      exerciseBlock("wristCurls", { short: 0 }),
+      exerciseBlock("hollow", { short: 0 }),
+    ],
+  },
+  {
+    ...{ id: "movement", name: "TECHNIQUE DAY", color: C.cyan, icon: "movement" },
     line: "Easy climbs, done beautifully.",
-    stages: [
+    blocks: [
       { ...WARM_UP, steps: [...WARM_UP.steps, "Place every foot without a sound."] },
-      { name: "DRILL ONE", minutes: [20, 15], skill: "movement", steps: ["Two or three grades under your best. If it's hard, you'll forget the drill."] },
-      { name: "DRILL TWO", minutes: [20, 15], skill: "reading", steps: ["Stand back from the wall before each climb. The work happens on the ground."] },
-      { name: "PERFECT REPEATS", minutes: [20, 15], rest: 90, steps: ["Pick 3 climbs you sent with a fight.", "Repeat each one 3 times. Every time, make one move smoother.", "Stop when it feels like a warm-up climb."] },
-      { name: "PLAY", minutes: [10, 0], steps: ["Climb whatever looks fun.", "Try one thing you're bad at while nobody's counting."] },
+      climbBlock("DRILL ONE", 20, 15, {
+        skill: "movement",
+        steps: ["Two or three grades under your best. If it's hard, you'll forget the drill."],
+      }),
+      climbBlock("DRILL TWO", 20, 15, {
+        skill: "reading",
+        steps: ["Stand back from the wall before each climb. The work happens on the ground."],
+      }),
+      climbBlock("PERFECT REPEATS", 20, 15, {
+        rest: 90,
+        steps: [
+          "Pick 3 climbs you sent with a fight.",
+          "Repeat each one 3 times. Every time, make one move smoother.",
+          "Stop when it feels like a warm-up climb.",
+        ],
+      }),
+      climbBlock("PLAY", 10, 0, { steps: ["Climb whatever looks fun.", "Try one thing you're bad at while nobody's counting."] }),
       COOL_DOWN,
     ],
   },
-  power: {
-    name: "POWER DAY",
-    color: C.magenta,
+  {
+    ...{ id: "power", name: "POWER DAY", color: C.magenta, icon: "power", isHard: true },
     line: "Hard moves, long rests.",
-    isHard: true,
-    stages: [
-      { ...WARM_UP, minutes: [20, 15] },
-      { name: "WAKE UP", minutes: [10, 5], rest: 60, steps: ["3 climbs of medium grade, climbed fast and sharp.", "A few jumps between big holds."] },
-      { name: "LIMIT MOVES", minutes: [30, 20], rest: 180, steps: ["Pick 2 or 3 climbs you can't do yet.", "Work on the hardest 1 to 4 moves. Never more than 5 tries in a row on one move.", "Rest 3 minutes between good tries. Stop when you get weaker, not when you're empty."] },
-      { name: "SKY TIME", minutes: [15, 10], rest: 90, skill: "power", steps: ["Quality over quantity: rest until you feel springy again."] },
-      { name: "STRENGTH", minutes: [10, 0], rest: 120, steps: ["3 sets of 5 pull-ups. Add weight if that's easy.", "3 sets of 10 push-ups.", "3 sets of 8 leg raises."] },
+    blocks: [
+      LONG_WARM_UP,
+      climbBlock("WAKE UP", 10, 5, {
+        rest: 60,
+        steps: ["3 climbs of medium grade, climbed fast and sharp.", "A few jumps between big holds."],
+      }),
+      climbBlock("LIMIT MOVES", 30, 20, {
+        rest: 180,
+        steps: [
+          "Pick 2 or 3 climbs you can't do yet.",
+          "Work on the hardest 1 to 4 moves. Never more than 5 tries in a row on one move.",
+          "Rest 3 minutes between good tries. Stop when you get weaker, not when you're empty.",
+        ],
+      }),
+      climbBlock("SKY TIME", 15, 10, {
+        rest: 90,
+        skill: "power",
+        steps: ["Quality over quantity: rest until you feel springy again."],
+      }),
+      exerciseBlock("pullUps", { sets: 3, rest: 120, short: 0 }),
+      exerciseBlock("pushUps", { n: 10, rest: 60, short: 0 }),
+      exerciseBlock("legRaises", { short: 0 }),
       COOL_DOWN,
     ],
   },
-  engine: {
-    name: "PUMP DAY",
-    color: C.green,
+  {
+    ...{ id: "engine", name: "PUMP DAY", color: C.green, icon: "engine" },
     line: "Climb more, rest less.",
-    stages: [
+    blocks: [
       WARM_UP,
-      { name: "MILEAGE", minutes: [20, 15], rest: 60, steps: ["8 to 10 climbs you can always do, with a minute of rest between them.", "Breathe out on every move."] },
-      { name: "ENGINE ROOM", minutes: [25, 20], rest: 240, skill: "engine", steps: ["You should be able to finish, but only just. Drop a grade if you fall early."] },
-      { name: "CORE", minutes: [10, 0], rest: 60, steps: ["3 rounds: 8 leg raises, a 30 second hollow hold and a 45 second plank."] },
+      climbBlock("MILEAGE", 20, 15, {
+        rest: 60,
+        steps: ["8 to 10 climbs you can always do, with a minute of rest between them.", "Breathe out on every move."],
+      }),
+      climbBlock("ENGINE ROOM", 25, 20, {
+        rest: 240,
+        skill: "engine",
+        steps: ["You should be able to finish, but only just. Drop a grade if you fall early."],
+      }),
+      exerciseBlock("legRaises", { rest: 30, short: 0 }),
+      exerciseBlock("hollow", { rest: 30, short: 0 }),
+      exerciseBlock("plank", { rest: 30, short: 0 }),
       COOL_DOWN,
     ],
   },
-  send: {
-    name: "SEND DAY",
-    color: C.gold,
+  {
+    ...{ id: "send", name: "SEND DAY", color: C.gold, icon: "send", isHard: true },
     line: "Fresh, picky and patient.",
-    isHard: true,
-    stages: [
-      { ...WARM_UP, minutes: [20, 15], steps: [...WARM_UP.steps, "Finish with one climb two grades under your best."] },
-      { name: "READ", minutes: [10, 5], steps: ["Pick one project and two climbs you could flash.", "Talk through every hand and foot. Find the crux, and a plan B for it."] },
-      { name: "FLASH TRIES", minutes: [15, 10], rest: 180, steps: ["One real try at each of the two. Commit to the plan.", "Fell? Work out why, then move on."] },
-      { name: "THE PROJECT", minutes: [35, 25], rest: 300, skill: "boss", steps: ["First sort out the single moves, then link them.", "At most 6 tries from the start, 5 minutes of rest between them."] },
-      { name: "VICTORY LAP", minutes: [5, 0], steps: ["Your favorite easy climb, as smoothly as you can."] },
+    blocks: [
+      { ...LONG_WARM_UP, steps: [...WARM_UP.steps, "Finish with one climb two grades under your best."] },
+      climbBlock("READ", 10, 5, {
+        steps: [
+          "Pick one project and two climbs you could flash.",
+          "Talk through every hand and foot. Find the crux, and a plan B for it.",
+        ],
+      }),
+      climbBlock("FLASH TRIES", 15, 10, {
+        rest: 180,
+        steps: ["One real try at each of the two. Commit to the plan.", "Fell? Work out why, then move on."],
+      }),
+      climbBlock("THE PROJECT", 35, 25, {
+        rest: 300,
+        skill: "boss",
+        steps: [
+          "First sort out the single moves, then link them.",
+          "At most 6 tries from the start, 5 minutes of rest between them.",
+        ],
+      }),
+      climbBlock("VICTORY LAP", 5, 0, { steps: ["Your favorite easy climb, as smoothly as you can."] }),
       COOL_DOWN,
     ],
   },
-  test: {
-    name: "TEST DAY",
-    color: C.violet,
+  {
+    ...{ id: "test", name: "TEST DAY", color: C.violet, icon: "stats", isHard: true },
     line: "Benchmarks. Every 6 weeks or so, well rested.",
-    isHard: true,
-    stages: [
-      { ...WARM_UP, minutes: [20, 15] },
-      { name: "CLEAN FEET", minutes: [15, 15], tests: ["cleanFeet"], steps: [] },
-      { name: "LONGEST DYNO", minutes: [10, 10], rest: 90, tests: ["dyno"], steps: ["6 jumps at most. The best one counts."] },
-      { name: "FLASH TEST", minutes: [15, 0], rest: 180, steps: ["Pick 3 new climbs around your best flash grade, and give each one try.", "Mark a flash below and the benchmark fills itself in."] },
-      { name: "THE 4×4", minutes: [25, 20], rest: 240, tests: ["fourByFour"], steps: [] },
+    blocks: [
+      LONG_WARM_UP,
+      { kind: "test", name: "CLEAN FEET", minutes: 15, short: 15, tests: ["cleanFeet"], steps: [] },
+      {
+        kind: "test",
+        name: "LONGEST DYNO",
+        minutes: 10,
+        short: 10,
+        rest: 90,
+        tests: ["dyno"],
+        steps: ["6 jumps at most. The best one counts."],
+      },
+      climbBlock("FLASH TEST", 15, 0, {
+        rest: 180,
+        steps: [
+          "Pick 3 new climbs around your best flash grade, and give each one try.",
+          "Mark a flash below and the benchmark fills itself in.",
+        ],
+      }),
+      { kind: "test", name: "THE 4×4", minutes: 25, short: 20, rest: 240, tests: ["fourByFour"], steps: [] },
       COOL_DOWN,
     ],
   },
+].map((workout) => ({ ...workout, blocks: workout.blocks.map((b, n) => ({ ...b, id: `${workout.id}-${n}` })) }));
+const starterOf = (id) => STARTERS.find((s) => s.id === id);
+
+const workoutsOf = (data) => {
+  const mine = data.workouts || [];
+  const hidden = data.hiddenWorkouts || [];
+  const starters = STARTERS.filter((s) => !hidden.includes(s.id)).map((s) => mine.find((w) => w.id === s.id) || s);
+  return [...mine.filter((w) => !starterOf(w.id)), ...starters];
 };
-const PLAN_ICONS = { test: "stats" };
-const stagesOf = ({ plan, short }) =>
-  GYM_PLANS[plan].stages.map((stage) => ({ ...stage, minutes: stage.minutes[short ? 1 : 0] })).filter((stage) => stage.minutes > 0);
-const planMinutes = (plan, short) => stagesOf({ plan, short }).reduce((sum, stage) => sum + stage.minutes, 0);
+const toFive = (minutes) => Math.max(5, Math.round(minutes / 5) * 5);
+const shortBlock = (b) => {
+  const { short, ...block } = b;
+  if (block.kind === "exercise") return { ...block, sets: Math.max(2, Math.ceil(block.sets * 0.6)) };
+  if (block.kind === "stretch") return block;
+  return { ...block, minutes: short || toFive(block.minutes * 0.7) };
+};
+const blocksOf = (workout, isShort) =>
+  isShort ? workout.blocks.filter((b) => b.short !== 0).map(shortBlock) : workout.blocks.map(({ short: _, ...block }) => block);
+const minutesOfBlocks = (blocks) => blocks.reduce((sum, b) => sum + blockMinutes(b), 0);
 
 /* What to do today, and why: no two hard days in a row, nothing heavy when
    you're tired, and otherwise whatever has waited longest. */
-const suggestPlan = (data, readiness) => {
+const isHardSession = (s) => s.isHard ?? (s.plan ? starterOf(s.plan)?.isHard : ["MAX HANGS", "BOARD / SPRAY"].includes(s.type));
+const suggestWorkout = (data, readiness) => {
   const now = today();
-  const daysSince = (test) => Math.min(Infinity, ...data.sessions.filter((s) => !isRecovery(s) && s.date <= now && test(s)).map((s) => daysBetween(s.date, now)));
-  const isHard = (s) => (s.plan ? GYM_PLANS[s.plan]?.isHard : s.type === "MAX HANGS" || s.type === "BOARD / SPRAY");
-  if (readiness <= 4) return ["movement", "You're tired, so keep the climbs easy and climb them well."];
-  if ([1, 2, 3].every((n) => data.sessions.some((s) => !isRecovery(s) && daysBetween(s.date, now) === n && s.date < now)))
-    return ["movement", "You've trained 3 days in a row. Take today off, or keep it very easy."];
-  const waited = (plan) => daysSince((s) => s.plan === plan);
-  const longest = (plans) => plans.reduce((a, b) => (waited(b) > waited(a) ? b : a));
-  if (daysSince(isHard) <= 1) return [longest(["movement", "engine"]), "Yesterday or today was already hard. Give your fingers a break."];
-  const plan = longest(["power", "movement", "send", "engine"]);
-  return [plan, waited(plan) === Infinity ? "You haven't done this one yet." : `It's been ${waited(plan)} days since your last one.`];
+  const all = workoutsOf(data).filter((w) => w.id !== "test" && w.blocks.length);
+  const easy = all.filter((w) => !w.isHard);
+  const trained = data.sessions.filter((s) => !isRecovery(s) && s.date <= now);
+  const daysSince = (test) => Math.min(Infinity, ...trained.filter(test).map((s) => daysBetween(s.date, now)));
+  const waited = ({ id }) => daysSince((s) => s.plan === id);
+  const longest = (list) => list.reduce((a, b) => (waited(b) > waited(a) ? b : a));
+  const calm = easy.find((w) => w.id === "movement") || easy[0];
+  if (!all.length) return [workoutsOf(data)[0], ""];
+  if (calm && readiness <= 4) return [calm, "You're tired, so keep the climbs easy and climb them well."];
+  if (calm && [1, 2, 3].every((n) => trained.some((s) => daysBetween(s.date, now) === n)))
+    return [calm, "You've trained 3 days in a row. Take today off, or keep it very easy."];
+  if (calm && daysSince(isHardSession) <= 1)
+    return [longest(easy), "Yesterday or today was already hard. Give your fingers a break."];
+  const workout = longest(all);
+  return [
+    workout,
+    waited(workout) === Infinity ? "You haven't done this one yet." : `It's been ${waited(workout)} days since your last one.`,
+  ];
 };
 
+/* ---- what was done ---- */
+/* The session going on, also one started before sessions had blocks. */
+const runningOf = ({ gymSession: s }) => {
+  if (!s || s.blocks) return s;
+  const from = starterOf(s.plan);
+  return from ? { ...s, name: from.name, color: from.color, isHard: from.isHard, blocks: blocksOf(from, s.short) } : null;
+};
+const workOf = (session) =>
+  session.blocks
+    .filter((b) => session.work?.[b.id]?.length)
+    .map((b) => ({
+      ex: b.ex,
+      ...(b.ex === "own" && {
+        name: exerciseOf(b).name,
+        unit: exerciseOf(b).unit,
+        load: exerciseOf(b).load,
+        sides: exerciseOf(b).sides,
+      }),
+      ...(b.edge && { edge: b.edge }),
+      ...(isRepeater(b) && { hold: b.n, off: b.off }),
+      sets: session.work[b.id].map(({ n, kg, h }) => ({ n, ...(kg && { kg }), ...(h && { h }) })),
+    }));
+/* What a session counts as: its main type, and `also` the others. */
+const typesFor = ({ blocks = [], work, climbs, circuits = [], stretched }) => {
+  const hasClimbed = climbs.length > 0 || circuits.length > 0 || blocks.some((b) => b.kind === "climb");
+  const types = [
+    hasClimbed && (blocks.some((b) => b.board) ? "BOARD / SPRAY" : "CLIMBING"),
+    ...work.map((w) => EXERCISES[w.ex]?.type),
+    work.some((w) => !EXERCISES[w.ex]?.type) && "STRENGTH",
+    stretched && "STRETCH",
+  ].filter(Boolean);
+  const [type = "OTHER", ...also] = new Set(types);
+  return { type, ...(also.length && { also }) };
+};
+const setsWords = ({ ex, unit, load, hold, sets }) => {
+  const def = { ...EXERCISES[ex], ...(unit && { unit, load }) };
+  const s = def.unit === "s" && !hold ? " s" : "";
+  const inWords = (list) => {
+    const counts = list.map((x) => x.n);
+    const same = counts.every((n) => n === counts[0]);
+    const kgs = [...new Set(list.map((x) => x.kg || 0))];
+    const weight =
+      kgs.length === 1
+        ? kgWords(def.load, kgs[0])
+        : `${kgWords(def.load, Math.min(...kgs)) || "0 kg"} to ${kgWords(def.load, Math.max(...kgs))}`;
+    const many = same ? `${counts.length} × ${counts[0]}${s}` : `${counts.join(", ")}${s}`;
+    return !weight ? many : weight === "bodyweight" ? `${many} at bodyweight` : `${many} with ${weight}`;
+  };
+  const [left, right] = ["L", "R"].map((h) => sets.filter((x) => x.h === h));
+  if (!left.length && !right.length) return inWords(sets);
+  const both = [left, right].map((list) => list.length && inWords(list));
+  if (both[0] === both[1]) return `${both[0]} · each side`;
+  return [both[0] && `left ${both[0]}`, both[1] && `right ${both[1]}`].filter(Boolean).join(" · ");
+};
+const workName = ({ ex, name, edge }) => `${name || EXERCISES[ex]?.name || "EXERCISE"}${edge ? ` ${edge} MM` : ""}`;
+/* The last time an exercise was done, on the same edge. */
+const lastWork = (data, { ex, edge, name }) => {
+  const isIt = (w) => w.ex === ex && w.edge === edge && (ex !== "own" || w.name === name);
+  const before = data.sessions.filter((s) => s.work?.some(isIt));
+  if (!before.length) return null;
+  const { date, work } = before.reduce((a, b) => (b.date > a.date ? b : a));
+  return { date, ...work.find(isIt) };
+};
+/* ---- small parts for forms ---- */
+const Num = ({ label, value, step = 1, least = 0, most = 999, onChange }) => {
+  const [typed, setTyped] = useState(null); // while it's being typed
+  const set = (v) => onChange(Math.round(clamp(v, least, most) * 100) / 100);
+  const button = (by) => (
+    <button
+      className="cq-btn"
+      aria-label={`${by < 0 ? "Less" : "More"}: ${label.toLowerCase()}`}
+      onClick={() => {
+        setTyped(null);
+        set((Number(value) || 0) + by * step);
+      }}
+      style={{
+        ...pixelFont(13, C.bone),
+        width: 38,
+        flexShrink: 0,
+        padding: 0,
+        background: C.panelHi,
+        border: "none",
+        cursor: "pointer",
+      }}
+    >
+      {by < 0 ? "−" : "+"}
+    </button>
+  );
+  return (
+    <Field label={label}>
+      <div style={{ display: "flex", gap: 3, height: 42 }}>
+        {button(-1)}
+        <input
+          aria-label={label}
+          inputMode="decimal"
+          value={typed ?? value}
+          onChange={(e) => {
+            const text = e.target.value.replace(",", ".");
+            setTyped(text);
+            if (text !== "" && !isNaN(text)) set(Number(text));
+          }}
+          onBlur={() => setTyped(null)}
+          style={{ ...inputStyle, minWidth: 0, padding: "0 2px", textAlign: "center" }}
+        />
+        {button(1)}
+      </div>
+    </Field>
+  );
+};
+const Pair = ({ children }) => (
+  <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "0 10px" }}>{children}</div>
+);
+const Chips = ({ label, options, value, onPick }) => (
+  <Field label={label}>
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+      {options.map(([key, text]) => (
+        <Chip key={String(key)} picked={Array.isArray(value) ? value.includes(key) : value === key} onClick={() => onPick(key)}>
+          {text}
+        </Chip>
+      ))}
+    </div>
+  </Field>
+);
+/* Weight is a plain number, below zero when it's help. Phones have no minus on their number pad, so that's a choice. */
+const KgField = ({ load, kg, onChange }) => {
+  const [isHelp, setIsHelp] = useState(kg < 0);
+  const helps = kg < 0 || (isHelp && !kg);
+  if (!load) return null;
+  if (load === "lifted") return <Num label="WEIGHT (KG)" value={kg} onChange={onChange} />;
+  return (
+    <Pair>
+      <Chips
+        label="WEIGHT"
+        options={[
+          ["extra", "Extra"],
+          ["help", "Help"],
+        ]}
+        value={helps ? "help" : "extra"}
+        onPick={(as) => {
+          setIsHelp(as === "help");
+          onChange((as === "help" ? -1 : 1) * Math.abs(kg));
+        }}
+      />
+      <Num label={helps ? "KG OF HELP" : "EXTRA KG"} value={Math.abs(kg)} onChange={(v) => onChange(helps ? -v : v)} />
+    </Pair>
+  );
+};
+
+/* ---- building a session ---- */
+const BLOCK_KINDS = {
+  climb: { label: "Climbing", icon: "movement", color: C.cyan, text: "Minutes on the wall, with your climbs counted" },
+  exercise: { label: "Exercise", icon: "power", color: C.magenta, text: "Hangs, pull-ups, pinch block, wrist curls and more" },
+  stretch: { label: "Stretch", icon: "stretch", color: C.violet, text: "Your climber shows you how" },
+  test: { label: "Test", icon: "stats", color: C.gold, text: "A benchmark, saved in your stats" },
+  free: { label: "Anything else", icon: "timer", color: C.green, text: "A clock and your own notes" },
+};
+const newBlock = (kind) => ({
+  id: uid(),
+  kind,
+  ...{
+    climb: { name: "CLIMBING", minutes: 20, rest: 120, steps: [] },
+    stretch: { keys: STRETCHES.map((s) => s.key), seconds: HOLD_SECONDS },
+    test: { name: SCALES.repeaters.name, minutes: 10, tests: ["repeaters"], steps: [] },
+    free: { name: "WARM UP", minutes: 10, steps: [] },
+  }[kind],
+});
+const blockIcon = (b) => (b.kind === "exercise" ? EXERCISE_GROUPS[exerciseOf(b).group] : BLOCK_KINDS[b.kind]);
+
+const IconRow = ({ icon, color, title, note, onClick }) => (
+  <button
+    className="cq-btn"
+    onClick={onClick}
+    style={{
+      display: "flex",
+      alignItems: "center",
+      gap: 12,
+      width: "100%",
+      marginBottom: 6,
+      padding: 12,
+      background: C.panel,
+      border: "none",
+      borderLeft: `5px solid ${color}`,
+      cursor: "pointer",
+      textAlign: "left",
+    }}
+  >
+    <MenuIcon name={icon} color={color} size={24} />
+    <span style={{ flex: 1, minWidth: 0 }}>
+      <span style={{ ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 }}>{title}</span>
+      <span style={{ ...textFont(17, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 4 }}>{note}</span>
+    </span>
+  </button>
+);
+/* Every exercise there is. */
+function ExercisePicker({ data, onPick, onClose }) {
+  return (
+    <FullScreen
+      title="PICK AN EXERCISE"
+      color={C.magenta}
+      buttons={
+        <Btn onClick={onClose} color={C.boneDim} small>
+          Back
+        </Btn>
+      }
+    >
+      <Sheet>
+        {Object.entries(EXERCISE_GROUPS).map(([group, { label, color, icon }]) => (
+          <div key={group} style={{ marginBottom: 14 }}>
+            <div style={{ ...pixelFont(8, color), margin: "8px 0" }}>{label}</div>
+            {Object.entries(EXERCISES)
+              .filter(([, e]) => e.group === group)
+              .map(([key, e]) => {
+                const block = newExercise(key);
+                const last = key !== "own" && lastWork(data, block);
+                return (
+                  <IconRow
+                    key={key}
+                    {...{ icon, color }}
+                    title={e.name}
+                    note={
+                      key === "own"
+                        ? "Name it, and count reps or seconds"
+                        : last
+                          ? `Last time: ${setsWords(last)}`
+                          : blockWords(block)
+                    }
+                    onClick={() => onPick(block)}
+                  />
+                );
+              })}
+          </div>
+        ))}
+      </Sheet>
+    </FullScreen>
+  );
+}
+/* What kind of block to add. */
+function BlockPicker({ data, onPick, onClose }) {
+  const [isExercise, setIsExercise] = useState(false);
+  if (isExercise) return <ExercisePicker data={data} onPick={onPick} onClose={() => setIsExercise(false)} />;
+  return (
+    <FullScreen
+      title="ADD TO THE SESSION"
+      buttons={
+        <Btn onClick={onClose} color={C.boneDim} small>
+          Back
+        </Btn>
+      }
+    >
+      <Sheet>
+        {Object.entries(BLOCK_KINDS).map(([kind, { label, icon, color, text }]) => (
+          <IconRow
+            key={kind}
+            {...{ icon, color }}
+            title={label.toUpperCase()}
+            note={text}
+            onClick={() => (kind === "exercise" ? setIsExercise(true) : onPick(newBlock(kind)))}
+          />
+        ))}
+      </Sheet>
+    </FullScreen>
+  );
+}
+
+const NO_REST = 0;
+function BlockFields({ block, onChange }) {
+  const set = (next) => {
+    const { short: _, ...rest } = block; // the starters' short version no longer fits
+    onChange({ ...rest, ...next });
+  };
+  const { kind } = block;
+  if (kind === "exercise") {
+    const def = exerciseOf(block);
+    const isOwn = block.ex === "own";
+    return (
+      <>
+        {isOwn && (
+          <>
+            <Field label="NAME">
+              <input
+                aria-label="Exercise name"
+                style={inputStyle}
+                maxLength={24}
+                value={block.name}
+                onChange={(e) => set({ name: e.target.value.toUpperCase() })}
+              />
+            </Field>
+            <Chips
+              label="COUNT"
+              options={[
+                ["reps", "Reps"],
+                ["s", "Seconds"],
+              ]}
+              value={def.unit}
+              onPick={(unit) => set({ unit })}
+            />
+            <Chips
+              label="WEIGHT"
+              options={[
+                ["lifted", "I lift it"],
+                ["added", "On top of mine"],
+                [undefined, "None"],
+              ]}
+              value={def.load}
+              onPick={(load) => set({ load, kg: undefined })}
+            />
+            <Chips
+              label="SIDES"
+              options={[
+                [false, "Both at once"],
+                [true, "One at a time"],
+              ]}
+              value={!!def.sides}
+              onPick={(sides) => set({ sides })}
+            />
+          </>
+        )}
+        {def.how && <Note>{def.how}</Note>}
+        <Pair>
+          <Num label="SETS" value={block.sets} least={1} most={20} onChange={(sets) => set({ sets })} />
+          <Num
+            label={isRepeater(block) ? "SECONDS ON" : def.unit === "s" ? "SECONDS" : "REPS"}
+            value={block.n}
+            least={1}
+            most={600}
+            onChange={(n) => set({ n })}
+          />
+          {isRepeater(block) && (
+            <Num label="HANGS IN A SET" value={block.reps} least={2} most={60} onChange={(reps) => set({ reps })} />
+          )}
+          {isRepeater(block) && (
+            <Num label="SECONDS OFF" value={block.off} least={1} most={60} onChange={(off) => set({ off })} />
+          )}
+          <Num label="REST (SECONDS)" value={block.rest} step={15} most={900} onChange={(rest) => set({ rest })} />
+          {block.edge != null && (
+            <Num
+              label={block.ex === "pinchBlock" ? "WIDTH (MM)" : "EDGE (MM)"}
+              value={block.edge}
+              least={4}
+              most={150}
+              onChange={(edge) => set({ edge })}
+            />
+          )}
+        </Pair>
+        {def.load && (
+          <Chips
+            label="HOW HEAVY"
+            options={[
+              [false, "Same as last time"],
+              [true, "Always this"],
+            ]}
+            value={block.kg != null}
+            onPick={(isFixed) => set({ kg: isFixed ? (block.kg ?? 0) : undefined })}
+          />
+        )}
+        {block.kg != null && <KgField load={def.load} kg={block.kg} onChange={(kg) => set({ kg })} />}
+      </>
+    );
+  }
+  if (kind === "stretch")
+    return (
+      <>
+        <Chips
+          label="WHICH ONES"
+          options={STRETCHES.map((s) => [s.key, s.name])}
+          value={block.keys}
+          onPick={(key) => {
+            const keys = STRETCHES.map((s) => s.key).filter((k) => (k === key) !== block.keys.includes(k));
+            if (keys.length) set({ keys });
+          }}
+        />
+        <Pair>
+          <Num
+            label="SECONDS EACH"
+            value={block.seconds}
+            step={5}
+            least={10}
+            most={180}
+            onChange={(seconds) => set({ seconds })}
+          />
+        </Pair>
+      </>
+    );
+  return (
+    <>
+      {kind === "test" ? (
+        <Field label="BENCHMARK">
+          <select
+            aria-label="Benchmark"
+            style={inputStyle}
+            value={block.tests[0]}
+            onChange={(e) => set({ tests: [e.target.value], name: SCALES[e.target.value].name, steps: [] })}
+          >
+            {SCALE_ORDER.filter((k) => !["send", "flash", "powerHour"].includes(k)).map((k) => (
+              <option key={k} value={k}>
+                {SCALES[k].name}
+              </option>
+            ))}
+          </select>
+        </Field>
+      ) : (
+        <Field label="NAME">
+          <input
+            aria-label="Block name"
+            style={inputStyle}
+            maxLength={24}
+            value={block.name}
+            onChange={(e) => set({ name: e.target.value.toUpperCase() })}
+          />
+        </Field>
+      )}
+      <Pair>
+        <Num label="MINUTES" value={block.minutes} step={5} least={1} most={240} onChange={(minutes) => set({ minutes })} />
+        {kind !== "free" && (
+          <Num label="REST (SECONDS)" value={block.rest || NO_REST} step={30} most={900} onChange={(rest) => set({ rest })} />
+        )}
+      </Pair>
+      {kind === "climb" && (
+        <Chips
+          label="WHERE"
+          options={[[undefined, "Gym walls"], ...Object.entries(BOARDS)]}
+          value={block.board}
+          onPick={(board) => set({ board })}
+        />
+      )}
+      {kind === "climb" && (
+        <Chips
+          label="DRILL FROM THIS WEEK'S QUESTS"
+          options={[[undefined, "None"], ...["movement", "reading", "power", "engine", "boss"].map((k) => [k, SKILLS[k].label])]}
+          value={block.skill}
+          onPick={(skill) => set({ skill })}
+        />
+      )}
+      <Field label="WHAT TO DO, ONE THING PER LINE">
+        <textarea
+          aria-label="What to do"
+          rows={4}
+          style={{ ...inputStyle, resize: "vertical", lineHeight: 1.2 }}
+          value={block.steps.join("\n")}
+          onChange={(e) => set({ steps: e.target.value.split("\n") })}
+        />
+      </Field>
+    </>
+  );
+}
+const isBlockReady = (b) => (b.kind === "exercise" ? !!exerciseOf(b).name.trim() : b.kind === "stretch" || !!b.name.trim());
+const tidyBlock = (b) => (b.steps ? { ...b, steps: b.steps.map((s) => s.trim()).filter(Boolean) } : b);
+
+const WORKOUT_COLORS = [C.cyan, C.magenta, C.green, C.gold, C.violet]; // those of the walls in the hall, in order
+const WORKOUT_ICONS = [
+  "wall",
+  "body",
+  "power",
+  "engine",
+  "movement",
+  "send",
+  "climbs",
+  "reading",
+  "boss",
+  "timer",
+  "stretch",
+  "stats",
+];
+/* Changing a session, or making one. */
+function WorkoutEditor({ data, workout, isNew, onSave, onDelete, onReset, onClose }) {
+  const [draft, setDraft] = useState(workout);
+  const [open, setOpen] = useState(null); // the block being changed
+  const [adding, setAdding] = useState(false);
+  const [asking, setAsking] = useState(null); // "leave" or "delete", after one tap
+  const change = (next) => {
+    setAsking(null);
+    setDraft((prev) => ({ ...prev, ...next }));
+  };
+  const { blocks } = draft;
+  const setBlocks = (next) => change({ blocks: next });
+  const move = (n, by) => {
+    const next = [...blocks];
+    [next[n], next[n + by]] = [next[n + by], next[n]];
+    setBlocks(next);
+  };
+  const isChanged = JSON.stringify(draft) !== JSON.stringify(workout);
+  const isReady = draft.name.trim() && blocks.length > 0 && blocks.every(isBlockReady);
+  const small = (text, label, onClick, isOff) => (
+    <button
+      aria-label={label}
+      disabled={isOff}
+      onClick={onClick}
+      style={{
+        ...pixelFont(13, isOff ? C.panelHi : C.bone),
+        minWidth: 34,
+        height: 36,
+        padding: "0 8px",
+        background: "transparent",
+        border: "none",
+        cursor: "pointer",
+      }}
+    >
+      {text}
+    </button>
+  );
+  if (adding)
+    return (
+      <BlockPicker
+        data={data}
+        onPick={(block) => {
+          setBlocks([...blocks, block]);
+          setOpen(block.id);
+          setAdding(false);
+          setTimeout(() => document.querySelector(`[data-id="${block.id}"]`)?.scrollIntoView({ block: "center" }), 50);
+        }}
+        onClose={() => setAdding(false)}
+      />
+    );
+  return (
+    <FullScreen
+      title={isNew ? "NEW SESSION" : "CHANGE SESSION"}
+      color={draft.color}
+      buttons={
+        <>
+          <Btn
+            onClick={() => (isChanged && asking !== "leave" ? setAsking("leave") : onClose())}
+            color={asking === "leave" ? C.red : C.boneDim}
+            small
+          >
+            {asking === "leave" ? "Drop changes?" : "Back"}
+          </Btn>
+          <Btn
+            onClick={() => onSave({ ...draft, name: draft.name.trim(), blocks: blocks.map(tidyBlock) })}
+            color={C.green}
+            disabled={!isReady}
+            small
+          >
+            Save
+          </Btn>
+        </>
+      }
+    >
+      <Sheet>
+        <Field label="NAME">
+          <input
+            aria-label="Session name"
+            style={inputStyle}
+            maxLength={22}
+            value={draft.name}
+            onChange={(e) => change({ name: e.target.value.toUpperCase() })}
+          />
+        </Field>
+        <Field label="LOOK">
+          <Swatches colors={WORKOUT_COLORS} picked={draft.color} label="Color" onPick={(color) => change({ color })} />
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: 5, marginTop: 8 }}>
+            {WORKOUT_ICONS.map((icon) => (
+              <button
+                key={icon}
+                aria-label={`Picture: ${icon}`}
+                aria-pressed={draft.icon === icon}
+                onClick={() => change({ icon })}
+                style={{
+                  display: "grid",
+                  placeItems: "center",
+                  padding: 6,
+                  background: C.panel,
+                  border: `2px solid ${draft.icon === icon ? draft.color : C.panelHi}`,
+                  cursor: "pointer",
+                }}
+              >
+                <MenuIcon name={icon} color={draft.color} size={24} />
+              </button>
+            ))}
+          </div>
+        </Field>
+        <Chips
+          label="HOW HARD"
+          options={[
+            [true, "Hard"],
+            [false, "Easy"],
+          ]}
+          value={!!draft.isHard}
+          onPick={(isHard) => change({ isHard })}
+        />
+        <div style={{ display: "flex", justifyContent: "space-between", margin: "8px 0 10px" }}>
+          <span style={pixelFont(9, draft.color)}>BLOCKS</span>
+          <span style={textFont(17, C.boneDim)}>about {minutesOfBlocks(blocks)} min</span>
+        </div>
+        {blocks.map((b, n) => {
+          const { icon, color } = blockIcon(b);
+          const isOpen = open === b.id;
+          return (
+            <div
+              key={b.id}
+              data-block={b.kind}
+              data-id={b.id}
+              style={{ background: C.panel, borderLeft: `5px solid ${color}`, marginBottom: 6 }}
+            >
+              <div style={{ display: "flex", alignItems: "center" }}>
+                <button
+                  onClick={() => setOpen(isOpen ? null : b.id)}
+                  aria-expanded={isOpen}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 10,
+                    flex: 1,
+                    minWidth: 0,
+                    padding: "10px 0 10px 10px",
+                    background: "transparent",
+                    border: "none",
+                    cursor: "pointer",
+                    textAlign: "left",
+                  }}
+                >
+                  <MenuIcon name={icon} color={color} size={20} />
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <span style={{ ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 }}>{blockName(b)}</span>
+                    <span style={{ ...textFont(16, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 3 }}>
+                      {blockWords(b)}
+                    </span>
+                  </span>
+                </button>
+                {small("▲", `Move up: ${blockName(b)}`, () => move(n, -1), n === 0)}
+                {small("▼", `Move down: ${blockName(b)}`, () => move(n, 1), n === blocks.length - 1)}
+              </div>
+              {isOpen && (
+                <div style={{ padding: "6px 12px 12px" }}>
+                  <BlockFields block={b} onChange={(next) => setBlocks(blocks.map((o) => (o === b ? next : o)))} />
+                  <div style={{ display: "flex", justifyContent: "space-between", marginTop: 4 }}>
+                    <Btn
+                      onClick={() => setBlocks([...blocks.slice(0, n + 1), { ...b, id: uid() }, ...blocks.slice(n + 1)])}
+                      color={C.panelHi}
+                      small
+                    >
+                      Copy
+                    </Btn>
+                    <Btn onClick={() => setBlocks(blocks.filter((o) => o !== b))} color={C.red} small>
+                      Take out
+                    </Btn>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+        <div style={{ margin: "12px 0 24px" }}>
+          <Btn onClick={() => setAdding(true)} color={C.cyan} full>
+            + Add a block
+          </Btn>
+        </div>
+        {!isNew && (
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+            {onReset ? (
+              <Btn onClick={onReset} color={C.panelHi} small>
+                Back to the original
+              </Btn>
+            ) : (
+              <span />
+            )}
+            <Btn
+              onClick={() => (asking === "delete" ? onDelete() : setAsking("delete"))}
+              color={asking === "delete" ? C.red : C.panelHi}
+              small
+            >
+              {asking === "delete" ? "Really delete it?" : "Delete"}
+            </Btn>
+          </div>
+        )}
+      </Sheet>
+    </FullScreen>
+  );
+}
+/* A single exercise, to do right now. */
+function OneExercise({ data, onStart, onClose }) {
+  const [block, setBlock] = useState(null);
+  if (!block) return <ExercisePicker data={data} onPick={setBlock} onClose={onClose} />;
+  return (
+    <FullScreen
+      title={exerciseOf(block).name}
+      color={EXERCISE_GROUPS[exerciseOf(block).group].color}
+      buttons={
+        <Btn onClick={() => setBlock(null)} color={C.boneDim} small>
+          Back
+        </Btn>
+      }
+    >
+      <Sheet>
+        <BlockFields block={block} onChange={setBlock} />
+        <Btn onClick={() => onStart(block)} color={C.magenta} disabled={!isBlockReady(block)} full>
+          Start
+        </Btn>
+      </Sheet>
+    </FullScreen>
+  );
+}
+
+/* ---- the page ---- */
 const clock = (ms) => {
   const s = Math.max(0, Math.ceil(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -25334,115 +26337,261 @@ const useNow = () => {
   }, []);
   return now;
 };
+const ALARM_LATE_MS = 5000;
 /* A sound at a point in time, unless the app was asleep when it came. */
 const useAlarm = (at) =>
   useEffect(() => {
     const wait = at - Date.now();
     if (!(wait > 0)) return;
-    const timer = setTimeout(() => Date.now() - at < 5000 && playJingle([880, 880, 1174.66]), wait);
+    const timer = setTimeout(() => Date.now() - at < ALARM_LATE_MS && playJingle([880, 880, 1174.66]), wait);
     return () => clearTimeout(timer);
   }, [at]);
 
-function GymTab({ data, bw, persist, onDone }) {
-  return data.gymSession && GYM_PLANS[data.gymSession.plan] ? (
-    <RunningSession data={data} bw={bw} persist={persist} onDone={onDone} />
-  ) : (
-    <PlanPicker data={data} persist={persist} />
-  );
+function TrainTab({ data, bw, persist, onDone }) {
+  const [isStretching, setIsStretching] = useState(false);
+  const goStretch = (is) => {
+    setIsStretching(is);
+    window.scrollTo(0, 0);
+  };
+  if (runningOf(data)) return <RunningSession data={data} bw={bw} persist={persist} onDone={onDone} />;
+  if (isStretching) return <StretchTab data={data} persist={persist} onClose={() => goStretch(false)} />;
+  return <WorkoutPicker data={data} persist={persist} onStretch={() => goStretch(true)} />;
 }
 
-/* The hall, with the climber at the wall of a plan. */
+/* The hall, with the climber at the wall of a session's color. */
 const useGymHall = (data, zone, only) => {
   const { show, act, tapClimber } = useClimber(data, { cups: NO_CUPS });
   Object.assign(show, { zone, only });
   return { show, act, tapClimber };
 };
+const zoneOf = ({ color }) => GYM_ZONES[Math.max(0, WORKOUT_COLORS.indexOf(color))];
 const gymSpot = (n) => {
   const [x] = viewPixel(ROOMS.gym.view, [zoneX(n), 0, 0.345]);
   return [x - 22, PAGE_CEILING, x + 22, ROOMS.gym.grid[1] - 6];
 };
 
-function PlanPicker({ data, persist }) {
+function WorkoutPicker({ data, persist, onStretch }) {
   const [readiness, setReadiness] = useState(7);
-  const [short, setShort] = useState(false);
-  const [suggested, reason] = suggestPlan(data, readiness);
+  const [isShort, setIsShort] = useState(false);
   const [picked, setPicked] = useState(null);
-  const open = picked || suggested;
-  const plan = GYM_PLANS[open];
-  const { show } = useGymHall(data, open, false);
-  const pick = (key) => {
+  const [editing, setEditing] = useState(null); // a session, with `isNew` for one that isn't saved yet
+  const [isSingle, setIsSingle] = useState(false);
+  const workouts = workoutsOf(data);
+  const [suggested, reason] = suggestWorkout(data, readiness);
+  const workout = workouts.find((w) => w.id === picked) || suggested;
+  const { show } = useGymHall(data, workout ? zoneOf(workout) : GYM_ZONES[0], false);
+  const pick = ({ id }) => {
     playTone(392);
-    setPicked(key);
+    setPicked(id);
   };
-  const start = () => {
+  const start = (blocks, about) => {
     const now = Date.now();
-    persist((prev) => ({ ...prev, gymSession: { plan: open, short, readiness, startedAt: now, stage: 0, stageAt: now, restUntil: 0, climbs: [] } }));
+    persist((prev) => ({
+      ...prev,
+      gymSession: { ...about, blocks, readiness, startedAt: now, stage: 0, stageAt: now, restUntil: 0, climbs: [], work: {} },
+    }));
     playJingle(QUEST_JINGLE);
     window.scrollTo(0, 0);
   };
+  const put = (next) => {
+    persist((prev) => {
+      const mine = prev.workouts || [];
+      const isThere = mine.some((w) => w.id === next.id);
+      return { ...prev, workouts: isThere ? mine.map((w) => (w.id === next.id ? next : w)) : [next, ...mine] };
+    });
+    setPicked(next.id);
+    setEditing(null);
+  };
+  const takeOut = ({ id }, isForGood) => {
+    persist((prev) => ({
+      ...prev,
+      workouts: (prev.workouts || []).filter((w) => w.id !== id),
+      ...(isForGood && starterOf(id) && { hiddenWorkouts: [...(prev.hiddenWorkouts || []), id] }),
+    }));
+    setEditing(null);
+    if (isForGood) setPicked(null);
+  };
+  const isChanged = (w) => !!starterOf(w.id) && (data.workouts || []).some((o) => o.id === w.id);
   return (
     <Page
       def={ROOMS.gym}
       show={show}
-      spots={GYM_ZONES.map((key, n) => (
-        <SceneSpot key={key} grid={ROOMS.gym.grid} label={`${GYM_PLANS[key].name} wall`} box={gymSpot(n)} onTap={() => pick(key)} />
-      ))}
+      idle={!!editing || isSingle}
+      spots={GYM_ZONES.map((zone, n) => {
+        const there = workouts.find((w) => zoneOf(w) === zone);
+        return (
+          there && (
+            <SceneSpot key={zone} grid={ROOMS.gym.grid} label={`${there.name} wall`} box={gymSpot(n)} onTap={() => pick(there)} />
+          )
+        );
+      })}
     >
-      <Panel style={{ padding: 12, marginBottom: 14 }} accent={plan.color}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
-          <MenuIcon name={PLAN_ICONS[open] || open} color={plan.color} size={36} />
-          <span style={{ flex: 1, minWidth: 0 }}>
-            {open === suggested && <span style={{ ...pixelFont(7, C.gold), display: "block", marginBottom: 7 }}>TODAY'S PICK</span>}
-            <span style={{ ...pixelFont(12, plan.color), display: "block" }}>{plan.name}</span>
-            <span style={{ ...textFont(18, C.boneDim), display: "block", lineHeight: 1.05, marginTop: 6 }}>{plan.line}</span>
-          </span>
-          <span style={{ ...pixelFont(8, C.bone), whiteSpace: "nowrap" }}>{planMinutes(open, short)} MIN</span>
-        </div>
-        <Btn onClick={start} color={plan.color} full>
-          Start
-        </Btn>
-        {open === suggested && <div style={{ ...textFont(18, C.gold), lineHeight: 1.1, margin: "12px 0 0" }}>{reason}</div>}
-        <div style={{ marginTop: 12 }}>
-          {stagesOf({ plan: open, short }).map((stage) => (
-            <div key={stage.name} style={{ display: "flex", justifyContent: "space-between", padding: "4px 0", borderTop: `1px solid ${C.panelHi}`, ...textFont(18, C.bone) }}>
-              <span>{stage.name}</span>
-              <span style={{ color: C.boneDim }}>{stage.minutes} min</span>
-            </div>
-          ))}
-        </div>
-      </Panel>
-      <Panel style={{ padding: "14px 14px 4px", marginBottom: 14 }}>
-        <Field label={`HOW DO YOU FEEL? ${readiness}/10`}>
-          <input type="range" min="1" max="10" aria-label="How do you feel?" value={readiness} onChange={(e) => setReadiness(Number(e.target.value))} style={{ width: "100%", accentColor: C.gold }} />
-        </Field>
-        <Field label="TIME">
-          <div style={{ display: "flex", gap: 6 }}>
-            <Chip picked={!short} onClick={() => setShort(false)}>
-              Full
-            </Chip>
-            <Chip picked={short} onClick={() => setShort(true)}>
-              Short
-            </Chip>
+      {workout && (
+        <Panel style={{ padding: 12, marginBottom: 14 }} accent={workout.color}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
+            <MenuIcon name={workout.icon} color={workout.color} size={36} />
+            <span style={{ flex: 1, minWidth: 0 }}>
+              {workout === suggested && (
+                <span style={{ ...pixelFont(7, C.gold), display: "block", marginBottom: 7 }}>TODAY'S PICK</span>
+              )}
+              <span style={{ ...pixelFont(12, workout.color), display: "block", lineHeight: 1.3 }}>{workout.name}</span>
+              {workout.line && (
+                <span style={{ ...textFont(18, C.boneDim), display: "block", lineHeight: 1.05, marginTop: 6 }}>
+                  {workout.line}
+                </span>
+              )}
+            </span>
+            <span style={{ ...pixelFont(8, C.bone), whiteSpace: "nowrap" }}>
+              {minutesOfBlocks(blocksOf(workout, isShort))} MIN
+            </span>
           </div>
-        </Field>
-      </Panel>
-      {GYM_ZONES.filter((key) => key !== open).map((key) => (
-        <SlimRow
-          key={key}
-          icon={PLAN_ICONS[key] || key}
-          color={GYM_PLANS[key].color}
-          title={GYM_PLANS[key].name}
-          note={key === suggested ? "TODAY'S PICK" : `${planMinutes(key, short)} MIN`}
-          onClick={() => {
-            pick(key);
-            toTop();
+          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 8 }}>
+            <Btn
+              onClick={() => {
+                const { id, name, color, isHard } = workout;
+                start(blocksOf(workout, isShort), { plan: id, name, color, isHard: !!isHard });
+              }}
+              color={workout.color}
+              full
+            >
+              Start
+            </Btn>
+            <Btn onClick={() => setEditing(workout)} color={C.panelHi}>
+              Change
+            </Btn>
+          </div>
+          {workout === suggested && reason && (
+            <div style={{ ...textFont(18, C.gold), lineHeight: 1.1, margin: "12px 0 0" }}>{reason}</div>
+          )}
+          <div style={{ marginTop: 16 }}>
+            <Field label={`HOW DO YOU FEEL? ${readiness}/10`}>
+              <input
+                type="range"
+                min="1"
+                max="10"
+                aria-label="How do you feel?"
+                value={readiness}
+                onChange={(e) => setReadiness(Number(e.target.value))}
+                style={{ width: "100%", accentColor: C.gold }}
+              />
+            </Field>
+            <Chips
+              label="TIME"
+              options={[
+                [false, "Full"],
+                [true, "Short"],
+              ]}
+              value={isShort}
+              onPick={setIsShort}
+            />
+          </div>
+          <div style={{ marginTop: 12 }}>
+            {blocksOf(workout, isShort).map((b) => (
+              <div
+                key={b.id}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  gap: 10,
+                  padding: "4px 0",
+                  borderTop: `1px solid ${C.panelHi}`,
+                  ...textFont(18, C.bone),
+                }}
+              >
+                <span>{blockName(b)}</span>
+                <span style={{ color: C.boneDim, textAlign: "right" }}>{blockWords(b)}</span>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      )}
+      <div style={{ ...pixelFont(8, C.boneDim), margin: "18px 2px 10px" }}>YOUR SESSIONS</div>
+      {workouts
+        .filter((w) => w !== workout)
+        .map((w) => (
+          <SlimRow
+            key={w.id}
+            icon={w.icon}
+            color={w.color}
+            title={w.name}
+            note={w === suggested ? "TODAY'S PICK" : `${minutesOfBlocks(blocksOf(w, isShort))} MIN`}
+            onClick={() => {
+              pick(w);
+              toTop();
+            }}
+          />
+        ))}
+      <div style={{ margin: "10px 0 6px" }}>
+        <Btn
+          onClick={() =>
+            setEditing({ id: uid(), isNew: true, name: "MY SESSION", color: C.cyan, icon: "climbs", isHard: false, blocks: [] })
+          }
+          color={C.green}
+          full
+        >
+          + New session
+        </Btn>
+      </div>
+      {(data.hiddenWorkouts || []).length > 0 && (
+        <button
+          onClick={() => persist((prev) => ({ ...prev, hiddenWorkouts: [] }))}
+          style={{
+            ...pixelFont(8, C.boneDim),
+            display: "block",
+            margin: "4px auto 0",
+            padding: 10,
+            background: "transparent",
+            border: "none",
+            cursor: "pointer",
           }}
+        >
+          BRING BACK DELETED STARTERS
+        </button>
+      )}
+      <div style={{ ...pixelFont(8, C.boneDim), margin: "20px 2px 10px" }}>JUST ONE THING</div>
+      <IconRow
+        icon="timer"
+        color={C.magenta}
+        title="ONE EXERCISE"
+        note="Hangs, pull-ups, pinch block or anything else, with a timer"
+        onClick={() => setIsSingle(true)}
+      />
+      <IconRow
+        icon="stretch"
+        color={C.violet}
+        title="STRETCH"
+        note={`The whole routine, ${Math.round(stretchSeconds(ALL_STRETCHES) / 60)} minutes`}
+        onClick={onStretch}
+      />
+      {editing && (
+        <WorkoutEditor
+          data={data}
+          workout={editing}
+          isNew={editing.isNew}
+          onSave={({ isNew: _, ...next }) => put(next)}
+          onDelete={() => takeOut(editing, true)}
+          onReset={isChanged(editing) ? () => takeOut(editing, false) : null}
+          onClose={() => setEditing(null)}
         />
-      ))}
+      )}
+      {isSingle && (
+        <OneExercise
+          data={data}
+          onStart={(block) => {
+            const { name, group } = exerciseOf(block);
+            start([block], {
+              name,
+              color: WORKOUT_COLORS.find((c) => c === EXERCISE_GROUPS[group].color) || C.cyan,
+              isHard: group === "fingers",
+            });
+          }}
+          onClose={() => setIsSingle(false)}
+        />
+      )}
     </Page>
   );
 }
-
+/* ---- counting climbs ---- */
 const CLIMB_RESULTS = {
   flash: { label: "FLASH", color: C.gold },
   send: { label: "SENT", color: C.green },
@@ -25456,7 +26605,15 @@ const GradeStepper = ({ grade, onChange }) => {
       className="cq-btn"
       aria-label={by < 0 ? "Easier" : "Harder"}
       onClick={() => onChange(Math.max(0, Math.min(HARDEST_GRADE, grade + by)))}
-      style={{ ...pixelFont(16, C.bone), width: 52, height: 48, padding: 0, background: C.panelHi, border: "none", cursor: "pointer" }}
+      style={{
+        ...pixelFont(16, C.bone),
+        width: 52,
+        height: 48,
+        padding: 0,
+        background: C.panelHi,
+        border: "none",
+        cursor: "pointer",
+      }}
     >
       {by < 0 ? "−" : "+"}
     </button>
@@ -25471,11 +26628,11 @@ const GradeStepper = ({ grade, onChange }) => {
 };
 
 /* Tap in a climb: its grade, then how it went. */
-function ClimbCounter({ climbs, onChange }) {
+function ClimbCounter({ climbs, onChange, board }) {
   const [grade, setGrade] = useState(climbs.length ? climbs[climbs.length - 1].g : 3);
   const add = (r) => {
     playTone(r === "fall" ? 220 : 659.25);
-    onChange((prev) => [...prev, { g: grade, r, t: Date.now() }]);
+    onChange((prev) => [...prev, { g: grade, r, t: Date.now(), ...(board && { on: board }) }]);
   };
   return (
     <Panel style={{ padding: 14, marginBottom: 14 }}>
@@ -25491,13 +26648,27 @@ function ClimbCounter({ climbs, onChange }) {
       {climbs.length > 0 && (
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 5, marginTop: 12 }}>
           {climbs.slice(-14).map((c, i) => (
-            <span key={`${c.t}-${i}`} style={{ ...pixelFont(8, c.r === "fall" ? C.boneDim : C.bgDeep), padding: "5px 5px 4px", background: c.r === "fall" ? C.bgDeep : CLIMB_RESULTS[c.r].color }}>
+            <span
+              key={`${c.t}-${i}`}
+              style={{
+                ...pixelFont(8, c.r === "fall" ? C.boneDim : C.bgDeep),
+                padding: "5px 5px 4px",
+                background: c.r === "fall" ? C.bgDeep : CLIMB_RESULTS[c.r].color,
+              }}
+            >
               V{c.g}
             </span>
           ))}
           <button
             onClick={() => onChange((prev) => prev.slice(0, -1))}
-            style={{ ...pixelFont(8, C.boneDim), marginLeft: "auto", padding: "8px 4px", background: "transparent", border: "none", cursor: "pointer" }}
+            style={{
+              ...pixelFont(8, C.boneDim),
+              marginLeft: "auto",
+              padding: "8px 4px",
+              background: "transparent",
+              border: "none",
+              cursor: "pointer",
+            }}
           >
             UNDO
           </button>
@@ -25517,7 +26688,9 @@ function StageTest({ scale, entries, bw, since, persist }) {
       <div style={{ ...textFont(19, C.bone), lineHeight: 1.15 }}>{scale.how}</div>
       <div style={{ ...textFont(18, C.gold), margin: "8px 0 10px" }}>
         {now ? `Logged: ${scale.fmt(scale.metric(now, bw))}. ` : ""}
-        {best ? `Your record: ${scale.fmt(scale.metric(best, bw))} (${scale.tiers[tierIndex(scale, scale.metric(best, bw))].name})` : "No record yet."}
+        {best
+          ? `Your record: ${scale.fmt(scale.metric(best, bw))} (${scale.tiers[tierIndex(scale, scale.metric(best, bw))].name})`
+          : "No record yet."}
       </div>
       {typing ? (
         <EntryForm
@@ -25539,95 +26712,228 @@ function StageTest({ scale, entries, bw, since, persist }) {
   );
 }
 
-function RunningSession({ data, bw, persist, onDone }) {
-  const session = data.gymSession;
-  const plan = GYM_PLANS[session.plan];
-  const stages = stagesOf(session);
-  const at = Math.min(session.stage, stages.length - 1);
-  const stage = stages[at];
-  const [finishing, setFinishing] = useState(false);
-  const [covered, setCovered] = useState(false); // by one of the gym's walls
+/* ---- a session going on ---- */
+/* Which session, how long it's been, and a bar with a piece for every block. */
+const SessionHead = ({ session, at, onGo }) => {
   const now = useNow();
-  useWakeLock(!finishing);
+  return (
+    <>
+      <PanelHead title={session.name} note={`${Math.floor((now - session.startedAt) / 60000)} min in`} color={session.color} />
+      <div style={{ display: "flex", gap: 3, marginBottom: 16 }}>
+        {session.blocks.map((b, i) => (
+          <button
+            key={b.id}
+            aria-label={blockName(b)}
+            aria-current={i === at ? "step" : undefined}
+            onClick={() => i !== at && onGo(i)}
+            style={{
+              flex: Math.max(4, blockMinutes(b)),
+              minWidth: 0,
+              height: 26,
+              padding: "7px 0",
+              background: "transparent",
+              border: "none",
+              cursor: "pointer",
+            }}
+          >
+            <span style={{ display: "block", height: 12, background: i < at ? session.color : i === at ? C.bone : C.bgDeep }} />
+          </button>
+        ))}
+      </div>
+    </>
+  );
+};
+const SessionNav = ({ data, session, change, at, onGo, onEnd, onLeave }) => {
+  const [adding, setAdding] = useState(false);
+  const next = session.blocks[at + 1];
+  const quiet = { ...pixelFont(8, C.boneDim), padding: 10, background: "transparent", border: "none", cursor: "pointer" };
+  return (
+    <>
+      <div style={{ display: "grid", gridTemplateColumns: "auto minmax(0, 1fr)", gap: 8 }}>
+        <Btn onClick={() => (at > 0 ? onGo(at - 1) : onLeave())} color={C.boneDim}>
+          Back
+        </Btn>
+        <Btn onClick={() => (next ? onGo(at + 1) : onEnd())} color={session.color} full>
+          {next ? `Next: ${blockName(next)}` : "Finish"}
+        </Btn>
+      </div>
+      <div style={{ display: "flex", justifyContent: "space-around", marginTop: 14 }}>
+        <button onClick={() => setAdding(true)} style={quiet}>
+          + ADD A BLOCK
+        </button>
+        {next && (
+          <button onClick={onEnd} style={quiet}>
+            END SESSION HERE
+          </button>
+        )}
+      </div>
+      {adding && (
+        <BlockPicker
+          data={data}
+          onPick={(block) => {
+            change({ blocks: [...session.blocks.slice(0, at + 1), block, ...session.blocks.slice(at + 1)] });
+            setAdding(false);
+          }}
+          onClose={() => setAdding(false)}
+        />
+      )}
+    </>
+  );
+};
+const StepList = ({ steps, color }) =>
+  steps.length > 0 && (
+    <ul
+      style={{
+        ...textFont(20, C.bone),
+        lineHeight: 1.12,
+        listStyle: "none",
+        padding: 0,
+        margin: "14px 0 0",
+        display: "grid",
+        gap: 8,
+      }}
+    >
+      {steps.map((line) => (
+        <li key={line} style={{ display: "flex", gap: 8 }}>
+          <span aria-hidden="true" style={{ width: 8, height: 8, marginTop: 7, flexShrink: 0, background: color }} />
+          {line}
+        </li>
+      ))}
+    </ul>
+  );
 
+function RunningSession({ data, bw, persist, onDone }) {
+  const session = runningOf(data);
+  const at = Math.min(session.stage, session.blocks.length - 1);
+  const block = session.blocks[at];
+  const [isEnding, setIsEnding] = useState(false);
+  const [isStretching, setIsStretching] = useState(false);
+  useWakeLock(!isEnding);
   const change = (next) =>
-    persist((prev) => (prev.gymSession ? { ...prev, gymSession: { ...prev.gymSession, ...(typeof next === "function" ? next(prev.gymSession) : next) } } : prev));
+    persist((prev) =>
+      prev.gymSession
+        ? { ...prev, gymSession: { ...prev.gymSession, ...(typeof next === "function" ? next(prev.gymSession) : next) } }
+        : prev
+    );
   const goTo = (n) => {
-    change({ stage: n, stageAt: Date.now(), restUntil: 0 });
+    change({ stage: n, stageAt: Date.now(), restUntil: 0, setAt: 0 });
+    setIsStretching(false);
     window.scrollTo(0, 0);
   };
-  const stageEnd = session.stageAt + stage.minutes * 60000;
+  const end = (is) => {
+    setIsEnding(is);
+    window.scrollTo(0, 0);
+  };
+  // The next questions are about this week, whichever block is on.
+  const [doneAtStart] = useState(() => {
+    const { all, boss } = questsThisWeek(data, bw);
+    return [...all, boss].filter((q) => q?.done).map((q) => q.id);
+  });
+  const parts = { data, bw, persist, session, block, change, at, onGo: goTo, onEnd: () => end(true), onLeave: onDone };
+  if (isEnding) return <SessionEnd {...{ data, session, persist, onDone }} onBack={() => end(false)} />;
+  if (block.kind === "exercise") return <ExerciseStage key={block.id} {...parts} />;
+  if (isStretching)
+    return (
+      <StretchTab
+        data={data}
+        block={block}
+        onClose={(isDone) => {
+          if (isDone) change({ stretched: true });
+          if (isDone && at < session.blocks.length - 1) goTo(at + 1);
+          else setIsStretching(false);
+          window.scrollTo(0, 0);
+        }}
+      />
+    );
+  return <ClimbStage key={block.id} {...parts} doneAtStart={doneAtStart} onStretch={() => setIsStretching(true)} />;
+}
+
+const useSessionHall = (data, session) => {
+  const zone = zoneOf(session);
+  const { show, act, tapClimber } = useGymHall(data, zone, true);
+  // Half the hall is enough here: the climber stands behind the sheet.
+  const spots = (
+    <SceneSpot
+      grid={ROOMS.gym.grid}
+      label="Your climber"
+      box={[...gymSpot(GYM_ZONES.indexOf(zone)).slice(0, 3), 168]}
+      onTap={tapClimber}
+    />
+  );
+  return { act, hall: { def: ROOMS.gym, show, overlap: 80, spots } };
+};
+/* Every kind of block but the exercises. */
+function ClimbStage({ data, bw, persist, session, block, change, at, doneAtStart, onGo, onEnd, onLeave, onStretch }) {
+  const [covered, setCovered] = useState(false); // by one of the gym's walls
+  const now = useNow();
+  const minutes = blockMinutes(block);
+  const stageEnd = session.stageAt + minutes * 60000;
   useAlarm(stageEnd);
   useAlarm(session.restUntil);
   const resting = session.restUntil > now;
   const over = now >= stageEnd;
+  const { act, hall } = useSessionHall(data, session);
 
-  // This week's quest of the stage's kind. Once it's done, another drill of
+  // This week's quest of the block's kind. Once it's done, another drill of
   // the same kind takes its place, without a counter.
   const { week, all, boss } = questsThisWeek(data, bw);
-  const mine = stage.skill && [...all, boss].find((q) => q && q.skill === stage.skill);
-  const [doneAtStart] = useState(() => [...all, boss].filter((q) => q?.done).map((q) => q.id));
-  const drill = mine && doneAtStart.includes(mine.id) ? questById[pickQuest(stage.skill, randomFrom(`${session.startedAt}`), [mine.id])] : null;
-
-  const { show, act, tapClimber } = useGymHall(data, session.plan, true);
-  // Half the hall is enough here: the climber stands behind the sheet.
-  const hall = {
-    ...{ def: ROOMS.gym, show, overlap: 80, idle: covered },
-    spots: <SceneSpot grid={ROOMS.gym.grid} label="Your climber" box={[...gymSpot(GYM_ZONES.indexOf(session.plan)).slice(0, 3), 168]} onTap={tapClimber} />,
-  };
+  const mine = block.skill && [...all, boss].find((q) => q && q.skill === block.skill);
+  const drill =
+    mine && doneAtStart.includes(mine.id)
+      ? questById[pickQuest(block.skill, randomFrom(`${session.startedAt}`), [mine.id])]
+      : null;
   const count = (next) => {
     const climbs = next(session.climbs);
     if (climbs.length > session.climbs.length) act({ flash: "cheer", send: "flex", fall: "admire" }[climbs.at(-1).r]);
     change((prev) => ({ climbs: next(prev.climbs) }));
   };
-
-  if (finishing)
-    return (
-      <Page {...hall}>
-        <SessionEnd {...{ data, session, plan, persist, onDone }} onBack={() => setFinishing(false)} />
-      </Page>
-    );
+  const hasClimbs = block.kind === "climb" || block.kind === "test";
   return (
-    <Page {...hall}>
-      <Panel style={{ padding: 14, marginBottom: 14 }} accent={plan.color}>
-        <PanelHead title={plan.name} note={`${Math.floor((now - session.startedAt) / 60000)} min in`} color={plan.color} />
-        <div style={{ display: "flex", gap: 3, marginBottom: 16 }}>
-          {stages.map((s, i) => (
-            <button
-              key={s.name}
-              aria-label={s.name}
-              aria-current={i === at ? "step" : undefined}
-              onClick={() => i !== at && goTo(i)}
-              style={{ flex: s.minutes, height: 26, padding: "7px 0", background: "transparent", border: "none", cursor: "pointer" }}
-            >
-              <span style={{ display: "block", height: 12, background: i < at ? plan.color : i === at ? C.bone : C.bgDeep }} />
-            </button>
-          ))}
-        </div>
+    <Page {...hall} idle={covered}>
+      <Panel style={{ padding: 14, marginBottom: 14 }} accent={session.color}>
+        <SessionHead session={session} at={at} onGo={onGo} />
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-          <h2 style={{ ...pixelFont(15, C.bone), lineHeight: 1.35, margin: 0 }}>{stage.name}</h2>
-          <span style={pixelFont(18, over ? C.green : plan.color)}>{over ? "TIME!" : clock(Math.min(stageEnd - now, stage.minutes * 60000))}</span>
+          <h2 style={{ ...pixelFont(15, C.bone), lineHeight: 1.35, margin: 0 }}>{blockName(block)}</h2>
+          <span style={pixelFont(18, over ? C.green : session.color)}>
+            {over ? "TIME!" : clock(Math.min(stageEnd - now, minutes * 60000))}
+          </span>
         </div>
-        {stage.steps.length > 0 && (
-          <ul style={{ ...textFont(20, C.bone), lineHeight: 1.12, listStyle: "none", padding: 0, margin: "14px 0 0", display: "grid", gap: 8 }}>
-            {stage.steps.map((line) => (
-              <li key={line} style={{ display: "flex", gap: 8 }}>
-                <span aria-hidden="true" style={{ width: 8, height: 8, marginTop: 7, flexShrink: 0, background: plan.color }} />
-                {line}
-              </li>
-            ))}
-          </ul>
+        {block.board && <div style={{ ...pixelFont(8, C.gold), marginTop: 8 }}>{BOARDS[block.board].toUpperCase()}</div>}
+        {block.kind === "stretch" ? (
+          <>
+            <StepList
+              steps={block.keys.map((key) => STRETCHES.find((s) => s.key === key).name.toLowerCase())}
+              color={session.color}
+            />
+            <div style={{ marginTop: 16 }}>
+              <Btn onClick={onStretch} color={C.violet} full>
+                Start stretching
+              </Btn>
+            </div>
+          </>
+        ) : (
+          <StepList steps={block.steps} color={session.color} />
         )}
-        {(stage.tests || []).map((key) => (
+        {(block.tests || []).map((key) => (
           <StageTest key={key} scale={SCALES[key]} entries={data.entries} bw={bw} since={session.startedAt} persist={persist} />
         ))}
-        {stage.rest && (
+        {block.rest > 0 && (
           <button
             className="cq-btn"
-            onClick={() => change({ restUntil: resting ? 0 : Date.now() + stage.rest * 1000 })}
-            style={{ ...pixelFont(11, resting ? C.bgDeep : C.bone), width: "100%", marginTop: 16, padding: "14px 8px", background: resting ? C.cyan : C.panelHi, border: "none", cursor: "pointer" }}
+            onClick={() => change({ restUntil: resting ? 0 : Date.now() + block.rest * 1000 })}
+            style={{
+              ...pixelFont(11, resting ? C.bgDeep : C.bone),
+              width: "100%",
+              marginTop: 16,
+              padding: "14px 8px",
+              background: resting ? C.cyan : C.panelHi,
+              border: "none",
+              cursor: "pointer",
+            }}
           >
-            {resting ? `RESTING ${clock(Math.min(session.restUntil - now, stage.rest * 1000))}` : `REST ${clock(stage.rest * 1000)}`}
+            {resting
+              ? `RESTING ${clock(Math.min(session.restUntil - now, block.rest * 1000))}`
+              : `REST ${clock(block.rest * 1000)}`}
           </button>
         )}
       </Panel>
@@ -25643,33 +26949,358 @@ function RunningSession({ data, bw, persist, onDone }) {
         mine && <QuestCard quest={mine} onCount={(by) => persist((prev) => countQuest(prev, week.weekKey, mine.id, by))} />
       )}
 
-      <ClimbCounter climbs={session.climbs} onChange={count} />
-      <GymWalls data={data} persist={persist} atGym onCover={setCovered} />
-      <BoulderCards data={data} persist={persist} onCover={setCovered} />
+      {hasClimbs && <ClimbCounter climbs={session.climbs} onChange={count} board={block.board} />}
+      {hasClimbs && <GymWalls data={data} persist={persist} atGym onCover={setCovered} />}
+      {hasClimbs && <BoulderCards data={data} persist={persist} onCover={setCovered} />}
+      <SessionNav {...{ data, session, change, at, onGo, onEnd, onLeave }} />
+    </Page>
+  );
+}
 
-      <div style={{ display: "grid", gridTemplateColumns: "auto minmax(0, 1fr)", gap: 8 }}>
-        <Btn onClick={() => (at > 0 ? goTo(at - 1) : onDone())} color={C.boneDim}>
-          Back
-        </Btn>
-        <Btn onClick={() => (at < stages.length - 1 ? goTo(at + 1) : setFinishing(true))} color={plan.color} full>
-          {at < stages.length - 1 ? `Next: ${stages[at + 1].name}` : "Finish"}
-        </Btn>
+/* ---- an exercise, set by set ---- */
+const GET_READY = 5; // the last seconds before a set
+const SET_LATE = 20; // seconds after which a set that nobody watched end isn't counted
+/* Where the clock stands: { phase, left, hang }. "wait" has no clock: it's up to the climber to start, or to do the reps. */
+const placeInSet = (block, setAt, now) => {
+  if (!setAt) return { phase: "wait" };
+  const t = (now - setAt) / 1000;
+  const isTimed = exerciseOf(block).unit === "s";
+  if (t < 0) return { phase: isTimed && -t <= GET_READY ? "ready" : "rest", left: Math.ceil(-t) };
+  if (!isTimed) return { phase: "wait" };
+  if (t >= setSeconds(block)) return { phase: "over", late: t - setSeconds(block), hang: block.reps };
+  if (!isRepeater(block)) return { phase: "on", hang: 1, left: Math.ceil(block.n - t) };
+  const cycle = block.n + block.off;
+  const hang = Math.floor(t / cycle);
+  const into = t - hang * cycle;
+  return into < block.n
+    ? { phase: "on", hang: hang + 1, left: Math.ceil(block.n - into) }
+    : { phase: "off", hang: hang + 1, left: Math.ceil(cycle - into) };
+};
+const HANDS = { L: "LEFT", R: "RIGHT" };
+/* The weight, for each hand where that matters. `kgs` is { L, R } or { "": kg }. */
+const KgFields = ({ load, kgs, onChange }) =>
+  !load ? null : Object.keys(kgs).length === 1 ? (
+    <KgField load={load} kg={kgs[""]} onChange={(kg) => onChange({ "": kg })} />
+  ) : load === "lifted" ? (
+    <Pair>
+      {Object.entries(HANDS).map(([h, label]) => (
+        <Num key={h} label={`${label} (KG)`} value={kgs[h]} onChange={(kg) => onChange({ ...kgs, [h]: kg })} />
+      ))}
+    </Pair>
+  ) : (
+    Object.entries(HANDS).map(([h, label]) => (
+      <div key={h}>
+        <div style={{ ...pixelFont(8, C.cyan), margin: "4px 0 8px" }}>{label}</div>
+        <KgField load={load} kg={kgs[h]} onChange={(kg) => onChange({ ...kgs, [h]: kg })} />
       </div>
-      {at < stages.length - 1 && (
-        <button onClick={() => setFinishing(true)} style={{ ...pixelFont(8, C.boneDim), display: "block", margin: "14px auto 0", padding: 10, background: "transparent", border: "none", cursor: "pointer" }}>
-          END SESSION HERE
-        </button>
-      )}
+    ))
+  );
+const startKgs = (block, last, sets = []) => {
+  const kgOf = (h) => {
+    const latest = (list) => list?.filter((s) => (s.h || "") === h).at(-1);
+    const set = latest(sets) || (block.kg == null && (latest(last?.sets) || last?.sets.at(-1)));
+    return set ? set.kg || 0 : block.kg || 0;
+  };
+  return Object.fromEntries((exerciseOf(block).sides ? ["L", "R"] : [""]).map((h) => [h, kgOf(h)]));
+};
+const PHASES = {
+  ready: ["GET READY", C.red],
+  on: ["HOLD", C.magenta],
+  off: ["SHAKE", C.cyan],
+  rest: ["REST", C.gold],
+  over: ["REST", C.gold],
+};
+const inDays = (date) => {
+  const days = daysBetween(date, today());
+  return days === 0
+    ? "today"
+    : days === 1
+      ? "yesterday"
+      : days < 14
+        ? `${days} days ago`
+        : `on ${formatDayHeader(date).toLowerCase()}`;
+};
+
+function ExerciseStage({ data, session, block, change, at, onGo, onEnd, onLeave }) {
+  const def = exerciseOf(block);
+  const { color } = EXERCISE_GROUPS[def.group];
+  const isTimed = def.unit === "s";
+  const isRep = isRepeater(block);
+  const goal = isRep ? block.reps : block.n;
+  const sets = session.work?.[block.id] || [];
+  const doneBy = (h) => sets.filter((s) => (s.h || "") === h).length;
+  const hands = def.sides ? ["L", "R"] : [""];
+  const hand = def.sides && doneBy("R") < doneBy("L") ? "R" : hands[0];
+  const isDone = hands.every((h) => doneBy(h) >= block.sets);
+  const [last] = useState(() => lastWork(data, { ...block, name: def.name }));
+  const [kgs, setKgs] = useState(() => startKgs(block, last, sets));
+  const [made, setMade] = useState(goal); // reps in the set that's on
+  const [open, setOpen] = useState(null); // a set to correct
+  const [sound, setSound] = useState(true);
+  const beep = (freq, dur, gain) => sound && playTone(freq, dur, gain);
+  const { show, act, tapClimber } = useClimber(data, { cups: NO_CUPS, toolSize: [74, 36] });
+
+  const { setAt = 0 } = session;
+  const place = placeInSet(block, setAt, Date.now());
+  const { phase, left, hang } = place;
+  const [, redraw] = useState("");
+  useEffect(() => {
+    if (!setAt) return;
+    const tick = () => {
+      const p = placeInSet(block, setAt, Date.now());
+      redraw([setAt, p.phase, p.hang, p.left].join());
+    };
+    const timer = setInterval(tick, 100);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [setAt, JSON.stringify(block)]);
+
+  const logSet = (n) => {
+    const t = Date.now();
+    const set = { n, ...(def.load && kgs[hand] && { kg: kgs[hand] }), ...(hand && { h: hand }), t };
+    const doneNow = (h) => doneBy(h) + (h === hand);
+    const isLast = hands.every((h) => doneNow(h) >= block.sets);
+    const pause = hand === "L" ? SWITCH_HANDS : block.rest;
+    change((prev) => ({
+      work: { ...prev.work, [block.id]: [...(prev.work?.[block.id] || []), set] },
+      setAt: isLast ? 0 : t + Math.max(pause, isTimed ? GET_READY : 0) * 1000,
+    }));
+    setMade(goal);
+    setOpen(null);
+    if (!isLast) return beep(660, 0.2);
+    act("cheer");
+    if (sound) playJingle(QUEST_JINGLE);
+  };
+  const setSets = (next) => change((prev) => ({ work: { ...prev.work, [block.id]: next(prev.work?.[block.id] || []) } }));
+  useEffect(() => {
+    if (phase !== "over") return;
+    if (place.late < SET_LATE) logSet(goal);
+    else change({ setAt: 0 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase]);
+  const before = useRef(phase);
+  useEffect(() => {
+    if (phase === "on") beep(880, 0.15);
+    if (phase === "off") beep(330);
+    if (phase === "wait" && before.current === "rest" && !isTimed && setAt && sound) playJingle([880, 880, 1174.66]);
+    before.current = phase;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, hang]);
+  useEffect(() => {
+    if (left <= 3 && phase !== "over") beep(440, 0.05);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [left]);
+
+  const isOver = isDone && phase === "wait";
+  const [phaseName, phaseColor] = isOver ? ["ALL DONE", C.green] : PHASES[phase] || [isTimed ? "SECONDS" : "REPS", color];
+  const total = { ready: GET_READY, on: block.n, off: block.off, rest: hand === "R" ? SWITCH_HANDS : block.rest }[phase];
+  // Not spread: `show` reads the clock each time it's asked.
+  Object.assign(show, {
+    glow: hexColor(phaseColor),
+    progress: isOver ? 1 : total ? clamp((total - left + 1) / total, 0, 1) : 0,
+    hanging: phase === "on" && !!def.isHang,
+  });
+  const face = isOver
+    ? "NICE"
+    : phase === "wait"
+      ? isTimed
+        ? block.n
+        : made
+      : phase === "over"
+        ? 0
+        : left > 99
+          ? clock(left * 1000)
+          : left;
+  const setNo = Math.min(block.sets, doneBy(hand)) + (doneBy(hand) < block.sets ? 1 : 0);
+  const { view, grid } = ROOMS.timer;
+  const { x0, x1, y0, y1 } = CELLAR.board;
+  const [left0, top0] = viewPixel(view, [x0, y1, 0.13]);
+  const [right0, bottom0] = viewPixel(view, [x1, y0, 0.13]);
+  const [standX, standY] = viewPixel(view, [CELLAR.rigX, 0, CELLAR.z]);
+  const start = () => {
+    change({ setAt: Date.now() + GET_READY * 1000 });
+    beep(220);
+    toTop();
+  };
+  const letGo = () =>
+    logSet(isRep ? Math.max(1, phase === "off" ? hang : hang - 1) : Math.max(1, Math.round((Date.now() - setAt) / 1000)));
+  const picked = sets[open];
+  return (
+    <Page
+      def={ROOMS.timer}
+      show={show}
+      spots={
+        <>
+          <div
+            style={{
+              ...{ position: "absolute", left: `${(left0 / grid[0]) * 100}%`, top: `${(top0 / grid[1]) * 100}%` },
+              ...{ width: `${((right0 - left0) / grid[0]) * 100}%`, height: `${((bottom0 - top0) / grid[1]) * 100}%` },
+              ...{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "space-evenly" },
+              ...{ paddingBottom: "4%", boxSizing: "border-box", pointerEvents: "none" },
+            }}
+          >
+            <span style={boardText(7, phaseColor)}>{phaseName}</span>
+            <span role="timer" style={boardText(String(face).length > 3 ? 22 : 29, C.bone)}>
+              {face}
+            </span>
+            <span style={{ ...boardText(5, C.boneDim), display: "flex", gap: "1.6em" }}>
+              <span>
+                SET <b style={{ fontWeight: "normal", color: C.bone }}>{`${setNo}/${block.sets}`}</b>
+              </span>
+              {isRep && (phase === "on" || phase === "off") && (
+                <span>
+                  HANG <b style={{ fontWeight: "normal", color: C.bone }}>{`${hang}/${block.reps}`}</b>
+                </span>
+              )}
+              {def.sides && !isOver && <b style={{ fontWeight: "normal", color: C.cyan }}>{HANDS[hand]}</b>}
+            </span>
+          </div>
+          <SceneSpot grid={grid} label="Your climber" box={[standX - 34, standY - 150, standX + 34, standY]} onTap={tapClimber} />
+        </>
+      }
+    >
+      <Panel style={{ padding: 14, marginBottom: 14 }} accent={phaseColor}>
+        <SessionHead session={session} at={at} onGo={onGo} />
+        <h2 style={{ ...pixelFont(14, C.bone), lineHeight: 1.35, margin: 0 }}>{def.name}</h2>
+        <div style={{ ...textFont(19, C.boneDim), margin: "6px 0 14px" }}>{blockWords(block)}</div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <span style={{ flex: 1, minWidth: 0 }}>
+            {phase === "on" || phase === "off" || phase === "over" ? (
+              <Btn onClick={letGo} color={C.magenta} disabled={phase === "over"} full>
+                Let go
+              </Btn>
+            ) : phase === "ready" ? (
+              <Btn onClick={() => change({ setAt: 0 })} color={C.boneDim} full>
+                Not yet
+              </Btn>
+            ) : phase === "rest" ? (
+              <Btn onClick={() => change({ setAt: isTimed ? Date.now() + GET_READY * 1000 : 0 })} color={C.gold} full>
+                Skip rest
+              </Btn>
+            ) : isTimed ? (
+              <Btn onClick={start} color={isOver ? C.panelHi : color} full>
+                {isOver ? "One more set" : sets.length ? "Next set" : "Start"}
+              </Btn>
+            ) : (
+              <Btn onClick={() => logSet(made)} color={isOver ? C.panelHi : color} full>
+                {isOver ? "One more set" : `Did ${made}`}
+              </Btn>
+            )}
+          </span>
+          {phase === "rest" && (
+            <Btn onClick={() => change({ setAt: setAt + 30000 })} color={C.panelHi}>
+              +30 s
+            </Btn>
+          )}
+          <Btn onClick={() => setSound(!sound)} color={sound ? C.cyan : C.panelHi} small>
+            {sound ? "🔊" : "🔇"}
+          </Btn>
+        </div>
+        {isTimed && phase === "wait" && !isOver && (
+          <button
+            onClick={() => logSet(goal)}
+            style={{
+              ...pixelFont(8, C.boneDim),
+              display: "block",
+              margin: "8px auto -6px",
+              padding: 8,
+              background: "transparent",
+              border: "none",
+              cursor: "pointer",
+            }}
+          >
+            LOG A SET WITHOUT THE CLOCK
+          </button>
+        )}
+        {sets.length > 0 && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 14 }}>
+            {sets.map((s, i) => (
+              <button
+                key={s.t}
+                aria-label={`Set ${i + 1}`}
+                aria-expanded={i === open}
+                onClick={() => setOpen(i === open ? null : i)}
+                style={{
+                  ...pixelFont(8, i === open ? C.bgDeep : C.bone),
+                  padding: "9px 7px 8px",
+                  background: i === open ? C.gold : C.panelHi,
+                  border: "none",
+                  cursor: "pointer",
+                }}
+              >
+                {[s.h, `${s.n}${isTimed && !isRep ? "s" : ""}`, s.kg && `${s.kg > 0 && def.load === "added" ? "+" : ""}${s.kg}kg`]
+                  .filter(Boolean)
+                  .join(" ")}
+              </button>
+            ))}
+          </div>
+        )}
+        {picked && (
+          <div key={open} style={{ background: C.bgDeep, padding: 12, marginTop: 8 }}>
+            <Pair>
+              <Num
+                label={isRep ? "HANGS" : isTimed ? "SECONDS" : "REPS"}
+                value={picked.n}
+                least={1}
+                most={600}
+                onChange={(n) => setSets((all) => all.map((s, i) => (i === open ? { ...s, n } : s)))}
+              />
+            </Pair>
+            <KgField
+              load={def.load}
+              kg={picked.kg || 0}
+              onChange={(kg) => setSets((all) => all.map((s, i) => (i === open ? { ...s, kg } : s)))}
+            />
+            <Btn
+              onClick={() => {
+                setSets((all) => all.filter((_, i) => i !== open));
+                setOpen(null);
+              }}
+              color={C.red}
+              small
+            >
+              Take out
+            </Btn>
+          </div>
+        )}
+      </Panel>
+      <Panel style={{ padding: "14px 14px 4px", marginBottom: 14 }}>
+        <PanelHead title="NEXT SET" note={hand && !isOver ? HANDS[hand].toLowerCase() : ""} color={color} />
+        <Note color={C.gold}>
+          {last ? `Last time, ${inDays(last.date)}: ${setsWords(last)}` : "Your first time. Start lighter than you think."}
+        </Note>
+        {!isTimed && (
+          <Pair>
+            <Num label="REPS" value={made} least={1} most={200} onChange={setMade} />
+          </Pair>
+        )}
+        <KgFields load={def.load} kgs={kgs} onChange={setKgs} />
+        {def.how && <Note>{def.how}</Note>}
+      </Panel>
+      <SessionNav {...{ data, session, change, at, onGo, onEnd, onLeave }} />
     </Page>
   );
 }
 
 /* Forgotten sessions end at the last thing that was tapped. */
 const FORGOTTEN_MS = 4 * 3600000;
-function SessionEnd({ data, session, plan, persist, onDone, onBack }) {
+/* Exercises done with more weight than ever before. */
+const newHeaviest = (work, data) =>
+  work.flatMap((w) => {
+    const kgOf = (list) => Math.max(-Infinity, ...list.flatMap((o) => o.sets.map((s) => s.kg || 0)));
+    const before = kgOf(data.sessions.flatMap((s) => s.work || []).filter((o) => workName(o) === workName(w)));
+    const now = kgOf([w]);
+    return before > -Infinity && now > before ? [[workName(w), kgWords(w.load || EXERCISES[w.ex].load, now)]] : [];
+  });
+function SessionEnd({ data, session, persist, onDone, onBack }) {
   const [note, setNote] = useState("");
   const [asking, setAsking] = useState(false);
-  const { climbs, circuits = [] } = session;
+  const { hall } = useSessionHall(data, session);
+  const { climbs, circuits = [], color } = session;
   const [endedAt] = useState(() => {
     const last = lastTapIn(session);
     return Date.now() - last > FORGOTTEN_MS ? last : Date.now();
@@ -25677,10 +27308,23 @@ function SessionEnd({ data, session, plan, persist, onDone, onBack }) {
   const minutes = Math.max(1, Math.round((endedAt - session.startedAt) / 60000));
   const date = localDateStr(new Date(session.startedAt));
   const tops = climbs.filter(isTop);
+  const work = workOf(session);
   const [bests] = useState(() => newGymBests(climbs, data.entries, date));
+  const [heaviest] = useState(() => newHeaviest(work, data));
+  const hasClimbs = climbs.length > 0 || session.blocks.some((b) => b.kind === "climb");
   const save = () => {
-    const done = { id: uid(), date, type: "CLIMBING", plan: session.plan, minutes, climbs, ...(circuits.length && { circuits }), readiness: session.readiness, note };
-    persist((prev) => (prev.gymSession ? { ...prev, gymSession: null, sessions: [done, ...prev.sessions], entries: [...prev.entries, ...bests] } : prev));
+    const { plan, name, isHard, readiness } = session;
+    const done = {
+      ...{ id: uid(), date, ...typesFor({ ...session, work }), ...(plan && { plan }), name, color, isHard, minutes, climbs },
+      ...(circuits.length && { circuits }),
+      ...(work.length && { work }),
+      ...{ readiness, note },
+    };
+    persist((prev) =>
+      prev.gymSession
+        ? { ...prev, gymSession: null, sessions: [done, ...prev.sessions], entries: [...prev.entries, ...bests] }
+        : prev
+    );
     playJingle(LEVEL_UP_JINGLE);
     onDone();
   };
@@ -25691,45 +27335,88 @@ function SessionEnd({ data, session, plan, persist, onDone, onBack }) {
   };
   const facts = [
     ["TIME", `${minutes} min`],
-    ["SENT", tops.length],
-    ["HARDEST", tops.length ? `V${Math.max(...tops.map((c) => c.g))}` : "–"],
-    ["FLASHED", tops.length ? `${Math.round((100 * tops.filter((c) => c.r === "flash").length) / tops.length)}%` : "–"],
-    ...(circuits.length ? [["CIRCUITS", circuits.length], ["CIRCUIT MOVES", movesIn(circuits)]] : []),
+    ...(hasClimbs
+      ? [
+          ["SENT", tops.length],
+          ["HARDEST", tops.length ? `V${Math.max(...tops.map((c) => c.g))}` : "–"],
+          ["FLASHED", tops.length ? `${Math.round((100 * tops.filter((c) => c.r === "flash").length) / tops.length)}%` : "–"],
+        ]
+      : [["SETS", work.reduce((sum, w) => sum + w.sets.length, 0)]]),
+    ...(circuits.length
+      ? [
+          ["CIRCUITS", circuits.length],
+          ["CIRCUIT MOVES", movesIn(circuits)],
+        ]
+      : []),
   ];
+  const news = [...bests.map((e) => [SCALES[e.scale].name, SCALES[e.scale].fmt(SCALES[e.scale].metric(e))]), ...heaviest];
   return (
-    <Panel style={{ padding: 14 }} accent={plan.color}>
-      <div style={{ ...pixelFont(14, plan.color), textAlign: "center", margin: "8px 0 18px" }}>GOOD WORK!</div>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 14 }}>
-        {facts.map(([label, value]) => (
-          <div key={label} style={{ background: C.bgDeep, padding: 12, textAlign: "center" }}>
-            <div style={{ ...pixelFont(14, C.bone), marginBottom: 8 }}>{value}</div>
-            <div style={pixelFont(7, C.boneDim)}>{label}</div>
+    <Page {...hall}>
+      <Panel style={{ padding: 14 }} accent={color}>
+        <div style={{ ...pixelFont(14, color), textAlign: "center", margin: "8px 0 18px" }}>GOOD WORK!</div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 14 }}>
+          {facts.map(([label, value]) => (
+            <div key={label} style={{ background: C.bgDeep, padding: 12, textAlign: "center" }}>
+              <div style={{ ...pixelFont(14, C.bone), marginBottom: 8 }}>{value}</div>
+              <div style={pixelFont(7, C.boneDim)}>{label}</div>
+            </div>
+          ))}
+        </div>
+        {news.map(([what, value]) => (
+          <div
+            key={what}
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              gap: 10,
+              background: C.gold,
+              padding: "10px 12px",
+              marginBottom: 8,
+              lineHeight: 1.4,
+              ...pixelFont(9, C.bgDeep),
+            }}
+          >
+            <span>NEW {what}</span>
+            <span style={{ textAlign: "right" }}>{value}</span>
           </div>
         ))}
-      </div>
-      {bests.map((e) => (
-        <div key={e.scale} style={{ display: "flex", justifyContent: "space-between", background: C.gold, padding: "10px 12px", marginBottom: 8, ...pixelFont(9, C.bgDeep) }}>
-          <span>NEW {SCALES[e.scale].name}</span>
-          <span>{SCALES[e.scale].fmt(SCALES[e.scale].metric(e))}</span>
+        <WorkList work={work} />
+        <Field label="NOTE">
+          <input
+            style={inputStyle}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="what worked, what didn't, what's next"
+          />
+        </Field>
+        <Btn onClick={save} color={color} full>
+          Save session
+        </Btn>
+        <div style={{ display: "flex", justifyContent: "space-between", marginTop: 12 }}>
+          <Btn onClick={onBack} color={C.boneDim} small>
+            Keep going
+          </Btn>
+          <Btn onClick={drop} color={C.red} small>
+            {asking ? "Really delete it?" : "Don't save"}
+          </Btn>
         </div>
-      ))}
-      <Field label="NOTE">
-        <input style={inputStyle} value={note} onChange={(e) => setNote(e.target.value)} placeholder="what worked, what didn't, what's next" />
-      </Field>
-      <Btn onClick={save} color={plan.color} full>
-        Save session
-      </Btn>
-      <div style={{ display: "flex", justifyContent: "space-between", marginTop: 12 }}>
-        <Btn onClick={onBack} color={C.boneDim} small>
-          Keep climbing
-        </Btn>
-        <Btn onClick={drop} color={C.red} small>
-          {asking ? "Really delete it?" : "Don't save"}
-        </Btn>
-      </div>
-    </Panel>
+      </Panel>
+    </Page>
   );
 }
+const WorkList = ({ work = [] }) =>
+  work.length > 0 && (
+    <div style={{ marginBottom: 12 }}>
+      {work.map((w, i) => (
+        <div key={i} style={{ padding: "7px 0", borderTop: `1px solid ${C.panelHi}` }}>
+          <div style={{ ...pixelFont(8, EXERCISE_GROUPS[EXERCISES[w.ex]?.group || "own"].color), lineHeight: 1.4 }}>
+            {workName(w)}
+          </div>
+          <div style={{ ...textFont(18, C.bone), lineHeight: 1.1, marginTop: 3 }}>{setsWords(w)}</div>
+        </div>
+      ))}
+    </div>
+  );
 
 /* --------------------------- PROFILE ------------------------------- */
 const CHEST_NOTES = {
@@ -26743,10 +28430,6 @@ function ScaleCard({ scale, entries, bw, open, onToggle, onAdd, onDelete }) {
   );
 }
 
-/* --------------------------- TIMER -------------------------------- */
-
-const GRACE_SECONDS = 5;
-
 /* Keeps the screen on while `active`. The browser drops the lock whenever the
    app is hidden, so it's requested again on return. Where wake lock is missing
    or refused (old browsers, low battery) everything just runs without it. */
@@ -26778,300 +28461,6 @@ const useWakeLock = (active) => {
 
 /* Text on the scoreboard grows with the page: `size` is in the scene's pixels. */
 const boardText = (size, color) => ({ ...pixelFont(0, color), fontSize: `calc(min(100vw, ${PAGE_WIDTH}px) * ${size / 240})`, lineHeight: 1 });
-function TimerTab({ data }) {
-  const [work, setWork] = useState(7);
-  const [rest, setRest] = useState(3);
-  const [reps, setReps] = useState(6);
-  const [sets, setSets] = useState(5);
-  const [betweenSets, setBetweenSets] = useState(150);
-  const [sound, setSound] = useState(true);
-
-  const [running, setRunning] = useState(false);
-  const [phase, setPhase] = useState("idle"); // idle | grace | hang | rest | setrest | done
-  const [left, setLeft] = useState(0);
-  const [rep, setRep] = useState(1);
-  const [set, setSet] = useState(1);
-
-  const audioRef = useRef(null);
-
-  // Wall-clock timestamp (ms) for when the current phase's countdown hits
-  // zero. The tick below derives `left` from this against Date.now() every
-  // time it runs, rather than decrementing a counter — so the countdown
-  // keeps counting in real time even if the tab is backgrounded or the app
-  // is closed and reopened mid-phase, instead of silently pausing while no
-  // interval callbacks fire.
-  const endTimeRef = useRef(null);
-
-  const beep = useCallback(
-    (freq, dur = 0.09) => {
-      if (!sound) return;
-      try {
-        if (!audioRef.current) {
-          audioRef.current = new (window.AudioContext || window.webkitAudioContext)();
-        }
-        const ctx = audioRef.current;
-        const o = ctx.createOscillator();
-        const g = ctx.createGain();
-        o.type = "square";
-        o.frequency.value = freq;
-        g.gain.value = 0.06;
-        o.connect(g);
-        g.connect(ctx.destination);
-        o.start();
-        o.stop(ctx.currentTime + dur);
-      } catch {
-        /* audio unavailable — silent */
-      }
-    },
-    [sound]
-  );
-
-  const reset = () => {
-    setRunning(false);
-    setPhase("idle");
-    setLeft(0);
-    setRep(1);
-    setSet(1);
-    endTimeRef.current = null;
-  };
-
-  const startPhase = (nextPhase, seconds) => {
-    setPhase(nextPhase);
-    setLeft(seconds);
-    endTimeRef.current = Date.now() + seconds * 1000;
-  };
-
-  const start = () => {
-    setRep(1);
-    setSet(1);
-    setRunning(true);
-    startPhase("grace", GRACE_SECONDS);
-    beep(220);
-  };
-
-  useEffect(() => {
-    if (!running) return;
-
-    const tick = () => {
-      const remaining = Math.max(0, Math.round((endTimeRef.current - Date.now()) / 1000));
-
-      if (remaining > 0) {
-        if (remaining <= 3) beep(440, 0.05);
-        setLeft(remaining);
-        return;
-      }
-
-      // countdown hit zero — advance the phase
-      if (phase === "grace") {
-        startPhase("hang", work);
-        beep(880);
-        return;
-      }
-
-      if (phase === "hang") {
-        if (rep >= reps) {
-          if (set >= sets) {
-            setRunning(false);
-            setPhase("done");
-            endTimeRef.current = null;
-            beep(1200, 0.4);
-            return;
-          }
-          startPhase("setrest", betweenSets);
-          beep(660, 0.2);
-          return;
-        }
-        startPhase("rest", rest);
-        beep(330);
-        return;
-      }
-
-      if (phase === "rest") {
-        setRep(rep + 1);
-        startPhase("hang", work);
-        beep(880);
-        return;
-      }
-
-      if (phase === "setrest") {
-        setSet(set + 1);
-        setRep(1);
-        startPhase("hang", work);
-        beep(880);
-      }
-    };
-
-    const id = setInterval(tick, 1000);
-    // Recompute the instant the tab/app becomes visible again instead of
-    // waiting up to a second for the next tick, so resuming from
-    // background shows the caught-up time immediately.
-    const onVisible = () => {
-      if (!document.hidden) tick();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      clearInterval(id);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [running, left, phase, rep, set, reps, sets, work, rest, betweenSets, beep]);
-
-  useWakeLock(running);
-
-  const phaseColor =
-    phase === "grace"
-      ? C.red
-      : phase === "hang"
-      ? C.magenta
-      : phase === "rest"
-      ? C.cyan
-      : phase === "setrest"
-      ? C.gold
-      : C.boneDim;
-
-  const phaseLabel =
-    phase === "grace"
-      ? "GET READY"
-      : phase === "hang"
-      ? "HANG"
-      : phase === "rest"
-      ? "REST"
-      : phase === "setrest"
-      ? "SET REST"
-      : phase === "done"
-      ? "DONE"
-      : "READY";
-
-  // Total seconds for whatever phase is active — drives the swipe-fill
-  // below, which grows toward 100% as `left` approaches 0. Denominator is
-  // (total - 1), not total, so the fill actually reaches the right edge on
-  // the last displayed second instead of capping just short of it.
-  const phaseTotal =
-    phase === "grace" ? GRACE_SECONDS : phase === "hang" ? work : phase === "rest" ? rest : phase === "setrest" ? betweenSets : 0;
-  const fillPct =
-    phaseTotal > 1
-      ? Math.min(100, Math.max(0, ((phaseTotal - left) / (phaseTotal - 1)) * 100))
-      : phaseTotal === 1
-      ? 100
-      : 0;
-
-  const { show, act, tapClimber } = useClimber(data, { cups: NO_CUPS, toolSize: [74, 36] });
-  useEffect(() => {
-    if (phase === "done") act("cheer");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase]);
-  // Not spread: `show` reads the clock each time it's asked.
-  Object.assign(show, { glow: phase === "idle" ? hexColor(C.gold) : hexColor(phase === "done" ? C.green : phaseColor), progress: fillPct / 100, hanging: phase === "hang" && running });
-  const { view, grid } = ROOMS.timer;
-  const { x0, x1, y0, y1 } = CELLAR.board;
-  const [left0, top0] = viewPixel(view, [x0, y1, 0.13]);
-  const [right0, bottom0] = viewPixel(view, [x1, y0, 0.13]);
-  const [standX, standY] = viewPixel(view, [CELLAR.rigX, 0, CELLAR.z]);
-  const face = phase === "idle" ? work : phase === "done" ? "NICE" : left;
-
-  return (
-    <Page
-      def={ROOMS.timer}
-      show={show}
-      spots={
-        <>
-          <div
-            style={{
-              position: "absolute",
-              left: `${(left0 / grid[0]) * 100}%`,
-              top: `${(top0 / grid[1]) * 100}%`,
-              width: `${((right0 - left0) / grid[0]) * 100}%`,
-              height: `${((bottom0 - top0) / grid[1]) * 100}%`,
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "space-evenly",
-              paddingBottom: "4%",
-              boxSizing: "border-box",
-              pointerEvents: "none",
-            }}
-          >
-            <span style={boardText(7, phase === "idle" ? C.gold : phase === "done" ? C.green : phaseColor)}>{phaseLabel}</span>
-            <span role="timer" style={boardText(String(face).length > 3 ? 22 : 29, C.bone)}>{face}</span>
-            <span style={{ ...boardText(5, C.boneDim), display: "flex", gap: "1.6em" }}>
-              <span>
-                REP <b style={{ fontWeight: "normal", color: C.bone }}>{rep}/{reps}</b>
-              </span>
-              <span>
-                SET <b style={{ fontWeight: "normal", color: C.bone }}>{set}/{sets}</b>
-              </span>
-            </span>
-          </div>
-          <SceneSpot grid={grid} label="Your climber" box={[standX - 34, standY - 150, standX + 34, standY]} onTap={tapClimber} />
-        </>
-      }
-    >
-      <Panel style={{ padding: 14, marginBottom: 14 }} accent={phaseColor}>
-          <div style={{ display: "flex", gap: 8, justifyContent: "center" }}>
-            {!running && phase !== "done" && (
-              <Btn onClick={start} color={C.magenta}>
-                Start
-              </Btn>
-            )}
-            {running && (
-              <Btn onClick={() => setRunning(false)} color={C.gold}>
-                Pause
-              </Btn>
-            )}
-            {!running && phase !== "idle" && phase !== "done" && (
-              <Btn onClick={() => setRunning(true)} color={C.green}>
-                Resume
-              </Btn>
-            )}
-            <Btn onClick={reset} color={C.panelHi}>
-              Reset
-            </Btn>
-            <Btn onClick={() => setSound(!sound)} color={sound ? C.cyan : C.panelHi} small>
-              {sound ? "🔊" : "🔇"}
-            </Btn>
-          </div>
-      </Panel>
-
-      <Panel style={{ padding: 14 }}>
-        <div
-          style={{
-            fontFamily: "'Press Start 2P', monospace",
-            fontSize: 9,
-            color: C.boneDim,
-            marginBottom: 12,
-          }}
-        >
-          PROTOCOL
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-          {[
-            ["HANG (S)", work, setWork],
-            ["REST (S)", rest, setRest],
-            ["REPS / SET", reps, setReps],
-            ["SETS", sets, setSets],
-            ["SET REST (S)", betweenSets, setBetweenSets],
-          ].map(([label, val, setter], i) => (
-            <Field key={i} label={label}>
-              <input
-                style={inputStyle}
-                inputMode="numeric"
-                value={val}
-                onChange={(e) => {
-                  const v = parseInt(e.target.value, 10);
-                  setter(isNaN(v) ? 0 : v);
-                }}
-                disabled={running}
-              />
-            </Field>
-          ))}
-        </div>
-        <div style={{ fontFamily: "'VT323', monospace", fontSize: 17, color: C.boneDim, lineHeight: 1.4 }}>
-          Defaults are your endurance protocol: 5×6 at 7s on / 3s off, 50–60% of
-          max load, 2–3 min between sets.
-        </div>
-      </Panel>
-    </Page>
-  );
-}
 
 /* --------------------------- STRETCHING ----------------------------- */
 /* Six stretches for the whole body, in this order, with the climber doing
@@ -27098,21 +28487,30 @@ const STRETCHES = [
   { key: "lats", name: "LAT STRETCH", feel: "Lats and armpits", text: "Stand the stick in front of you and hold it up high. Push your hips back and let your chest sink between your arms." },
   { key: "angels", name: "WALL ANGELS", feel: "Shoulders and upper back", text: "Back, head and arms flat on the wall. Slide your arms up and down slowly, along with your climber.", reps: ANGEL_REPS },
 ];
-/* The whole routine on one line of time: getting ready for something, then
-   doing it, each { stretch, side, seconds, from, isHold }. */
-const STRETCH_STEPS = [];
-STRETCHES.forEach((stretch) =>
-  (stretch.sides || [null]).forEach((_, side) => {
-    const add = (seconds, isHold) => STRETCH_STEPS.push({ stretch, side, seconds, isHold, from: STRETCH_STEPS.reduce((sum, s) => sum + s.seconds, 0) });
-    add(side ? SWITCH_SECONDS : SETTLE_SECONDS, false);
-    add(stretch.reps ? stretch.reps * ANGEL_SECONDS : HOLD_SECONDS, true);
-  })
-);
-const STRETCH_SECONDS = STRETCH_STEPS.reduce((sum, s) => sum + s.seconds, 0);
+/* A routine on one line of time: getting ready for something, then doing it,
+   each { stretch, side, seconds, from, isHold }. */
+const stretchSteps = (keys, hold) => {
+  const steps = [];
+  STRETCHES.filter((s) => keys.includes(s.key)).forEach((stretch) =>
+    (stretch.sides || [null]).forEach((_, side) => {
+      const add = (seconds, isHold) => steps.push({ stretch, side, seconds, isHold, from: stretchSeconds(steps) });
+      add(side ? SWITCH_SECONDS : SETTLE_SECONDS, false);
+      add(stretch.reps ? stretch.reps * ANGEL_SECONDS : hold, true);
+    })
+  );
+  return steps;
+};
+const stretchSeconds = (steps) => steps.reduce((sum, s) => sum + s.seconds, 0);
+const ALL_STRETCHES = stretchSteps(STRETCHES.map((s) => s.key), HOLD_SECONDS);
 const STRETCH_LOGGED_FROM = 120; // seconds; less than this wasn't the routine
 const STRETCH_AWAY_MS = 20000;
 
-function StretchTab({ data, persist }) {
+/* All of them, or those of a session's `block`. That one goes into the log with its session. */
+function StretchTab({ data, persist, block, onClose }) {
+  const hold = block?.seconds || HOLD_SECONDS;
+  const steps = useMemo(() => (block ? stretchSteps(block.keys, hold) : ALL_STRETCHES), [block, hold]);
+  const length = stretchSeconds(steps);
+  const stretches = STRETCHES.filter((s) => steps.some((o) => o.stretch === s));
   const [picked, setPicked] = useState(0);
   const [sound, setSound] = useState(true);
   /* Where we are: `at` seconds into the routine when it was last started or
@@ -27124,11 +28522,11 @@ function StretchTab({ data, persist }) {
 
   const secondsIn = (r) => r.at + (r.since ? (Date.now() - r.since) / 1000 : 0);
   const settled = (r, at = secondsIn(r)) => ({ at, since: r.since && Date.now(), spent: r.spent + (r.since ? (Date.now() - r.since) / 1000 : 0) });
-  const now = run ? Math.min(secondsIn(run), STRETCH_SECONDS) : 0;
-  const stepNo = STRETCH_STEPS.findLastIndex((s) => now >= s.from);
-  const step = STRETCH_STEPS[stepNo];
+  const now = run ? Math.min(secondsIn(run), length) : 0;
+  const stepNo = steps.findLastIndex((s) => now >= s.from);
+  const step = steps[stepNo];
   const isRunning = !!run?.since;
-  const stretch = run ? step.stretch : STRETCHES[picked];
+  const stretch = run ? step.stretch : stretches[picked];
   const into = now - step.from;
   const left = Math.max(1, Math.ceil(step.seconds - into));
   const rep = Math.min(ANGEL_REPS, Math.floor(into / ANGEL_SECONDS) + 1);
@@ -27165,7 +28563,7 @@ function StretchTab({ data, persist }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run]);
 
-  const isOver = !!run && now >= STRETCH_SECONDS;
+  const isOver = !!run && now >= length;
   useEffect(() => {
     if (!isRunning || isOver) return;
     if (step.isHold) beep(880, 0.25);
@@ -27186,10 +28584,10 @@ function StretchTab({ data, persist }) {
   useEffect(() => {
     if (!isOver) return;
     const spent = settled(run).spent;
-    const isFirst = !data.sessions.some((s) => s.type === "STRETCH" && s.date === today());
-    const isEnough = spent >= STRETCH_LOGGED_FROM;
-    if (isEnough && isFirst) persist((prev) => ({ ...prev, sessions: [{ id: uid(), type: "STRETCH", date: today(), minutes: Math.max(1, Math.round(spent / 60)) }, ...prev.sessions] }));
-    setResult(!isEnough ? "short" : isFirst ? "logged" : "again");
+    const isFirst = !data.sessions.some((s) => hasType(s, "STRETCH") && s.date === today());
+    const isEnough = spent >= Math.min(STRETCH_LOGGED_FROM, length / 2);
+    if (isEnough && isFirst && !block) persist((prev) => ({ ...prev, sessions: [{ id: uid(), type: "STRETCH", date: today(), minutes: Math.max(1, Math.round(spent / 60)) }, ...prev.sessions] }));
+    setResult(!isEnough ? "short" : block ? "session" : isFirst ? "logged" : "again");
     setRun(null);
     act("cheer");
     if (sound) playJingle(QUEST_JINGLE);
@@ -27203,11 +28601,11 @@ function StretchTab({ data, persist }) {
   };
   const jump = (by) => {
     // Back goes to the start of this one first, like on a music player.
-    const target = by > 0 ? STRETCH_STEPS[stepNo + 1] : STRETCH_STEPS[into > 3 ? stepNo : Math.max(0, stepNo - 1)];
-    setRun(settled(run, target ? target.from : STRETCH_SECONDS));
+    const target = by > 0 ? steps[stepNo + 1] : steps[into > 3 ? stepNo : Math.max(0, stepNo - 1)];
+    setRun(settled(run, target ? target.from : length));
   };
   const stop = () => {
-    setPicked(STRETCHES.indexOf(stretch));
+    setPicked(stretches.indexOf(stretch));
     setRun(null);
   };
 
@@ -27215,7 +28613,7 @@ function StretchTab({ data, persist }) {
   Object.assign(show, {
     glow: hexColor(color),
     pose: result ? null : { key: stretch.key, mirror: run ? step.side === 1 : false },
-    ticks: isCounting ? ANGEL_REPS : run ? step.seconds : HOLD_SECONDS,
+    ticks: isCounting ? ANGEL_REPS : run ? step.seconds : hold,
     progress: result ? 1 : !run ? 0 : isCounting ? rep / ANGEL_REPS : (step.seconds - left + 1) / step.seconds,
   });
   // How far up the arms are: read by the scene on every frame.
@@ -27232,10 +28630,10 @@ function StretchTab({ data, persist }) {
   const [clockX, clockY] = viewPixel(view, [STUDIO.clock.x, STUDIO.clock.y, 0.05]);
   const [standX, standY] = viewPixel(view, [STUDIO.x, 0, STUDIO.matZ]);
   const label = result ? "DONE" : !run ? "SECONDS" : !isRunning ? "PAUSED" : isCounting ? "REPS" : step.isHold ? "HOLD" : step.side ? "SWITCH" : "GET SET";
-  const face = result ? "NICE" : isCounting ? rep : run ? left : stretch.reps ? `${stretch.reps}x` : HOLD_SECONDS;
+  const face = result ? "NICE" : isCounting ? rep : run ? left : stretch.reps ? `${stretch.reps}x` : hold;
   const side = stretch.sides && (run ? stretch.sides[step.side] : "BOTH SIDES");
-  const upNext = run && STRETCH_STEPS.slice(stepNo + 1).find((s) => s.isHold && s.stretch !== stretch)?.stretch;
-  const current = run ? STRETCHES.indexOf(stretch) : result ? -1 : picked;
+  const upNext = run && steps.slice(stepNo + 1).find((s) => s.isHold && s.stretch !== stretch)?.stretch;
+  const current = run ? stretches.indexOf(stretch) : result ? -1 : picked;
   return (
     <Page
       def={ROOMS.stretch}
@@ -27263,21 +28661,22 @@ function StretchTab({ data, persist }) {
             <div style={{ ...textFont(19, C.bone), lineHeight: 1.1, marginBottom: 14 }}>
               {
                 {
+                  session: "Well done. It goes into the log with the rest of your session.",
                   logged: "It's in your log. Come back tomorrow: a few minutes most days beats an hour once a month.",
                   again: "Second round today. It's already in your log.",
                   short: "You skipped most of it, so this one isn't in your log.",
                 }[result]
               }
             </div>
-            <Btn onClick={() => setResult(null)} color={C.green} full>
-              Back to the list
+            <Btn onClick={() => onClose(result !== "short")} color={C.green} full>
+              {block ? "Go on" : "Back to training"}
             </Btn>
           </>
         ) : (
           <>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}>
               <span style={pixelFont(13, color)}>{stretch.name}</span>
-              <span style={{ ...pixelFont(8, C.boneDim), whiteSpace: "nowrap" }}>{STRETCHES.indexOf(stretch) + 1}/{STRETCHES.length}</span>
+              <span style={{ ...pixelFont(8, C.boneDim), whiteSpace: "nowrap" }}>{stretches.indexOf(stretch) + 1}/{stretches.length}</span>
             </div>
             {/* As tall with a side as without, so the buttons stay put. */}
             <div style={{ ...pixelFont(9, C.cyan), margin: "10px 0 8px", minHeight: 9 }}>{side}</div>
@@ -27287,7 +28686,7 @@ function StretchTab({ data, persist }) {
               {!run ? (
                 <span style={{ flex: 1 }}>
                   <Btn onClick={start} color={C.magenta} full>
-                    Start — {Math.round(STRETCH_SECONDS / 60)} min
+                    Start — {Math.max(1, Math.round(length / 60))} min
                   </Btn>
                 </span>
               ) : (
@@ -27312,7 +28711,7 @@ function StretchTab({ data, persist }) {
           </>
         )}
       </Panel>
-      {STRETCHES.map((s, n) => {
+      {stretches.map((s, n) => {
         const isDone = result || (run && n < current);
         return (
           <SlimRow
@@ -27321,7 +28720,7 @@ function StretchTab({ data, persist }) {
             color={n === current ? color : C.panelHi}
             title={s.name}
             done={isDone}
-            note={isDone ? "DONE" : s.reps ? `${s.reps} REPS` : s.sides ? `2 x ${HOLD_SECONDS}s` : `${HOLD_SECONDS}s`}
+            note={isDone ? "DONE" : s.reps ? `${s.reps} REPS` : s.sides ? `2 x ${hold}s` : `${hold}s`}
             onClick={() => {
               if (run) return;
               playTone(392);
@@ -27336,6 +28735,13 @@ function StretchTab({ data, persist }) {
         <div style={{ marginTop: 14 }}>
           <Btn onClick={stop} color={C.boneDim} full>
             Stop
+          </Btn>
+        </div>
+      )}
+      {!run && !result && (
+        <div style={{ marginTop: 14 }}>
+          <Btn onClick={() => onClose(false)} color={C.boneDim} full>
+            {block ? "Back to your session" : "Back to training"}
           </Btn>
         </div>
       )}
@@ -27446,21 +28852,42 @@ function ActivityGrid({ sessions }) {
   );
 }
 
-const formatDayHeader = (dateStr) => {
-  const d = new Date(dateStr + "T00:00:00");
-  return d
+const MONTH_NAMES = [
+  "JANUARY",
+  "FEBRUARY",
+  "MARCH",
+  "APRIL",
+  "MAY",
+  "JUNE",
+  "JULY",
+  "AUGUST",
+  "SEPTEMBER",
+  "OCTOBER",
+  "NOVEMBER",
+  "DECEMBER",
+];
+const formatDayHeader = (dateStr) =>
+  new Date(dateStr + "T00:00:00")
     .toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })
     .toUpperCase();
-};
-
 const LOG_DAYS_PER_PAGE = 5;
 
+const TYPE_COLORS = {
+  "MAX HANGS": C.magenta,
+  REPEATERS: C.green,
+  "PINCH BLOCK": C.magenta,
+  "BOARD / SPRAY": C.gold,
+  STRENGTH: C.magenta,
+  STRETCH: C.violet,
+  REST: C.boneDim,
+};
+const sessionColor = (s) => s.color || starterOf(s.plan)?.color || TYPE_COLORS[s.type] || C.cyan;
+const sessionName = (s) => s.name || starterOf(s.plan)?.name || s.type;
 /* One line on what was done. */
 const sessionSummary = (s) => {
   const tops = topsOf(s);
   const best = Math.max(-1, ...(s.climbs || []).filter(isTop).map((c) => c.g));
   return [
-    s.plan && GYM_PLANS[s.plan]?.name.toLowerCase(),
     s.sets && s.reps && `${s.sets}×${s.reps}`,
     s.load,
     s.minutes && `${s.minutes} min`,
@@ -27470,20 +28897,317 @@ const sessionSummary = (s) => {
   ].filter(Boolean);
 };
 
-function LogTab({ data, persist, onGym }) {
-  const [form, setForm] = useState({
-    date: today(),
-    type: "MAX HANGS",
-    sets: "",
-    reps: "",
-    load: "",
-    minutes: "",
-    sent: "",
-    readiness: 7,
-    note: "",
-  });
-  const isGym = isGymSession(form);
-  const isRest = form.type === "REST";
+/* A month, with a mark for every session of a day. */
+function MonthCalendar({ sessions, picked, onPick }) {
+  const now = today();
+  const [month, setMonth] = useState(now.slice(0, 7));
+  const [year, m] = month.split("-").map(Number);
+  const byDate = {};
+  sessions.forEach((s) => (byDate[s.date] = byDate[s.date] || []).push(s));
+  const move = (by) => {
+    setMonth(localDateStr(new Date(year, m - 1 + by, 1)).slice(0, 7));
+    onPick(null);
+  };
+  const arrow = (by, isOff) => (
+    <button
+      className="cq-btn"
+      aria-label={by < 0 ? "Month before" : "Month after"}
+      disabled={isOff}
+      onClick={() => move(by)}
+      style={{
+        ...pixelFont(10, isOff ? C.panelHi : C.bone),
+        width: 44,
+        height: 40,
+        padding: 0,
+        background: "transparent",
+        border: "none",
+        cursor: "pointer",
+      }}
+    >
+      {by < 0 ? "◀" : "▶"}
+    </button>
+  );
+  const blanks = new Date(year, m - 1, 1).getDay();
+  const days = new Date(year, m, 0).getDate();
+  return (
+    <>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", margin: "-6px 0 8px" }}>
+        {arrow(-1)}
+        <span style={pixelFont(10, C.bone)}>
+          {MONTH_NAMES[m - 1]} {year}
+        </span>
+        {arrow(1, month >= now.slice(0, 7))}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: 4 }}>
+        {["S", "M", "T", "W", "T", "F", "S"].map((d, i) => (
+          <span key={i} style={{ ...pixelFont(7, C.boneDim), textAlign: "center", paddingBottom: 2 }}>
+            {d}
+          </span>
+        ))}
+        {Array.from({ length: blanks }, (_, i) => (
+          <span key={`b${i}`} />
+        ))}
+        {Array.from({ length: days }, (_, i) => {
+          const date = `${month}-${String(i + 1).padStart(2, "0")}`;
+          const done = byDate[date] || [];
+          const isPicked = date === picked;
+          const isFuture = date > now;
+          return (
+            <button
+              key={date}
+              aria-label={`${formatDayHeader(date)}: ${plural(done.length, "session")}`}
+              aria-pressed={isPicked}
+              disabled={isFuture}
+              onClick={() => onPick(isPicked ? null : date)}
+              style={{
+                ...{
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  height: 40,
+                  padding: "7px 0 6px",
+                },
+                ...{
+                  background: done.length ? C.panelHi : C.bgDeep,
+                  border: `2px solid ${isPicked ? C.bone : date === now ? C.gold : "transparent"}`,
+                },
+                ...{ cursor: "pointer", opacity: isFuture ? 0.4 : 1 },
+              }}
+            >
+              <span style={pixelFont(8, done.length ? C.bone : C.boneDim)}>{i + 1}</span>
+              <span style={{ display: "flex", gap: 2, height: 7 }}>
+                {done.slice(0, 4).map((s) => (
+                  <span key={s.id} style={{ width: 7, height: 7, background: sessionColor(s) }} />
+                ))}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+const SessionCard = ({ session: s, isFirst, onDelete }) => {
+  const [asking, setAsking] = useState(false);
+  const parts = sessionSummary(s);
+  return (
+    <div
+      style={{
+        paddingTop: isFirst ? 0 : 12,
+        marginTop: isFirst ? 0 : 12,
+        borderTop: isFirst ? "none" : `1px solid ${C.panelHi}`,
+      }}
+    >
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
+        <div style={{ ...pixelFont(9, sessionColor(s)), lineHeight: 1.5 }}>{sessionName(s)}</div>
+        <button
+          onClick={() => (asking ? onDelete() : setAsking(true))}
+          style={{
+            ...pixelFont(8, C.red),
+            whiteSpace: "nowrap",
+            margin: "-6px -6px 0 0",
+            padding: 8,
+            background: "transparent",
+            border: "none",
+            cursor: "pointer",
+          }}
+        >
+          {asking ? "REALLY?" : "DEL"}
+        </button>
+      </div>
+      {parts.length > 0 && <div style={textFont(19, C.bone)}>{parts.join(" · ")}</div>}
+      {s.work && (
+        <div style={{ margin: "6px 0 -8px" }}>
+          <WorkList work={s.work} />
+        </div>
+      )}
+      {s.readiness != null && s.readiness !== "" && <div style={textFont(17, C.gold)}>felt {s.readiness}/10</div>}
+      {s.note && <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.2, marginTop: 4 }}>{s.note}</div>}
+    </div>
+  );
+};
+
+/* Something that was done without the app: one of your sessions, and what came out of it. */
+function ForgottenSession({ data, day, onSave, onClose }) {
+  const [workout, setWorkout] = useState(null);
+  const [picksExercise, setPicksExercise] = useState(false);
+  const [date, setDate] = useState(day);
+  const [minutes, setMinutes] = useState(0);
+  const [climbs, setClimbs] = useState([]);
+  const [work, setWork] = useState([]); // [{ block, sets, n, kgs }]
+  const [readiness, setReadiness] = useState(7);
+  const [note, setNote] = useState("");
+  const pick = (next) => {
+    setWorkout(next);
+    setPicksExercise(false);
+    setMinutes(next.blocks.length ? toFive(minutesOfBlocks(next.blocks)) : 0);
+    setClimbs([]);
+    setWork(
+      next.blocks
+        .filter((b) => b.kind === "exercise")
+        .map((block) => ({
+          block,
+          sets: block.sets,
+          n: isRepeater(block) ? block.reps : block.n,
+          kgs: startKgs(block, lastWork(data, { ...block, name: exerciseOf(block).name })),
+        }))
+    );
+  };
+  const back = (
+    <Btn onClick={() => (workout ? setWorkout(null) : onClose())} color={C.boneDim} small>
+      Back
+    </Btn>
+  );
+  if (picksExercise)
+    return (
+      <ExercisePicker
+        data={data}
+        onPick={(block) =>
+          pick({
+            name: exerciseOf(block).name,
+            color: EXERCISE_GROUPS[exerciseOf(block).group].color,
+            isHard: exerciseOf(block).group === "fingers",
+            blocks: [block],
+          })
+        }
+        onClose={() => setPicksExercise(false)}
+      />
+    );
+  if (!workout)
+    return (
+      <FullScreen title="WHAT DID YOU DO?" color={C.gold} buttons={back}>
+        <Sheet>
+          {workoutsOf(data).map((w) => (
+            <SlimRow
+              key={w.id}
+              icon={w.icon}
+              color={w.color}
+              title={w.name}
+              note=""
+              onClick={() => pick({ ...w, blocks: blocksOf(w, false) })}
+            />
+          ))}
+          <div style={{ height: 12 }} />
+          <SlimRow icon="timer" color={C.magenta} title="ONE EXERCISE" note="" onClick={() => setPicksExercise(true)} />
+          <SlimRow
+            icon="stretch"
+            color={C.violet}
+            title="STRETCH"
+            note=""
+            onClick={() => pick({ type: "STRETCH", name: "STRETCH", color: C.violet, blocks: [] })}
+          />
+          <SlimRow
+            icon="reading"
+            color={C.boneDim}
+            title="REST DAY"
+            note=""
+            onClick={() => pick({ type: "REST", name: "REST DAY", color: C.boneDim, blocks: [] })}
+          />
+        </Sheet>
+      </FullScreen>
+    );
+  const { type, id, name, color, isHard, blocks } = workout;
+  const hasClimbs = blocks.some((b) => b.kind === "climb");
+  const board = blocks.find((b) => b.board)?.board;
+  const isOk = date && date <= today();
+  const save = () => {
+    const base = { id: uid(), date };
+    if (type) return onSave({ ...base, type, ...(minutes > 0 && { minutes }), ...(type === "REST" && { readiness }), note });
+    const done = Object.fromEntries(
+      work.map(({ block, sets, n, kgs }) => [
+        block.id,
+        Array.from({ length: sets }, () => Object.entries(kgs).map(([h, kg]) => ({ n, kg, ...(h && { h }) }))).flat(),
+      ])
+    );
+    const list = workOf({ blocks, work: done });
+    // An hour apart, so that nobody gets a power hour out of it.
+    const noon = Date.parse(`${date}T12:00:00`);
+    const timed = climbs.map((c, i) => ({ ...c, t: noon + i * 3600000 }));
+    onSave({
+      ...{ ...base, ...typesFor({ blocks, work: list, climbs }), ...(id && { plan: id }), name, color, isHard: !!isHard },
+      ...{ ...(minutes > 0 && { minutes }), climbs: timed, ...(list.length && { work: list }), readiness, note },
+    });
+  };
+  const setOne = (at, next) => setWork(work.map((w, i) => (i === at ? { ...w, ...next } : w)));
+  return (
+    <FullScreen
+      title={name}
+      color={color}
+      buttons={
+        <>
+          {back}
+          <Btn onClick={save} color={C.green} disabled={!isOk} small>
+            Save
+          </Btn>
+        </>
+      }
+    >
+      <Sheet>
+        <Field label="DATE">
+          <DateInput aria-label="Date" value={date} onChange={setDate} />
+        </Field>
+        {type !== "REST" && (
+          <Pair>
+            <Num label="MINUTES" value={minutes} step={5} most={600} onChange={setMinutes} />
+          </Pair>
+        )}
+        {hasClimbs && <ClimbCounter climbs={climbs} onChange={(next) => setClimbs(next)} board={board} />}
+        {work.map(({ block, sets, n, kgs }, i) => {
+          const def = exerciseOf(block);
+          return (
+            <Panel key={block.id} style={{ padding: "12px 12px 2px", marginBottom: 10 }}>
+              <PanelHead title={def.name} note={block.edge ? `${block.edge} mm` : ""} color={EXERCISE_GROUPS[def.group].color} />
+              <Pair>
+                <Num
+                  label={def.sides ? "SETS EACH SIDE" : "SETS"}
+                  value={sets}
+                  most={20}
+                  onChange={(next) => setOne(i, { sets: next })}
+                />
+                <Num
+                  label={isRepeater(block) ? "HANGS IN A SET" : def.unit === "s" ? "SECONDS" : "REPS"}
+                  value={n}
+                  least={1}
+                  most={600}
+                  onChange={(next) => setOne(i, { n: next })}
+                />
+              </Pair>
+              {sets > 0 && <KgFields load={def.load} kgs={kgs} onChange={(next) => setOne(i, { kgs: next })} />}
+            </Panel>
+          );
+        })}
+        {type !== "STRETCH" && (
+          <Field label={`HOW DID YOU FEEL? ${readiness}/10`}>
+            <input
+              type="range"
+              min="1"
+              max="10"
+              aria-label="How did you feel?"
+              value={readiness}
+              onChange={(e) => setReadiness(Number(e.target.value))}
+              style={{ width: "100%", accentColor: C.gold }}
+            />
+          </Field>
+        )}
+        <Field label="NOTE">
+          <input
+            aria-label="Note"
+            style={inputStyle}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="how the fingers felt, pump, anything off"
+          />
+        </Field>
+      </Sheet>
+    </FullScreen>
+  );
+}
+
+function LogTab({ data, persist }) {
+  const [picked, setPicked] = useState(null); // a day
+  const [isAdding, setIsAdding] = useState(false);
   const [page, setPage] = useState(0);
 
   // The flags over the camp: one for each day of this week, Sunday first.
@@ -27496,251 +29220,86 @@ function LogTab({ data, persist, onGym }) {
   });
   const [standX, standY] = viewPixel(ROOMS.log.view, CAMP_PLACE);
 
-  const add = () => {
-    const { sets, reps, load, minutes, sent, ...rest } = form;
-    const s = { id: uid(), ...rest, ...(isRest ? {} : isGym ? { minutes, sent } : { sets, reps, load }) };
-    persist((prev) => ({ ...prev, sessions: [s, ...prev.sessions] }));
-    setForm({ ...form, sets: "", reps: "", load: "", minutes: "", sent: "", note: "" });
+  const add = (session) => {
+    const bests = newGymBests(session.climbs || [], data.entries, session.date);
+    persist((prev) => ({ ...prev, sessions: [session, ...prev.sessions], entries: [...prev.entries, ...bests] }));
+    setIsAdding(false);
+    setPicked(null);
     setPage(0);
     act("cheer");
+    playJingle(QUEST_JINGLE);
     toTop();
   };
+  const del = (id) => persist((prev) => ({ ...prev, sessions: prev.sessions.filter((s) => s.id !== id) }));
 
-  const del = (id) =>
-    persist((prev) => ({ ...prev, sessions: prev.sessions.filter((s) => s.id !== id) }));
-
-  const sessions = [...data.sessions].sort((a, b) => (a.date < b.date ? 1 : -1));
   const grouped = {};
-  sessions.forEach((s) => {
-    (grouped[s.date] = grouped[s.date] || []).push(s);
-  });
-  const dates = Object.keys(grouped).sort((a, b) => (a < b ? 1 : -1));
+  data.sessions.forEach((s) => (grouped[s.date] = grouped[s.date] || []).push(s));
+  const dates = picked ? [picked] : Object.keys(grouped).sort().reverse();
   const pageCount = Math.max(1, Math.ceil(dates.length / LOG_DAYS_PER_PAGE));
   const safePage = Math.min(page, pageCount - 1);
-  const pageDates = dates.slice(safePage * LOG_DAYS_PER_PAGE, safePage * LOG_DAYS_PER_PAGE + LOG_DAYS_PER_PAGE);
-
   return (
     <Page
       def={ROOMS.log}
       show={show}
-      spots={<SceneSpot grid={ROOMS.log.grid} label="Your climber" box={[standX - 38, standY - 135, standX + 40, standY + 4]} onTap={tapClimber} />}
+      idle={isAdding}
+      spots={
+        <SceneSpot
+          grid={ROOMS.log.grid}
+          label="Your climber"
+          box={[standX - 38, standY - 135, standX + 40, standY + 4]}
+          onTap={tapClimber}
+        />
+      }
     >
-      <button
-        className="cq-btn"
-        onClick={onGym}
-        style={{ ...menuPanel, background: C.panel, borderColor: C.magenta, width: "100%", display: "flex", alignItems: "center", gap: 12, padding: 12, marginBottom: 14, cursor: "pointer", textAlign: "left" }}
-      >
-        <MenuIcon name="power" color={C.magenta} />
-        <span style={{ flex: 1 }}>
-          <span style={{ ...pixelFont(10, C.magenta), display: "block", marginBottom: 6 }}>{data.gymSession ? "SESSION RUNNING" : "AT THE GYM?"}</span>
-          <span style={{ ...textFont(17, C.boneDim), lineHeight: 1.05, display: "block" }}>
-            {data.gymSession ? "Go back to your gym session." : "Start a guided gym session. It logs itself when you finish."}
-          </span>
-        </span>
-        <span style={pixelFont(10, C.bone)}>▶</span>
-      </button>
-      <Panel style={{ padding: 14, marginBottom: 14 }}>
-        <div
-          style={{
-            fontFamily: "'Press Start 2P', monospace",
-            fontSize: 9,
-            color: C.magenta,
-            marginBottom: 14,
+      <Panel style={{ padding: 14, marginBottom: 10 }}>
+        <MonthCalendar
+          sessions={data.sessions}
+          picked={picked}
+          onPick={(day) => {
+            setPicked(day);
+            setPage(0);
           }}
-        >
-          NEW SESSION
-        </div>
-
-        <Field label="TYPE">
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {SESSION_TYPES.map((t) => (
-              <Btn
-                key={t}
-                small
-                color={form.type === t ? C.magenta : C.panelHi}
-                onClick={() => setForm({ ...form, type: t })}
-              >
-                {t}
-              </Btn>
-            ))}
-          </div>
-        </Field>
-
-        <Field label="DATE">
-          <DateInput aria-label="Date" value={form.date} onChange={(date) => setForm({ ...form, date })} />
-        </Field>
-
-        {!isRest && (
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-            {(isGym
-              ? [
-                  ["minutes", "MINUTES"],
-                  ["sent", "CLIMBS SENT"],
-                ]
-              : [
-                  ["sets", "SETS"],
-                  ["reps", "REPS / SET"],
-                ]
-            ).map(([key, label]) => (
-              <Field key={key} label={label}>
-                <input style={inputStyle} inputMode="numeric" value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
-              </Field>
-            ))}
-          </div>
-        )}
-
-        {!isRest && !isGym && (
-          <Field label="LOAD">
-            <input
-              style={inputStyle}
-              value={form.load}
-              onChange={(e) => setForm({ ...form, load: e.target.value })}
-              placeholder="e.g. bodyweight, +20kg, 13kg assist"
-            />
-          </Field>
-        )}
-
-        <Field label={`READINESS — ${form.readiness}/10`}>
-          <input
-            type="range"
-            min="1"
-            max="10"
-            value={form.readiness}
-            onChange={(e) => setForm({ ...form, readiness: parseInt(e.target.value, 10) })}
-            style={{ width: "100%", accentColor: C.gold }}
-          />
-        </Field>
-
-        <Field label="NOTE">
-          <input
-            style={inputStyle}
-            value={form.note}
-            onChange={(e) => setForm({ ...form, note: e.target.value })}
-            placeholder="how the fingers felt, pump, anything off"
-          />
-        </Field>
-
-        <Btn onClick={add} color={C.magenta} full>
-          Save session
+        />
+      </Panel>
+      <div style={{ marginBottom: 16 }}>
+        <Btn onClick={() => setIsAdding(true)} color={C.gold} full>
+          + Add {picked ? `to ${formatDayHeader(picked).toLowerCase()}` : "something you did"}
         </Btn>
-      </Panel>
-
-      <Panel style={{ padding: 14, marginBottom: 14 }}>
-        <div
-          style={{
-            fontFamily: "'Press Start 2P', monospace",
-            fontSize: 9,
-            color: C.green,
-            marginBottom: 12,
-          }}
-        >
-          ACTIVITY
-        </div>
-        <ActivityGrid sessions={sessions} />
-      </Panel>
-
-      {dates.length === 0 ? (
+      </div>
+      {!dates.length || (picked && !grouped[picked]) ? (
         <Panel style={{ padding: 20, textAlign: "center" }}>
-          <div style={{ fontFamily: "'VT323', monospace", fontSize: 20, color: C.boneDim }}>
-            No sessions logged. Train something.
+          <div style={textFont(20, C.boneDim)}>
+            {picked ? "Nothing on this day." : "Nothing here yet. Sessions from the Train page land here by themselves."}
           </div>
         </Panel>
       ) : (
-        pageDates.map((date) => (
+        dates.slice(safePage * LOG_DAYS_PER_PAGE, (safePage + 1) * LOG_DAYS_PER_PAGE).map((date) => (
           <Panel key={date} style={{ padding: 12, marginBottom: 8 }}>
-            <div
-              style={{
-                fontFamily: "'Press Start 2P', monospace",
-                fontSize: 9,
-                color: C.gold,
-                marginBottom: 10,
-              }}
-            >
-              {formatDayHeader(date)}
-            </div>
-            {grouped[date].map((s, i) => {
-              const parts = sessionSummary(s);
-              return (
-                <div
-                  key={s.id}
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "flex-start",
-                    paddingTop: i > 0 ? 10 : 0,
-                    marginTop: i > 0 ? 10 : 0,
-                    borderTop: i > 0 ? `1px solid ${C.panelHi}` : "none",
-                  }}
-                >
-                  <div style={{ flex: 1 }}>
-                    <div
-                      style={{
-                        fontFamily: "'Press Start 2P', monospace",
-                        fontSize: 9,
-                        color: C.cyan,
-                        marginBottom: 6,
-                      }}
-                    >
-                      {s.type}
-                    </div>
-                    {parts.length > 0 && (
-                      <div style={{ fontFamily: "'VT323', monospace", fontSize: 19, color: C.bone }}>
-                        {parts.join(" · ")}
-                      </div>
-                    )}
-                    {s.readiness != null && (
-                      <div style={{ fontFamily: "'VT323', monospace", fontSize: 17, color: C.gold }}>
-                        readiness {s.readiness}/10
-                      </div>
-                    )}
-                    {s.note && (
-                      <div
-                        style={{
-                          fontFamily: "'VT323', monospace",
-                          fontSize: 17,
-                          color: C.boneDim,
-                          lineHeight: 1.3,
-                          marginTop: 4,
-                        }}
-                      >
-                        {s.note}
-                      </div>
-                    )}
-                  </div>
-                  <button
-                    onClick={() => del(s.id)}
-                    style={{
-                      background: "transparent",
-                      border: "none",
-                      color: C.red,
-                      fontFamily: "'Press Start 2P', monospace",
-                      fontSize: 8,
-                      cursor: "pointer",
-                      padding: 4,
-                    }}
-                  >
-                    DEL
-                  </button>
-                </div>
-              );
-            })}
+            <div style={{ ...pixelFont(9, C.gold), marginBottom: 10 }}>{formatDayHeader(date)}</div>
+            {grouped[date].map((s, i) => (
+              <SessionCard key={s.id} session={s} isFirst={i === 0} onDelete={() => del(s.id)} />
+            ))}
           </Panel>
         ))
       )}
-
       {pageCount > 1 && (
         <Panel style={{ padding: 10, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <Btn small disabled={safePage === 0} onClick={() => setPage(safePage - 1)}>
-            Prev
+            Newer
           </Btn>
-          <div style={{ fontFamily: "'VT323', monospace", fontSize: 17, color: C.boneDim }}>
+          <div style={textFont(17, C.boneDim)}>
             Page {safePage + 1} / {pageCount}
           </div>
           <Btn small disabled={safePage >= pageCount - 1} onClick={() => setPage(safePage + 1)}>
-            Next
+            Older
           </Btn>
         </Panel>
       )}
+      <Panel style={{ padding: 14, marginTop: 14 }}>
+        <div style={{ ...pixelFont(9, C.green), marginBottom: 12 }}>THE YEAR</div>
+        <ActivityGrid sessions={data.sessions} />
+      </Panel>
+      {isAdding && <ForgottenSession data={data} day={picked || today()} onSave={add} onClose={() => setIsAdding(false)} />}
     </Page>
   );
 }
