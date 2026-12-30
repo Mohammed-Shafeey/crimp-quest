@@ -5099,6 +5099,8 @@ const seed = () => ({
   // ids of starters that were thrown out
   program: null,
   // the long plan (see THE PROGRAM)
+  goals: [],
+  // what the climber is working towards (see GOALS)
   loot: defaultLoot(),
   // opened chest items: [{ id, rarity, slot, date, itemId?, name?, image?, color? }]
   wallHolds: [],
@@ -5369,14 +5371,13 @@ const DateInput = ({ value, onChange, ...rest }) => /* @__PURE__ */ React.create
 ));
 const PAGE_NAMES = {
   profile: "PROFILE",
-  stats: "STATS",
+  progress: "PROGRESS",
   climbs: "MY CLIMBS",
   wall: "WALL",
   shop: "SHOP",
   log: "LOG",
   gym: "TRAIN",
   quests: "QUESTS",
-  charts: "CHARTS",
   items: "SETTINGS"
 };
 function CrimpQuest() {
@@ -5538,7 +5539,7 @@ function CrimpQuest() {
   if (page === "home") {
     return /* @__PURE__ */ React.createElement(Shell, null, /* @__PURE__ */ React.createElement(Iris, { control: iris }), /* @__PURE__ */ React.createElement(MainMenu, { ...{ data, bw, persist, trainingLevel, trainingPct, err }, onGo: openPage }), over);
   }
-  return /* @__PURE__ */ React.createElement(Shell, null, /* @__PURE__ */ React.createElement(Iris, { control: iris }), /* @__PURE__ */ React.createElement(PageBar, { title: PAGE_NAMES[page], coins: data.coins ?? 50, err, solid: page === "wall", onBack: back }), page === "items" && /* @__PURE__ */ React.createElement(ItemsPage, { data, persist }), page === "profile" && /* @__PURE__ */ React.createElement(ProfileTab, { data, bw, persist }), page === "stats" && /* @__PURE__ */ React.createElement(StatsTab, { data, bw, persist, rank: level }, /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: C.gold }, /* @__PURE__ */ React.createElement(
+  return /* @__PURE__ */ React.createElement(Shell, null, /* @__PURE__ */ React.createElement(Iris, { control: iris }), /* @__PURE__ */ React.createElement(PageBar, { title: PAGE_NAMES[page], coins: data.coins ?? 50, err, solid: page === "wall", onBack: back }), page === "items" && /* @__PURE__ */ React.createElement(ItemsPage, { data, persist }), page === "profile" && /* @__PURE__ */ React.createElement(ProfileTab, { data, bw, persist }), page === "progress" && /* @__PURE__ */ React.createElement(ProgressPage, { data, bw, persist, rank: level }, /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: C.gold }, /* @__PURE__ */ React.createElement(
     "div",
     {
       style: {
@@ -5632,7 +5633,7 @@ function CrimpQuest() {
     trainingLevel >= TRAINING_LEVEL_MAX ? "Max training level reached." : `${nextThresh - trainingXP} XP to Training Lvl ${trainingLevel + 1}.`,
     " ",
     "From logging sessions, hitting new ranks, and training consistency \u2014 separate from Rank Level."
-  ))), page === "climbs" && /* @__PURE__ */ React.createElement(ClimbsTab, { data, persist }), page === "wall" && /* @__PURE__ */ React.createElement(WallTab, { data, persist, trainingLevel }), page === "shop" && /* @__PURE__ */ React.createElement(ShopTab, { data, persist }), page === "log" && /* @__PURE__ */ React.createElement(LogTab, { data, persist }), page === "gym" && /* @__PURE__ */ React.createElement(TrainTab, { data, bw, persist, onDone: back }), page === "quests" && /* @__PURE__ */ React.createElement(QuestsTab, { data, bw, persist, onChest: () => switchPage("profile") }), page === "charts" && /* @__PURE__ */ React.createElement(ChartsPage, { data, bw }), over);
+  ))), page === "climbs" && /* @__PURE__ */ React.createElement(ClimbsTab, { data, persist }), page === "wall" && /* @__PURE__ */ React.createElement(WallTab, { data, persist, trainingLevel }), page === "shop" && /* @__PURE__ */ React.createElement(ShopTab, { data, persist }), page === "log" && /* @__PURE__ */ React.createElement(LogTab, { data, persist }), page === "gym" && /* @__PURE__ */ React.createElement(TrainTab, { data, bw, persist, onDone: back }), page === "quests" && /* @__PURE__ */ React.createElement(QuestsTab, { data, bw, persist, onChest: () => switchPage("profile") }), over);
 }
 function Shell({ children }) {
   return /* @__PURE__ */ React.createElement("div", { style: { minHeight: "100vh", background: C.bg, position: "relative" } }, /* @__PURE__ */ React.createElement("style", null, `
@@ -5742,7 +5743,7 @@ const IRIS_CELL = 9;
 const IRIS_CLOSE_MS = 210;
 const IRIS_OPEN_MS = 380;
 const IRIS_PATIENCE_MS = 2500;
-const PAGE_ICONS = { quests: "boss", gym: "power", items: "body", profile: "movement" };
+const PAGE_ICONS = { progress: "charts", quests: "boss", gym: "power", items: "body", profile: "movement" };
 function Iris({ control }) {
   const canvasRef = useRef(null);
   const finger = useRef(null);
@@ -19126,12 +19127,12 @@ function GymWallScreen({ wall: given, open: givenOpen, past: past2, data, persis
       for (const [n, s] of base.surfaces.entries()) {
         const isNew2 = s.holds.some((h2) => h2.fresh);
         const found = isNew2 && tapper ? await tapper.edges(n, bySize(s.holds)) : s.holds;
-        const tidy = found.map((h2, i) => {
+        const tidy2 = found.map((h2, i) => {
           const from = isNew2 && tapper ? bySize(s.holds)[i] : h2;
           const { options, fresh, also, ...hold } = { ...h2, id: from.id };
           return hold;
         });
-        surfaces2.push({ ...s, holds: tidy });
+        surfaces2.push({ ...s, holds: tidy2 });
       }
       tapper?.stop();
       const rest = { tapper: null, canvases };
@@ -22339,7 +22340,7 @@ function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) 
     },
     /* @__PURE__ */ React.createElement(MenuIcon, { name: id, color, size: 24 }),
     label2
-  ))), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 5 } }, /* @__PURE__ */ React.createElement(MenuButton, { name: "wall", label: "WALL", color: C.cyan, badge: holdsWaiting, onClick: () => onGo("wall") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "shop", label: "SHOP", color: C.gold, onClick: () => onGo("shop") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "stats", label: "STATS", color: C.gold, onClick: () => onGo("stats") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "charts", label: "CHART", color: C.green, onClick: () => onGo("charts") })))));
+  ))), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 5 } }, /* @__PURE__ */ React.createElement(MenuButton, { name: "wall", label: "WALL", color: C.cyan, badge: holdsWaiting, onClick: () => onGo("wall") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "shop", label: "SHOP", color: C.gold, onClick: () => onGo("shop") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "charts", label: "PROGRESS", color: C.green, onClick: () => onGo("progress") })))));
 }
 const QUEST_JINGLE = [659.25, 783.99, 1046.5];
 const StepBar = ({ count, goal, color, height = 10 }) => /* @__PURE__ */ React.createElement("span", { role: "img", "aria-label": `${count} of ${goal}`, style: { display: "flex", gap: 2, flex: 1 } }, Array.from({ length: goal }, (_, i) => /* @__PURE__ */ React.createElement("span", { key: i, style: { flex: 1, height, background: i < count ? color : C.bgDeep, boxShadow: i < count ? "inset 0 -3px 0 rgba(0,0,0,0.35)" : "none" } })));
@@ -23220,7 +23221,7 @@ const BLOCK_KINDS = {
   climb: { label: "Climbing", icon: "movement", color: C.cyan, text: "Minutes on the wall, with your climbs counted" },
   exercise: { label: "Exercise", icon: "power", color: C.magenta, text: "Hangs, pull-ups, pinch block, wrist curls and more" },
   stretch: { label: "Stretch", icon: "stretch", color: C.violet, text: "Your climber shows you how" },
-  test: { label: "Test", icon: "stats", color: C.gold, text: "A benchmark, saved in your stats" },
+  test: { label: "Test", icon: "stats", color: C.gold, text: "A benchmark, saved with your progress" },
   free: { label: "Anything else", icon: "timer", color: C.green, text: "A clock and your own notes" }
 };
 const newBlock = (kind) => ({
@@ -23256,7 +23257,7 @@ const IconRow = ({ icon, color, title, note, onClick }) => /* @__PURE__ */ React
   /* @__PURE__ */ React.createElement(MenuIcon, { name: icon, color, size: 24 }),
   /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 } }, title), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(17, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 4 } }, note))
 );
-function ExercisePicker({ data, onPick, onClose }) {
+function ExercisePicker({ data, noOwn, onPick, onClose }) {
   return /* @__PURE__ */ React.createElement(
     FullScreen,
     {
@@ -23264,7 +23265,7 @@ function ExercisePicker({ data, onPick, onClose }) {
       color: C.magenta,
       buttons: /* @__PURE__ */ React.createElement(Btn, { onClick: onClose, color: C.boneDim, small: true }, "Back")
     },
-    /* @__PURE__ */ React.createElement(Sheet, null, Object.entries(EXERCISE_GROUPS).map(([group, { label: label2, color, icon }]) => /* @__PURE__ */ React.createElement("div", { key: group, style: { marginBottom: 14 } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, color), margin: "8px 0" } }, label2), Object.entries(EXERCISES).filter(([, e]) => e.group === group).map(([key, e]) => {
+    /* @__PURE__ */ React.createElement(Sheet, null, Object.entries(EXERCISE_GROUPS).filter(([group]) => !noOwn || group !== "own").map(([group, { label: label2, color, icon }]) => /* @__PURE__ */ React.createElement("div", { key: group, style: { marginBottom: 14 } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, color), margin: "8px 0" } }, label2), Object.entries(EXERCISES).filter(([, e]) => e.group === group).map(([key, e]) => {
       const block2 = newExercise(key);
       const last = key !== "own" && lastWork(data, block2);
       return /* @__PURE__ */ React.createElement(
@@ -24074,6 +24075,7 @@ function ProgramScreen({ data, persist, onClose }) {
       const to = addDays(sundayOfWeek(program, (part + 1) * PART_WEEKS - 1), 6);
       const isOpenPart = open === part;
       const isOver = isPast(part);
+      const due = (data.goals || []).filter((g) => g.by >= from && g.by <= to);
       const plan = weekPlan(program, key);
       const setPlan = (next) => change({ weeks: { ...program.weeks, [key]: { ...plan, ...next } } });
       const list = days.map((_, i) => plan.week[i % plan.week.length]);
@@ -24103,7 +24105,7 @@ function ProgramScreen({ data, persist, onClose }) {
             }
           },
           /* @__PURE__ */ React.createElement(MenuIcon, { name: icon, color, size: 20 }),
-          /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 } }, name), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(16, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 3 } }, dayMonth(from).toLowerCase(), " to ", dayMonth(to).toLowerCase())),
+          /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 } }, name), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(16, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 3 } }, dayMonth(from).toLowerCase(), " to ", dayMonth(to).toLowerCase()), due.map((g) => /* @__PURE__ */ React.createElement("span", { key: g.id, style: { ...textFont(16, C.gold), display: "block", lineHeight: 1.1, marginTop: 3 } }, "goal on ", dayMonth(g.by).toLowerCase(), ": ", goalTitle(g)))),
           /* @__PURE__ */ React.createElement("span", { style: pixelFont(8, isOver ? C.boneDim : C.gold) }, part === partNow ? "NOW" : isOver ? "DONE" : "")
         ),
         isOpenPart && /* @__PURE__ */ React.createElement("div", { style: { padding: "2px 12px 12px" } }, /* @__PURE__ */ React.createElement(Note, null, text), /* @__PURE__ */ React.createElement(
@@ -24668,9 +24670,9 @@ function SessionEnd({ data, session, persist, onDone, onBack }) {
   const [bests] = useState(() => newGymBests(climbs, data.entries, date));
   const [heaviest] = useState(() => newHeaviest(work, data));
   const hasClimbs = climbs.length > 0 || session.blocks.some((b) => b.kind === "climb");
-  const save = () => {
+  const done = () => {
     const { plan, name, isHard, readiness, easy } = session;
-    const done = {
+    return {
       ...{
         id: uid(),
         date,
@@ -24687,8 +24689,17 @@ function SessionEnd({ data, session, persist, onDone, onBack }) {
       ...work.length && { work },
       ...{ readiness, note }
     };
+  };
+  const [goals] = useState(
+    () => goalNews(
+      { ...data, entries: data.entries.filter((e) => e.sessionStart !== session.startedAt) },
+      { ...data, sessions: [done(), ...data.sessions], entries: [...data.entries, ...bests] }
+    )
+  );
+  const save = () => {
+    const session2 = done();
     persist(
-      (prev) => prev.gymSession ? { ...prev, gymSession: null, sessions: [done, ...prev.sessions], entries: [...prev.entries, ...bests] } : prev
+      (prev) => prev.gymSession ? { ...prev, gymSession: null, sessions: [session2, ...prev.sessions], entries: [...prev.entries, ...bests] } : prev
     );
     playJingle(LEVEL_UP_JINGLE);
     onDone();
@@ -24710,7 +24721,8 @@ function SessionEnd({ data, session, persist, onDone, onBack }) {
       ["CIRCUIT MOVES", movesIn(circuits)]
     ] : []
   ];
-  const news = [...bests.map((e) => [SCALES[e.scale].name, SCALES[e.scale].fmt(SCALES[e.scale].metric(e))]), ...heaviest];
+  const records = [...bests.map((e) => [SCALES[e.scale].name, SCALES[e.scale].fmt(SCALES[e.scale].metric(e))]), ...heaviest];
+  const news = [...goals, ...records.map(([what, value]) => [`NEW ${what}`, value])];
   return /* @__PURE__ */ React.createElement(Page, { ...hall }, /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14 }, accent: color }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(14, color), textAlign: "center", margin: "8px 0 18px" } }, "GOOD WORK!"), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 14 } }, facts.map(([label2, value]) => /* @__PURE__ */ React.createElement("div", { key: label2, style: { background: C.bgDeep, padding: 12, textAlign: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(14, C.bone), marginBottom: 8 } }, value), /* @__PURE__ */ React.createElement("div", { style: pixelFont(7, C.boneDim) }, label2)))), news.map(([what, value]) => /* @__PURE__ */ React.createElement(
     "div",
     {
@@ -24726,7 +24738,7 @@ function SessionEnd({ data, session, persist, onDone, onBack }) {
         ...pixelFont(9, C.bgDeep)
       }
     },
-    /* @__PURE__ */ React.createElement("span", null, "NEW ", what),
+    /* @__PURE__ */ React.createElement("span", null, what),
     /* @__PURE__ */ React.createElement("span", { style: { textAlign: "right" } }, value)
   )), /* @__PURE__ */ React.createElement(WorkList, { work }), /* @__PURE__ */ React.createElement(Field, { label: "NOTE" }, /* @__PURE__ */ React.createElement(
     "input",
@@ -25059,6 +25071,828 @@ function ProfileTab({ data, bw, persist }) {
     reveal
   );
 }
+const GOAL_KINDS = {
+  climb: { label: "A climb", icon: "climbs", color: C.cyan, text: "A grade, on a board or anywhere, once or many times" },
+  exercise: { label: "An exercise", icon: "power", color: C.magenta, text: "A weight, reps or seconds on any exercise" },
+  test: { label: "A test", icon: "stats", color: C.gold, text: "One of the benchmarks, like repeaters or the longest dyno" },
+  own: { label: "Your own", icon: "log", color: C.green, text: "Anything with a number. You type it in" }
+};
+const LOOK_BACK = 90;
+const LONG_AGO = 42;
+const FOR_A_RATE = 21;
+const goalEx = (goal) => exerciseOf(goal);
+const isRepeaterGoal = ({ ex }) => EXERCISES[ex].reps > 1;
+const TEST_KG = {
+  twoArm: { load: "added", of: (e) => e.added, field: (kg) => ({ added: kg }) },
+  oneArm: { load: "added", of: (e) => -e.assist, field: (kg) => ({ assist: -kg }) },
+  pinch: { load: "lifted", of: (e) => e.load, field: (kg) => ({ load: kg }) }
+};
+const tidy = (v) => Math.round(v * 100) / 100;
+const countWords = (unit) => (v) => `${tidy(v)} ${tidy(v) === 1 ? unit.replace(/s$/, "") : unit}`;
+const goalMeter = (goal) => {
+  const inKg = (load, step) => ({ load, step, say: (v) => kgWords(load, v) || "0 kg", gap: tidyKg });
+  const inGrades = { isGrade: true, step: 1, say: (v) => `V${v}` };
+  if (goal.kind === "climb") return goal.count > 1 ? { step: 1, say: countWords("tops"), gap: countWords("tops") } : inGrades;
+  if (goal.kind === "exercise") {
+    const def = goalEx(goal);
+    if (goal.measure === "kg") return inKg(def.load, def.step || 1);
+    const say2 = isRepeaterGoal(goal) ? countWords("hangs") : def.unit === "s" ? (v) => `${tidy(v)} s` : countWords("reps");
+    return { step: 1, say: say2, gap: say2 };
+  }
+  if (goal.kind === "test") {
+    const scale = SCALES[goal.scale];
+    if (TEST_KG[scale.key]) return inKg(TEST_KG[scale.key].load, 1);
+    if (scale.isGrade) return inGrades;
+    const say2 = scale.unit === "cm" ? (v) => `${tidy(v)} cm` : countWords(scale.unit);
+    return { step: 1, say: say2, gap: say2 };
+  }
+  const say = (v) => `${tidy(v)}${goal.unit ? ` ${goal.unit}` : ""}`;
+  return { step: 0, say, gap: say };
+};
+const goalAim = (goal) => goal.kind === "climb" ? goal.count > 1 ? goal.count : goal.grade : goal.kind === "exercise" ? goal[goal.measure] : goal.target;
+const HAND_WORDS = { L: "LEFT", R: "RIGHT" };
+const goalTitle = (goal) => {
+  if (goal.name) return goal.name;
+  const hand = HAND_WORDS[goal.hand] ? `, ${HAND_WORDS[goal.hand]}` : "";
+  if (goal.kind === "climb") {
+    const where = BOARDS[goal.on] ? ` ON ${goal.on === "kilter" ? "KILTER" : "A BOARD"}` : "";
+    return `${goal.count > 1 ? `${goal.count} \xD7 ` : ""}V${goal.grade}${goal.how === "flash" ? " FLASH" : ""}${where}`;
+  }
+  if (goal.kind === "exercise") return `${goalEx(goal).name}${goal.edge ? ` ${goal.edge} MM` : ""}${hand}`;
+  return goal.kind === "test" ? `${SCALES[goal.scale].name}${hand}` : "MY GOAL";
+};
+const goalRule = (goal) => {
+  if (goal.kind === "climb")
+    return `${goal.how === "flash" ? "On the first try" : "In any number of tries"}${BOARDS[goal.on] ? `, in a session on ${goal.on === "kilter" ? "the Kilter board" : "another board"}` : ""}.`;
+  if (goal.kind === "test") return SCALES[goal.scale].sub[0].toUpperCase() + SCALES[goal.scale].sub.slice(1) + ".";
+  if (goal.kind === "own") return "You type in the results.";
+  const def = goalEx(goal);
+  const count = isRepeaterGoal(goal) ? countWords("hangs") : def.unit === "s" ? (v) => `${v} s` : countWords("reps");
+  const rule = goal.measure === "kg" ? `Sets of ${count(goal.n)} or more` : def.load && goal.kg ? `Sets with ${kgWords(def.load, goal.kg)} or harder` : def.load === "added" ? "Sets at bodyweight or harder" : "Your best set";
+  const edge = !goal.edge ? "" : def.type === "PINCH BLOCK" ? `, ${goal.edge} mm wide` : `, on ${goal.edge} mm or less`;
+  return `${rule}${edge}${goal.hand === "both" ? ". Your weaker hand counts" : ""}.`;
+};
+const goalResults = (data, goal) => {
+  const found = [...goal.log || []];
+  if (goal.kind === "climb") {
+    const isIt = (c) => (goal.how === "flash" ? c.r === "flash" : isTop(c)) && (!BOARDS[goal.on] || c.on === goal.on);
+    const isMany = goal.count > 1;
+    data.sessions.forEach(({ date, climbs = [] }) => {
+      const tops = climbs.filter((c) => isIt(c) && (!isMany || c.g >= goal.grade));
+      if (tops.length) found.push({ date, v: isMany ? tops.length : Math.max(...tops.map((c) => c.g)) });
+    });
+    if (!isMany && !BOARDS[goal.on])
+      data.entries.forEach((e) => e.scale === goal.how && found.push({ date: e.date, v: e.grade }));
+  }
+  if (goal.kind === "exercise") {
+    const { load, isHang, type } = goalEx(goal);
+    const fits = (edge) => !goal.edge || (type === "PINCH BLOCK" ? edge === goal.edge : edge <= goal.edge);
+    data.sessions.forEach(
+      ({ date, work = [] }) => work.filter((w) => w.ex === goal.ex && fits(w.edge) && (!isRepeaterGoal(goal) || w.hold >= EXERCISES[goal.ex].n)).forEach(
+        (w) => w.sets.forEach(({ n, kg = 0, h }) => {
+          if (goal.measure === "kg" ? n >= goal.n && (kg || load !== "lifted") : !load || kg >= (goal.kg || 0))
+            found.push({ date, v: goal.measure === "kg" ? kg : n, h });
+        })
+      )
+    );
+  }
+  if (goal.kind === "test") {
+    const kg = TEST_KG[goal.scale];
+    data.entries.forEach(
+      (e) => e.scale === goal.scale && found.push({ date: e.date, v: kg ? kg.of(e) : SCALES[goal.scale].metric(e, 1), h: e.hand })
+    );
+  }
+  return found.filter((r) => !HAND_WORDS[goal.hand] || !HAND_WORDS[r.h] || r.h === goal.hand).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+};
+const goalState = (data, goal) => {
+  const now = today();
+  const aim = goalAim(goal);
+  const { step } = goalMeter(goal);
+  const isMany = goal.kind === "climb" && goal.count > 1;
+  const isOwn = goal.kind === "own";
+  const all = goalResults(data, goal).filter((r) => r.date <= now);
+  const sign = isOwn && goal.start != null && aim < goal.start ? -1 : 1;
+  const best = (a, b) => a == null ? b : b == null ? a : isOwn ? b : isMany ? a + b : Math.max(a, b);
+  const isBoth = goal.hand === "both";
+  let hands = { L: null, R: null };
+  const add = ({ v, h }) => {
+    if (isBoth && HAND_WORDS[h]) hands = { ...hands, [h]: best(hands[h], v) };
+    else hands = { L: best(hands.L, v), R: best(hands.R, v) };
+  };
+  const value = () => hands.L == null || hands.R == null ? null : Math.min(hands.L, hands.R);
+  const before = all.filter((r) => r.date < goal.made);
+  if (isMany) add({ v: 0 });
+  else if (goal.start != null) add({ v: goal.start });
+  else {
+    const recent = before.filter((r) => daysBetween(r.date, goal.made) <= LOOK_BACK);
+    const lastDay = before.length && before.at(-1).date;
+    (recent.length ? recent : before.filter((r) => r.date === lastDay)).forEach(add);
+  }
+  let start = value();
+  let startDate = goal.made;
+  const points = start == null ? [] : [{ date: startDate, v: start }];
+  const after = all.filter((r) => r.date >= goal.made);
+  [...new Set(after.map((r) => r.date))].forEach((date) => {
+    after.filter((r) => r.date === date).forEach(add);
+    const v = value();
+    if (v == null) return;
+    if (start == null) [start, startDate] = [v, date];
+    if (points.at(-1)?.date === date) points[points.length - 1] = { date, v };
+    else points.push({ date, v });
+  });
+  const lastOn = all.at(-1)?.date;
+  if (start == null) return { aim, status: "new", points, share: 0, lastOn, hands };
+  const reached = (v) => (v - aim) * sign >= 0;
+  const at = points.at(-1).v;
+  const doneOn = points.find((p) => reached(p.v))?.date;
+  const range = Math.abs(aim - start);
+  const share = doneOn || !range ? 1 : clamp((at - start) * sign / range, 0, 1);
+  const state = { aim, start, startDate, now: at, points, share, doneOn, lastOn, hands, left: Math.max(0, (aim - at) * sign) };
+  if (doneOn) return { ...state, status: "done" };
+  const days = daysBetween(startDate, now);
+  const gained = (at - start) * sign;
+  const more = state.left / gained * days;
+  if (days >= FOR_A_RATE && gained > 0 && more < 5 * 365) state.eta = addDays(now, Math.round(more));
+  if (!goal.by) return { ...state, status: "open" };
+  if (goal.by < now) return { ...state, status: "late" };
+  const planned = daysBetween(startDate, goal.by);
+  const expected = start + (aim - start) * (planned ? Math.min(1, days / planned) : 1);
+  const off = (at - expected) * sign;
+  const slack = Math.max(step * 0.999, range * 0.1);
+  return {
+    ...state,
+    expected,
+    daysLeft: daysBetween(now, goal.by),
+    status: off < -slack ? "behind" : off > slack ? "ahead" : "on"
+  };
+};
+const GOAL_STATUS = {
+  new: { label: "NOT STARTED", color: C.boneDim },
+  open: { label: "GOING", color: C.cyan },
+  on: { label: "ON PACE", color: C.green },
+  ahead: { label: "AHEAD", color: C.cyan },
+  behind: { label: "BEHIND", color: C.gold },
+  late: { label: "DATE PASSED", color: C.gold },
+  done: { label: "REACHED", color: C.gold }
+};
+const fullDate = (date) => `${dayMonth(date).toLowerCase()} ${date.slice(0, 4)}`;
+const agoWords = (date) => {
+  const days = daysBetween(date, today());
+  return days < 14 ? inDays(date) : days < 60 ? `${Math.round(days / 7)} weeks ago` : `${Math.round(days / 30.4)} months ago`;
+};
+const paceNeeded = (goal, { left, daysLeft }) => {
+  const months = Math.max(daysLeft / 30.4, 0.25);
+  const { isGrade, gap } = goalMeter(goal);
+  if (daysLeft < 30) return `${isGrade ? gradesTo(left) : gap(left)} in ${plural(daysLeft, "day")}`;
+  if (!isGrade) return `${gap(Math.round(left / months * 10) / 10)} a month`;
+  const each = months / left;
+  return each >= 1.5 ? `one grade every ${Math.round(each)} months` : `about ${gradesTo(Math.max(1, Math.round(1 / each)))} a month`;
+};
+const goalLine = (goal, state) => {
+  const { status, doneOn, eta, lastOn } = state;
+  if (status === "new")
+    return {
+      climb: "Starts with your next climb that counts.",
+      exercise: `Do ${goal.ex ? goalEx(goal).name.toLowerCase() : "it"} in a session, or add a result here.`,
+      test: "Do the test once to see where you start.",
+      own: "Add your first result."
+    }[goal.kind];
+  if (status === "done") return `Done on ${fullDate(doneOn)}.`;
+  if (status === "late") return "The date has passed. Give it more time, or let it go.";
+  if (lastOn && daysBetween(lastOn, today()) > LONG_AGO) return `Your last result was ${agoWords(lastOn)}. Time for another try.`;
+  if (status === "behind") return `From here it takes ${paceNeeded(goal, state)}.`;
+  if (eta && !(goal.by && eta > goal.by))
+    return `At this rate you're there around ${MONTH_ABBR[Number(eta.slice(5, 7)) - 1].toLowerCase()} ${eta.slice(0, 4)}.`;
+  return status === "open" ? "" : `It takes ${paceNeeded(goal, state)}.`;
+};
+const goalNews = (data, after) => (data.goals || []).flatMap((goal) => {
+  const [a, b] = [goalState(data, goal), goalState(after, goal)];
+  const { say } = goalMeter(goal);
+  if (a.status === "done" || b.now == null) return [];
+  if (b.status === "done") return [["GOAL REACHED", goalTitle(goal)]];
+  return a.now != null && b.now > a.now ? [[`GOAL: ${goalTitle(goal)}`, `${say(b.now)}, ${Math.round(100 * b.share)}% there`]] : [];
+});
+const monthsFrom = (date, n) => {
+  const [y, m, d] = date.split("-").map(Number);
+  const last = new Date(y, m - 1 + n + 1, 0).getDate();
+  return localDateStr(new Date(y, m - 1 + n, Math.min(d, last)));
+};
+const GoalValue = ({ goal, label: label2, value, onChange }) => {
+  const { isGrade, load } = goalMeter(goal);
+  if (isGrade)
+    return /* @__PURE__ */ React.createElement(Field, { label: label2 }, /* @__PURE__ */ React.createElement(GradeStepper, { grade: value, onChange }));
+  if (!load) return /* @__PURE__ */ React.createElement(Num, { label: label2, value, least: goal.kind === "own" ? -9999 : 0, most: 9999, onChange });
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, C.bone), margin: "6px 0 8px" } }, label2), /* @__PURE__ */ React.createElement(KgField, { key: load, load, kg: value, onChange }));
+};
+const HandChips = ({ value, onPick, withBoth }) => /* @__PURE__ */ React.createElement(
+  Chips,
+  {
+    label: withBoth ? "WHICH HAND" : "HAND",
+    options: [...withBoth ? [["both", "Both"]] : [], ["L", "Left"], ["R", "Right"]],
+    value,
+    onPick
+  }
+);
+const newGoal = (data, kind, ex) => {
+  const goal = { id: uid(), kind, made: today() };
+  if (kind === "climb") {
+    const hardest = goalState(data, { ...goal, on: "any", how: "send", grade: 0, count: 1 }).now ?? 0;
+    return { ...goal, on: "any", how: "send", grade: Math.min(HARDEST_GRADE, hardest + 1), count: 1 };
+  }
+  if (kind === "exercise") {
+    const def = EXERCISES[ex];
+    const measure = def.load && def.grow !== "n" ? "kg" : "n";
+    const first = {
+      ...goal,
+      ex,
+      ...def.edge && { edge: def.edge },
+      ...def.sides && { hand: "both" },
+      measure,
+      kg: 0,
+      n: def.reps || def.n
+    };
+    const best = goalState(data, first).now;
+    return best == null ? first : { ...first, [measure]: best + (measure === "kg" ? def.step || 1 : 1) };
+  }
+  if (kind === "test") return { ...goal, scale: "repeaters", target: 0 };
+  return { ...goal, name: "", unit: "", start: 0, target: 0 };
+};
+const goalProblem = (goal) => {
+  if (goal.kind === "own" && !goal.name.trim()) return "Give it a name.";
+  if (goal.kind === "own" && goal.target === goal.start) return "The goal is the same as where you are now.";
+  const { load } = goalMeter(goal);
+  if (goal.kind !== "own" && !goalMeter(goal).isGrade && load !== "added" && !(goalAim(goal) > 0))
+    return "Pick a number to aim for.";
+  return "";
+};
+function GoalEditor({ data, goal: given, isNew, onSave, onDelete, onClose }) {
+  const [goal, setGoal] = useState(given);
+  const [isPicking, setIsPicking] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const set = (next) => setGoal((prev) => ({ ...prev, ...next }));
+  const now = today();
+  if (!goal || isPicking) {
+    const back = () => goal ? setIsPicking(false) : isPicking ? setIsPicking(false) : onClose();
+    if (isPicking)
+      return /* @__PURE__ */ React.createElement(
+        ExercisePicker,
+        {
+          data,
+          noOwn: true,
+          onPick: ({ ex }) => {
+            setGoal((prev) => ({ ...newGoal(data, "exercise", ex), ...prev && { id: prev.id, made: prev.made, by: prev.by } }));
+            setIsPicking(false);
+          },
+          onClose: back
+        }
+      );
+    return /* @__PURE__ */ React.createElement(
+      FullScreen,
+      {
+        title: "NEW GOAL",
+        color: C.gold,
+        buttons: /* @__PURE__ */ React.createElement(Btn, { onClick: back, color: C.boneDim, small: true }, "Back")
+      },
+      /* @__PURE__ */ React.createElement(Sheet, null, /* @__PURE__ */ React.createElement(Note, null, "What do you want to get better at?"), Object.entries(GOAL_KINDS).map(([kind2, { label: label2, icon, color: color2, text }]) => /* @__PURE__ */ React.createElement(
+        IconRow,
+        {
+          key: kind2,
+          ...{ icon, color: color2 },
+          title: label2.toUpperCase(),
+          note: text,
+          onClick: () => kind2 === "exercise" ? setIsPicking(true) : setGoal(newGoal(data, kind2))
+        }
+      )))
+    );
+  }
+  const { kind } = goal;
+  const { color } = GOAL_KINDS[kind];
+  const meter = goalMeter(goal);
+  const isOwn = kind === "own";
+  const isMany = kind === "climb" && goal.count > 1;
+  const auto = goalState(data, { ...goal, start: void 0 });
+  const state = goalState(data, goal);
+  const problem = goalProblem(goal) || (goal.by && goal.by <= now && isNew ? "Pick a day that's still to come." : "");
+  const def = kind === "exercise" && goalEx(goal);
+  const countLabel = def && (isRepeaterGoal(goal) ? "HANGS" : def.unit === "s" ? "SECONDS" : "REPS");
+  const quick = [3, 6, 12].map((n) => [monthsFrom(now, n), n === 12 ? "1 year" : `${n} months`]);
+  return /* @__PURE__ */ React.createElement(
+    FullScreen,
+    {
+      title: isNew ? "NEW GOAL" : "CHANGE GOAL",
+      color,
+      buttons: /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Btn, { onClick: onClose, color: C.boneDim, small: true }, "Cancel"), /* @__PURE__ */ React.createElement(Btn, { onClick: () => onSave({ ...goal, name: goal.name?.trim() }), color: C.green, disabled: !!problem, small: true }, "Save"))
+    },
+    /* @__PURE__ */ React.createElement(Sheet, null, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(12, color), lineHeight: 1.5, marginBottom: 4 } }, goalTitle(goal).toUpperCase()), /* @__PURE__ */ React.createElement(Note, null, goalRule(goal)), kind === "climb" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Field, { label: "GRADE" }, /* @__PURE__ */ React.createElement(GradeStepper, { grade: goal.grade, onChange: (grade) => set({ grade }) })), /* @__PURE__ */ React.createElement(
+      Chips,
+      {
+        label: "WHERE",
+        options: [["any", "Anywhere"], ...Object.entries(BOARDS)],
+        value: goal.on,
+        onPick: (on) => set({ on })
+      }
+    ), /* @__PURE__ */ React.createElement(
+      Chips,
+      {
+        label: "HOW",
+        options: [
+          ["send", "Any number of tries"],
+          ["flash", "First try"]
+        ],
+        value: goal.how,
+        onPick: (how) => set({ how })
+      }
+    ), /* @__PURE__ */ React.createElement(Pair, null, /* @__PURE__ */ React.createElement(
+      Num,
+      {
+        label: "HOW MANY OF THEM",
+        value: goal.count,
+        least: 1,
+        onChange: (count) => set({ count: Math.round(count) || 1 })
+      }
+    ))), kind === "exercise" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 14 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => setIsPicking(true), color: C.panelHi, small: true }, "Other exercise")), def.load && /* @__PURE__ */ React.createElement(
+      Chips,
+      {
+        label: "WHAT SHOULD GO UP",
+        options: [
+          ["kg", "Weight"],
+          ["n", countLabel[0] + countLabel.slice(1).toLowerCase()]
+        ],
+        value: goal.measure,
+        onPick: (measure) => set({ measure, start: void 0 })
+      }
+    ), goal.measure === "kg" ? /* @__PURE__ */ React.createElement(GoalValue, { goal, label: "YOUR GOAL", value: goal.kg, onChange: (kg) => set({ kg }) }) : /* @__PURE__ */ React.createElement(Num, { label: `YOUR GOAL: ${countLabel}`, value: goal.n, least: 1, onChange: (n) => set({ n }) }), goal.measure === "kg" ? /* @__PURE__ */ React.createElement(Num, { label: `FOR AT LEAST THIS MANY ${countLabel}`, value: goal.n, least: 1, onChange: (n) => set({ n }) }) : def.load && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, C.bone), margin: "6px 0 8px" } }, "WITH AT LEAST"), /* @__PURE__ */ React.createElement(KgField, { load: def.load, kg: goal.kg || 0, onChange: (kg) => set({ kg }) })), def.edge && /* @__PURE__ */ React.createElement(
+      Num,
+      {
+        label: def.type === "PINCH BLOCK" ? "WIDTH (MM)" : "EDGE (MM)",
+        value: goal.edge,
+        least: 1,
+        onChange: (edge) => set({ edge })
+      }
+    ), def.sides && /* @__PURE__ */ React.createElement(HandChips, { withBoth: true, value: goal.hand, onPick: (hand) => set({ hand }) })), kind === "test" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Field, { label: "WHICH TEST" }, /* @__PURE__ */ React.createElement(
+      "select",
+      {
+        "aria-label": "Which test",
+        style: inputStyle,
+        value: goal.scale,
+        onChange: (e) => set({
+          scale: e.target.value,
+          target: 0,
+          start: void 0,
+          hand: SCALES[e.target.value].splitByHand ? "both" : void 0
+        })
+      },
+      SCALE_ORDER.map((key) => /* @__PURE__ */ React.createElement("option", { key, value: key }, SCALES[key].name))
+    )), /* @__PURE__ */ React.createElement(
+      GoalValue,
+      {
+        key: goal.scale,
+        goal,
+        label: meter.load || meter.isGrade ? "YOUR GOAL" : `YOUR GOAL: ${SCALES[goal.scale].unit.toUpperCase()}`,
+        value: goal.target,
+        onChange: (target) => set({ target })
+      }
+    ), SCALES[goal.scale].splitByHand && /* @__PURE__ */ React.createElement(HandChips, { withBoth: true, value: goal.hand, onPick: (hand) => set({ hand }) })), /* @__PURE__ */ React.createElement(Field, { label: isOwn ? "WHAT IS IT" : "YOUR OWN NAME FOR IT, IF YOU LIKE" }, /* @__PURE__ */ React.createElement(
+      "input",
+      {
+        "aria-label": "Name",
+        style: inputStyle,
+        maxLength: 40,
+        value: goal.name || "",
+        placeholder: isOwn ? "e.g. front lever" : goalTitle({ ...goal, name: "" }).toLowerCase(),
+        onChange: (e) => set({ name: e.target.value })
+      }
+    )), isOwn && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Field, { label: "COUNTED IN" }, /* @__PURE__ */ React.createElement(
+      "input",
+      {
+        "aria-label": "Counted in",
+        style: inputStyle,
+        maxLength: 12,
+        value: goal.unit,
+        placeholder: "e.g. seconds, cm, kg",
+        onChange: (e) => set({ unit: e.target.value })
+      }
+    )), /* @__PURE__ */ React.createElement(Pair, null, /* @__PURE__ */ React.createElement(GoalValue, { goal, label: "WHERE YOU ARE NOW", value: goal.start, onChange: (start) => set({ start }) }), /* @__PURE__ */ React.createElement(GoalValue, { goal, label: "YOUR GOAL", value: goal.target, onChange: (target) => set({ target }) }))), !isOwn && !isMany && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
+      Chips,
+      {
+        label: "WHERE YOU START",
+        options: [
+          ["log", auto.start != null ? `From your log: ${meter.say(auto.start)}` : "Your first result"],
+          ["typed", "Type it in"]
+        ],
+        value: goal.start == null ? "log" : "typed",
+        onPick: (as) => set({ start: as === "log" ? void 0 : goal.start ?? auto.start ?? 0 })
+      }
+    ), goal.start != null && /* @__PURE__ */ React.createElement(
+      GoalValue,
+      {
+        key: `${goal.scale}${goal.measure}`,
+        goal,
+        label: "WHERE YOU START",
+        value: goal.start,
+        onChange: (start) => set({ start })
+      }
+    )), /* @__PURE__ */ React.createElement(Chips, { label: "BY WHEN", options: [["", "No date"], ...quick], value: goal.by || "", onPick: (by) => set({ by }) }), /* @__PURE__ */ React.createElement(Field, { label: "OR PICK THE DAY" }, /* @__PURE__ */ React.createElement(DateInput, { "aria-label": "Day", value: goal.by || "", onChange: (by) => set({ by }) })), (problem || state.status === "done") && /* @__PURE__ */ React.createElement(Note, { color: C.gold }, problem || `You've already done this: ${meter.say(state.now)}.`), !problem && state.status !== "done" && state.left > 0 && goal.by && /* @__PURE__ */ React.createElement(Note, { color: C.gold }, "That takes ", paceNeeded(goal, state), "."), onDelete && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 18 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => asking ? onDelete() : setAsking(true), color: asking ? C.red : C.panelHi, small: true }, asking ? "Really delete it?" : "Delete this goal")))
+  );
+}
+function GoalResult({ data, goal, state, persist, onClose }) {
+  const { kind } = goal;
+  const [v, setV] = useState(state.now ?? goal.start ?? 0);
+  const [h, setH] = useState(HAND_WORDS[goal.hand] ? goal.hand : "L");
+  const [date, setDate] = useState(today());
+  if (kind === "test")
+    return /* @__PURE__ */ React.createElement(
+      EntryForm,
+      {
+        scale: SCALES[goal.scale],
+        onSave: (entry) => {
+          persist((prev) => ({ ...prev, entries: [...prev.entries, entry] }));
+          onClose();
+        },
+        onCancel: onClose
+      }
+    );
+  const save = () => {
+    const result = { id: uid(), date: date || today(), v, ...goal.hand && { h } };
+    persist((prev) => ({
+      ...prev,
+      goals: prev.goals.map((g) => g.id === goal.id ? { ...g, log: [...g.log || [], result] } : g)
+    }));
+    onClose();
+  };
+  return /* @__PURE__ */ React.createElement("div", { style: { padding: 12, background: C.bgDeep } }, goal.hand === "both" && /* @__PURE__ */ React.createElement(HandChips, { value: h, onPick: setH }), /* @__PURE__ */ React.createElement(GoalValue, { goal, label: "RESULT", value: v, onChange: setV }), /* @__PURE__ */ React.createElement(Field, { label: "DATE" }, /* @__PURE__ */ React.createElement(DateInput, { "aria-label": "Date", value: date, onChange: setDate })), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: save, color: C.green, small: true }, "Save"), /* @__PURE__ */ React.createElement(Btn, { onClick: onClose, color: C.panelHi, small: true }, "Cancel")));
+}
+function TimeChart({ lines, end, marks, plan, say }) {
+  const days = [...new Set(lines.flatMap((l) => l.points.map((p) => p.date)))].sort();
+  const [picked, setPicked] = useState(null);
+  const day = days.includes(picked) ? picked : days.at(-1);
+  const [W, H, left, right, top, bottom] = [320, 150, 7, 313, 26, 124];
+  const values = [...marks, ...plan || [], ...lines.flatMap((l) => l.points)].map((p) => p.v);
+  const [low, high] = [Math.min(...values), Math.max(...values)];
+  const long = daysBetween(days[0], end) || 1;
+  const x = (date) => left + (right - left) * daysBetween(days[0], date) / long;
+  const y = (v) => high === low ? (top + bottom) / 2 : bottom - (bottom - top) * (v - low) / (high - low);
+  const path = (points) => points.map((p) => `${x(p.date)},${y(p.v)}`).join(" ");
+  const pick = (e) => {
+    const box2 = e.currentTarget.getBoundingClientRect();
+    const at = (e.clientX - box2.left) / box2.width * W;
+    setPicked(days.reduce((a, b) => Math.abs(x(b) - at) < Math.abs(x(a) - at) ? b : a));
+  };
+  const label2 = (props, words) => /* @__PURE__ */ React.createElement(
+    "text",
+    {
+      ...props,
+      fill: C.boneDim,
+      stroke: C.bgDeep,
+      strokeWidth: "4",
+      paintOrder: "stroke",
+      fontFamily: "'VT323', monospace",
+      fontSize: "15"
+    },
+    words
+  );
+  const found = lines.flatMap(
+    ({ name, points }) => points.filter((p) => p.date === day).map((p) => name ? `${name.toLowerCase()} ${say(p.v)}` : say(p.v))
+  );
+  return /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { style: { ...textFont(18, C.bone), marginBottom: 6 } }, fullDate(day), ": ", found.join(", ")), /* @__PURE__ */ React.createElement(
+    "svg",
+    {
+      viewBox: `0 0 ${W} ${H}`,
+      role: "img",
+      "aria-label": lines.map((l) => `${l.name || "Results"} from ${say(l.points[0].v)} to ${say(l.points.at(-1).v)}`).join(". "),
+      onPointerDown: pick,
+      onPointerMove: pick,
+      style: { display: "block", width: "100%", background: C.bgDeep, touchAction: "pan-y" }
+    },
+    marks.map(({ v }) => /* @__PURE__ */ React.createElement("line", { key: v, x1: left, x2: right, y1: y(v), y2: y(v), stroke: C.panelHi, strokeWidth: "2" })),
+    plan && /* @__PURE__ */ React.createElement("polyline", { points: path(plan), fill: "none", stroke: C.boneDim, strokeWidth: "2", strokeDasharray: "3 5" }),
+    lines.map(({ name, color, dash, points, isGoingOn }) => /* @__PURE__ */ React.createElement("g", { key: name || "line" }, /* @__PURE__ */ React.createElement(
+      "polyline",
+      {
+        points: path(
+          isGoingOn && points.at(-1).date < today() ? [...points, { date: today(), v: points.at(-1).v }] : points
+        ),
+        fill: "none",
+        stroke: color,
+        strokeWidth: "2",
+        strokeDasharray: dash
+      }
+    ), points.map((p) => {
+      const r = p.date === day ? 5 : 4;
+      return /* @__PURE__ */ React.createElement(
+        "rect",
+        {
+          key: p.date,
+          x: x(p.date) - r,
+          y: y(p.v) - r,
+          width: 2 * r,
+          height: 2 * r,
+          fill: p.date === day ? C.bone : color,
+          stroke: C.bgDeep,
+          strokeWidth: "2"
+        }
+      );
+    }))),
+    marks.map(
+      ({ v, text, isRight }) => label2({ key: text, y: y(v) - 7, ...isRight ? { x: right, textAnchor: "end" } : { x: left } }, text)
+    ),
+    label2({ x: left, y: H - 5 }, fullDate(days[0])),
+    end > days[0] && label2({ x: right, y: H - 5, textAnchor: "end" }, fullDate(end))
+  ));
+}
+function TestChart({ scale, entries, bw }) {
+  const pointsOf = (hand) => {
+    const best = {};
+    entries.filter((e) => e.scale === scale.key && (!hand || e.hand === hand)).forEach((e) => best[e.date] = Math.max(best[e.date] ?? -Infinity, scale.metric(e, bw)));
+    return Object.keys(best).sort().map((date) => ({ date, v: best[date] }));
+  };
+  const lines = (scale.splitByHand ? [
+    { name: "Right", color: scale.color, points: pointsOf("R") },
+    { name: "Left", color: C.bone, dash: "6 4", points: pointsOf("L") }
+  ] : [{ color: scale.color, points: pointsOf() }]).filter((l) => l.points.length);
+  const all = lines.flatMap((l) => l.points);
+  const days = all.map((p) => p.date).sort();
+  if (days[0] === days.at(-1)) return null;
+  const [low, high] = [Math.min(...all.map((p) => p.v)), Math.max(...all.map((p) => p.v))];
+  return /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 16 } }, lines.length > 1 && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 16, marginBottom: 6 } }, lines.map(({ name, color, dash }) => /* @__PURE__ */ React.createElement("span", { key: name, style: { ...textFont(16, C.boneDim), display: "flex", alignItems: "center", gap: 6 } }, /* @__PURE__ */ React.createElement("svg", { width: "20", height: "4", "aria-hidden": "true" }, /* @__PURE__ */ React.createElement("line", { x1: "0", x2: "20", y1: "2", y2: "2", stroke: color, strokeWidth: "3", strokeDasharray: dash })), name))), /* @__PURE__ */ React.createElement(
+    TimeChart,
+    {
+      lines,
+      end: days.at(-1),
+      marks: [{ v: high, text: scale.fmt(high) }, ...high > low ? [{ v: low, text: scale.fmt(low), isRight: true }] : []],
+      say: scale.fmt
+    }
+  ));
+}
+function GoalChart({ goal, state, color }) {
+  const { say } = goalMeter(goal);
+  const { points, aim, start, startDate, doneOn } = state;
+  const now = today();
+  return /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 14 } }, /* @__PURE__ */ React.createElement(
+    TimeChart,
+    {
+      lines: [{ color, points, isGoingOn: !doneOn }],
+      end: [now, goal.by, points.at(-1).date, addDays(startDate, 14)].filter(Boolean).reduce((a, b) => a > b ? a : b),
+      marks: [{ v: aim, text: `goal: ${say(aim)}` }],
+      plan: goal.by && [
+        { date: startDate, v: start },
+        { date: goal.by, v: aim }
+      ],
+      say
+    }
+  ), goal.by && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(16, C.boneDim), marginTop: 5 } }, "The dashed line is an even pace to your goal."));
+}
+const RESULTS_SHOWN = 8;
+function GoalCard({ data, goal, persist, open, onToggle, onEdit, onNext }) {
+  const [adding, setAdding] = useState(false);
+  const { icon, color } = GOAL_KINDS[goal.kind];
+  const state = goalState(data, goal);
+  const { status, share, now, aim, start, expected, points, doneOn, hands } = state;
+  const { say } = goalMeter(goal);
+  const mark = expected != null && start !== aim ? clamp((expected - start) / (aim - start), 0, 1) : null;
+  const line = goalLine(goal, state);
+  const results = goalResults(data, goal).reverse();
+  const isSplit = goal.hand === "both" && hands.L !== hands.R && (hands.L != null || hands.R != null);
+  const del = (id) => persist((prev) => ({
+    ...prev,
+    goals: prev.goals.map((g) => g.id === goal.id ? { ...g, log: g.log.filter((r) => r.id !== id) } : g)
+  }));
+  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 12 }, accent: doneOn ? C.gold : open ? color : null }, /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      onClick: onToggle,
+      "aria-expanded": open,
+      style: {
+        display: "block",
+        width: "100%",
+        padding: 0,
+        background: "transparent",
+        border: "none",
+        textAlign: "left",
+        cursor: "pointer"
+      }
+    },
+    /* @__PURE__ */ React.createElement("span", { style: { display: "flex", alignItems: "flex-start", gap: 10 } }, /* @__PURE__ */ React.createElement(MenuIcon, { name: icon, color, size: 22 }), /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.bone), flex: 1, minWidth: 0, lineHeight: 1.5, overflowWrap: "anywhere" } }, goalTitle(goal).toUpperCase()), /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(7, GOAL_STATUS[status].color), whiteSpace: "nowrap", lineHeight: 2.1 } }, GOAL_STATUS[status].label)),
+    /* @__PURE__ */ React.createElement("span", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10, margin: "12px 0 8px" } }, /* @__PURE__ */ React.createElement("span", { style: { ...textFont(24, C.bone), whiteSpace: "nowrap" } }, now == null ? "\u2013" : say(now)), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(18, C.boneDim), textAlign: "right" } }, "goal: ", say(aim), goal.by && !doneOn && `, ${fullDate(goal.by)}`)),
+    /* @__PURE__ */ React.createElement("span", { style: { display: "block", position: "relative", height: 14, background: C.bgDeep } }, /* @__PURE__ */ React.createElement(
+      "span",
+      {
+        style: { position: "absolute", inset: "0 auto 0 0", width: `${share * 100}%`, background: doneOn ? C.gold : color }
+      }
+    ), mark != null && /* @__PURE__ */ React.createElement(
+      "span",
+      {
+        style: {
+          position: "absolute",
+          top: -4,
+          bottom: -4,
+          left: `calc(${mark * 100}% - ${mark * 4}px)`,
+          width: 4,
+          background: C.bone,
+          boxShadow: `0 0 0 2px ${C.panel}`
+        }
+      }
+    )),
+    line && /* @__PURE__ */ React.createElement(
+      "span",
+      {
+        style: {
+          ...textFont(18, status === "behind" || status === "late" || doneOn ? C.gold : C.boneDim),
+          display: "block",
+          lineHeight: 1.1,
+          marginTop: 10
+        }
+      },
+      line
+    )
+  ), open && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 14 } }, mark != null && /* @__PURE__ */ React.createElement(Note, null, "The white mark is where an even pace would have you today:", " ", say(goalMeter(goal).isGrade || goalMeter(goal).step === 1 ? Math.floor(expected) : Math.round(expected * 10) / 10), "."), points.length > 0 && /* @__PURE__ */ React.createElement(GoalChart, { key: points.length, ...{ goal, state, color } }), /* @__PURE__ */ React.createElement(Note, null, goalRule(goal), isSplit && ` Left: ${hands.L == null ? "nothing yet" : say(hands.L)}. Right: ${hands.R == null ? "nothing yet" : say(hands.R)}.`), adding ? /* @__PURE__ */ React.createElement(GoalResult, { ...{ data, goal, state, persist }, onClose: () => setAdding(false) }) : /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8 } }, goal.kind !== "climb" && !doneOn && /* @__PURE__ */ React.createElement(Btn, { onClick: () => setAdding(true), color, small: true }, "+ Result"), doneOn && /* @__PURE__ */ React.createElement(Btn, { onClick: onNext, color: C.gold, small: true }, "Aim higher"), /* @__PURE__ */ React.createElement(Btn, { onClick: onEdit, color: C.panelHi, small: true }, "Change")), results.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 16 } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, C.boneDim), marginBottom: 6 } }, goal.kind === "climb" && goal.count > 1 ? "TOPS" : "RESULTS"), results.slice(0, RESULTS_SHOWN).map((r, i) => /* @__PURE__ */ React.createElement(
+    "div",
+    {
+      key: r.id || i,
+      style: { display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderTop: `1px solid ${C.panelHi}` }
+    },
+    /* @__PURE__ */ React.createElement("span", { style: { ...textFont(18, C.bone), flex: 1, minWidth: 0 } }, say(r.v), HAND_WORDS[r.h] && `, ${HAND_WORDS[r.h].toLowerCase()}`),
+    /* @__PURE__ */ React.createElement("span", { style: textFont(17, C.boneDim) }, fullDate(r.date)),
+    r.id && /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        onClick: () => del(r.id),
+        "aria-label": `Delete the result of ${fullDate(r.date)}`,
+        style: { ...pixelFont(8, C.red), padding: 4, background: "transparent", border: "none", cursor: "pointer" }
+      },
+      "DEL"
+    )
+  )), results.length > RESULTS_SHOWN && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), paddingTop: 6 } }, "and ", results.length - RESULTS_SHOWN, " older ones"))));
+}
+const CONSTELLATION_STARS = 9;
+const starsOf = (all) => {
+  const values = all.slice(-CONSTELLATION_STARS);
+  const [low, high] = [Math.min(...values), Math.max(...values)];
+  return values.map((v, i) => [i / Math.max(1, values.length - 1), high > low ? 0.08 + 0.87 * (v - low) / (high - low) : 0.5]);
+};
+const testStars = (scale, entries, bw) => {
+  const days = {};
+  for (const e of entries) if (e.scale === scale.key) days[e.date] = Math.max(days[e.date] ?? -Infinity, scale.metric(e, bw));
+  return starsOf(
+    Object.keys(days).sort().map((d) => days[d])
+  );
+};
+const FIRST_STARS = [
+  [0, 0.1],
+  [0.17, 0.42],
+  [0.27, 0.3],
+  [0.48, 0.95],
+  [0.62, 0.55],
+  [0.72, 0.66],
+  [1, 0.08]
+];
+function GoalsView({ data, bw, persist, children }) {
+  const goals = data.goals || [];
+  const [open, setOpen] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const states = Object.fromEntries(goals.map((g) => [g.id, goalState(data, g)]));
+  const isDone = (g) => states[g.id].status === "done";
+  const order = (a, b) => (a.by || "9") < (b.by || "9") ? -1 : 1;
+  const going = goals.filter((g) => !isDone(g)).sort(order);
+  const reached = goals.filter(isDone).sort((a, b) => states[a.id].doneOn > states[b.id].doneOn ? -1 : 1);
+  const fresh = reached.filter((g) => !g.cheered).map((g) => g.id).join();
+  useEffect(() => {
+    if (!fresh) return;
+    playJingle(LEVEL_UP_JINGLE);
+    persist((prev) => ({
+      ...prev,
+      goals: prev.goals.map((g) => fresh.split(",").includes(g.id) ? { ...g, cheered: true } : g)
+    }));
+  }, [fresh]);
+  const skies = [
+    ...going.map((g) => {
+      const v = states[g.id].points.map((p) => p.v);
+      return {
+        color: GOAL_KINDS[g.kind].color,
+        name: goalTitle(g).toUpperCase().slice(0, 26),
+        points: starsOf(states[g.id].aim < states[g.id].start ? v.map((n) => -n) : v)
+      };
+    }),
+    ...SCALE_ORDER.map((key) => ({
+      color: SCALES[key].color,
+      name: SCALES[key].name,
+      points: testStars(SCALES[key], data.entries, bw)
+    }))
+  ].filter((s) => s.points.length > 1);
+  const [turn, setTurn] = useState(0);
+  const at = useRef(null);
+  useEffect(() => {
+    at.current = performance.now() + (turn ? 0 : 500);
+  }, [turn]);
+  const sky = skies.length ? skies[turn % skies.length] : { color: C.gold, name: "NO STARS YET", points: FIRST_STARS };
+  const show = {
+    ...sky,
+    get since() {
+      return Math.max(0, (performance.now() - at.current) / 1e3);
+    }
+  };
+  const save = (goal) => {
+    persist((prev) => {
+      const all = prev.goals || [];
+      return {
+        ...prev,
+        goals: all.some((g) => g.id === goal.id) ? all.map((g) => g.id === goal.id ? goal : g) : [...all, goal]
+      };
+    });
+    playTone(659.25);
+    setEditing(null);
+  };
+  const next = (goal) => {
+    const { step, isGrade } = goalMeter(goal);
+    const aim = goalAim(goal);
+    const higher = goal.kind === "own" ? {} : goal.kind === "climb" ? goal.count > 1 ? {} : { grade: Math.min(HARDEST_GRADE, aim + 1) } : goal.kind === "exercise" ? { [goal.measure]: aim + step } : { target: aim + (isGrade ? 1 : step) };
+    const { log, by, start, cheered, ...rest } = goal;
+    setEditing({
+      goal: { ...rest, ...higher, id: uid(), made: today(), ...goal.kind === "own" && { start: states[goal.id].now } },
+      isNew: true
+    });
+  };
+  const card = (g) => /* @__PURE__ */ React.createElement(
+    GoalCard,
+    {
+      key: g.id,
+      ...{ data, persist },
+      goal: g,
+      open: open === g.id,
+      onToggle: () => setOpen(open === g.id ? null : g.id),
+      onEdit: () => setEditing({ goal: g }),
+      onNext: () => next(g)
+    }
+  );
+  return /* @__PURE__ */ React.createElement(
+    Page,
+    {
+      def: ROOMS.charts,
+      show,
+      idle: !!editing,
+      spots: /* @__PURE__ */ React.createElement(
+        SceneSpot,
+        {
+          grid: ROOMS.charts.grid,
+          label: skies.length > 1 ? "Next constellation" : "Your constellation",
+          box: [30, 60, 210, 165],
+          onTap: () => {
+            playTone(523.25);
+            setTurn(turn + 1);
+          }
+        }
+      )
+    },
+    children,
+    !goals.length && /* @__PURE__ */ React.createElement(Panel, { style: { padding: 16, marginBottom: 12 } }, /* @__PURE__ */ React.createElement("div", { style: { ...textFont(20, C.bone), lineHeight: 1.2 } }, "Pick something to work towards. Your sessions and tests fill it in by themselves, and you'll see whether you're on pace.")),
+    going.map(card),
+    /* @__PURE__ */ React.createElement(Btn, { onClick: () => setEditing({ goal: null, isNew: true }), color: C.gold, full: true }, "+ New goal"),
+    reached.length > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("h2", { style: { ...pixelFont(10, C.gold), margin: "24px 2px 12px" } }, "REACHED"), reached.map(card)),
+    /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.1, margin: "18px 2px 0" } }, skies.length > 1 ? "The stars are your results. Tap the sky for the next ones." : skies.length ? "The stars are your results." : "Results from two different days turn into stars."),
+    editing && /* @__PURE__ */ React.createElement(
+      GoalEditor,
+      {
+        ...editing,
+        data,
+        onSave: save,
+        onDelete: !editing.isNew && (() => {
+          persist((prev) => ({ ...prev, goals: prev.goals.filter((g) => g.id !== editing.goal.id) }));
+          setEditing(null);
+        }),
+        onClose: () => setEditing(null)
+      }
+    )
+  );
+}
+const PROGRESS_VIEWS = [
+  ["goals", "GOALS"],
+  ["tests", "TESTS"]
+];
+function ProgressPage({ data, bw, persist, rank, children }) {
+  const [view, setView] = useState("goals");
+  const tabs = /* @__PURE__ */ React.createElement("div", { role: "tablist", style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 14 } }, PROGRESS_VIEWS.map(([key, label2]) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      key,
+      role: "tab",
+      "aria-selected": view === key,
+      onClick: () => {
+        playTone(392);
+        setView(key);
+      },
+      style: {
+        ...pixelFont(10, view === key ? C.bgDeep : C.bone),
+        padding: "13px 4px 11px",
+        background: view === key ? C.gold : C.panel,
+        border: "none",
+        cursor: "pointer"
+      }
+    },
+    label2
+  )));
+  if (view === "goals") return /* @__PURE__ */ React.createElement(GoalsView, { ...{ data, bw, persist } }, tabs);
+  return /* @__PURE__ */ React.createElement(StatsTab, { ...{ data, bw, persist, rank } }, tabs, children);
+}
 function StatsTab({ data, bw, persist, rank, children }) {
   const [open, setOpen] = useState(null);
   const trophies = SCALE_ORDER.map((key) => {
@@ -25269,7 +26103,7 @@ function ScaleCard({ scale, entries, bw, open, onToggle, onAdd, onDelete }) {
     },
     "SOURCE: ",
     scale.source
-  ), /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 16 } }, scale.tiers.map((t, i) => {
+  ), /* @__PURE__ */ React.createElement(TestChart, { ...{ scale, entries, bw } }), /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 16 } }, scale.tiers.map((t, i) => {
     const reached = isSplit ? i <= maxTi : bestMetric != null && i <= ti;
     const current = !isSplit && i === ti && bestMetric != null;
     const isR = isSplit && i === tiR;
@@ -26086,240 +26920,6 @@ function LogTab({ data, persist }) {
     isAdding && /* @__PURE__ */ React.createElement(ForgottenSession, { data, day: picked || today(), onSave: add, onClose: () => setIsAdding(false) })
   );
 }
-const CONSTELLATION_STARS = 9;
-const constellation = (scale, entries, bw) => {
-  const days = {};
-  for (const e of entries) if (e.scale === scale.key) days[e.date] = Math.max(days[e.date] ?? -Infinity, scale.metric(e, bw));
-  const values = Object.keys(days).sort().slice(-CONSTELLATION_STARS).map((d) => days[d]);
-  const [low, high] = [Math.min(...values), Math.max(...values)];
-  return values.map((v, i) => [i / Math.max(1, values.length - 1), high > low ? 0.08 + 0.87 * (v - low) / (high - low) : 0.5]);
-};
-const FIRST_STARS = [[0, 0.1], [0.17, 0.42], [0.27, 0.3], [0.48, 0.95], [0.62, 0.55], [0.72, 0.66], [1, 0.08]];
-function ChartsPage({ data, bw }) {
-  const skies = SCALE_ORDER.map((key) => ({ color: SCALES[key].color, name: SCALES[key].name, points: constellation(SCALES[key], data.entries, bw) })).filter((s) => s.points.length > 1);
-  const [turn, setTurn] = useState(0);
-  const at = useRef(null);
-  useEffect(() => {
-    at.current = performance.now() + (turn ? 0 : 500);
-  }, [turn]);
-  const sky = skies.length ? skies[turn % skies.length] : { color: C.gold, name: "NO STARS YET", points: FIRST_STARS };
-  const show = {
-    ...sky,
-    get since() {
-      return Math.max(0, (performance.now() - at.current) / 1e3);
-    }
-  };
-  return /* @__PURE__ */ React.createElement(
-    Page,
-    {
-      def: ROOMS.charts,
-      show,
-      spots: /* @__PURE__ */ React.createElement(
-        SceneSpot,
-        {
-          grid: ROOMS.charts.grid,
-          label: skies.length > 1 ? "Next constellation" : "Your constellation",
-          box: [30, 60, 210, 165],
-          onTap: () => {
-            playTone(523.25);
-            setTurn(turn + 1);
-          }
-        }
-      )
-    },
-    /* @__PURE__ */ React.createElement("div", { style: { ...textFont(18, C.boneDim), lineHeight: 1.1, margin: "0 2px 14px" } }, skies.length > 1 ? "Your results, as stars. Tap the sky for the next one." : skies.length ? "Your results, as stars." : "Log a benchmark on two days and it gets its own constellation."),
-    /* @__PURE__ */ React.createElement(ChartsTab, { data, bw })
-  );
-}
-function PixelLineChart({ series, height = 180 }) {
-  const W = 600;
-  const H = height;
-  const padL = 34;
-  const padR = 10;
-  const padT = 10;
-  const padB = 26;
-  const allVals = series.flatMap((s) => s.points.map((p) => p.y)).filter((v) => v != null);
-  if (allVals.length === 0) return null;
-  const rawMin = Math.min(...allVals);
-  const rawMax = Math.max(...allVals);
-  const span = rawMax - rawMin || 1;
-  const yMin = rawMin - span * 0.15;
-  const yMax = rawMax + span * 0.15;
-  const labels = series[0].points.map((p) => p.label);
-  const n = labels.length;
-  const xAt = (i) => padL + (n <= 1 ? 0 : i / (n - 1) * (W - padL - padR));
-  const yAt = (v) => padT + (1 - (v - yMin) / (yMax - yMin)) * (H - padT - padB);
-  const gridCount = 4;
-  const gridYs = Array.from({ length: gridCount + 1 }, (_, i) => yMin + i / gridCount * (yMax - yMin));
-  const labelStep = Math.max(1, Math.ceil(n / 6));
-  return /* @__PURE__ */ React.createElement("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", height: H, style: { display: "block" } }, gridYs.map((gy, i) => /* @__PURE__ */ React.createElement(
-    "line",
-    {
-      key: i,
-      x1: padL,
-      x2: W - padR,
-      y1: yAt(gy),
-      y2: yAt(gy),
-      stroke: C.panelHi,
-      strokeWidth: "1",
-      strokeDasharray: "3 3"
-    }
-  )), gridYs.map((gy, i) => /* @__PURE__ */ React.createElement(
-    "text",
-    {
-      key: "t" + i,
-      x: padL - 6,
-      y: yAt(gy) + 4,
-      textAnchor: "end",
-      fontFamily: "'VT323', monospace",
-      fontSize: "13",
-      fill: C.boneDim
-    },
-    Math.round(gy)
-  )), labels.map(
-    (lab, i) => i % labelStep === 0 ? /* @__PURE__ */ React.createElement(
-      "text",
-      {
-        key: "x" + i,
-        x: xAt(i),
-        y: H - 6,
-        textAnchor: "middle",
-        fontFamily: "'VT323', monospace",
-        fontSize: "13",
-        fill: C.boneDim
-      },
-      lab
-    ) : null
-  ), series.map((s) => {
-    const segs = [];
-    let cur = [];
-    s.points.forEach((p, i) => {
-      if (p.y == null) {
-        if (cur.length) segs.push(cur);
-        cur = [];
-      } else {
-        cur.push([xAt(i), yAt(p.y)]);
-      }
-    });
-    if (cur.length) segs.push(cur);
-    return /* @__PURE__ */ React.createElement("g", { key: s.key }, segs.map((seg, si) => /* @__PURE__ */ React.createElement(
-      "polyline",
-      {
-        key: si,
-        points: seg.map((pt) => pt.join(",")).join(" "),
-        fill: "none",
-        stroke: s.color,
-        strokeWidth: "3",
-        strokeDasharray: s.dash || "none"
-      }
-    )), s.points.map(
-      (p, i) => p.y == null ? null : /* @__PURE__ */ React.createElement(
-        "rect",
-        {
-          key: i,
-          x: xAt(i) - 3,
-          y: yAt(p.y) - 3,
-          width: "6",
-          height: "6",
-          fill: s.color
-        }
-      )
-    ));
-  }));
-}
-function ChartsTab({ data, bw }) {
-  return /* @__PURE__ */ React.createElement("div", null, SCALE_ORDER.map((k) => {
-    const scale = SCALES[k];
-    const filtered = data.entries.filter((e) => e.scale === k);
-    const isSplit = !!scale.splitByHand;
-    let chartSeries = [];
-    let pointCount = 0;
-    if (isSplit) {
-      const byDate = {};
-      filtered.slice().sort((a, b) => a.date < b.date ? -1 : 1).forEach((e) => {
-        if (!byDate[e.date]) byDate[e.date] = { date: e.date };
-        const v = parseFloat(scale.metric(e, bw).toFixed(1));
-        if (e.hand === "R") byDate[e.date].r = v;
-        else if (e.hand === "L") byDate[e.date].l = v;
-      });
-      const rows = Object.values(byDate).sort((a, b) => a.date < b.date ? -1 : 1);
-      pointCount = filtered.length;
-      chartSeries = [
-        {
-          key: "r",
-          color: scale.color,
-          points: rows.map((r) => ({ y: r.r ?? null, label: r.date.slice(5) }))
-        },
-        {
-          key: "l",
-          color: C.bone,
-          dash: "6 4",
-          points: rows.map((r) => ({ y: r.l ?? null, label: r.date.slice(5) }))
-        }
-      ];
-    } else {
-      const rows = filtered.slice().sort((a, b) => a.date < b.date ? -1 : 1).map((e) => ({
-        date: e.date,
-        v: parseFloat(scale.metric(e, bw).toFixed(1))
-      }));
-      pointCount = rows.length;
-      chartSeries = [
-        {
-          key: "v",
-          color: scale.color,
-          points: rows.map((r) => ({ y: r.v, label: r.date.slice(5) }))
-        }
-      ];
-    }
-    return /* @__PURE__ */ React.createElement(Panel, { key: k, style: { padding: 14, marginBottom: 14 } }, /* @__PURE__ */ React.createElement(
-      "div",
-      {
-        style: {
-          fontFamily: "'Press Start 2P', monospace",
-          fontSize: 10,
-          color: scale.color,
-          marginBottom: 4
-        }
-      },
-      scale.name
-    ), /* @__PURE__ */ React.createElement(
-      "div",
-      {
-        style: {
-          fontFamily: "'VT323', monospace",
-          fontSize: 16,
-          color: C.boneDim,
-          marginBottom: isSplit ? 6 : 12
-        }
-      },
-      scale.metricLabel,
-      " \xB7 ",
-      scale.unit
-    ), isSplit && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 16, marginBottom: 10 } }, /* @__PURE__ */ React.createElement("span", { style: { display: "flex", alignItems: "center", gap: 6 } }, /* @__PURE__ */ React.createElement("span", { style: { width: 18, height: 3, background: scale.color, display: "inline-block" } }), /* @__PURE__ */ React.createElement("span", { style: { fontFamily: "'VT323', monospace", fontSize: 15, color: C.boneDim } }, "RIGHT")), /* @__PURE__ */ React.createElement("span", { style: { display: "flex", alignItems: "center", gap: 6 } }, /* @__PURE__ */ React.createElement(
-      "span",
-      {
-        style: {
-          width: 18,
-          height: 3,
-          background: `repeating-linear-gradient(90deg, ${C.bone} 0 4px, transparent 4px 7px)`,
-          display: "inline-block"
-        }
-      }
-    ), /* @__PURE__ */ React.createElement("span", { style: { fontFamily: "'VT323', monospace", fontSize: 15, color: C.boneDim } }, "LEFT"))), pointCount < 2 ? /* @__PURE__ */ React.createElement(
-      "div",
-      {
-        style: {
-          fontFamily: "'VT323', monospace",
-          fontSize: 19,
-          color: C.boneDim,
-          padding: "20px 0"
-        }
-      },
-      pointCount === 0 ? "No data yet." : "One point so far. Log another to draw a line."
-    ) : /* @__PURE__ */ React.createElement(PixelLineChart, { series: chartSeries, height: 180 }));
-  }));
-}
-
 
 ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(CrimpQuest));
 </script>
