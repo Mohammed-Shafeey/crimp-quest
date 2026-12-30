@@ -23473,6 +23473,53 @@ const WORKOUT_ICONS = [
   "stretch",
   "stats"
 ];
+const blockStarts = (blocks) => {
+  let at = 0;
+  return blocks.map((b) => {
+    const start = at;
+    at += blockMinutes(b);
+    return `${Math.floor(start / 60)}:${String(start % 60).padStart(2, "0")}`;
+  });
+};
+const isGentle = (b) => b.kind === "stretch" || /WARM|COOL/i.test(blockName(b));
+const SessionBar = ({ blocks }) => /* @__PURE__ */ React.createElement("div", { "aria-hidden": "true", style: { display: "flex", alignItems: "flex-end", gap: 2, height: 24, marginBottom: 10 } }, blocks.map((b) => /* @__PURE__ */ React.createElement(
+  "span",
+  {
+    key: b.id,
+    style: {
+      flex: Math.max(3, blockMinutes(b)),
+      height: isGentle(b) ? 9 : 24,
+      background: blockIcon(b).color,
+      opacity: isGentle(b) ? 0.6 : 1
+    }
+  }
+)));
+const RailMark = ({ time, color, isFirst, isLast, knot, width = 54 }) => /* @__PURE__ */ React.createElement("span", { "aria-hidden": "true", style: { position: "relative", flexShrink: 0, width, alignSelf: "stretch" } }, /* @__PURE__ */ React.createElement(
+  "span",
+  {
+    style: {
+      position: "absolute",
+      right: 9,
+      width: 4,
+      top: isFirst ? knot : 0,
+      bottom: isLast ? `calc(100% - ${knot}px)` : 0,
+      background: "#4b3f8a"
+    }
+  }
+), /* @__PURE__ */ React.createElement(
+  "span",
+  {
+    style: {
+      position: "absolute",
+      right: 5,
+      top: knot - 6,
+      width: 12,
+      height: 12,
+      background: color,
+      boxShadow: `0 0 0 2px ${C.panel}`
+    }
+  }
+), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(16, C.boneDim), position: "absolute", left: 0, top: knot - 8, lineHeight: 1 } }, time));
 function WorkoutEditor({ data, workout, isNew, onSave, onDelete, onReset, onClose }) {
   const [draft, setDraft] = useState(workout);
   const [open, setOpen] = useState(null);
@@ -23483,6 +23530,7 @@ function WorkoutEditor({ data, workout, isNew, onSave, onDelete, onReset, onClos
     setDraft((prev) => ({ ...prev, ...next }));
   };
   const { blocks } = draft;
+  const starts = blockStarts(blocks);
   const setBlocks = (next) => change({ blocks: next });
   const move = (n, by) => {
     const next = [...blocks];
@@ -23584,48 +23632,38 @@ function WorkoutEditor({ data, workout, isNew, onSave, onDelete, onReset, onClos
         value: !!draft.isHard,
         onPick: (isHard) => change({ isHard })
       }
-    ), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", margin: "8px 0 10px" } }, /* @__PURE__ */ React.createElement("span", { style: pixelFont(9, draft.color) }, "BLOCKS"), /* @__PURE__ */ React.createElement("span", { style: textFont(17, C.boneDim) }, "about ", minutesOfBlocks(blocks), " min")), blocks.map((b, n) => {
+    ), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", margin: "8px 0 10px" } }, /* @__PURE__ */ React.createElement("span", { style: pixelFont(9, draft.color) }, "BLOCKS"), /* @__PURE__ */ React.createElement("span", { style: textFont(17, C.boneDim) }, "about ", minutesOfBlocks(blocks), " min")), /* @__PURE__ */ React.createElement(SessionBar, { blocks }), blocks.map((b, n) => {
       const { icon, color } = blockIcon(b);
       const isOpen2 = open === b.id;
-      return /* @__PURE__ */ React.createElement(
-        "div",
+      return /* @__PURE__ */ React.createElement("div", { key: b.id, style: { display: "flex" } }, /* @__PURE__ */ React.createElement(RailMark, { time: starts[n], color, isFirst: n === 0, isLast: n === blocks.length - 1, knot: 26 }), /* @__PURE__ */ React.createElement("div", { "data-block": b.kind, "data-id": b.id, style: { flex: 1, minWidth: 0, background: C.panel, marginBottom: 6 } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center" } }, /* @__PURE__ */ React.createElement(
+        "button",
         {
-          key: b.id,
-          "data-block": b.kind,
-          "data-id": b.id,
-          style: { background: C.panel, borderLeft: `5px solid ${color}`, marginBottom: 6 }
+          onClick: () => setOpen(isOpen2 ? null : b.id),
+          "aria-expanded": isOpen2,
+          style: {
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            flex: 1,
+            minWidth: 0,
+            padding: "10px 0 10px 10px",
+            background: "transparent",
+            border: "none",
+            cursor: "pointer",
+            textAlign: "left"
+          }
         },
-        /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center" } }, /* @__PURE__ */ React.createElement(
-          "button",
-          {
-            onClick: () => setOpen(isOpen2 ? null : b.id),
-            "aria-expanded": isOpen2,
-            style: {
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              flex: 1,
-              minWidth: 0,
-              padding: "10px 0 10px 10px",
-              background: "transparent",
-              border: "none",
-              cursor: "pointer",
-              textAlign: "left"
-            }
-          },
-          /* @__PURE__ */ React.createElement(MenuIcon, { name: icon, color, size: 20 }),
-          /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 } }, blockName(b)), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(16, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 3 } }, blockWords(b)))
-        ), small("\u25B2", `Move up: ${blockName(b)}`, () => move(n, -1), n === 0), small("\u25BC", `Move down: ${blockName(b)}`, () => move(n, 1), n === blocks.length - 1)),
-        isOpen2 && /* @__PURE__ */ React.createElement("div", { style: { padding: "6px 12px 12px" } }, /* @__PURE__ */ React.createElement(BlockFields, { block: b, onChange: (next) => setBlocks(blocks.map((o) => o === b ? next : o)) }), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", marginTop: 4 } }, /* @__PURE__ */ React.createElement(
-          Btn,
-          {
-            onClick: () => setBlocks([...blocks.slice(0, n + 1), { ...b, id: uid() }, ...blocks.slice(n + 1)]),
-            color: C.panelHi,
-            small: true
-          },
-          "Copy"
-        ), /* @__PURE__ */ React.createElement(Btn, { onClick: () => setBlocks(blocks.filter((o) => o !== b)), color: C.red, small: true }, "Take out")))
-      );
+        /* @__PURE__ */ React.createElement(MenuIcon, { name: icon, color, size: 20 }),
+        /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 } }, blockName(b)), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(16, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 3 } }, blockWords(b)))
+      ), small("\u25B2", `Move up: ${blockName(b)}`, () => move(n, -1), n === 0), small("\u25BC", `Move down: ${blockName(b)}`, () => move(n, 1), n === blocks.length - 1)), isOpen2 && /* @__PURE__ */ React.createElement("div", { style: { padding: "6px 12px 12px" } }, /* @__PURE__ */ React.createElement(BlockFields, { block: b, onChange: (next) => setBlocks(blocks.map((o) => o === b ? next : o)) }), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", marginTop: 4 } }, /* @__PURE__ */ React.createElement(
+        Btn,
+        {
+          onClick: () => setBlocks([...blocks.slice(0, n + 1), { ...b, id: uid() }, ...blocks.slice(n + 1)]),
+          color: C.panelHi,
+          small: true
+        },
+        "Copy"
+      ), /* @__PURE__ */ React.createElement(Btn, { onClick: () => setBlocks(blocks.filter((o) => o !== b)), color: C.red, small: true }, "Take out")))));
     }), /* @__PURE__ */ React.createElement("div", { style: { margin: "12px 0 24px" } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => setAdding(true), color: C.cyan, full: true }, "+ Add a block")), !isNew && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", gap: 8 } }, onReset ? /* @__PURE__ */ React.createElement(Btn, { onClick: onReset, color: C.panelHi, small: true }, "Back to the original") : /* @__PURE__ */ React.createElement("span", null), /* @__PURE__ */ React.createElement(
       Btn,
       {
@@ -23709,6 +23747,7 @@ function WorkoutPicker({ data, persist, onStretch }) {
   const week = slot && !slot.done ? slot.week : null;
   const isEasy = !!week && week.kind === EASY_WEEK && !isTestDay(workout);
   const blocks = workout ? withAims(data, blocksInWeek(workout, week, isShort), isEasy) : [];
+  const starts = blockStarts(blocks);
   const { show } = useGymHall(data, workout ? zoneOf(workout) : GYM_ZONES[0], false);
   const pick = ({ id }, key) => {
     playTone(392);
@@ -23796,22 +23835,32 @@ function WorkoutPicker({ data, persist, onStretch }) {
         value: isShort,
         onPick: setIsShort
       }
-    )), /* @__PURE__ */ React.createElement("div", { style: { marginTop: 12 } }, blocks.map((b) => /* @__PURE__ */ React.createElement(
+    )), /* @__PURE__ */ React.createElement("div", { style: { marginTop: 14 } }, /* @__PURE__ */ React.createElement(SessionBar, { blocks }), blocks.map((b, n) => /* @__PURE__ */ React.createElement("div", { key: b.id, style: { display: "flex" } }, /* @__PURE__ */ React.createElement(
+      RailMark,
+      {
+        time: starts[n],
+        color: blockIcon(b).color,
+        isFirst: n === 0,
+        isLast: n === blocks.length - 1,
+        knot: 15
+      }
+    ), /* @__PURE__ */ React.createElement(
       "div",
       {
-        key: b.id,
         style: {
+          ...textFont(18, C.bone),
+          flex: 1,
+          minWidth: 0,
           display: "flex",
+          flexWrap: "wrap",
           justifyContent: "space-between",
-          gap: 10,
-          padding: "4px 0",
-          borderTop: `1px solid ${C.panelHi}`,
-          ...textFont(18, C.bone)
+          gap: "0 10px",
+          padding: "4px 0"
         }
       },
       /* @__PURE__ */ React.createElement("span", null, blockName(b)),
-      /* @__PURE__ */ React.createElement("span", { style: { color: C.boneDim, textAlign: "right" } }, blockWords(b))
-    )))),
+      /* @__PURE__ */ React.createElement("span", { style: { color: C.boneDim } }, blockWords(b))
+    ))))),
     /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, C.boneDim), margin: "18px 2px 10px" } }, "YOUR SESSIONS"),
     workouts.filter((w) => w !== workout).map((w) => /* @__PURE__ */ React.createElement(
       SlimRow,
@@ -23950,7 +23999,10 @@ const WeekStrip = ({ slots, sunday, picked, onPick }) => /* @__PURE__ */ React.c
   );
 }));
 function MoveScreen({ data, slot, persist, onClose }) {
-  const days = WEEKDAYS.map((_, i) => addDays(slot.week.sunday, i)).filter((date) => date >= today());
+  const now = today();
+  const week = WEEKDAYS.map((_, i) => addDays(slot.week.sunday, i));
+  const days = week.filter((date) => date >= now);
+  const others = slotsOf(data, slot.week.sunday).filter((s) => s.key !== slot.key && !s.isOff);
   const looks = days.map((date) => ({ date, ...dayFor(data, slot, date) }));
   const best = looks.filter((l) => l.date !== slot.date && l.score === 2)[0];
   const along = slot.isOff ? null : restMoved(data, slot);
@@ -23965,38 +24017,325 @@ function MoveScreen({ data, slot, persist, onClose }) {
       color: slot.workout.color,
       buttons: /* @__PURE__ */ React.createElement(Btn, { onClick: onClose, color: C.boneDim, small: true }, "Back")
     },
-    /* @__PURE__ */ React.createElement(Sheet, null, /* @__PURE__ */ React.createElement(Note, null, "Pick a day in the same week. Hard sessions work best with a day off in between."), looks.map((look) => {
-      const isNow = look.date === slot.date && !slot.isOff;
-      return /* @__PURE__ */ React.createElement(
+    /* @__PURE__ */ React.createElement(Sheet, null, /* @__PURE__ */ React.createElement(Note, null, "Pick a new day. Hard sessions work best with a day off in between."), week.map((date, i) => {
+      const look = looks.find((l) => l.date === date);
+      const isNow = date === slot.date && !slot.isOff;
+      const there = isNow ? slot : others.find((s) => (s.done ? s.done.date : s.date) === date);
+      const color = look ? [C.red, C.gold, C.green][look.score] : C.panelHi;
+      return /* @__PURE__ */ React.createElement("div", { key: date, style: { display: "flex", opacity: look ? 1 : 0.5 } }, /* @__PURE__ */ React.createElement(
+        RailMark,
+        {
+          width: 66,
+          time: dayMonth(date).toLowerCase(),
+          color,
+          isFirst: i === 0,
+          isLast: i === 6,
+          knot: 26
+        }
+      ), /* @__PURE__ */ React.createElement(
         "button",
         {
-          key: look.date,
           className: "cq-btn",
-          onClick: () => put([{ ...slot, to: look.date }]),
+          disabled: !look,
+          onClick: () => put([{ ...slot, to: date }]),
           style: {
-            ...{
-              display: "flex",
-              alignItems: "center",
-              gap: 12,
-              width: "100%",
-              marginBottom: 6,
-              padding: 12,
-              textAlign: "left",
-              cursor: "pointer"
-            },
-            ...{
-              background: isNow ? C.panelHi : C.panel,
-              border: "none",
-              borderLeft: `5px solid ${[C.red, C.gold, C.green][look.score]}`
-            }
+            ...{ display: "flex", alignItems: "center", gap: 12, flex: 1, minWidth: 0, minHeight: 52, marginBottom: 6 },
+            ...{ padding: "8px 12px", textAlign: "left", cursor: look ? "pointer" : "default" },
+            background: isNow ? C.panelHi : C.panel,
+            border: `2px solid ${isNow ? slot.workout.color : "transparent"}`
           }
         },
-        /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 } }, dayName(look.date).toUpperCase(), " ", dayMonth(look.date)), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(17, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 4 } }, look.text)),
-        /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(8, isNow ? C.boneDim : C.green), whiteSpace: "nowrap" } }, isNow ? "PLANNED" : look === best ? "BEST" : "")
-      );
+        /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 } }, dayName(date).toUpperCase()), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(17, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 3 } }, isNow ? "Planned here now" : look ? look.text : there?.done ? `${there.workout.name}, done` : "Over")),
+        look && look === best && /* @__PURE__ */ React.createElement("span", { style: pixelFont(8, C.green) }, "BEST"),
+        there && /* @__PURE__ */ React.createElement(MenuIcon, { name: there.workout.icon, color: there.workout.color, size: 22 })
+      ));
     }), along && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 14 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => put([...along.rest, ...along.bumped]), color: C.cyan, full: true }, "Move the rest along too"), /* @__PURE__ */ React.createElement("div", { style: { height: 8 } }), /* @__PURE__ */ React.createElement(Note, null, along.rest.map((s) => `${s.workout.name} on ${dayName(s.to)}`).join(", "), ".", along.bumped.length > 0 && " The bonus day drops out.")), !slot.isOff && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 14 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => put([{ ...slot, to: "off" }]), color: C.panelHi, full: true }, "Skip it this week")))
   );
 }
+const RANGE_W = 180;
+const WEEK_HEIGHTS = [0.52, 0.74, 1, 0.3];
+const WEEK_OFF_HEIGHT = 0.12;
+const programSundays = (program) => {
+  const end = sundayOfWeek(program, program.focus.length * PART_WEEKS - 1);
+  const list = [];
+  for (let day = program.start; day <= end; day = addDays(day, 7)) list.push(day);
+  return list;
+};
+const alongProgram = (program, sundays, date) => date < program.start ? 0 : Math.min(1, daysBetween(program.start, date) / (sundays.length * 7));
+const partOfWeek = (program, sunday) => Math.floor(
+  (Math.round(daysBetween(program.start, sunday) / 7) - program.breaks.filter((b) => b >= program.start && b < sunday).length) / PART_WEEKS
+);
+const mountainRange = (program, sundays, tall) => {
+  const weeks = sundays.map((sunday) => {
+    const week = programWeek(program, sunday);
+    const part = Math.min(partOfWeek(program, sunday), program.focus.length - 1);
+    const grown = 0.72 + 0.28 * (program.focus.length > 1 ? part / (program.focus.length - 1) : 1);
+    return { part, top: week?.isBreak ? WEEK_OFF_HEIGHT : WEEK_HEIGHTS[week.kind] * grown, grown };
+  });
+  const columns = Array.from({ length: RANGE_W }, (_, x) => {
+    const at = (x + 0.5) / RANGE_W * weeks.length;
+    const week = weeks[Math.floor(at)];
+    const [a, b] = [Math.floor(at - 0.5), Math.ceil(at - 0.5)].map((i) => i < 0 ? 0.1 : (weeks[i] || weeks.at(-1)).top);
+    const t = at - 0.5 - Math.floor(at - 0.5);
+    const top = lerp(a, b, t) * tall + (hash(x >> 1, 7) - 0.5) * tall * 0.07;
+    return { part: week.part, isDown: b < a, top: Math.max(2, Math.round(top)), snow: week.grown * 0.8 * tall };
+  });
+  return columns;
+};
+function YearRange({ program, goals = [], look, picked, height = 64 }) {
+  const canvasRef = useRef(null);
+  const sundays = programSundays(program);
+  const now = today();
+  const at = alongProgram(program, sundays, now);
+  const isOn = now >= program.start && at < 1;
+  const flags = goals.filter((g) => g.by >= program.start && g.by <= addDays(sundays.at(-1), 6)).map((g) => ({ x: alongProgram(program, sundays, g.by), color: GOAL_KINDS[g.kind].color }));
+  const tall = height - 20;
+  const columns = mountainRange(program, sundays, tall);
+  const key = JSON.stringify([columns, picked, flags, at, height]);
+  useEffect(() => {
+    const image = new ImageData(RANGE_W, height);
+    const put = (x, y, c) => x >= 0 && x < RANGE_W && y >= 0 && y < height && image.data.set([...c.map((v) => v * 255), 255], (y * RANGE_W + x) * 4);
+    const [night, dusk, white] = [C.bgDeep, "#33285f", C.bone].map(hexColor);
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < RANGE_W; x++) {
+        const t = y / height * 5;
+        const band = Math.floor(t) + (t % 1 > ((x + y) % 2 ? 0.66 : 0.33) ? 1 : 0);
+        put(x, y, mix3(night, dusk, band / 5));
+        if (hash(x, y) > 0.995 && y < height * 0.6) put(x, y, mix3(dusk, white, 0.6));
+        const far = height * 0.36 + 5 * Math.sin(x / 11) + 4 * Math.sin(x / 5.3 + 1);
+        if (height - y < far) put(x, y, mix3(night, dusk, 0.62));
+      }
+    const done = Math.floor(at * RANGE_W);
+    const [lit, shade, valley] = ["#9a97b8", "#3d3a66", "#2a2450"].map(hexColor);
+    columns.forEach(({ part, isDown, top, snow }, x) => {
+      const isPicked = picked == null || part === picked;
+      for (let h = 0; h < top; h++) {
+        const grain = (hash(x >> 1, h >> 1) - 0.5) * 0.22 + ((x + h) % 2 - 0.5) * 0.06;
+        const isSnow = h > snow - 3 + hash(x >> 1, 3) * 5;
+        const face = isSnow ? mix3(white, shade, isDown ? 0.42 : 0.04) : mix3(shade, lit, clamp((isDown ? 0.12 : 0.68) + grain, 0, 1));
+        const rock2 = mix3(valley, face, clamp(h / tall * 1.5 + 0.12, 0, 1));
+        put(x, height - 1 - h, isPicked ? rock2 : mix3(valley, rock2, 0.55));
+      }
+      if (isOn && x < done) {
+        const before = columns[x - 1]?.top ?? top;
+        for (let h = Math.min(top, before + 1); h <= Math.max(top, before - 1); h++) put(x, height - 1 - h, hexColor(C.gold));
+      }
+    });
+    flags.forEach(({ x, color }) => {
+      const px = clamp(Math.round(x * RANGE_W), 1, RANGE_W - 8);
+      const foot = height - 1 - columns[px].top;
+      const c = hexColor(color);
+      for (let k = 0; k < 12; k++) put(px, foot - k, white);
+      for (let k = 0; k < 6; k++) for (let j = 0; j < 6 - Math.abs(k - 2.5) * 1.6; j++) put(px + 1 + j, foot - 11 + k, c);
+    });
+    canvasRef.current.getContext("2d").putImageData(image, 0, 0);
+  }, [key]);
+  const column = columns[clamp(Math.floor(at * RANGE_W), 0, RANGE_W - 1)];
+  return /* @__PURE__ */ React.createElement("span", { style: { position: "relative", display: "block" } }, /* @__PURE__ */ React.createElement(
+    "canvas",
+    {
+      ref: canvasRef,
+      width: RANGE_W,
+      height,
+      style: { display: "block", width: "100%", imageRendering: "pixelated" }
+    }
+  ), isOn && /* @__PURE__ */ React.createElement(
+    "span",
+    {
+      style: {
+        ...{ position: "absolute", width: 24, left: `clamp(0px, calc(${at * 100}% - 12px), calc(100% - 24px))` },
+        bottom: `${100 * (column.top + 1) / height}%`
+      }
+    },
+    /* @__PURE__ */ React.createElement(HeadPicture, { look })
+  ));
+}
+function ProgramRange({ program, goals, look, picked, onPick }) {
+  const sundays = programSundays(program);
+  const share = (n) => `${100 * n / sundays.length}%`;
+  const parts = program.focus.map((key, part) => {
+    const [from, to] = [sundayOfWeek(program, part * PART_WEEKS), sundayOfWeek(program, (part + 1) * PART_WEEKS - 1)];
+    return {
+      key,
+      part,
+      left: sundays.indexOf(from),
+      weeks: sundays.indexOf(to) - sundays.indexOf(from) + 1,
+      from,
+      to: addDays(to, 6)
+    };
+  });
+  const months = sundays.flatMap((sunday, n) => {
+    const last = addDays(sunday, 6);
+    if (n > sundays.length * 0.95) return [];
+    return n === 0 || last.slice(8) <= "07" ? [{ n, name: MONTH_ABBR[Number(last.slice(5, 7)) - 1] }] : [];
+  });
+  const every = Math.ceil(months.length / 13);
+  const { left, weeks } = parts[picked];
+  return /* @__PURE__ */ React.createElement("div", { style: { position: "relative", marginBottom: 2 } }, /* @__PURE__ */ React.createElement(YearRange, { ...{ program, goals, look, picked } }), /* @__PURE__ */ React.createElement("div", { style: { position: "relative", height: 8, background: C.bgDeep } }, parts.map((p) => /* @__PURE__ */ React.createElement(
+    "span",
+    {
+      key: p.part,
+      style: {
+        position: "absolute",
+        top: 2,
+        bottom: 0,
+        left: share(p.left),
+        width: `calc(${share(p.weeks)} - 2px)`,
+        background: p.part === picked ? C.bone : FOCUS[p.key].color
+      }
+    }
+  ))), /* @__PURE__ */ React.createElement("div", { style: { position: "relative", height: 20, overflow: "hidden" } }, months.map(
+    ({ n, name }, i) => i % every || i === 0 && months[1]?.n < 3 ? null : /* @__PURE__ */ React.createElement("span", { key: n, style: { ...textFont(14, C.boneDim), position: "absolute", left: share(n), top: 3 } }, name.toLowerCase())
+  )), parts.map((p) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      key: p.part,
+      "data-part": p.part,
+      "aria-label": `Part ${p.part + 1}, ${FOCUS[p.key].name.toLowerCase()}, ${dayMonth(p.from).toLowerCase()} to ${dayMonth(p.to).toLowerCase()}`,
+      "aria-pressed": p.part === picked,
+      onClick: () => onPick(p.part),
+      style: {
+        position: "absolute",
+        top: 0,
+        bottom: 0,
+        left: share(p.left),
+        width: share(p.weeks),
+        padding: 0,
+        background: "transparent",
+        border: "none",
+        cursor: "pointer"
+      }
+    }
+  )), /* @__PURE__ */ React.createElement(
+    "span",
+    {
+      "aria-hidden": "true",
+      style: {
+        position: "absolute",
+        bottom: -2,
+        left: `calc(${share(left + weeks / 2)} - 8px)`,
+        borderLeft: "8px solid transparent",
+        borderRight: "8px solid transparent",
+        borderBottom: `8px solid ${FOCUS[program.focus[picked]].color}`
+      }
+    }
+  ));
+}
+const weekGrid = { display: "grid", gridTemplateColumns: "44px repeat(7, minmax(0, 1fr))", gap: 3 };
+const EFFORT = [2, 3, 4, 1];
+const EffortBars = ({ kind, color }) => /* @__PURE__ */ React.createElement("span", { style: { display: "flex", alignItems: "flex-end", gap: 2, height: 10 } }, [1, 2, 3, 4].map((n) => /* @__PURE__ */ React.createElement("span", { key: n, style: { width: 5, height: 1 + n * 2.2, background: n <= EFFORT[kind] ? color : C.panelHi } })));
+function PartCalendar({ data, program, part, picked, onPick }) {
+  const now = today();
+  const { color } = FOCUS[program.focus[part]];
+  const planned = { ...data, program };
+  const sundays = programSundays(program).filter((s) => partOfWeek(program, s) === part);
+  return /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gap: 3 } }, /* @__PURE__ */ React.createElement("div", { style: weekGrid }, /* @__PURE__ */ React.createElement("span", null), WEEKDAYS.map((day) => /* @__PURE__ */ React.createElement("span", { key: day, style: { ...pixelFont(7, C.boneDim), textAlign: "center", padding: "2px 0" } }, day[0]))), sundays.map((sunday) => {
+    const week = programWeek(program, sunday);
+    const isNow = sunday === sundayOf(now);
+    const slots = slotsOf(planned, sunday);
+    return /* @__PURE__ */ React.createElement(
+      "div",
+      {
+        key: sunday,
+        style: {
+          ...weekGrid,
+          padding: "2px 0",
+          background: isNow ? C.panelHi : "transparent",
+          boxShadow: isNow ? `0 0 0 2px ${C.panelHi}` : "none"
+        }
+      },
+      /* @__PURE__ */ React.createElement("span", { style: { display: "flex", flexDirection: "column", justifyContent: "center", gap: 4 } }, /* @__PURE__ */ React.createElement("span", { style: { ...textFont(15, isNow ? C.gold : C.boneDim), lineHeight: 1 } }, dayMonth(sunday).toLowerCase()), !week.isBreak && /* @__PURE__ */ React.createElement(EffortBars, { kind: week.kind, color })),
+      week.isBreak ? /* @__PURE__ */ React.createElement(
+        "span",
+        {
+          style: {
+            ...pixelFont(8, C.boneDim),
+            gridColumn: "2 / -1",
+            display: "grid",
+            placeItems: "center",
+            height: 38,
+            background: C.bgDeep
+          }
+        },
+        "WEEK OFF"
+      ) : WEEKDAYS.map((_, i) => {
+        const date = addDays(sunday, i);
+        const slot = slots.find((s) => !s.isOff && (s.done ? s.done.date : s.date) === date);
+        const goal = (data.goals || []).find((g) => g.by === date);
+        const { workout, done, isExtra } = slot || {};
+        const isPicked = slot && slot.key === picked;
+        const line = isPicked ? C.bone : date === now ? C.gold : isExtra && !done ? C.boneDim : "transparent";
+        return /* @__PURE__ */ React.createElement(
+          "button",
+          {
+            key: i,
+            disabled: !slot,
+            "aria-label": `${dayName(date)} ${dayMonth(date).toLowerCase()}: ${slot ? workout.name + (done ? ", done" : "") : "rest"}${goal ? `, goal ${goalTitle(goal)}` : ""}`,
+            "aria-pressed": !!isPicked,
+            onClick: () => onPick(slot),
+            style: {
+              ...{
+                position: "relative",
+                display: "grid",
+                placeItems: "center",
+                height: 38,
+                padding: 0,
+                cursor: slot ? "pointer" : "default"
+              },
+              background: done ? workout.color : slot ? isNow ? C.panel : C.panelHi : C.bgDeep,
+              border: `2px ${isExtra && !done && !isPicked ? "dashed" : "solid"} ${line}`,
+              opacity: slot && !done && date < now ? 0.45 : 1
+            }
+          },
+          slot && /* @__PURE__ */ React.createElement(MenuIcon, { name: workout.icon, color: done ? textOn(workout.color) : workout.color, size: 20 }),
+          goal && /* @__PURE__ */ React.createElement("span", { style: { position: "absolute", ...slot ? { top: -3, right: -3 } : {} } }, /* @__PURE__ */ React.createElement(MenuIcon, { name: "send", color: C.gold, size: slot ? 12 : 20 }))
+        );
+      })
+    );
+  }));
+}
+function WeekPicker({ program, onChange }) {
+  const { days, extra } = program;
+  const tap = (day) => {
+    if (day === extra) return onChange({ extra: null });
+    if (!days.includes(day)) return onChange({ days: [...days, day].sort() });
+    if (days.length === 1) return;
+    onChange({ days: days.filter((d) => d !== day), ...extra == null && { extra: day } });
+  };
+  const isClose = days.some((d) => days.includes((d + 1) % 7));
+  return /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 18 } }, /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: 4, marginBottom: 8 } }, WEEKDAYS.map((day, i) => {
+    const as = i === extra ? "BONUS" : days.includes(i) ? "TRAIN" : "REST";
+    const isOn = as === "TRAIN";
+    return /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        key: day,
+        "aria-label": `${day}: ${as.toLowerCase()}`,
+        onClick: () => tap(i),
+        style: {
+          ...{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 9,
+            padding: "10px 0 9px",
+            cursor: "pointer"
+          },
+          background: isOn ? C.green : as === "BONUS" ? C.panelHi : C.bgDeep,
+          border: `2px ${as === "BONUS" ? "dashed" : "solid"} ${as === "BONUS" ? C.green : isOn ? C.green : C.panelHi}`
+        }
+      },
+      /* @__PURE__ */ React.createElement("span", { style: pixelFont(8, isOn ? C.bgDeep : C.bone) }, day),
+      /* @__PURE__ */ React.createElement("span", { style: { ...textFont(15, isOn ? C.bgDeep : as === "BONUS" ? C.green : C.boneDim), lineHeight: 1 } }, as.toLowerCase())
+    );
+  })), /* @__PURE__ */ React.createElement(Note, { color: isClose ? C.gold : C.boneDim }, isClose ? "Some of these days are back to back. Hard sessions work best with a day off in between." : "Tap a day to change it. The bonus day is for when you feel like it."));
+}
+const PROGRAM_LENGTHS = [
+  [3, "3 months"],
+  [6, "6 months"],
+  [13, "1 year"]
+];
+const StepTitle = ({ children, note }) => /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", margin: "6px 0 10px" } }, /* @__PURE__ */ React.createElement("span", { style: pixelFont(9, C.green) }, children), /* @__PURE__ */ React.createElement("span", { style: textFont(17, C.boneDim) }, note));
 function ProgramScreen({ data, persist, onClose }) {
   const now = today();
   const thisSunday = sundayOf(now);
@@ -24006,19 +24345,65 @@ function ProgramScreen({ data, persist, onClose }) {
     from: now,
     start: weekdayOf(now) < 2 ? thisSunday : addDays(thisSunday, 7)
   }));
-  const [open, setOpen] = useState(null);
-  const [asking, setAsking] = useState(false);
   const program = data.program || draft;
   const change = (next) => isNew ? setDraft((prev) => ({ ...prev, ...next })) : changeProgram(persist, next);
-  const week = programWeek(program, now);
-  const workouts = workoutsOf(data).filter((w) => w.blocks.length);
   const { days, extra, focus } = program;
-  const isClose = days.some((d) => days.includes((d + 1) % 7));
-  const partNow = isNew ? -1 : week?.isBreak ? programWeek({ ...program, breaks: program.breaks.filter((b) => b !== thisSunday) }, now)?.part : week?.part;
-  const isPast = (part) => !isNew && sundayOfWeek(program, (part + 1) * PART_WEEKS - 1) < thisSunday;
-  const isLive = !isNew && now >= program.start;
   const isOffNow = program.breaks.includes(thisSunday);
   const lastDay = addDays(sundayOfWeek(program, focus.length * PART_WEEKS - 1), 6);
+  const isLive = !isNew && now >= program.start && now <= lastDay;
+  const partNow = isLive ? partOfWeek(program, thisSunday) : -1;
+  const [shown, setShown] = useState(Math.max(0, partNow));
+  const [picked, setPicked] = useState(null);
+  const [moving, setMoving] = useState(null);
+  const [asking, setAsking] = useState(false);
+  const part = Math.min(shown, focus.length - 1);
+  const go = (next) => {
+    playTone(392);
+    setShown(clamp(next, 0, focus.length - 1));
+    setPicked(null);
+  };
+  const key = focus[part];
+  const { name, color, icon, text } = FOCUS[key];
+  const from = sundayOfWeek(program, part * PART_WEEKS);
+  const to = addDays(sundayOfWeek(program, (part + 1) * PART_WEEKS - 1), 6);
+  const isOver = !isNew && to < now;
+  const first = Math.max(0, isLive ? partNow : !isNew && now > lastDay ? focus.length : 0);
+  const due = (data.goals || []).filter((g) => g.by >= from && g.by <= to);
+  const swap = (by) => {
+    const next = [...focus];
+    [next[part], next[part + by]] = [next[part + by], next[part]];
+    change({ focus: next });
+    go(part + by);
+  };
+  const workouts = workoutsOf(data).filter((w) => w.blocks.length);
+  const slot = picked && slotsOf({ ...data, program }, picked.split(":")[0]).find((s) => s.key === picked);
+  const plan = weekPlan(program, key);
+  const list = days.map((_, i) => plan.week[i % plan.week.length]);
+  const setSession = (id) => {
+    const at = Number(picked.split(":")[1]);
+    const next = at < days.length ? { week: list.map((o, i) => i === at ? id : o) } : { extra: id };
+    change({ weeks: { ...program.weeks, [key]: { ...plan, ...next } } });
+  };
+  const arrow = (by) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      "aria-label": by < 0 ? "Part before" : "Part after",
+      disabled: !focus[part + by],
+      onClick: () => go(part + by),
+      style: {
+        ...pixelFont(12, focus[part + by] ? C.bone : C.panelHi),
+        width: 40,
+        height: 44,
+        padding: 0,
+        flexShrink: 0,
+        background: "transparent",
+        border: "none",
+        cursor: "pointer"
+      }
+    },
+    by < 0 ? "\u25C0" : "\u25B6"
+  );
+  const weekPart = /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(StepTitle, { note: `${plural(days.length, "day")}${extra != null ? " + 1" : ""}` }, "YOUR WEEK"), /* @__PURE__ */ React.createElement(WeekPicker, { program, onChange: change }));
   return /* @__PURE__ */ React.createElement(
     FullScreen,
     {
@@ -24033,32 +24418,12 @@ function ProgramScreen({ data, persist, onClose }) {
             onClose();
           },
           color: C.green,
-          disabled: !days.length || !focus.length,
           small: true
         },
         "Start"
       ))
     },
-    /* @__PURE__ */ React.createElement(Sheet, null, /* @__PURE__ */ React.createElement(Note, null, "Parts of 4 weeks: 3 that build up, then an easy one with a test at the end. Weights go up by themselves when all your sets work out."), /* @__PURE__ */ React.createElement(
-      Chips,
-      {
-        label: "TRAINING DAYS",
-        options: WEEKDAYS.map((day, i) => [i, day]),
-        value: days,
-        onPick: (day) => {
-          const next = days.includes(day) ? days.filter((d) => d !== day) : [...days, day].sort();
-          if (next.length) change({ days: next, ...day === extra && { extra: null } });
-        }
-      }
-    ), isClose && /* @__PURE__ */ React.createElement(Note, { color: C.gold }, "Some of these days are back to back. Hard sessions work best with a day off in between."), /* @__PURE__ */ React.createElement(
-      Chips,
-      {
-        label: "BONUS DAY, WHEN YOU FEEL LIKE IT",
-        options: [[null, "None"], ...WEEKDAYS.map((day, i) => [i, day]).filter(([i]) => !days.includes(i))],
-        value: extra,
-        onPick: (day) => change({ extra: day })
-      }
-    ), isNew && /* @__PURE__ */ React.createElement(
+    /* @__PURE__ */ React.createElement(Sheet, null, isNew && /* @__PURE__ */ React.createElement(React.Fragment, null, weekPart, /* @__PURE__ */ React.createElement(Pair, null, /* @__PURE__ */ React.createElement(
       Chips,
       {
         label: "START",
@@ -24069,73 +24434,58 @@ function ProgramScreen({ data, persist, onClose }) {
         value: draft.start,
         onPick: (start) => change({ start })
       }
-    ), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", margin: "14px 0 10px" } }, /* @__PURE__ */ React.createElement("span", { style: pixelFont(9, C.green) }, "THE PARTS"), /* @__PURE__ */ React.createElement("span", { style: textFont(17, C.boneDim) }, "until ", dayMonth(lastDay).toLowerCase(), " ", lastDay.slice(0, 4))), focus.map((key, part) => {
-      const { name, color, icon, text } = FOCUS[key];
-      const from = sundayOfWeek(program, part * PART_WEEKS);
-      const to = addDays(sundayOfWeek(program, (part + 1) * PART_WEEKS - 1), 6);
-      const isOpenPart = open === part;
-      const isOver = isPast(part);
-      const due = (data.goals || []).filter((g) => g.by >= from && g.by <= to);
-      const plan = weekPlan(program, key);
-      const setPlan = (next) => change({ weeks: { ...program.weeks, [key]: { ...plan, ...next } } });
-      const list = days.map((_, i) => plan.week[i % plan.week.length]);
-      const pickOne = (label2, value, onPick) => /* @__PURE__ */ React.createElement(Field, { key: label2, label: label2 }, /* @__PURE__ */ React.createElement("select", { "aria-label": label2, style: inputStyle, value, onChange: (e) => onPick(e.target.value) }, !workouts.some((w) => w.id === value) && /* @__PURE__ */ React.createElement("option", { value }, "Nothing"), workouts.map((w) => /* @__PURE__ */ React.createElement("option", { key: w.id, value: w.id }, w.name))));
-      return /* @__PURE__ */ React.createElement(
-        "div",
-        {
-          key: part,
-          "data-part": part,
-          style: { background: C.panel, borderLeft: `5px solid ${color}`, marginBottom: 6, opacity: isOver ? 0.55 : 1 }
+    ), /* @__PURE__ */ React.createElement(
+      Chips,
+      {
+        label: "HOW LONG",
+        options: PROGRAM_LENGTHS,
+        value: focus.length,
+        onPick: (n) => change({ focus: [...focus, ...YEAR_OF_FOCUS.slice(focus.length)].slice(0, n) })
+      }
+    ))), /* @__PURE__ */ React.createElement(StepTitle, { note: `${fullDate(program.start)} to ${fullDate(lastDay)}` }, "THE WAY"), /* @__PURE__ */ React.createElement(ProgramRange, { ...{ program, goals: data.goals, look: climberLook(data.profile), picked: part, onPick: go } }), /* @__PURE__ */ React.createElement("div", { style: { background: C.panel, borderTop: `4px solid ${color}`, padding: "4px 10px 12px", marginBottom: 12 } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", margin: "0 -8px 8px" } }, arrow(-1), /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0, textAlign: "center" } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(11, color), display: "flex", alignItems: "center", justifyContent: "center", gap: 8 } }, /* @__PURE__ */ React.createElement(MenuIcon, { name: icon, color, size: 18 }), " ", name), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(17, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 5 } }, "part ", part + 1, " of ", focus.length, " \xB7 ", dayMonth(from).toLowerCase(), " to ", dayMonth(to).toLowerCase())), arrow(1)), /* @__PURE__ */ React.createElement(PartCalendar, { ...{ data, program, part, picked }, onPick: (s) => setPicked(s.key === picked ? null : s.key) }), /* @__PURE__ */ React.createElement("div", { style: { marginTop: 12 } }, due.map((g) => /* @__PURE__ */ React.createElement(Note, { key: g.id, color: C.gold }, "Goal on ", dayMonth(g.by).toLowerCase(), ": ", goalTitle(g))), slot ? /* @__PURE__ */ React.createElement("div", { style: { background: C.bgDeep, padding: 12 } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(9, slot.workout.color), lineHeight: 1.5 } }, slot.workout.name), /* @__PURE__ */ React.createElement(Note, null, dayName(slot.date), " ", dayMonth(slot.date).toLowerCase(), ", ", WEEK_KINDS[slot.week.kind].name.toLowerCase(), " week", slot.done ? ", done" : ""), slot.workout.id === "check" ? /* @__PURE__ */ React.createElement(Note, null, "Every part ends with this test.") : !isOver && /* @__PURE__ */ React.createElement(Field, { label: `EVERY ${dayName(slot.first).toUpperCase()} IN ${name} WEEKS` }, /* @__PURE__ */ React.createElement(
+      "select",
+      {
+        "aria-label": "Session",
+        style: inputStyle,
+        value: slot.workout.id,
+        onChange: (e) => setSession(e.target.value)
+      },
+      workouts.map((w) => /* @__PURE__ */ React.createElement("option", { key: w.id, value: w.id }, w.name))
+    )), !isNew && isOpen(slot) && slot.week.sunday >= thisSunday && /* @__PURE__ */ React.createElement(Btn, { onClick: () => setMoving(slot), color: C.panelHi, small: true }, "Move just this one")) : /* @__PURE__ */ React.createElement(Note, null, text, ". Tap a session to change it."), !isOver && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 12 } }, /* @__PURE__ */ React.createElement(
+      Chips,
+      {
+        label: "FOCUS OF THIS PART",
+        options: Object.entries(FOCUS).map(([k, f]) => [k, f.name]),
+        value: key,
+        onPick: (next) => {
+          change({ focus: focus.map((f, i) => i === part ? next : f) });
+          setPicked(null);
+        }
+      }
+    ), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => swap(-1), color: C.panelHi, disabled: part <= first, small: true }, "\u25C0 Earlier"), /* @__PURE__ */ React.createElement(Btn, { onClick: () => swap(1), color: C.panelHi, disabled: part === focus.length - 1, small: true }, "Later \u25B6"), /* @__PURE__ */ React.createElement(
+      Btn,
+      {
+        onClick: () => {
+          change({ focus: [...focus.slice(0, part + 1), key, ...focus.slice(part + 1)] });
+          setPicked(null);
+          setShown(part + 1);
         },
-        /* @__PURE__ */ React.createElement(
-          "button",
-          {
-            onClick: () => !isOver && setOpen(isOpenPart ? null : part),
-            "aria-expanded": isOpenPart,
-            style: {
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              width: "100%",
-              padding: 10,
-              background: "transparent",
-              border: "none",
-              cursor: "pointer",
-              textAlign: "left"
-            }
-          },
-          /* @__PURE__ */ React.createElement(MenuIcon, { name: icon, color, size: 20 }),
-          /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 } }, name), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(16, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 3 } }, dayMonth(from).toLowerCase(), " to ", dayMonth(to).toLowerCase()), due.map((g) => /* @__PURE__ */ React.createElement("span", { key: g.id, style: { ...textFont(16, C.gold), display: "block", lineHeight: 1.1, marginTop: 3 } }, "goal on ", dayMonth(g.by).toLowerCase(), ": ", goalTitle(g)))),
-          /* @__PURE__ */ React.createElement("span", { style: pixelFont(8, isOver ? C.boneDim : C.gold) }, part === partNow ? "NOW" : isOver ? "DONE" : "")
-        ),
-        isOpenPart && /* @__PURE__ */ React.createElement("div", { style: { padding: "2px 12px 12px" } }, /* @__PURE__ */ React.createElement(Note, null, text), /* @__PURE__ */ React.createElement(
-          Chips,
-          {
-            label: "FOCUS",
-            options: Object.entries(FOCUS).map(([k, f]) => [k, f.name]),
-            value: key,
-            onPick: (next) => change({ focus: focus.map((f, i) => i === part ? next : f) })
-          }
-        ), /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, color), margin: "4px 0 8px" } }, "IN EVERY ", name, " WEEK"), list.map(
-          (id, i) => pickOne(
-            WEEKDAYS[[...days].sort()[i]],
-            id,
-            (next) => setPlan({ week: list.map((o, k) => k === i ? next : o) })
-          )
-        ), extra != null && pickOne(`${WEEKDAYS[extra]} (BONUS)`, plan.extra, (next) => setPlan({ extra: next })), focus.length > 1 && /* @__PURE__ */ React.createElement(
-          Btn,
-          {
-            onClick: () => {
-              change({ focus: focus.filter((_, i) => i !== part) });
-              setOpen(null);
-            },
-            color: C.red,
-            small: true
-          },
-          "Take out"
-        ))
-      );
-    }), /* @__PURE__ */ React.createElement("div", { style: { margin: "12px 0 24px" } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => change({ focus: [...focus, "strength"] }), color: C.cyan, full: true }, "+ Add 4 weeks")), !isNew && /* @__PURE__ */ React.createElement(React.Fragment, null, isLive && (week || isOffNow) && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
+        color: C.panelHi,
+        small: true
+      },
+      "+ 4 weeks"
+    ), focus.length > 1 && /* @__PURE__ */ React.createElement(
+      Btn,
+      {
+        onClick: () => {
+          change({ focus: focus.filter((_, i) => i !== part) });
+          setPicked(null);
+        },
+        color: C.panelHi,
+        small: true
+      },
+      "Take out"
+    ))))), isNew ? /* @__PURE__ */ React.createElement(Note, null, "Weights go up by themselves when all your sets work out. Every fourth week is easy and ends with a test.") : /* @__PURE__ */ React.createElement(React.Fragment, null, isLive && /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 18 } }, /* @__PURE__ */ React.createElement(
       Btn,
       {
         onClick: () => change({
@@ -24145,7 +24495,7 @@ function ProgramScreen({ data, persist, onClose }) {
         full: true
       },
       isOffNow ? "Train this week after all" : "Take this week off"
-    ), /* @__PURE__ */ React.createElement("div", { style: { height: 8 } }), /* @__PURE__ */ React.createElement(Note, null, "For when you're sick, sore or away. Everything after it moves back a week.")), /* @__PURE__ */ React.createElement(
+    ), /* @__PURE__ */ React.createElement("div", { style: { height: 8 } }), /* @__PURE__ */ React.createElement(Note, null, "For when you're sick, sore or away. Everything after it moves back a week.")), weekPart, /* @__PURE__ */ React.createElement(
       Btn,
       {
         onClick: () => {
@@ -24157,7 +24507,8 @@ function ProgramScreen({ data, persist, onClose }) {
         small: true
       },
       asking ? "Really end it?" : "End the program"
-    )))
+    ))),
+    moving && /* @__PURE__ */ React.createElement(MoveScreen, { data, slot: moving, persist, onClose: () => setMoving(null) })
   );
 }
 function ProgramPanel({ data, slots, picked, onPick, onOpen }) {
@@ -24190,7 +24541,25 @@ function ProgramPanel({ data, slots, picked, onPick, onOpen }) {
   }
   const { name, color } = FOCUS[week.focus];
   const total = program.focus.length * PART_WEEKS;
-  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 12 } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 12 } }, /* @__PURE__ */ React.createElement("span", { style: { minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, color), display: "block", lineHeight: 1.4 } }, name), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(17, C.boneDim), display: "block", marginTop: 3 } }, WEEK_KINDS[week.kind].name.toLowerCase(), " week \xB7 ", week.n + 1, " of ", total)), /* @__PURE__ */ React.createElement(Btn, { onClick: onOpen, color: C.panelHi, small: true }, "Program")), /* @__PURE__ */ React.createElement(WeekStrip, { slots, sunday: week.sunday, picked, onPick }), slots.some((s) => s.isOff) && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), marginTop: 10 } }, "Skipped:", " ", slots.filter((s) => s.isOff).map((s) => /* @__PURE__ */ React.createElement(
+  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 12 } }, /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      onClick: onOpen,
+      "aria-label": "Program",
+      style: {
+        display: "block",
+        width: "100%",
+        padding: 0,
+        marginBottom: 10,
+        background: "transparent",
+        border: "none",
+        textAlign: "left",
+        cursor: "pointer"
+      }
+    },
+    /* @__PURE__ */ React.createElement("span", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, marginBottom: 8 } }, /* @__PURE__ */ React.createElement("span", { style: pixelFont(10, color) }, name), /* @__PURE__ */ React.createElement("span", { style: textFont(17, C.boneDim) }, WEEK_KINDS[week.kind].name.toLowerCase(), " week \xB7 ", week.n + 1, " of ", total, " \u25B6")),
+    /* @__PURE__ */ React.createElement(YearRange, { program, goals: data.goals, look: climberLook(data.profile), picked: week.part, height: 36 })
+  ), /* @__PURE__ */ React.createElement(WeekStrip, { slots, sunday: week.sunday, picked, onPick }), slots.some((s) => s.isOff) && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), marginTop: 10 } }, "Skipped:", " ", slots.filter((s) => s.isOff).map((s) => /* @__PURE__ */ React.createElement(
     "button",
     {
       key: s.key,
