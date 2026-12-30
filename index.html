@@ -5281,6 +5281,7 @@ const XPBar = ({ pct, color, segments = 20 }) => {
     }
   )));
 };
+const textOn = (color) => hexColor(color).reduce((a, b) => a + b) < 1 ? C.bone : C.bgDeep;
 const Btn = ({ children, onClick, color = C.magenta, small, disabled, full }) => /* @__PURE__ */ React.createElement(
   "button",
   {
@@ -5293,7 +5294,7 @@ const Btn = ({ children, onClick, color = C.magenta, small, disabled, full }) =>
       lineHeight: 1.6,
       padding: small ? "8px 10px" : "12px 14px",
       background: disabled ? C.panelHi : color,
-      color: disabled ? C.boneDim : C.bgDeep,
+      color: disabled ? C.boneDim : textOn(color),
       border: "none",
       borderTop: `3px solid rgba(255,255,255,0.35)`,
       borderLeft: `3px solid rgba(255,255,255,0.35)`,
@@ -5340,6 +5341,17 @@ const inputStyle = {
   fontSize: 20,
   outline: "none"
 };
+const DateInput = ({ value, onChange, ...rest }) => /* @__PURE__ */ React.createElement("div", { style: { ...inputStyle, padding: "0 8px", overflow: "hidden" } }, /* @__PURE__ */ React.createElement(
+  "input",
+  {
+    ...{ ...rest, type: "date", value },
+    onChange: (e) => onChange(e.target.value),
+    style: {
+      ...{ ...inputStyle, display: "block", minWidth: 0, height: 41, margin: 0, padding: 0, border: "none" },
+      ...{ appearance: "none", WebkitAppearance: "none", colorScheme: "dark" }
+    }
+  }
+));
 const PAGE_NAMES = {
   profile: "PROFILE",
   stats: "STATS",
@@ -5622,6 +5634,8 @@ function Shell({ children }) {
             transparent 1px, transparent 3px);
         }
         input, select, textarea { border-radius: 0 !important; }
+        ::-webkit-date-and-time-value { text-align: left; margin: 0; }
+        input[type="range"] { margin: 0; }
         @media (max-height: 720px) { .cq-logo { display: none; } } /* it would cover the climber's face */
         .cq-rays { animation: cqspin 14s linear infinite; }
         @keyframes cqspin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
@@ -19192,16 +19206,7 @@ function GymWallScreen({ wall: given, open: givenOpen, past: past2, data, persis
       }
     )))));
   if (view === "about")
-    return /* @__PURE__ */ React.createElement(FullScreen, { title: "ABOUT THIS WALL", buttons: close }, /* @__PURE__ */ React.createElement(Sheet, null, error && /* @__PURE__ */ React.createElement(Note, { color: C.red }, error), /* @__PURE__ */ React.createElement(Field, { label: "NAME" }, /* @__PURE__ */ React.createElement("input", { "aria-label": "Name", value: name, maxLength: 30, onChange: (e) => setName(e.target.value), style: inputStyle })), !past2 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(WallMeasures, { width, angle, onWidth: setWidth, onAngle: setAngle }), /* @__PURE__ */ React.createElement(Note, null, "A new width or angle builds the wall again."), /* @__PURE__ */ React.createElement(Field, { label: "WHEN DOES THE GYM CHANGE THE HOLDS?" }, /* @__PURE__ */ React.createElement(
-      "input",
-      {
-        type: "date",
-        "aria-label": "Next reset",
-        value: reset,
-        onChange: (e) => setReset(e.target.value),
-        style: { ...inputStyle, colorScheme: "dark" }
-      }
-    ))), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8, marginBottom: 40 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => (setError(""), setView("wall")), color: C.boneDim }, "Back"), /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: rename, color: C.green, full: true, disabled: !open }, "Save"))), !past2 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Note, null, "All new holds? Scan the wall again. This season is kept, with its boulders and circuits."), /* @__PURE__ */ React.createElement(Btn, { onClick: () => onNewSeason(wall), color: C.cyan, small: true }, "Start a new season"), /* @__PURE__ */ React.createElement("div", { style: { height: 40 } })), /* @__PURE__ */ React.createElement(Btn, { onClick: erase, color: C.red, small: true }, !sure ? `Delete this ${past2 ? "season" : "wall"}` : bouldersOf(wall).length ? "Tap again: its climbs go too" : "Tap again to delete it")));
+    return /* @__PURE__ */ React.createElement(FullScreen, { title: "ABOUT THIS WALL", buttons: close }, /* @__PURE__ */ React.createElement(Sheet, null, error && /* @__PURE__ */ React.createElement(Note, { color: C.red }, error), /* @__PURE__ */ React.createElement(Field, { label: "NAME" }, /* @__PURE__ */ React.createElement("input", { "aria-label": "Name", value: name, maxLength: 30, onChange: (e) => setName(e.target.value), style: inputStyle })), !past2 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(WallMeasures, { width, angle, onWidth: setWidth, onAngle: setAngle }), /* @__PURE__ */ React.createElement(Note, null, "A new width or angle builds the wall again."), /* @__PURE__ */ React.createElement(Field, { label: "WHEN DOES THE GYM CHANGE THE HOLDS?" }, /* @__PURE__ */ React.createElement(DateInput, { "aria-label": "Next reset", value: reset, onChange: setReset }))), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8, marginBottom: 40 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => (setError(""), setView("wall")), color: C.boneDim }, "Back"), /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: rename, color: C.green, full: true, disabled: !open }, "Save"))), !past2 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Note, null, "All new holds? Scan the wall again. This season is kept, with its boulders and circuits."), /* @__PURE__ */ React.createElement(Btn, { onClick: () => onNewSeason(wall), color: C.cyan, small: true }, "Start a new season"), /* @__PURE__ */ React.createElement("div", { style: { height: 40 } })), /* @__PURE__ */ React.createElement(Btn, { onClick: erase, color: C.red, small: true }, !sure ? `Delete this ${past2 ? "season" : "wall"}` : bouldersOf(wall).length ? "Tap again: its climbs go too" : "Tap again to delete it")));
   const look = { asPhoto, picture, canvases: open?.canvases };
   const lookButton = /* @__PURE__ */ React.createElement(Btn, { key: "look", onClick: () => setAsPhoto(!asPhoto), color: C.cyan, small: true }, asPhoto ? "3D" : "Photo");
   if (view in CLIMB_KINDS)
@@ -23135,15 +23140,7 @@ function EntryForm({ scale, onSave, onCancel }) {
       onClick: () => setHand(h)
     },
     h === "R" ? "RIGHT" : "LEFT"
-  )))), /* @__PURE__ */ React.createElement(Field, { label: "DATE" }, /* @__PURE__ */ React.createElement(
-    "input",
-    {
-      type: "date",
-      style: inputStyle,
-      value: date,
-      onChange: (e) => setDate(e.target.value)
-    }
-  )), /* @__PURE__ */ React.createElement(Field, { label: "NOTE (readiness, conditions...)" }, /* @__PURE__ */ React.createElement(
+  )))), /* @__PURE__ */ React.createElement(Field, { label: "DATE" }, /* @__PURE__ */ React.createElement(DateInput, { "aria-label": "Date", value: date, onChange: setDate })), /* @__PURE__ */ React.createElement(Field, { label: "NOTE (readiness, conditions...)" }, /* @__PURE__ */ React.createElement(
     "input",
     {
       style: inputStyle,
@@ -23977,15 +23974,7 @@ function LogTab({ data, persist, onGym }) {
         onClick: () => setForm({ ...form, type: t })
       },
       t
-    )))), /* @__PURE__ */ React.createElement(Field, { label: "DATE" }, /* @__PURE__ */ React.createElement(
-      "input",
-      {
-        type: "date",
-        style: inputStyle,
-        value: form.date,
-        onChange: (e) => setForm({ ...form, date: e.target.value })
-      }
-    )), !isRest && /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 } }, (isGym ? [
+    )))), /* @__PURE__ */ React.createElement(Field, { label: "DATE" }, /* @__PURE__ */ React.createElement(DateInput, { "aria-label": "Date", value: form.date, onChange: (date) => setForm({ ...form, date }) })), !isRest && /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 } }, (isGym ? [
       ["minutes", "MINUTES"],
       ["sent", "CLIMBS SENT"]
     ] : [
