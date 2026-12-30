@@ -1,13 +1,4 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import {
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-} from "recharts";
 
 /* ------------------------------------------------------------------ */
 /*  CRIMP QUEST — pixel-RPG training tracker                           */
@@ -5173,6 +5164,7 @@ const seed = () => ({
   workouts: [], // the climber's own sessions, and changed starters
   hiddenWorkouts: [], // ids of starters that were thrown out
   program: null, // the long plan (see THE PROGRAM)
+  goals: [], // what the climber is working towards (see GOALS)
   loot: defaultLoot(), // opened chest items: [{ id, rarity, slot, date, itemId?, name?, image?, color? }]
   wallHolds: [], // placed holds: [{ id, lootItemId, x, y }] — x/y are 0-1 fractions of the wall image
   customItems: [], // user-added catalog items: [{ id, slot, rarity, name, image, w, h }]
@@ -5533,14 +5525,13 @@ const DateInput = ({ value, onChange, ...rest }) => (
 
 const PAGE_NAMES = {
   profile: "PROFILE",
-  stats: "STATS",
+  progress: "PROGRESS",
   climbs: "MY CLIMBS",
   wall: "WALL",
   shop: "SHOP",
   log: "LOG",
   gym: "TRAIN",
   quests: "QUESTS",
-  charts: "CHARTS",
   items: "SETTINGS",
 };
 
@@ -5802,8 +5793,8 @@ export default function CrimpQuest() {
       <PageBar title={PAGE_NAMES[page]} coins={data.coins ?? 50} err={err} solid={page === "wall"} onBack={back} />
       {page === "items" && <ItemsPage data={data} persist={persist} />}
       {page === "profile" && <ProfileTab data={data} bw={bw} persist={persist} />}
-      {page === "stats" && (
-        <StatsTab data={data} bw={bw} persist={persist} rank={level}>
+      {page === "progress" && (
+        <ProgressPage data={data} bw={bw} persist={persist} rank={level}>
           <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.gold}>
             <div
               style={{
@@ -5887,7 +5878,7 @@ export default function CrimpQuest() {
               From logging sessions, hitting new ranks, and training consistency — separate from Rank Level.
             </div>
           </Panel>
-        </StatsTab>
+        </ProgressPage>
       )}
       {page === "climbs" && <ClimbsTab data={data} persist={persist} />}
       {page === "wall" && <WallTab data={data} persist={persist} trainingLevel={trainingLevel} />}
@@ -5895,7 +5886,6 @@ export default function CrimpQuest() {
       {page === "log" && <LogTab data={data} persist={persist} />}
       {page === "gym" && <TrainTab data={data} bw={bw} persist={persist} onDone={back} />}
       {page === "quests" && <QuestsTab data={data} bw={bw} persist={persist} onChest={() => switchPage("profile")} />}
-      {page === "charts" && <ChartsPage data={data} bw={bw} />}
       {over}
     </Shell>
   );
@@ -6051,7 +6041,7 @@ const IRIS_CELL = 9; // px
 const IRIS_CLOSE_MS = 210;
 const IRIS_OPEN_MS = 380;
 const IRIS_PATIENCE_MS = 2500;
-const PAGE_ICONS = { quests: "boss", gym: "power", items: "body", profile: "movement" };
+const PAGE_ICONS = { progress: "charts", quests: "boss", gym: "power", items: "body", profile: "movement" };
 function Iris({ control }) {
   const canvasRef = useRef(null);
   const finger = useRef(null);
@@ -25040,11 +25030,10 @@ function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) 
               </button>
             ))}
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 5 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 5 }}>
             <MenuButton name="wall" label="WALL" color={C.cyan} badge={holdsWaiting} onClick={() => onGo("wall")} />
             <MenuButton name="shop" label="SHOP" color={C.gold} onClick={() => onGo("shop")} />
-            <MenuButton name="stats" label="STATS" color={C.gold} onClick={() => onGo("stats")} />
-            <MenuButton name="charts" label="CHART" color={C.green} onClick={() => onGo("charts")} />
+            <MenuButton name="charts" label="PROGRESS" color={C.green} onClick={() => onGo("progress")} />
           </div>
         </div>
       </div>
@@ -26138,7 +26127,7 @@ const BLOCK_KINDS = {
   climb: { label: "Climbing", icon: "movement", color: C.cyan, text: "Minutes on the wall, with your climbs counted" },
   exercise: { label: "Exercise", icon: "power", color: C.magenta, text: "Hangs, pull-ups, pinch block, wrist curls and more" },
   stretch: { label: "Stretch", icon: "stretch", color: C.violet, text: "Your climber shows you how" },
-  test: { label: "Test", icon: "stats", color: C.gold, text: "A benchmark, saved in your stats" },
+  test: { label: "Test", icon: "stats", color: C.gold, text: "A benchmark, saved with your progress" },
   free: { label: "Anything else", icon: "timer", color: C.green, text: "A clock and your own notes" },
 };
 const newBlock = (kind) => ({
@@ -26179,7 +26168,7 @@ const IconRow = ({ icon, color, title, note, onClick }) => (
   </button>
 );
 /* Every exercise there is. */
-function ExercisePicker({ data, onPick, onClose }) {
+function ExercisePicker({ data, noOwn, onPick, onClose }) {
   return (
     <FullScreen
       title="PICK AN EXERCISE"
@@ -26191,32 +26180,34 @@ function ExercisePicker({ data, onPick, onClose }) {
       }
     >
       <Sheet>
-        {Object.entries(EXERCISE_GROUPS).map(([group, { label, color, icon }]) => (
-          <div key={group} style={{ marginBottom: 14 }}>
-            <div style={{ ...pixelFont(8, color), margin: "8px 0" }}>{label}</div>
-            {Object.entries(EXERCISES)
-              .filter(([, e]) => e.group === group)
-              .map(([key, e]) => {
-                const block = newExercise(key);
-                const last = key !== "own" && lastWork(data, block);
-                return (
-                  <IconRow
-                    key={key}
-                    {...{ icon, color }}
-                    title={e.name}
-                    note={
-                      key === "own"
-                        ? "Name it, and count reps or seconds"
-                        : last
-                          ? `Last time: ${setsWords(last)}`
-                          : blockWords(block)
-                    }
-                    onClick={() => onPick(block)}
-                  />
-                );
-              })}
-          </div>
-        ))}
+        {Object.entries(EXERCISE_GROUPS)
+          .filter(([group]) => !noOwn || group !== "own")
+          .map(([group, { label, color, icon }]) => (
+            <div key={group} style={{ marginBottom: 14 }}>
+              <div style={{ ...pixelFont(8, color), margin: "8px 0" }}>{label}</div>
+              {Object.entries(EXERCISES)
+                .filter(([, e]) => e.group === group)
+                .map(([key, e]) => {
+                  const block = newExercise(key);
+                  const last = key !== "own" && lastWork(data, block);
+                  return (
+                    <IconRow
+                      key={key}
+                      {...{ icon, color }}
+                      title={e.name}
+                      note={
+                        key === "own"
+                          ? "Name it, and count reps or seconds"
+                          : last
+                            ? `Last time: ${setsWords(last)}`
+                            : blockWords(block)
+                      }
+                      onClick={() => onPick(block)}
+                    />
+                  );
+                })}
+            </div>
+          ))}
       </Sheet>
     </FullScreen>
   );
@@ -27226,6 +27217,7 @@ function ProgramScreen({ data, persist, onClose }) {
           const to = addDays(sundayOfWeek(program, (part + 1) * PART_WEEKS - 1), 6);
           const isOpenPart = open === part;
           const isOver = isPast(part);
+          const due = (data.goals || []).filter((g) => g.by >= from && g.by <= to);
           const plan = weekPlan(program, key);
           const setPlan = (next) => change({ weeks: { ...program.weeks, [key]: { ...plan, ...next } } });
           const list = days.map((_, i) => plan.week[i % plan.week.length]);
@@ -27268,6 +27260,11 @@ function ProgramScreen({ data, persist, onClose }) {
                   <span style={{ ...textFont(16, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 3 }}>
                     {dayMonth(from).toLowerCase()} to {dayMonth(to).toLowerCase()}
                   </span>
+                  {due.map((g) => (
+                    <span key={g.id} style={{ ...textFont(16, C.gold), display: "block", lineHeight: 1.1, marginTop: 3 }}>
+                      goal on {dayMonth(g.by).toLowerCase()}: {goalTitle(g)}
+                    </span>
+                  ))}
                 </span>
                 <span style={pixelFont(8, isOver ? C.boneDim : C.gold)}>{part === partNow ? "NOW" : isOver ? "DONE" : ""}</span>
               </button>
@@ -28148,9 +28145,9 @@ function SessionEnd({ data, session, persist, onDone, onBack }) {
   const [bests] = useState(() => newGymBests(climbs, data.entries, date));
   const [heaviest] = useState(() => newHeaviest(work, data));
   const hasClimbs = climbs.length > 0 || session.blocks.some((b) => b.kind === "climb");
-  const save = () => {
+  const done = () => {
     const { plan, name, isHard, readiness, easy } = session;
-    const done = {
+    return {
       ...{
         id: uid(),
         date,
@@ -28167,9 +28164,18 @@ function SessionEnd({ data, session, persist, onDone, onBack }) {
       ...(work.length && { work }),
       ...{ readiness, note },
     };
+  };
+  const [goals] = useState(() =>
+    goalNews(
+      { ...data, entries: data.entries.filter((e) => e.sessionStart !== session.startedAt) },
+      { ...data, sessions: [done(), ...data.sessions], entries: [...data.entries, ...bests] }
+    )
+  );
+  const save = () => {
+    const session = done();
     persist((prev) =>
       prev.gymSession
-        ? { ...prev, gymSession: null, sessions: [done, ...prev.sessions], entries: [...prev.entries, ...bests] }
+        ? { ...prev, gymSession: null, sessions: [session, ...prev.sessions], entries: [...prev.entries, ...bests] }
         : prev
     );
     playJingle(LEVEL_UP_JINGLE);
@@ -28196,7 +28202,8 @@ function SessionEnd({ data, session, persist, onDone, onBack }) {
         ]
       : []),
   ];
-  const news = [...bests.map((e) => [SCALES[e.scale].name, SCALES[e.scale].fmt(SCALES[e.scale].metric(e))]), ...heaviest];
+  const records = [...bests.map((e) => [SCALES[e.scale].name, SCALES[e.scale].fmt(SCALES[e.scale].metric(e))]), ...heaviest];
+  const news = [...goals, ...records.map(([what, value]) => [`NEW ${what}`, value])];
   return (
     <Page {...hall}>
       <Panel style={{ padding: 14 }} accent={color}>
@@ -28223,7 +28230,7 @@ function SessionEnd({ data, session, persist, onDone, onBack }) {
               ...pixelFont(9, C.bgDeep),
             }}
           >
-            <span>NEW {what}</span>
+            <span>{what}</span>
             <span style={{ textAlign: "right" }}>{value}</span>
           </div>
         ))}
@@ -28755,7 +28762,1151 @@ function ProfileTab({ data, bw, persist }) {
   );
 }
 
-/* --------------------------- STATS -------------------------------- */
+/* ------------------------------ GOALS ------------------------------- */
+/* `data.goals` has what the climber set out to do: { id, kind, name, made, by, start, log, cheered } and, for each kind:
+     climb     { on, how, grade, count }: `on` is "any" or one of BOARDS, `how` "send" or "flash"
+     exercise  { ex, edge, hand, measure, kg, n }: `measure` is what should go up, "kg" or "n" (seconds, reps or hangs), and
+               the other one is what a set needs at least to count. `hand` is "both", "L", "R", or none for two-handed ones
+     test      { scale, hand, target }
+     own       { name, unit, target }: numbers typed in by hand
+   `made` is the day it was set and `by` the day it's for, if there is one. Where it started comes from the log, unless it was
+   typed in as `start`. `log` has the results added by hand: [{ id, date, v, h }]. Everything else comes from sessions and
+   benchmarks, so nothing has to be entered twice. */
+const GOAL_KINDS = {
+  climb: { label: "A climb", icon: "climbs", color: C.cyan, text: "A grade, on a board or anywhere, once or many times" },
+  exercise: { label: "An exercise", icon: "power", color: C.magenta, text: "A weight, reps or seconds on any exercise" },
+  test: { label: "A test", icon: "stats", color: C.gold, text: "One of the benchmarks, like repeaters or the longest dyno" },
+  own: { label: "Your own", icon: "log", color: C.green, text: "Anything with a number. You type it in" },
+};
+const LOOK_BACK = 90; // days: an older best doesn't say where you are now
+const LONG_AGO = 42; // days without a result
+const FOR_A_RATE = 21; // days before it says when you'll be there
+
+const goalEx = (goal) => exerciseOf(goal);
+const isRepeaterGoal = ({ ex }) => EXERCISES[ex].reps > 1;
+/* Benchmarks in percent of bodyweight are easier to think about in kilos. */
+const TEST_KG = {
+  twoArm: { load: "added", of: (e) => e.added, field: (kg) => ({ added: kg }) },
+  oneArm: { load: "added", of: (e) => -e.assist, field: (kg) => ({ assist: -kg }) },
+  pinch: { load: "lifted", of: (e) => e.load, field: (kg) => ({ load: kg }) },
+};
+const tidy = (v) => Math.round(v * 100) / 100;
+const countWords = (unit) => (v) => `${tidy(v)} ${tidy(v) === 1 ? unit.replace(/s$/, "") : unit}`;
+/* What a goal counts: how to say it, its smallest step, and the kind of field to type it into. */
+const goalMeter = (goal) => {
+  const inKg = (load, step) => ({ load, step, say: (v) => kgWords(load, v) || "0 kg", gap: tidyKg });
+  const inGrades = { isGrade: true, step: 1, say: (v) => `V${v}` };
+  if (goal.kind === "climb") return goal.count > 1 ? { step: 1, say: countWords("tops"), gap: countWords("tops") } : inGrades;
+  if (goal.kind === "exercise") {
+    const def = goalEx(goal);
+    if (goal.measure === "kg") return inKg(def.load, def.step || 1);
+    const say = isRepeaterGoal(goal) ? countWords("hangs") : def.unit === "s" ? (v) => `${tidy(v)} s` : countWords("reps");
+    return { step: 1, say, gap: say };
+  }
+  if (goal.kind === "test") {
+    const scale = SCALES[goal.scale];
+    if (TEST_KG[scale.key]) return inKg(TEST_KG[scale.key].load, 1);
+    if (scale.isGrade) return inGrades;
+    const say = scale.unit === "cm" ? (v) => `${tidy(v)} cm` : countWords(scale.unit);
+    return { step: 1, say, gap: say };
+  }
+  const say = (v) => `${tidy(v)}${goal.unit ? ` ${goal.unit}` : ""}`;
+  return { step: 0, say, gap: say };
+};
+const goalAim = (goal) =>
+  goal.kind === "climb"
+    ? goal.count > 1
+      ? goal.count
+      : goal.grade
+    : goal.kind === "exercise"
+      ? goal[goal.measure]
+      : goal.target;
+const HAND_WORDS = { L: "LEFT", R: "RIGHT" };
+const goalTitle = (goal) => {
+  if (goal.name) return goal.name;
+  const hand = HAND_WORDS[goal.hand] ? `, ${HAND_WORDS[goal.hand]}` : "";
+  if (goal.kind === "climb") {
+    const where = BOARDS[goal.on] ? ` ON ${goal.on === "kilter" ? "KILTER" : "A BOARD"}` : "";
+    return `${goal.count > 1 ? `${goal.count} × ` : ""}V${goal.grade}${goal.how === "flash" ? " FLASH" : ""}${where}`;
+  }
+  if (goal.kind === "exercise") return `${goalEx(goal).name}${goal.edge ? ` ${goal.edge} MM` : ""}${hand}`;
+  return goal.kind === "test" ? `${SCALES[goal.scale].name}${hand}` : "MY GOAL";
+};
+/* What a result needs to count, in words. */
+const goalRule = (goal) => {
+  if (goal.kind === "climb")
+    return `${goal.how === "flash" ? "On the first try" : "In any number of tries"}${BOARDS[goal.on] ? `, in a session on ${goal.on === "kilter" ? "the Kilter board" : "another board"}` : ""}.`;
+  if (goal.kind === "test") return SCALES[goal.scale].sub[0].toUpperCase() + SCALES[goal.scale].sub.slice(1) + ".";
+  if (goal.kind === "own") return "You type in the results.";
+  const def = goalEx(goal);
+  const count = isRepeaterGoal(goal) ? countWords("hangs") : def.unit === "s" ? (v) => `${v} s` : countWords("reps");
+  const rule =
+    goal.measure === "kg"
+      ? `Sets of ${count(goal.n)} or more`
+      : def.load && goal.kg
+        ? `Sets with ${kgWords(def.load, goal.kg)} or harder`
+        : def.load === "added"
+          ? "Sets at bodyweight or harder"
+          : "Your best set";
+  const edge = !goal.edge ? "" : def.type === "PINCH BLOCK" ? `, ${goal.edge} mm wide` : `, on ${goal.edge} mm or less`;
+  return `${rule}${edge}${goal.hand === "both" ? ". Your weaker hand counts" : ""}.`;
+};
+
+/* Every result that counts for a goal, oldest first: [{ date, v, h, id }]. Only those added by hand have an `id`. */
+const goalResults = (data, goal) => {
+  const found = [...(goal.log || [])];
+  if (goal.kind === "climb") {
+    const isIt = (c) => (goal.how === "flash" ? c.r === "flash" : isTop(c)) && (!BOARDS[goal.on] || c.on === goal.on);
+    const isMany = goal.count > 1;
+    data.sessions.forEach(({ date, climbs = [] }) => {
+      const tops = climbs.filter((c) => isIt(c) && (!isMany || c.g >= goal.grade));
+      if (tops.length) found.push({ date, v: isMany ? tops.length : Math.max(...tops.map((c) => c.g)) });
+    });
+    // Records typed in by hand don't say where they were climbed.
+    if (!isMany && !BOARDS[goal.on])
+      data.entries.forEach((e) => e.scale === goal.how && found.push({ date: e.date, v: e.grade }));
+  }
+  if (goal.kind === "exercise") {
+    const { load, isHang, type } = goalEx(goal);
+    const fits = (edge) => !goal.edge || (type === "PINCH BLOCK" ? edge === goal.edge : edge <= goal.edge);
+    data.sessions.forEach(({ date, work = [] }) =>
+      work
+        .filter((w) => w.ex === goal.ex && fits(w.edge) && (!isRepeaterGoal(goal) || w.hold >= EXERCISES[goal.ex].n))
+        .forEach((w) =>
+          w.sets.forEach(({ n, kg = 0, h }) => {
+            if (goal.measure === "kg" ? n >= goal.n && (kg || load !== "lifted") : !load || kg >= (goal.kg || 0))
+              found.push({ date, v: goal.measure === "kg" ? kg : n, h });
+          })
+        )
+    );
+  }
+  if (goal.kind === "test") {
+    const kg = TEST_KG[goal.scale];
+    data.entries.forEach(
+      (e) => e.scale === goal.scale && found.push({ date: e.date, v: kg ? kg.of(e) : SCALES[goal.scale].metric(e, 1), h: e.hand })
+    );
+  }
+  return found
+    .filter((r) => !HAND_WORDS[goal.hand] || !HAND_WORDS[r.h] || r.h === goal.hand)
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+};
+
+/* Where a goal stands today:
+     { aim, start, startDate, now, points: [{ date, v }], share, expected, status, doneOn, lastOn, eta, left }
+   `points` is the best so far on every day with a result, and `share` how much of the way is done. The plan is a straight line
+   from the start to the goal: `expected` is where it is today. */
+const goalState = (data, goal) => {
+  const now = today();
+  const aim = goalAim(goal);
+  const { step } = goalMeter(goal);
+  const isMany = goal.kind === "climb" && goal.count > 1;
+  const isOwn = goal.kind === "own";
+  const all = goalResults(data, goal).filter((r) => r.date <= now);
+  const sign = isOwn && goal.start != null && aim < goal.start ? -1 : 1;
+  const best = (a, b) => (a == null ? b : b == null ? a : isOwn ? b : isMany ? a + b : Math.max(a, b));
+  const isBoth = goal.hand === "both";
+  // The best of each hand so far. With both, the weaker one is what counts.
+  let hands = { L: null, R: null };
+  const add = ({ v, h }) => {
+    if (isBoth && HAND_WORDS[h]) hands = { ...hands, [h]: best(hands[h], v) };
+    else hands = { L: best(hands.L, v), R: best(hands.R, v) };
+  };
+  const value = () => (hands.L == null || hands.R == null ? null : Math.min(hands.L, hands.R));
+  const before = all.filter((r) => r.date < goal.made);
+  if (isMany) add({ v: 0 });
+  else if (goal.start != null) add({ v: goal.start });
+  else {
+    const recent = before.filter((r) => daysBetween(r.date, goal.made) <= LOOK_BACK);
+    const lastDay = before.length && before.at(-1).date;
+    (recent.length ? recent : before.filter((r) => r.date === lastDay)).forEach(add);
+  }
+  let start = value();
+  let startDate = goal.made;
+  const points = start == null ? [] : [{ date: startDate, v: start }];
+  const after = all.filter((r) => r.date >= goal.made);
+  [...new Set(after.map((r) => r.date))].forEach((date) => {
+    after.filter((r) => r.date === date).forEach(add);
+    const v = value();
+    if (v == null) return;
+    if (start == null) [start, startDate] = [v, date];
+    if (points.at(-1)?.date === date) points[points.length - 1] = { date, v };
+    else points.push({ date, v });
+  });
+  const lastOn = all.at(-1)?.date;
+  if (start == null) return { aim, status: "new", points, share: 0, lastOn, hands };
+  const reached = (v) => (v - aim) * sign >= 0;
+  const at = points.at(-1).v;
+  const doneOn = points.find((p) => reached(p.v))?.date;
+  const range = Math.abs(aim - start);
+  const share = doneOn || !range ? 1 : clamp(((at - start) * sign) / range, 0, 1);
+  const state = { aim, start, startDate, now: at, points, share, doneOn, lastOn, hands, left: Math.max(0, (aim - at) * sign) };
+  if (doneOn) return { ...state, status: "done" };
+  const days = daysBetween(startDate, now);
+  const gained = (at - start) * sign;
+  const more = (state.left / gained) * days;
+  if (days >= FOR_A_RATE && gained > 0 && more < 5 * 365) state.eta = addDays(now, Math.round(more));
+  if (!goal.by) return { ...state, status: "open" };
+  if (goal.by < now) return { ...state, status: "late" };
+  const planned = daysBetween(startDate, goal.by);
+  const expected = start + (aim - start) * (planned ? Math.min(1, days / planned) : 1);
+  const off = (at - expected) * sign;
+  // Strength comes in steps, so a plan that's less than one ahead is still kept.
+  const slack = Math.max(step * 0.999, range * 0.1);
+  return {
+    ...state,
+    expected,
+    daysLeft: daysBetween(now, goal.by),
+    status: off < -slack ? "behind" : off > slack ? "ahead" : "on",
+  };
+};
+const GOAL_STATUS = {
+  new: { label: "NOT STARTED", color: C.boneDim },
+  open: { label: "GOING", color: C.cyan },
+  on: { label: "ON PACE", color: C.green },
+  ahead: { label: "AHEAD", color: C.cyan },
+  behind: { label: "BEHIND", color: C.gold },
+  late: { label: "DATE PASSED", color: C.gold },
+  done: { label: "REACHED", color: C.gold },
+};
+const fullDate = (date) => `${dayMonth(date).toLowerCase()} ${date.slice(0, 4)}`;
+const agoWords = (date) => {
+  const days = daysBetween(date, today());
+  return days < 14 ? inDays(date) : days < 60 ? `${Math.round(days / 7)} weeks ago` : `${Math.round(days / 30.4)} months ago`;
+};
+/* What it takes from here, a month. */
+const paceNeeded = (goal, { left, daysLeft }) => {
+  const months = Math.max(daysLeft / 30.4, 0.25);
+  const { isGrade, gap } = goalMeter(goal);
+  if (daysLeft < 30) return `${isGrade ? gradesTo(left) : gap(left)} in ${plural(daysLeft, "day")}`;
+  if (!isGrade) return `${gap(Math.round((left / months) * 10) / 10)} a month`;
+  const each = months / left;
+  return each >= 1.5
+    ? `one grade every ${Math.round(each)} months`
+    : `about ${gradesTo(Math.max(1, Math.round(1 / each)))} a month`;
+};
+const goalLine = (goal, state) => {
+  const { status, doneOn, eta, lastOn } = state;
+  if (status === "new")
+    return {
+      climb: "Starts with your next climb that counts.",
+      exercise: `Do ${goal.ex ? goalEx(goal).name.toLowerCase() : "it"} in a session, or add a result here.`,
+      test: "Do the test once to see where you start.",
+      own: "Add your first result.",
+    }[goal.kind];
+  if (status === "done") return `Done on ${fullDate(doneOn)}.`;
+  if (status === "late") return "The date has passed. Give it more time, or let it go.";
+  if (lastOn && daysBetween(lastOn, today()) > LONG_AGO) return `Your last result was ${agoWords(lastOn)}. Time for another try.`;
+  if (status === "behind") return `From here it takes ${paceNeeded(goal, state)}.`;
+  if (eta && !(goal.by && eta > goal.by))
+    return `At this rate you're there around ${MONTH_ABBR[Number(eta.slice(5, 7)) - 1].toLowerCase()} ${eta.slice(0, 4)}.`;
+  return status === "open" ? "" : `It takes ${paceNeeded(goal, state)}.`;
+};
+/* The goals that a session brings forward: [title, what changed]. */
+const goalNews = (data, after) =>
+  (data.goals || []).flatMap((goal) => {
+    const [a, b] = [goalState(data, goal), goalState(after, goal)];
+    const { say } = goalMeter(goal);
+    if (a.status === "done" || b.now == null) return [];
+    if (b.status === "done") return [["GOAL REACHED", goalTitle(goal)]];
+    return a.now != null && b.now > a.now
+      ? [[`GOAL: ${goalTitle(goal)}`, `${say(b.now)}, ${Math.round(100 * b.share)}% there`]]
+      : [];
+  });
+
+/* ---- making one ---- */
+const monthsFrom = (date, n) => {
+  const [y, m, d] = date.split("-").map(Number);
+  const last = new Date(y, m - 1 + n + 1, 0).getDate();
+  return localDateStr(new Date(y, m - 1 + n, Math.min(d, last)));
+};
+/* A field for whatever a goal counts. */
+const GoalValue = ({ goal, label, value, onChange }) => {
+  const { isGrade, load } = goalMeter(goal);
+  if (isGrade)
+    return (
+      <Field label={label}>
+        <GradeStepper grade={value} onChange={onChange} />
+      </Field>
+    );
+  if (!load) return <Num label={label} value={value} least={goal.kind === "own" ? -9999 : 0} most={9999} onChange={onChange} />;
+  return (
+    <>
+      <div style={{ ...pixelFont(8, C.bone), margin: "6px 0 8px" }}>{label}</div>
+      <KgField key={load} load={load} kg={value} onChange={onChange} />
+    </>
+  );
+};
+const HandChips = ({ value, onPick, withBoth }) => (
+  <Chips
+    label={withBoth ? "WHICH HAND" : "HAND"}
+    options={[...(withBoth ? [["both", "Both"]] : []), ["L", "Left"], ["R", "Right"]]}
+    value={value}
+    onPick={onPick}
+  />
+);
+const newGoal = (data, kind, ex) => {
+  const goal = { id: uid(), kind, made: today() };
+  if (kind === "climb") {
+    const hardest = goalState(data, { ...goal, on: "any", how: "send", grade: 0, count: 1 }).now ?? 0;
+    return { ...goal, on: "any", how: "send", grade: Math.min(HARDEST_GRADE, hardest + 1), count: 1 };
+  }
+  if (kind === "exercise") {
+    const def = EXERCISES[ex];
+    const measure = def.load && def.grow !== "n" ? "kg" : "n";
+    const first = {
+      ...goal,
+      ex,
+      ...(def.edge && { edge: def.edge }),
+      ...(def.sides && { hand: "both" }),
+      measure,
+      kg: 0,
+      n: def.reps || def.n,
+    };
+    // A step up from what's in the log.
+    const best = goalState(data, first).now;
+    return best == null ? first : { ...first, [measure]: best + (measure === "kg" ? def.step || 1 : 1) };
+  }
+  if (kind === "test") return { ...goal, scale: "repeaters", target: 0 };
+  return { ...goal, name: "", unit: "", start: 0, target: 0 };
+};
+const goalProblem = (goal) => {
+  if (goal.kind === "own" && !goal.name.trim()) return "Give it a name.";
+  if (goal.kind === "own" && goal.target === goal.start) return "The goal is the same as where you are now.";
+  const { load } = goalMeter(goal);
+  if (goal.kind !== "own" && !goalMeter(goal).isGrade && load !== "added" && !(goalAim(goal) > 0))
+    return "Pick a number to aim for.";
+  return "";
+};
+
+function GoalEditor({ data, goal: given, isNew, onSave, onDelete, onClose }) {
+  const [goal, setGoal] = useState(given);
+  const [isPicking, setIsPicking] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const set = (next) => setGoal((prev) => ({ ...prev, ...next }));
+  const now = today();
+  if (!goal || isPicking) {
+    const back = () => (goal ? setIsPicking(false) : isPicking ? setIsPicking(false) : onClose());
+    if (isPicking)
+      return (
+        <ExercisePicker
+          data={data}
+          noOwn
+          onPick={({ ex }) => {
+            setGoal((prev) => ({ ...newGoal(data, "exercise", ex), ...(prev && { id: prev.id, made: prev.made, by: prev.by }) }));
+            setIsPicking(false);
+          }}
+          onClose={back}
+        />
+      );
+    return (
+      <FullScreen
+        title="NEW GOAL"
+        color={C.gold}
+        buttons={
+          <Btn onClick={back} color={C.boneDim} small>
+            Back
+          </Btn>
+        }
+      >
+        <Sheet>
+          <Note>What do you want to get better at?</Note>
+          {Object.entries(GOAL_KINDS).map(([kind, { label, icon, color, text }]) => (
+            <IconRow
+              key={kind}
+              {...{ icon, color }}
+              title={label.toUpperCase()}
+              note={text}
+              onClick={() => (kind === "exercise" ? setIsPicking(true) : setGoal(newGoal(data, kind)))}
+            />
+          ))}
+        </Sheet>
+      </FullScreen>
+    );
+  }
+  const { kind } = goal;
+  const { color } = GOAL_KINDS[kind];
+  const meter = goalMeter(goal);
+  const isOwn = kind === "own";
+  const isMany = kind === "climb" && goal.count > 1;
+  const auto = goalState(data, { ...goal, start: undefined });
+  const state = goalState(data, goal);
+  const problem = goalProblem(goal) || (goal.by && goal.by <= now && isNew ? "Pick a day that's still to come." : "");
+  const def = kind === "exercise" && goalEx(goal);
+  const countLabel = def && (isRepeaterGoal(goal) ? "HANGS" : def.unit === "s" ? "SECONDS" : "REPS");
+  const quick = [3, 6, 12].map((n) => [monthsFrom(now, n), n === 12 ? "1 year" : `${n} months`]);
+  return (
+    <FullScreen
+      title={isNew ? "NEW GOAL" : "CHANGE GOAL"}
+      color={color}
+      buttons={
+        <>
+          <Btn onClick={onClose} color={C.boneDim} small>
+            Cancel
+          </Btn>
+          <Btn onClick={() => onSave({ ...goal, name: goal.name?.trim() })} color={C.green} disabled={!!problem} small>
+            Save
+          </Btn>
+        </>
+      }
+    >
+      <Sheet>
+        <div style={{ ...pixelFont(12, color), lineHeight: 1.5, marginBottom: 4 }}>{goalTitle(goal).toUpperCase()}</div>
+        <Note>{goalRule(goal)}</Note>
+        {kind === "climb" && (
+          <>
+            <Field label="GRADE">
+              <GradeStepper grade={goal.grade} onChange={(grade) => set({ grade })} />
+            </Field>
+            <Chips
+              label="WHERE"
+              options={[["any", "Anywhere"], ...Object.entries(BOARDS)]}
+              value={goal.on}
+              onPick={(on) => set({ on })}
+            />
+            <Chips
+              label="HOW"
+              options={[
+                ["send", "Any number of tries"],
+                ["flash", "First try"],
+              ]}
+              value={goal.how}
+              onPick={(how) => set({ how })}
+            />
+            <Pair>
+              <Num
+                label="HOW MANY OF THEM"
+                value={goal.count}
+                least={1}
+                onChange={(count) => set({ count: Math.round(count) || 1 })}
+              />
+            </Pair>
+          </>
+        )}
+        {kind === "exercise" && (
+          <>
+            <div style={{ marginBottom: 14 }}>
+              <Btn onClick={() => setIsPicking(true)} color={C.panelHi} small>
+                Other exercise
+              </Btn>
+            </div>
+            {def.load && (
+              <Chips
+                label="WHAT SHOULD GO UP"
+                options={[
+                  ["kg", "Weight"],
+                  ["n", countLabel[0] + countLabel.slice(1).toLowerCase()],
+                ]}
+                value={goal.measure}
+                onPick={(measure) => set({ measure, start: undefined })}
+              />
+            )}
+            {goal.measure === "kg" ? (
+              <GoalValue goal={goal} label="YOUR GOAL" value={goal.kg} onChange={(kg) => set({ kg })} />
+            ) : (
+              <Num label={`YOUR GOAL: ${countLabel}`} value={goal.n} least={1} onChange={(n) => set({ n })} />
+            )}
+            {goal.measure === "kg" ? (
+              <Num label={`FOR AT LEAST THIS MANY ${countLabel}`} value={goal.n} least={1} onChange={(n) => set({ n })} />
+            ) : (
+              def.load && (
+                <>
+                  <div style={{ ...pixelFont(8, C.bone), margin: "6px 0 8px" }}>WITH AT LEAST</div>
+                  <KgField load={def.load} kg={goal.kg || 0} onChange={(kg) => set({ kg })} />
+                </>
+              )
+            )}
+            {def.edge && (
+              <Num
+                label={def.type === "PINCH BLOCK" ? "WIDTH (MM)" : "EDGE (MM)"}
+                value={goal.edge}
+                least={1}
+                onChange={(edge) => set({ edge })}
+              />
+            )}
+            {def.sides && <HandChips withBoth value={goal.hand} onPick={(hand) => set({ hand })} />}
+          </>
+        )}
+        {kind === "test" && (
+          <>
+            <Field label="WHICH TEST">
+              <select
+                aria-label="Which test"
+                style={inputStyle}
+                value={goal.scale}
+                onChange={(e) =>
+                  set({
+                    scale: e.target.value,
+                    target: 0,
+                    start: undefined,
+                    hand: SCALES[e.target.value].splitByHand ? "both" : undefined,
+                  })
+                }
+              >
+                {SCALE_ORDER.map((key) => (
+                  <option key={key} value={key}>
+                    {SCALES[key].name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <GoalValue
+              key={goal.scale}
+              goal={goal}
+              label={meter.load || meter.isGrade ? "YOUR GOAL" : `YOUR GOAL: ${SCALES[goal.scale].unit.toUpperCase()}`}
+              value={goal.target}
+              onChange={(target) => set({ target })}
+            />
+            {SCALES[goal.scale].splitByHand && <HandChips withBoth value={goal.hand} onPick={(hand) => set({ hand })} />}
+          </>
+        )}
+        <Field label={isOwn ? "WHAT IS IT" : "YOUR OWN NAME FOR IT, IF YOU LIKE"}>
+          <input
+            aria-label="Name"
+            style={inputStyle}
+            maxLength={40}
+            value={goal.name || ""}
+            placeholder={isOwn ? "e.g. front lever" : goalTitle({ ...goal, name: "" }).toLowerCase()}
+            onChange={(e) => set({ name: e.target.value })}
+          />
+        </Field>
+        {isOwn && (
+          <>
+            <Field label="COUNTED IN">
+              <input
+                aria-label="Counted in"
+                style={inputStyle}
+                maxLength={12}
+                value={goal.unit}
+                placeholder="e.g. seconds, cm, kg"
+                onChange={(e) => set({ unit: e.target.value })}
+              />
+            </Field>
+            <Pair>
+              <GoalValue goal={goal} label="WHERE YOU ARE NOW" value={goal.start} onChange={(start) => set({ start })} />
+              <GoalValue goal={goal} label="YOUR GOAL" value={goal.target} onChange={(target) => set({ target })} />
+            </Pair>
+          </>
+        )}
+        {!isOwn && !isMany && (
+          <>
+            <Chips
+              label="WHERE YOU START"
+              options={[
+                ["log", auto.start != null ? `From your log: ${meter.say(auto.start)}` : "Your first result"],
+                ["typed", "Type it in"],
+              ]}
+              value={goal.start == null ? "log" : "typed"}
+              onPick={(as) => set({ start: as === "log" ? undefined : (goal.start ?? auto.start ?? 0) })}
+            />
+            {goal.start != null && (
+              <GoalValue
+                key={`${goal.scale}${goal.measure}`}
+                goal={goal}
+                label="WHERE YOU START"
+                value={goal.start}
+                onChange={(start) => set({ start })}
+              />
+            )}
+          </>
+        )}
+        <Chips label="BY WHEN" options={[["", "No date"], ...quick]} value={goal.by || ""} onPick={(by) => set({ by })} />
+        <Field label="OR PICK THE DAY">
+          <DateInput aria-label="Day" value={goal.by || ""} onChange={(by) => set({ by })} />
+        </Field>
+        {(problem || state.status === "done") && (
+          <Note color={C.gold}>{problem || `You've already done this: ${meter.say(state.now)}.`}</Note>
+        )}
+        {!problem && state.status !== "done" && state.left > 0 && goal.by && (
+          <Note color={C.gold}>That takes {paceNeeded(goal, state)}.</Note>
+        )}
+        {onDelete && (
+          <div style={{ marginTop: 18 }}>
+            <Btn onClick={() => (asking ? onDelete() : setAsking(true))} color={asking ? C.red : C.panelHi} small>
+              {asking ? "Really delete it?" : "Delete this goal"}
+            </Btn>
+          </div>
+        )}
+      </Sheet>
+    </FullScreen>
+  );
+}
+
+/* A result typed in on the goal itself. */
+function GoalResult({ data, goal, state, persist, onClose }) {
+  const { kind } = goal;
+  const [v, setV] = useState(state.now ?? goal.start ?? 0);
+  const [h, setH] = useState(HAND_WORDS[goal.hand] ? goal.hand : "L");
+  const [date, setDate] = useState(today());
+  if (kind === "test")
+    return (
+      <EntryForm
+        scale={SCALES[goal.scale]}
+        onSave={(entry) => {
+          persist((prev) => ({ ...prev, entries: [...prev.entries, entry] }));
+          onClose();
+        }}
+        onCancel={onClose}
+      />
+    );
+  const save = () => {
+    const result = { id: uid(), date: date || today(), v, ...(goal.hand && { h }) };
+    persist((prev) => ({
+      ...prev,
+      goals: prev.goals.map((g) => (g.id === goal.id ? { ...g, log: [...(g.log || []), result] } : g)),
+    }));
+    onClose();
+  };
+  return (
+    <div style={{ padding: 12, background: C.bgDeep }}>
+      {goal.hand === "both" && <HandChips value={h} onPick={setH} />}
+      <GoalValue goal={goal} label="RESULT" value={v} onChange={setV} />
+      <Field label="DATE">
+        <DateInput aria-label="Date" value={date} onChange={setDate} />
+      </Field>
+      <div style={{ display: "flex", gap: 8 }}>
+        <Btn onClick={save} color={C.green} small>
+          Save
+        </Btn>
+        <Btn onClick={onClose} color={C.panelHi} small>
+          Cancel
+        </Btn>
+      </div>
+    </div>
+  );
+}
+
+/* ---- charts ---- */
+/* Results over time. `lines` are [{ name, color, dash, points: [{ date, v }], isGoingOn }], the last one going on until today,
+   `marks` levels worth a line of their own, and `plan` two points to be between. Tapping reads out the closest day. */
+function TimeChart({ lines, end, marks, plan, say }) {
+  const days = [...new Set(lines.flatMap((l) => l.points.map((p) => p.date)))].sort();
+  const [picked, setPicked] = useState(null);
+  const day = days.includes(picked) ? picked : days.at(-1);
+  const [W, H, left, right, top, bottom] = [320, 150, 7, 313, 26, 124];
+  const values = [...marks, ...(plan || []), ...lines.flatMap((l) => l.points)].map((p) => p.v);
+  const [low, high] = [Math.min(...values), Math.max(...values)];
+  const long = daysBetween(days[0], end) || 1;
+  const x = (date) => left + ((right - left) * daysBetween(days[0], date)) / long;
+  const y = (v) => (high === low ? (top + bottom) / 2 : bottom - ((bottom - top) * (v - low)) / (high - low));
+  const path = (points) => points.map((p) => `${x(p.date)},${y(p.v)}`).join(" ");
+  const pick = (e) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    const at = ((e.clientX - box.left) / box.width) * W;
+    setPicked(days.reduce((a, b) => (Math.abs(x(b) - at) < Math.abs(x(a) - at) ? b : a)));
+  };
+  const label = (props, words) => (
+    <text
+      {...props}
+      fill={C.boneDim}
+      stroke={C.bgDeep}
+      strokeWidth="4"
+      paintOrder="stroke"
+      fontFamily="'VT323', monospace"
+      fontSize="15"
+    >
+      {words}
+    </text>
+  );
+  const found = lines.flatMap(({ name, points }) =>
+    points.filter((p) => p.date === day).map((p) => (name ? `${name.toLowerCase()} ${say(p.v)}` : say(p.v)))
+  );
+  return (
+    <div>
+      <div style={{ ...textFont(18, C.bone), marginBottom: 6 }}>
+        {fullDate(day)}: {found.join(", ")}
+      </div>
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        role="img"
+        aria-label={lines.map((l) => `${l.name || "Results"} from ${say(l.points[0].v)} to ${say(l.points.at(-1).v)}`).join(". ")}
+        onPointerDown={pick}
+        onPointerMove={pick}
+        style={{ display: "block", width: "100%", background: C.bgDeep, touchAction: "pan-y" }}
+      >
+        {marks.map(({ v }) => (
+          <line key={v} x1={left} x2={right} y1={y(v)} y2={y(v)} stroke={C.panelHi} strokeWidth="2" />
+        ))}
+        {plan && <polyline points={path(plan)} fill="none" stroke={C.boneDim} strokeWidth="2" strokeDasharray="3 5" />}
+        {lines.map(({ name, color, dash, points, isGoingOn }) => (
+          <g key={name || "line"}>
+            <polyline
+              points={path(
+                isGoingOn && points.at(-1).date < today() ? [...points, { date: today(), v: points.at(-1).v }] : points
+              )}
+              fill="none"
+              stroke={color}
+              strokeWidth="2"
+              strokeDasharray={dash}
+            />
+            {points.map((p) => {
+              const r = p.date === day ? 5 : 4;
+              return (
+                <rect
+                  key={p.date}
+                  x={x(p.date) - r}
+                  y={y(p.v) - r}
+                  width={2 * r}
+                  height={2 * r}
+                  fill={p.date === day ? C.bone : color}
+                  stroke={C.bgDeep}
+                  strokeWidth="2"
+                />
+              );
+            })}
+          </g>
+        ))}
+        {marks.map(({ v, text, isRight }) =>
+          label({ key: text, y: y(v) - 7, ...(isRight ? { x: right, textAnchor: "end" } : { x: left }) }, text)
+        )}
+        {label({ x: left, y: H - 5 }, fullDate(days[0]))}
+        {end > days[0] && label({ x: right, y: H - 5, textAnchor: "end" }, fullDate(end))}
+      </svg>
+    </div>
+  );
+}
+
+/* A benchmark over time: the best of each day. */
+function TestChart({ scale, entries, bw }) {
+  const pointsOf = (hand) => {
+    const best = {};
+    entries
+      .filter((e) => e.scale === scale.key && (!hand || e.hand === hand))
+      .forEach((e) => (best[e.date] = Math.max(best[e.date] ?? -Infinity, scale.metric(e, bw))));
+    return Object.keys(best)
+      .sort()
+      .map((date) => ({ date, v: best[date] }));
+  };
+  const lines = (
+    scale.splitByHand
+      ? [
+          { name: "Right", color: scale.color, points: pointsOf("R") },
+          { name: "Left", color: C.bone, dash: "6 4", points: pointsOf("L") },
+        ]
+      : [{ color: scale.color, points: pointsOf() }]
+  ).filter((l) => l.points.length);
+  const all = lines.flatMap((l) => l.points);
+  const days = all.map((p) => p.date).sort();
+  if (days[0] === days.at(-1)) return null;
+  const [low, high] = [Math.min(...all.map((p) => p.v)), Math.max(...all.map((p) => p.v))];
+  return (
+    <div style={{ marginBottom: 16 }}>
+      {lines.length > 1 && (
+        <div style={{ display: "flex", gap: 16, marginBottom: 6 }}>
+          {lines.map(({ name, color, dash }) => (
+            <span key={name} style={{ ...textFont(16, C.boneDim), display: "flex", alignItems: "center", gap: 6 }}>
+              <svg width="20" height="4" aria-hidden="true">
+                <line x1="0" x2="20" y1="2" y2="2" stroke={color} strokeWidth="3" strokeDasharray={dash} />
+              </svg>
+              {name}
+            </span>
+          ))}
+        </div>
+      )}
+      <TimeChart
+        lines={lines}
+        end={days.at(-1)}
+        marks={[{ v: high, text: scale.fmt(high) }, ...(high > low ? [{ v: low, text: scale.fmt(low), isRight: true }] : [])]}
+        say={scale.fmt}
+      />
+    </div>
+  );
+}
+
+/* ---- looking at one ---- */
+/* The way there: the best so far, over an even pace. */
+function GoalChart({ goal, state, color }) {
+  const { say } = goalMeter(goal);
+  const { points, aim, start, startDate, doneOn } = state;
+  const now = today();
+  return (
+    <div style={{ marginBottom: 14 }}>
+      <TimeChart
+        lines={[{ color, points, isGoingOn: !doneOn }]}
+        end={[now, goal.by, points.at(-1).date, addDays(startDate, 14)].filter(Boolean).reduce((a, b) => (a > b ? a : b))}
+        marks={[{ v: aim, text: `goal: ${say(aim)}` }]}
+        plan={
+          goal.by && [
+            { date: startDate, v: start },
+            { date: goal.by, v: aim },
+          ]
+        }
+        say={say}
+      />
+      {goal.by && <div style={{ ...textFont(16, C.boneDim), marginTop: 5 }}>The dashed line is an even pace to your goal.</div>}
+    </div>
+  );
+}
+
+const RESULTS_SHOWN = 8;
+function GoalCard({ data, goal, persist, open, onToggle, onEdit, onNext }) {
+  const [adding, setAdding] = useState(false);
+  const { icon, color } = GOAL_KINDS[goal.kind];
+  const state = goalState(data, goal);
+  const { status, share, now, aim, start, expected, points, doneOn, hands } = state;
+  const { say } = goalMeter(goal);
+  const mark = expected != null && start !== aim ? clamp((expected - start) / (aim - start), 0, 1) : null;
+  const line = goalLine(goal, state);
+  const results = goalResults(data, goal).reverse();
+  const isSplit = goal.hand === "both" && hands.L !== hands.R && (hands.L != null || hands.R != null);
+  const del = (id) =>
+    persist((prev) => ({
+      ...prev,
+      goals: prev.goals.map((g) => (g.id === goal.id ? { ...g, log: g.log.filter((r) => r.id !== id) } : g)),
+    }));
+  return (
+    <Panel style={{ padding: 14, marginBottom: 12 }} accent={doneOn ? C.gold : open ? color : null}>
+      <button
+        onClick={onToggle}
+        aria-expanded={open}
+        style={{
+          display: "block",
+          width: "100%",
+          padding: 0,
+          background: "transparent",
+          border: "none",
+          textAlign: "left",
+          cursor: "pointer",
+        }}
+      >
+        <span style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
+          <MenuIcon name={icon} color={color} size={22} />
+          <span style={{ ...pixelFont(10, C.bone), flex: 1, minWidth: 0, lineHeight: 1.5, overflowWrap: "anywhere" }}>
+            {goalTitle(goal).toUpperCase()}
+          </span>
+          <span style={{ ...pixelFont(7, GOAL_STATUS[status].color), whiteSpace: "nowrap", lineHeight: 2.1 }}>
+            {GOAL_STATUS[status].label}
+          </span>
+        </span>
+        <span style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10, margin: "12px 0 8px" }}>
+          <span style={{ ...textFont(24, C.bone), whiteSpace: "nowrap" }}>{now == null ? "–" : say(now)}</span>
+          <span style={{ ...textFont(18, C.boneDim), textAlign: "right" }}>
+            goal: {say(aim)}
+            {goal.by && !doneOn && `, ${fullDate(goal.by)}`}
+          </span>
+        </span>
+        <span style={{ display: "block", position: "relative", height: 14, background: C.bgDeep }}>
+          <span
+            style={{ position: "absolute", inset: "0 auto 0 0", width: `${share * 100}%`, background: doneOn ? C.gold : color }}
+          />
+          {mark != null && (
+            <span
+              style={{
+                position: "absolute",
+                top: -4,
+                bottom: -4,
+                left: `calc(${mark * 100}% - ${mark * 4}px)`,
+                width: 4,
+                background: C.bone,
+                boxShadow: `0 0 0 2px ${C.panel}`,
+              }}
+            />
+          )}
+        </span>
+        {line && (
+          <span
+            style={{
+              ...textFont(18, status === "behind" || status === "late" || doneOn ? C.gold : C.boneDim),
+              display: "block",
+              lineHeight: 1.1,
+              marginTop: 10,
+            }}
+          >
+            {line}
+          </span>
+        )}
+      </button>
+      {open && (
+        <div style={{ marginTop: 14 }}>
+          {mark != null && (
+            <Note>
+              The white mark is where an even pace would have you today:{" "}
+              {say(goalMeter(goal).isGrade || goalMeter(goal).step === 1 ? Math.floor(expected) : Math.round(expected * 10) / 10)}
+              .
+            </Note>
+          )}
+          {points.length > 0 && <GoalChart key={points.length} {...{ goal, state, color }} />}
+          <Note>
+            {goalRule(goal)}
+            {isSplit &&
+              ` Left: ${hands.L == null ? "nothing yet" : say(hands.L)}. Right: ${hands.R == null ? "nothing yet" : say(hands.R)}.`}
+          </Note>
+          {adding ? (
+            <GoalResult {...{ data, goal, state, persist }} onClose={() => setAdding(false)} />
+          ) : (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              {goal.kind !== "climb" && !doneOn && (
+                <Btn onClick={() => setAdding(true)} color={color} small>
+                  + Result
+                </Btn>
+              )}
+              {doneOn && (
+                <Btn onClick={onNext} color={C.gold} small>
+                  Aim higher
+                </Btn>
+              )}
+              <Btn onClick={onEdit} color={C.panelHi} small>
+                Change
+              </Btn>
+            </div>
+          )}
+          {results.length > 0 && (
+            <div style={{ marginTop: 16 }}>
+              <div style={{ ...pixelFont(8, C.boneDim), marginBottom: 6 }}>
+                {goal.kind === "climb" && goal.count > 1 ? "TOPS" : "RESULTS"}
+              </div>
+              {results.slice(0, RESULTS_SHOWN).map((r, i) => (
+                <div
+                  key={r.id || i}
+                  style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderTop: `1px solid ${C.panelHi}` }}
+                >
+                  <span style={{ ...textFont(18, C.bone), flex: 1, minWidth: 0 }}>
+                    {say(r.v)}
+                    {HAND_WORDS[r.h] && `, ${HAND_WORDS[r.h].toLowerCase()}`}
+                  </span>
+                  <span style={textFont(17, C.boneDim)}>{fullDate(r.date)}</span>
+                  {r.id && (
+                    <button
+                      onClick={() => del(r.id)}
+                      aria-label={`Delete the result of ${fullDate(r.date)}`}
+                      style={{ ...pixelFont(8, C.red), padding: 4, background: "transparent", border: "none", cursor: "pointer" }}
+                    >
+                      DEL
+                    </button>
+                  )}
+                </div>
+              ))}
+              {results.length > RESULTS_SHOWN && (
+                <div style={{ ...textFont(17, C.boneDim), paddingTop: 6 }}>and {results.length - RESULTS_SHOWN} older ones</div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+/* ---- the page ---- */
+/* Results as stars: earliest on the left, best at the top. */
+const CONSTELLATION_STARS = 9;
+const starsOf = (all) => {
+  const values = all.slice(-CONSTELLATION_STARS);
+  const [low, high] = [Math.min(...values), Math.max(...values)];
+  return values.map((v, i) => [i / Math.max(1, values.length - 1), high > low ? 0.08 + (0.87 * (v - low)) / (high - low) : 0.5]);
+};
+const testStars = (scale, entries, bw) => {
+  const days = {};
+  for (const e of entries) if (e.scale === scale.key) days[e.date] = Math.max(days[e.date] ?? -Infinity, scale.metric(e, bw));
+  return starsOf(
+    Object.keys(days)
+      .sort()
+      .map((d) => days[d])
+  );
+};
+// What's up there before there's anything to show: a mountain, roughly.
+const FIRST_STARS = [
+  [0, 0.1],
+  [0.17, 0.42],
+  [0.27, 0.3],
+  [0.48, 0.95],
+  [0.62, 0.55],
+  [0.72, 0.66],
+  [1, 0.08],
+];
+
+function GoalsView({ data, bw, persist, children }) {
+  const goals = data.goals || [];
+  const [open, setOpen] = useState(null);
+  const [editing, setEditing] = useState(null); // { goal, isNew }
+  const states = Object.fromEntries(goals.map((g) => [g.id, goalState(data, g)]));
+  const isDone = (g) => states[g.id].status === "done";
+  const order = (a, b) => ((a.by || "9") < (b.by || "9") ? -1 : 1);
+  const going = goals.filter((g) => !isDone(g)).sort(order);
+  const reached = goals.filter(isDone).sort((a, b) => (states[a.id].doneOn > states[b.id].doneOn ? -1 : 1));
+  // A reached goal gets its fanfare once.
+  const fresh = reached
+    .filter((g) => !g.cheered)
+    .map((g) => g.id)
+    .join();
+  useEffect(() => {
+    if (!fresh) return;
+    playJingle(LEVEL_UP_JINGLE);
+    persist((prev) => ({
+      ...prev,
+      goals: prev.goals.map((g) => (fresh.split(",").includes(g.id) ? { ...g, cheered: true } : g)),
+    }));
+  }, [fresh]);
+  const skies = [
+    ...going.map((g) => {
+      const v = states[g.id].points.map((p) => p.v);
+      return {
+        color: GOAL_KINDS[g.kind].color,
+        name: goalTitle(g).toUpperCase().slice(0, 26),
+        points: starsOf(states[g.id].aim < states[g.id].start ? v.map((n) => -n) : v),
+      };
+    }),
+    ...SCALE_ORDER.map((key) => ({
+      color: SCALES[key].color,
+      name: SCALES[key].name,
+      points: testStars(SCALES[key], data.entries, bw),
+    })),
+  ].filter((s) => s.points.length > 1);
+  const [turn, setTurn] = useState(0);
+  const at = useRef(null);
+  useEffect(() => {
+    at.current = performance.now() + (turn ? 0 : 500);
+  }, [turn]);
+  const sky = skies.length ? skies[turn % skies.length] : { color: C.gold, name: "NO STARS YET", points: FIRST_STARS };
+  const show = {
+    ...sky,
+    get since() {
+      return Math.max(0, (performance.now() - at.current) / 1000);
+    },
+  };
+  const save = (goal) => {
+    persist((prev) => {
+      const all = prev.goals || [];
+      return {
+        ...prev,
+        goals: all.some((g) => g.id === goal.id) ? all.map((g) => (g.id === goal.id ? goal : g)) : [...all, goal],
+      };
+    });
+    playTone(659.25);
+    setEditing(null);
+  };
+  const next = (goal) => {
+    const { step, isGrade } = goalMeter(goal);
+    const aim = goalAim(goal);
+    const higher =
+      goal.kind === "own"
+        ? {}
+        : goal.kind === "climb"
+          ? goal.count > 1
+            ? {}
+            : { grade: Math.min(HARDEST_GRADE, aim + 1) }
+          : goal.kind === "exercise"
+            ? { [goal.measure]: aim + step }
+            : { target: aim + (isGrade ? 1 : step) };
+    const { log, by, start, cheered, ...rest } = goal;
+    setEditing({
+      goal: { ...rest, ...higher, id: uid(), made: today(), ...(goal.kind === "own" && { start: states[goal.id].now }) },
+      isNew: true,
+    });
+  };
+  const card = (g) => (
+    <GoalCard
+      key={g.id}
+      {...{ data, persist }}
+      goal={g}
+      open={open === g.id}
+      onToggle={() => setOpen(open === g.id ? null : g.id)}
+      onEdit={() => setEditing({ goal: g })}
+      onNext={() => next(g)}
+    />
+  );
+  return (
+    <Page
+      def={ROOMS.charts}
+      show={show}
+      idle={!!editing}
+      spots={
+        <SceneSpot
+          grid={ROOMS.charts.grid}
+          label={skies.length > 1 ? "Next constellation" : "Your constellation"}
+          box={[30, 60, 210, 165]}
+          onTap={() => {
+            playTone(523.25);
+            setTurn(turn + 1);
+          }}
+        />
+      }
+    >
+      {children}
+      {!goals.length && (
+        <Panel style={{ padding: 16, marginBottom: 12 }}>
+          <div style={{ ...textFont(20, C.bone), lineHeight: 1.2 }}>
+            Pick something to work towards. Your sessions and tests fill it in by themselves, and you'll see whether you're on
+            pace.
+          </div>
+        </Panel>
+      )}
+      {going.map(card)}
+      <Btn onClick={() => setEditing({ goal: null, isNew: true })} color={C.gold} full>
+        + New goal
+      </Btn>
+      {reached.length > 0 && (
+        <>
+          <h2 style={{ ...pixelFont(10, C.gold), margin: "24px 2px 12px" }}>REACHED</h2>
+          {reached.map(card)}
+        </>
+      )}
+      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.1, margin: "18px 2px 0" }}>
+        {skies.length > 1
+          ? "The stars are your results. Tap the sky for the next ones."
+          : skies.length
+            ? "The stars are your results."
+            : "Results from two different days turn into stars."}
+      </div>
+      {editing && (
+        <GoalEditor
+          {...editing}
+          data={data}
+          onSave={save}
+          onDelete={
+            !editing.isNew &&
+            (() => {
+              persist((prev) => ({ ...prev, goals: prev.goals.filter((g) => g.id !== editing.goal.id) }));
+              setEditing(null);
+            })
+          }
+          onClose={() => setEditing(null)}
+        />
+      )}
+    </Page>
+  );
+}
+
+const PROGRESS_VIEWS = [
+  ["goals", "GOALS"],
+  ["tests", "TESTS"],
+];
+/* Goals and benchmarks, each with a room of their own. */
+function ProgressPage({ data, bw, persist, rank, children }) {
+  const [view, setView] = useState("goals");
+  const tabs = (
+    <div role="tablist" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 14 }}>
+      {PROGRESS_VIEWS.map(([key, label]) => (
+        <button
+          key={key}
+          role="tab"
+          aria-selected={view === key}
+          onClick={() => {
+            playTone(392);
+            setView(key);
+          }}
+          style={{
+            ...pixelFont(10, view === key ? C.bgDeep : C.bone),
+            padding: "13px 4px 11px",
+            background: view === key ? C.gold : C.panel,
+            border: "none",
+            cursor: "pointer",
+          }}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+  if (view === "goals") return <GoalsView {...{ data, bw, persist }}>{tabs}</GoalsView>;
+  return (
+    <StatsTab {...{ data, bw, persist, rank }}>
+      {tabs}
+      {children}
+    </StatsTab>
+  );
+}
+
+/* ------------------------- BENCHMARKS ------------------------------- */
 
 function StatsTab({ data, bw, persist, rank, children }) {
   const [open, setOpen] = useState(null);
@@ -29109,6 +30260,8 @@ function ScaleCard({ scale, entries, bw, open, onToggle, onAdd, onDelete }) {
           >
             SOURCE: {scale.source}
           </div>
+
+          <TestChart {...{ scale, entries, bw }} />
 
           {/* ladder */}
           <div style={{ marginBottom: 16 }}>
@@ -30186,228 +31339,5 @@ function LogTab({ data, persist }) {
       )}
       {isAdding && <ForgottenSession data={data} day={picked || today()} onSave={add} onClose={() => setIsAdding(false)} />}
     </Page>
-  );
-}
-
-/* ------------------------- CHARTS' ROOM ----------------------------- */
-/* The best of each day, as stars: earliest on the left, best at the top. */
-const CONSTELLATION_STARS = 9;
-const constellation = (scale, entries, bw) => {
-  const days = {};
-  for (const e of entries) if (e.scale === scale.key) days[e.date] = Math.max(days[e.date] ?? -Infinity, scale.metric(e, bw));
-  const values = Object.keys(days).sort().slice(-CONSTELLATION_STARS).map((d) => days[d]);
-  const [low, high] = [Math.min(...values), Math.max(...values)];
-  return values.map((v, i) => [i / Math.max(1, values.length - 1), high > low ? 0.08 + (0.87 * (v - low)) / (high - low) : 0.5]);
-};
-// What's up there before there's anything to show: a mountain, roughly.
-const FIRST_STARS = [[0, 0.1], [0.17, 0.42], [0.27, 0.3], [0.48, 0.95], [0.62, 0.55], [0.72, 0.66], [1, 0.08]];
-
-function ChartsPage({ data, bw }) {
-  const skies = SCALE_ORDER.map((key) => ({ color: SCALES[key].color, name: SCALES[key].name, points: constellation(SCALES[key], data.entries, bw) })).filter((s) => s.points.length > 1);
-  const [turn, setTurn] = useState(0);
-  const at = useRef(null);
-  useEffect(() => {
-    at.current = performance.now() + (turn ? 0 : 500);
-  }, [turn]);
-  const sky = skies.length ? skies[turn % skies.length] : { color: C.gold, name: "NO STARS YET", points: FIRST_STARS };
-  const show = {
-    ...sky,
-    get since() {
-      return Math.max(0, (performance.now() - at.current) / 1000);
-    },
-  };
-  return (
-    <Page
-      def={ROOMS.charts}
-      show={show}
-      spots={
-        <SceneSpot
-          grid={ROOMS.charts.grid}
-          label={skies.length > 1 ? "Next constellation" : "Your constellation"}
-          box={[30, 60, 210, 165]}
-          onTap={() => {
-            playTone(523.25);
-            setTurn(turn + 1);
-          }}
-        />
-      }
-    >
-      <div style={{ ...textFont(18, C.boneDim), lineHeight: 1.1, margin: "0 2px 14px" }}>
-        {skies.length > 1 ? "Your results, as stars. Tap the sky for the next one." : skies.length ? "Your results, as stars." : "Log a benchmark on two days and it gets its own constellation."}
-      </div>
-      <ChartsTab data={data} bw={bw} />
-    </Page>
-  );
-}
-
-/* ---------------------------- CHARTS ------------------------------ */
-
-const PixelDot = ({ cx, cy, fill }) => (
-  <rect x={cx - 3} y={cy - 3} width={6} height={6} fill={fill} />
-);
-
-function ChartsTab({ data, bw }) {
-  return (
-    <div>
-      {SCALE_ORDER.map((k) => {
-        const scale = SCALES[k];
-        const filtered = data.entries.filter((e) => e.scale === k);
-        const isSplit = !!scale.splitByHand;
-
-        let rows;
-        if (isSplit) {
-          // merge by date so R and L can share an x-axis; missing side = gap
-          const byDate = {};
-          filtered
-            .sort((a, b) => (a.date < b.date ? -1 : 1))
-            .forEach((e) => {
-              if (!byDate[e.date]) byDate[e.date] = { date: e.date };
-              const v = parseFloat(scale.metric(e, bw).toFixed(1));
-              if (e.hand === "R") byDate[e.date].r = v;
-              else if (e.hand === "L") byDate[e.date].l = v;
-            });
-          rows = Object.values(byDate)
-            .sort((a, b) => (a.date < b.date ? -1 : 1))
-            .map((r) => ({ ...r, date: r.date.slice(5) }));
-        } else {
-          rows = filtered
-            .sort((a, b) => (a.date < b.date ? -1 : 1))
-            .map((e) => ({
-              date: e.date.slice(5),
-              v: parseFloat(scale.metric(e, bw).toFixed(1)),
-            }));
-        }
-
-        return (
-          <Panel key={k} style={{ padding: 14, marginBottom: 14 }}>
-            <div
-              style={{
-                fontFamily: "'Press Start 2P', monospace",
-                fontSize: 10,
-                color: scale.color,
-                marginBottom: 4,
-              }}
-            >
-              {scale.name}
-            </div>
-            <div
-              style={{
-                fontFamily: "'VT323', monospace",
-                fontSize: 16,
-                color: C.boneDim,
-                marginBottom: isSplit ? 6 : 12,
-              }}
-            >
-              {scale.metricLabel} · {scale.unit}
-            </div>
-
-            {isSplit && (
-              <div style={{ display: "flex", gap: 16, marginBottom: 10 }}>
-                <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <span style={{ width: 18, height: 3, background: scale.color, display: "inline-block" }} />
-                  <span style={{ fontFamily: "'VT323', monospace", fontSize: 15, color: C.boneDim }}>
-                    RIGHT
-                  </span>
-                </span>
-                <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <span
-                    style={{
-                      width: 18,
-                      height: 3,
-                      background: `repeating-linear-gradient(90deg, ${C.bone} 0 4px, transparent 4px 7px)`,
-                      display: "inline-block",
-                    }}
-                  />
-                  <span style={{ fontFamily: "'VT323', monospace", fontSize: 15, color: C.boneDim }}>
-                    LEFT
-                  </span>
-                </span>
-              </div>
-            )}
-
-            {filtered.length < 2 ? (
-              <div
-                style={{
-                  fontFamily: "'VT323', monospace",
-                  fontSize: 19,
-                  color: C.boneDim,
-                  padding: "20px 0",
-                }}
-              >
-                {filtered.length === 0
-                  ? "No data yet."
-                  : "One point so far. Log another to draw a line."}
-              </div>
-            ) : (
-              <div style={{ height: 180 }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={rows} margin={{ top: 5, right: 8, bottom: 0, left: -20 }}>
-                    <CartesianGrid stroke={C.panelHi} strokeDasharray="2 3" />
-                    <XAxis
-                      dataKey="date"
-                      stroke={C.boneDim}
-                      tick={{ fontFamily: "'VT323', monospace", fontSize: 14, fill: C.boneDim }}
-                    />
-                    <YAxis
-                      stroke={C.boneDim}
-                      domain={["dataMin - 5", "dataMax + 5"]}
-                      tick={{ fontFamily: "'VT323', monospace", fontSize: 14, fill: C.boneDim }}
-                    />
-                    <Tooltip
-                      contentStyle={{
-                        background: C.bgDeep,
-                        border: `2px solid ${scale.color}`,
-                        borderRadius: 0,
-                        fontFamily: "'VT323', monospace",
-                        fontSize: 16,
-                        color: C.bone,
-                      }}
-                      labelStyle={{ color: C.boneDim }}
-                    />
-                    {isSplit ? (
-                      <>
-                        <Line
-                          type="linear"
-                          dataKey="r"
-                          name="Right"
-                          stroke={scale.color}
-                          strokeWidth={3}
-                          dot={<PixelDot fill={scale.color} />}
-                          activeDot={<PixelDot fill={C.bone} />}
-                          connectNulls
-                          isAnimationActive={false}
-                        />
-                        <Line
-                          type="linear"
-                          dataKey="l"
-                          name="Left"
-                          stroke={C.bone}
-                          strokeWidth={3}
-                          strokeDasharray="6 4"
-                          dot={<PixelDot fill={C.bone} />}
-                          activeDot={<PixelDot fill={C.bone} />}
-                          connectNulls
-                          isAnimationActive={false}
-                        />
-                      </>
-                    ) : (
-                      <Line
-                        type="linear"
-                        dataKey="v"
-                        stroke={scale.color}
-                        strokeWidth={3}
-                        dot={<PixelDot fill={scale.color} />}
-                        activeDot={<PixelDot fill={C.bone} />}
-                        isAnimationActive={false}
-                      />
-                    )}
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            )}
-          </Panel>
-        );
-      })}
-    </div>
   );
 }

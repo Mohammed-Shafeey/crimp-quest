@@ -1,6 +1,6 @@
 # Crimp Quest
 
-A pixel-RPG styled climbing training tracker. Build your own training sessions and get guided through them, follow a long program whose weights build up by themselves, take on weekly quests and a boss, test yourself on the wall and the hangboard, level up, and collect gear — all running client-side with no backend.
+A pixel-RPG styled climbing training tracker. Build your own training sessions and get guided through them, follow a long program whose weights build up by themselves, set your own goals and see whether you're on pace, take on weekly quests and a boss, test yourself on the wall and the hangboard, level up, and collect gear — all running client-side with no backend.
 
 - **[index.html](index.html)** — self-contained app (React, ReactDOM, and Recharts bundled inline). Open it directly in a browser or serve it via GitHub Pages.
 - **[crimp-quest.jsx](crimp-quest.jsx)** — readable JSX source for the same app.
