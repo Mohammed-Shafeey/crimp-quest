@@ -14042,8 +14042,9 @@ const inFrame = (frame, groups) => {
     parts: parts.map(([s, color]) => [solid(outOf(frame, s.c), s.r, moved(s.d)), typeof color === "function" ? moved(color) : color]),
   }));
 };
-/* Tipped forward by `angle` from upright. */
-const tipped = (o, angle) => frameAt(o, [0, Math.cos(angle), Math.sin(angle)], [0, -Math.sin(angle), Math.cos(angle)]);
+/* Tipped forward by `angle` from upright, and over to the left by `side`. */
+const tipped = (o, angle, side = 0) =>
+  frameAt(o, [Math.sin(side), Math.cos(angle) * Math.cos(side), Math.sin(angle) * Math.cos(side)], [0, -Math.sin(angle), Math.cos(angle)]);
 /* Where a limb of two halves bends, on the side `toward` points to. An end
    that's too far off is pulled in. */
 const bendLimb = (from, to, upper, lower, toward) => {
@@ -14061,20 +14062,22 @@ const FOREARM = 0.255; // to the middle of the hand
 
 /* A pose is { hips, lean, bend, head: [nod, turn], legs, arms }, right side
    first. Angles are in radians: `lean` tips the hips forward, `bend` the chest
-   on top of that. A leg is { ankle, knee, toes, sole }, an arm { hand, elbow }:
+   on top of that, and `side` is how far hips, chest and head each tip over
+   sideways. A leg is { ankle, knee, toes, sole }, an arm { hand, elbow }:
    a place, and the directions the joint and the foot point in. With a head this
-   big, arms don't reach past it: `reach` makes them that much longer. */
+   big, arms don't reach past it: `reach` makes them, or just one of them, that much
+   longer. */
 const mirrored = ([x, y, z]) => [-x, y, z];
 const mirrorPose = (pose) => {
   const swap = (limbs) => [...limbs].reverse().map((limb) => Object.fromEntries(Object.entries(limb).map(([k, v]) => [k, mirrored(v)])));
   return { ...pose, legs: swap(pose.legs), arms: swap(pose.arms), head: [pose.head[0], -pose.head[1]] };
 };
-const bentClimber = (look, { hips, lean, bend, head, legs, arms, reach = 1 }) => {
+const bentClimber = (look, { hips, lean, bend, head, legs, arms, reach = 1, side = [0, 0, 0] }) => {
   const { skin, top, topColor, bottomColor, hair, coverColor } = look;
   const shorts = look.bottom === "shorts";
   const groups = [];
-  const pelvis = tipped(hips, lean);
-  const chest = tipped(outOf(pelvis, [0, 0.11, 0]), lean + bend); // the waist is where it bends
+  const pelvis = tipped(hips, lean, side[0]);
+  const chest = tipped(outOf(pelvis, [0, 0.11, 0]), lean + bend, side[1]); // the waist is where it bends
   const flat = (s, k) => solid(s.c, s.r, (x, y, z) => s.d(x, y, z * k) / k);
   const onChest = (y) => y - HIP - 0.11;
 
@@ -14119,10 +14122,10 @@ const bentClimber = (look, { hips, lean, bend, head, legs, arms, reach = 1 }) =>
   }
   groups.push(...inFrame(chest, onTop));
 
-  arms.forEach(({ hand: goal, elbow: toward }, i) => {
+  arms.forEach(({ hand: goal, elbow: toward, reach: own = reach }, i) => {
     const s = i ? 1 : -1;
     const shoulder = outOf(chest, [s * 0.2, onChest(SHOULDER - 0.06), 0]);
-    const [elbow, hand] = bendLimb(shoulder, goal, UPPER_ARM * reach, FOREARM * reach, toward);
+    const [elbow, hand] = bendLimb(shoulder, goal, UPPER_ARM * own, FOREARM * own, toward);
     const wrist = goAlong(hand, sub(elbow, hand), 0.045);
     const long = top === "long" || top === "hoodie";
     const parts = [
@@ -14134,7 +14137,7 @@ const bentClimber = (look, { hips, lean, bend, head, legs, arms, reach = 1 }) =>
   });
 
   // The head sits on the neck, and may look elsewhere than the chest does.
-  const neck = tipped(outOf(chest, [0, onChest(1.05), 0]), lean + bend + head[0]);
+  const neck = tipped(outOf(chest, [0, onChest(1.05), 0]), lean + bend + head[0], side[2]);
   const [cos, sin] = [Math.cos(head[1]), Math.sin(head[1])];
   const turned = { ...neck, x: neck.x.map((v, i) => v * cos - neck.z[i] * sin), z: neck.z.map((v, i) => v * cos + neck.x[i] * sin) };
   const face = { ...turned, o: outOf(turned, [0, CLIMBER_HEAD[1] - 1.05, 0.02]) };
@@ -25206,6 +25209,574 @@ function QuestsTab({ data, bw, persist, onChest }) {
   );
 }
 
+/* ------------------------- EXERCISE PICTURES -------------------------- */
+/* Every exercise as a small 3D picture: a close-up of the hand where the grip is what matters, and the climber where the
+   whole body does. Both have the climber's own looks. */
+
+/* A hand with fingers that bend, two and a half times life size, so the light works as it does on the climber. In its own
+   frame the wrist is at 0, y runs along the hand, z comes out of its back, and the thumb is on the side `s` of x.
+   `curl` is how far the knuckles of each finger bend, `thumb` where its three joints are, `arm` where the forearm goes. */
+const GRIP = 2.5;
+const FINGERS = [
+  { x: 0.074, y: 0.226, long: 0.96 },
+  { x: 0.025, y: 0.238, long: 1.06 },
+  { x: -0.025, y: 0.228, long: 0.99 },
+  { x: -0.072, y: 0.204, long: 0.8 },
+];
+const PHALANGES = [0.112, 0.074, 0.056];
+const FINGER = 0.031;
+const gripHand = ({ at, up, back, s = 1, curl, spread = 0, thumb, arm = [0, -1, 0], reach = 0.5, skin, sleeve }) => {
+  const frame = frameAt(at, up, back);
+  const flat = (p) => outOf(frame, [p[0] * s, p[1], p[2]]);
+  const along = (p) => sub(flat(p), at);
+  const palm = FINGERS.map(({ x, y }) => [bone(flat([x * 0.5, 0.03, 0]), flat([x, y - 0.01, 0]), 0.045, 0.036), skin]);
+  const elbow = goAlong(at, along(arm), reach);
+  const groups = [
+    {
+      blend: 0.05,
+      parts: [
+        ...palm,
+        [bone(flat([0.045, 0.05, -0.02]), flat([thumb[0][0] * 0.9, thumb[0][1], thumb[0][2]]), 0.046, 0.034), skin],
+        [bone(at, elbow, 0.058, 0.082), skin],
+      ],
+    },
+    {
+      blend: 0.012,
+      parts: [
+        [bone(flat(thumb[0]), flat(thumb[1]), 0.036, 0.032), skin],
+        [bone(flat(thumb[1]), flat(thumb[2]), 0.032, 0.029), skin],
+      ],
+    },
+  ];
+  if (sleeve) groups.push({ parts: [[bone(goAlong(at, along(arm), reach * 0.62), elbow, 0.094, 0.104), sleeve]] });
+  FINGERS.forEach(({ x, y, long }, i) => {
+    const bends = Array.isArray(curl[0]) ? curl[i] : curl;
+    let p = [x, y, 0];
+    let turned = 0;
+    const parts = PHALANGES.map((l, k) => {
+      turned += bends[k];
+      const lean = spread * (1.5 - i);
+      const next = goAlong(p, [Math.sin(lean) * Math.cos(turned), Math.cos(turned), -Math.sin(turned)], l * long);
+      const part = [bone(flat(p), flat(next), FINGER - k * 0.0015, FINGER - (k + 1) * 0.0015), skin];
+      p = next;
+      return part;
+    });
+    groups.push({ blend: 0.008, parts });
+  });
+  return groups;
+};
+
+/* Things to hold on to. A `roundPlate` is a round plate around an axis. */
+const IRON = "#5d6078";
+const IRON_LIGHT = "#8d91ad";
+const CHROME = "#c9cee0";
+const [PLATE_RED, PLATE_BLUE, PLATE_GOLD] = ["#e5484d", "#2f7fe0", "#ffc23d"];
+const [PINE, PINE_STREAK, PINE_DEEP] = ["#efc488", "#dba768", "#8a5530"];
+const roundPlate = (c, axis, r, thick, hole = 0) => {
+  const n = normalize(axis);
+  return solid(c, Math.hypot(r, thick), (x, y, z) => {
+    const [a, b, e] = [x - c[0], y - c[1], z - c[2]];
+    const t = a * n[0] + b * n[1] + e * n[2];
+    const away = Math.sqrt(Math.max(0, a * a + b * b + e * e - t * t));
+    return (overlap(Math.max(away - r, hole - away) + 0.008, Math.abs(t) - thick + 0.008) - 0.008) * 0.9;
+  });
+};
+const brick = (c, half, r = 0.01) => solid(c, Math.hypot(...half), (x, y, z) => block(x - c[0], y - c[1], z - c[2], ...half, r));
+/* A weight plate with a ring on its face, hanging or on a bar. */
+const weightPlate = (c, axis, r, thick, color) => {
+  const n = normalize(axis);
+  const paint = (x, y, z) => {
+    const [a, b, e] = [x - c[0], y - c[1], z - c[2]];
+    const t = a * n[0] + b * n[1] + e * n[2];
+    const away = Math.sqrt(Math.max(0, a * a + b * b + e * e - t * t)) / r;
+    return away < 0.3 ? CHROME : away > 0.62 && away < 0.76 ? IRON_LIGHT : color;
+  };
+  return { parts: [[roundPlate(c, axis, r, thick), paint]] };
+};
+const barbell = (c, axis, half, thick, plates) => {
+  const n = normalize(axis);
+  const at = (t) => c.map((v, i) => v + n[i] * t);
+  return [
+    { parts: [[bone(at(-half), at(half), thick), CHROME]] },
+    ...[-1, 1].flatMap((s) => plates.map(([t, r, wide, color]) => weightPlate(at(s * t), n, r, wide, color))),
+  ];
+};
+/* Hangs from a cord: a stack of two plates, on their pin. */
+const hungWeight = ([x, y, z], from, r = 0.16) => [
+  cord(
+    [from, [lerp(from[0], x, 0.5), lerp(from[1], y + 0.1, 0.5), lerp(from[2], z, 0.5)], [x, y + 0.1, z]],
+    0.012,
+    "#ffd95c",
+    "#e8912f"
+  ),
+  { parts: [[bone([x, y + 0.12, z], [x, y - 0.06, z], 0.018), CHROME]] },
+  weightPlate([x, y, z], [0, 1, 0], r, 0.034, PLATE_RED),
+  weightPlate([x, y + 0.062, z], [0, 1, 0], r * 0.78, 0.028, PLATE_BLUE),
+];
+
+/* Half crimp: the middle joints bent square, the tips flat on the edge. */
+const HALF_CRIMP = [0.12, 1.42, 0.02];
+const CRIMP_THUMB = [
+  [0.1, 0.1, -0.03],
+  [0.125, 0.19, -0.05],
+  [0.115, 0.26, -0.075],
+];
+/* A rail of wood with an edge, for hands that hang from below. `flip` turns it over, for lifting. */
+const EDGE_TOP = 0.292;
+const edgeRail = (x0, x1, flip = 1, deep = 0.075) => {
+  const [mid, half] = [(x0 + x1) / 2, (x1 - x0) / 2];
+  const front = -0.105;
+  const grain = wood(PINE, PINE_STREAK, 0.4);
+  const paint = (x, y, z) =>
+    z < front - deep + 0.006 && Math.abs(y * flip - EDGE_TOP - 0.065) < 0.066 ? PINE_DEEP : grain(x, y, z);
+  const piece = (y0, y1, z0, z1) =>
+    brick([mid, (flip * (y0 + y1)) / 2, (z0 + z1) / 2], [half, (y1 - y0) / 2, (z1 - z0) / 2], 0.014);
+  return {
+    parts: [
+      [piece(EDGE_TOP - 0.13, EDGE_TOP, front - deep - 0.06, front), paint],
+      [piece(EDGE_TOP - 0.02, EDGE_TOP + 0.15, front - deep - 0.06, front - deep), paint],
+      [piece(EDGE_TOP + 0.13, EDGE_TOP + 0.23, front - deep - 0.06, front), paint],
+    ],
+  };
+};
+const crimpHand = (x, s, skin, sleeve, more) =>
+  gripHand({
+    at: [x, 0, 0],
+    up: [0, 1, 0],
+    back: [0, 0, 1],
+    s,
+    curl: HALF_CRIMP,
+    thumb: CRIMP_THUMB,
+    arm: [-0.12, -1, 0.1],
+    skin,
+    sleeve,
+    ...more,
+  });
+
+/* ---- the climber ---- */
+const FEET_FLAT = (wide = 0.13, z = 0) =>
+  [-1, 1].map((s) => ({ ankle: [s * wide, 0.15, z], knee: [s * 0.3, 0, 1], toes: [s * 0.35, 0, 1], sole: [0, -1, 0] }));
+/* Legs that hang from a body in the air, one a little further back. */
+const LOOSE_LEGS = (y, back = 0.05) =>
+  [-1, 1].map((s) => ({
+    ankle: [s * 0.1, y + (s > 0 ? 0.03 : 0), -back - (s > 0 ? 0.06 : 0)],
+    knee: [s * 0.2, 0, 1],
+    toes: [s * 0.2, -0.55, 1],
+    sole: [0, -1, -0.45],
+  }));
+const BAR_AT = 1.7;
+const pullBar = (half, y = BAR_AT, z = 0.02) => ({ parts: [[bone([-half, y, z], [half, y, z], 0.04), CHROME]] });
+/* A plate on a belt between the legs. */
+const beltWeight = (y) => [
+  cord(
+    [
+      [-0.06, y, 0.17],
+      [0, y - 0.1, 0.2],
+      [0, y - 0.2, 0.2],
+    ],
+    0.012,
+    "#4a4560",
+    IRON_LIGHT
+  ),
+  cord(
+    [
+      [0.06, y, 0.17],
+      [0, y - 0.1, 0.2],
+      [0, y - 0.2, 0.2],
+    ],
+    0.012,
+    "#4a4560",
+    IRON_LIGHT
+  ),
+  weightPlate([0, y - 0.3, 0.2], [0, 0, 1], 0.135, 0.03, PLATE_RED),
+];
+const dumbbell = (c, axis, r = 0.082) =>
+  barbell(c, axis, 0.15, 0.022, [
+    [0.11, r, 0.034, IRON],
+    [0.16, r * 0.78, 0.02, IRON_LIGHT],
+  ]);
+const mat = (half, deep, color = "#3f7fd0", z = 0) => ({ parts: [[brick([0, -0.022, z], [half, 0.022, deep], 0.02), color]] });
+const LYING = 1.45; // tipped forward this far, a body is level
+
+/* What each picture shows, from a look: { groups, view, pose }. With a `pose`, it's the climber. */
+const EXERCISE_PICTURES = {
+  maxHangs: ({ skin, sleeve }) => ({
+    view: { turn: 0.55, nod: -0.34, at: [0, 0.2, 0], wide: 0.98 },
+    groups: [edgeRail(-0.4, 0.4), ...crimpHand(-0.19, 1, skin, sleeve), ...crimpHand(0.19, -1, skin, sleeve)],
+  }),
+  // Seen from behind, since one faces the board.
+  oneArmHangs: () => ({
+    view: { turn: Math.PI + 0.3, nod: 0.02 },
+    groups: [
+      { parts: [[brick([0.14, BAR_AT - 0.04, 0.24], [0.42, 0.14, 0.04], 0.02), wood(PINE, PINE_STREAK, 0.5)]] },
+      { parts: [[brick([0.14, BAR_AT - 0.12, 0.17], [0.37, 0.034, 0.05], 0.012), wood("#f8dcae", PINE, 0.5)]] },
+    ],
+    pose: {
+      ...{ hips: [0.17, 0.7, 0.0], lean: 0.02, bend: -0.04, side: [-0.34, -0.2, -0.24], head: [-0.16, 0.1], reach: 1.42 },
+      legs: [
+        { ankle: [0.1, 0.33, -0.1], knee: [-0.1, 0, 1], toes: [-0.1, -0.55, 1], sole: [0, -1, -0.45] },
+        { ankle: [0.27, 0.37, -0.02], knee: [0.3, 0, 1], toes: [0.2, -0.55, 1], sole: [0, -1, -0.45] },
+      ],
+      arms: [
+        { hand: [-0.34, 0.62, 0.0], elbow: [-1, 0, -0.5], reach: 1 },
+        { hand: [0.36, BAR_AT - 0.06, 0.1], elbow: [1, 0, -0.2] },
+      ],
+    },
+  }),
+  repeaters: ({ skin, sleeve }) => ({
+    view: { turn: -0.4, nod: -0.3, at: [0.02, 0.17, 0], wide: 0.98 },
+    groups: [edgeRail(-0.4, 0.4, 1, 0.055), ...crimpHand(-0.19, 1, skin, sleeve), ...crimpHand(0.19, -1, skin, sleeve)],
+    watch: [-0.02, -0.06, 0.34],
+  }),
+  edgeLifts: ({ skin, sleeve }) => ({
+    view: { turn: 0.62, nod: -0.2, at: [0, -0.3, 0], wide: 0.86 },
+    groups: [
+      edgeRail(-0.16, 0.16, -1),
+      ...gripHand({
+        at: [0, 0, 0],
+        up: [0, -1, 0],
+        back: [0, 0, 1],
+        s: 1,
+        curl: HALF_CRIMP,
+        thumb: CRIMP_THUMB,
+        arm: [0.05, -1, 0.12],
+        skin,
+        sleeve,
+      }),
+      ...hungWeight([0, -0.68, -0.14], [0, -0.5, -0.14], 0.2),
+    ],
+  }),
+  pinchBlock: ({ skin, sleeve }) => ({
+    view: { turn: 0.5, nod: -0.24, at: [0.02, -0.28, 0], wide: 0.76 },
+    groups: [
+      { parts: [[brick([0, -0.33, 0], [0.085, 0.13, 0.17], 0.02), wood(PINE, PINE_STREAK, 0.4)]] },
+      { parts: [[brick([0, -0.225, 0], [0.09, 0.012, 0.175], 0.01), "#4fd6d0"]] },
+      ...gripHand({
+        ...{ at: [-0.03, 0.05, 0], up: [-0.36, -1, 0], back: [-1, 0.36, 0], s: -1 },
+        ...{
+          curl: [0.4, 0.06, 0.02],
+          thumb: [
+            [0.09, 0.1, -0.13],
+            [0.09, 0.22, -0.23],
+            [0.07, 0.33, -0.27],
+          ],
+          arm: [0, -1, 0],
+          skin,
+          sleeve,
+        },
+      }),
+      ...hungWeight([0, -0.64, 0], [0, -0.45, 0], 0.19),
+    ],
+  }),
+  pullUps: () => ({
+    view: { turn: -0.4, nod: 0.02 },
+    groups: [pullBar(0.56, 1.36, 0.2), ...beltWeight(0.9)],
+    pose: {
+      ...{ hips: [0, 0.88, 0], lean: 0.02, bend: -0.12, head: [-0.12, 0], reach: 1.1 },
+      legs: LOOSE_LEGS(0.5),
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.36, 1.36, 0.2], elbow: [s, -1, 0.1] })),
+    },
+  }),
+  // The hips swing in under the hand, and the body curves around it.
+  lockOffs: () => ({
+    view: { turn: -0.3, nod: 0.02 },
+    groups: [pullBar(0.5, 1.36, 0.2)],
+    pose: {
+      ...{ hips: [-0.13, 0.9, 0.02], lean: -0.08, bend: 0.0, side: [0.42, 0.14, -0.06], head: [-0.08, 0.05], reach: 1.1 },
+      legs: [
+        { ankle: [-0.2, 0.56, -0.12], knee: [-0.35, 0, 1], toes: [-0.1, -0.55, 1], sole: [0, -1, -0.45] },
+        { ankle: [-0.04, 0.53, -0.02], knee: [0.1, 0, 1], toes: [0.1, -0.55, 1], sole: [0, -1, -0.45] },
+      ],
+      arms: [
+        { hand: [-0.27, 1.36, 0.2], elbow: [-1, -1, 0] },
+        { hand: [0.5, 0.86, 0.08], elbow: [0.6, 0.4, -0.6] },
+      ],
+    },
+  }),
+  rows: () => ({
+    view: { turn: -0.95, nod: -0.12 },
+    groups: [-1, 1].flatMap((s) => dumbbell([s * 0.27, 0.56, 0.16], [0, 0, 1], 0.115)),
+    pose: {
+      ...{ hips: [0, 0.52, -0.13], lean: 0.95, bend: 0.0, head: [-0.75, 0] },
+      legs: FEET_FLAT(0.13),
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.27, 0.56, 0.16], elbow: [s * 0.35, 0.8, -1] })),
+    },
+  }),
+  wristCurls: ({ skin, sleeve, cloth }) => curlPicture({ skin, sleeve, cloth }, 1),
+  reverseCurls: ({ skin, sleeve, cloth }) => curlPicture({ skin, sleeve, cloth }, -1),
+  fingerCurls: ({ skin, sleeve }) => ({
+    view: { turn: 0.42, nod: -0.16, at: [0.05, -0.23, 0], wide: 0.98 },
+    groups: [
+      ...gripHand({
+        ...{
+          at: [0, 0, 0],
+          up: [0, -1, 0],
+          back: [0, 0, -1],
+          s: -1,
+          curl: [0.2, 0.8, 1.3],
+          thumb: [
+            [-0.1, 0.1, -0.02],
+            [-0.14, 0.18, -0.05],
+            [-0.135, 0.255, -0.08],
+          ].map(([x, y, z]) => [-x, y, z]),
+        },
+        ...{ arm: [0, -1, 0.05], skin, sleeve },
+      }),
+      ...barbell([0, -0.3, 0.078], [1, 0, 0], 0.46, 0.034, [
+        [0.27, 0.2, 0.035, PLATE_RED],
+        [0.345, 0.15, 0.03, PLATE_BLUE],
+      ]),
+    ],
+  }),
+  pushUps: () => ({
+    view: { turn: -1.15, nod: -0.24 },
+    groups: [mat(0.34, 0.72, "#3f7fd0", 0.1)],
+    pose: {
+      ...{ hips: [0, 0.37, -0.05], lean: 1.2, bend: 0, head: [-0.6, 0] },
+      legs: [-1, 1].map((s) => ({ ankle: [s * 0.09, 0.17, -0.44], knee: [0, -1, 0.1], toes: [0, -1, 0.2], sole: [0, -0.2, -1] })),
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.24, 0.065, 0.36], elbow: [s * 0.6, 0.3, -1] })),
+    },
+  }),
+  press: () => ({
+    view: { turn: -0.35, nod: -0.02 },
+    groups: [-1, 1].flatMap((s) => dumbbell([s * 0.36, 1.5, 0.05], [1, 0, 0.1], 0.13)),
+    pose: {
+      ...{ hips: [0, HIP, 0], lean: 0, bend: -0.03, head: [0, 0], reach: 1.3 },
+      legs: FEET_FLAT(0.15),
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.36, 1.5, 0.05], elbow: [s, 0, 0.2] })),
+    },
+  }),
+  pullAparts: () => ({
+    view: { turn: -0.35, nod: -0.12 },
+    groups: [{ parts: [[bone([-0.6, 0.9, 0.2], [0.6, 0.9, 0.2], 0.021), PLATE_RED]] }],
+    pose: {
+      ...{ hips: [0, HIP, 0], lean: 0, bend: -0.06, head: [0.02, 0], reach: 1.05 },
+      legs: FEET_FLAT(0.14),
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.6, 0.9, 0.2], elbow: [s * 0.2, -1, 0] })),
+    },
+  }),
+  legRaises: () => ({
+    view: { turn: -0.95, nod: -0.04 },
+    groups: [pullBar(0.42, BAR_AT, 0)],
+    pose: {
+      ...{ hips: [0, 0.68, 0], lean: -0.12, bend: 0.12, head: [0.02, 0], reach: 1.5 },
+      legs: [-1, 1].map((s) => ({ ankle: [s * 0.085, 0.72, 0.42], knee: [0, 1, 0.1], toes: [0, 0.6, 1], sole: [0, -0.5, 1] })),
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.3, BAR_AT, 0], elbow: [s, 0, -0.1] })),
+    },
+  }),
+  hollow: () => ({
+    view: { turn: -1.25, nod: -0.24 },
+    groups: [mat(0.34, 0.76, "#7a55d8", 0.05)],
+    pose: {
+      ...{ hips: [0, 0.16, 0], lean: -1.42, bend: 0.3, head: [0.28, 0], reach: 1.25 },
+      legs: [-1, 1].map((s) => ({ ankle: [s * 0.06, 0.3, 0.42], knee: [0, 1, 0], toes: [0, 0.35, 1], sole: [0, -0.5, 1] })),
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.27, 0.5, -0.86], elbow: [s, 0.3, 0] })),
+    },
+  }),
+  plank: () => ({
+    view: { turn: -1.15, nod: -0.24 },
+    groups: [mat(0.34, 0.72, "#7a55d8", 0.1)],
+    pose: {
+      ...{ hips: [0, 0.27, -0.05], lean: 1.5, bend: 0, head: [-0.62, 0] },
+      legs: [-1, 1].map((s) => ({ ankle: [s * 0.09, 0.17, -0.44], knee: [0, -1, 0.1], toes: [0, -1, 0.2], sole: [0, -0.2, -1] })),
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.13, 0.06, 0.56], elbow: [s * 0.2, -1, -0.2] })),
+    },
+  }),
+  own: () => ({
+    view: { turn: 0.5, nod: -0.35, roll: 0.35 },
+    groups: barbell([0, 0, 0], [1, 0, 0], 0.4, 0.045, [
+      [0.2, 0.2, 0.05, PLATE_BLUE],
+      [0.3, 0.15, 0.042, PLATE_GOLD],
+    ]),
+  }),
+};
+/* A forearm on a thigh with the hand past the knee: palm up, or palm down. */
+function curlPicture({ skin, sleeve, cloth }, palm) {
+  const at = [0, 0, 0.12];
+  return {
+    view: { turn: -0.36, nod: -0.42, at: [0.02, -0.02, 0.22], wide: 0.86 },
+    groups: [
+      {
+        blend: 0.03,
+        parts: [
+          [bone([0, -0.19, -1.1], [0, -0.19, 0.0], 0.15, 0.13), cloth],
+          [bone([0, -0.2, 0.0], [0, -0.62, 0.05], 0.13, 0.11), cloth],
+        ],
+      },
+      ...gripHand({
+        ...{ at, up: [0, 0.42, 1], back: [0, -palm, palm * 0.42], s: palm, curl: [0.95, 1.35, 0.8] },
+        ...{
+          thumb: [
+            [0.1, 0.1, -0.05],
+            [0.13, 0.17, -0.12],
+            [0.075, 0.235, -0.155],
+          ],
+          arm: [0, -1, -0.4 * palm],
+          reach: 1.1,
+          skin,
+          sleeve,
+        },
+      }),
+      ...barbell([0, 0.1 + palm * 0.072, 0.375 - palm * 0.02], [1, 0, 0], 0.33, 0.036, [
+        [0.2, 0.15, 0.045, IRON],
+        [0.28, 0.115, 0.03, IRON_LIGHT],
+      ]),
+    ],
+  };
+}
+/* A stopwatch, for hangs against the clock. */
+const stopwatch = (c) => {
+  const [r, thick] = [0.15, 0.035];
+  const face = (x, y, z) => {
+    const [a, b] = [x - c[0], y - c[1]];
+    const d = Math.hypot(a, b) / r;
+    if (z < c[2] + thick - 0.012 || d > 0.82) return PLATE_GOLD;
+    const turn = (Math.atan2(a, b) / 6.283 + 1) % 1;
+    return d > 0.12 && turn < 0.7 ? "#3ddc84" : "#f4f1ff";
+  };
+  return [
+    { parts: [[roundPlate(c, [0, 0, 1], r, thick), face]] },
+    { parts: [[bone([c[0], c[1] + r, c[2]], [c[0], c[1] + r + 0.05, c[2]], 0.03), PLATE_GOLD]] },
+    { parts: [[bone([c[0] + r * 0.72, c[1] + r * 0.76, c[2]], [c[0] + r * 0.92, c[1] + r * 0.96, c[2]], 0.022), PLATE_GOLD]] },
+  ];
+};
+
+const PICTURE_W = 72;
+const PICTURE_H = 64;
+/* An exercise's picture as { w, h, data }. */
+const drawExercise = (ex, look, width = PICTURE_W, height = PICTURE_H) => {
+  const { skin, top, topColor, bottomColor } = look;
+  const { groups, view, pose, watch } = EXERCISE_PICTURES[ex]({
+    skin,
+    sleeve: top === "long" || top === "hoodie" ? topColor : null,
+    cloth: bottomColor,
+  });
+  const { turn = 0, nod = 0, roll = 0, at, wide } = view;
+  const body = pose && bentClimber(look, pose);
+  const all = [
+    ...groups,
+    ...(body ? body.groups : []),
+    ...(watch ? inFrame(facing(watch, turn, nod), stopwatch([0, 0, 0])) : []),
+  ];
+  const draw = (w, h, scale, origin, light) =>
+    drawFigure(all, { turn, nod, roll, w, h, scale, origin, light, vivid: !pose, ledge: pose ? 0.045 : 0.026 });
+  let scale = width / wide;
+  let middle;
+  if (at) {
+    // a close-up of one spot: arms run out of the picture
+    const back = at[2] * Math.cos(turn) - at[0] * Math.sin(turn);
+    const [x, y] = [at[0] * Math.cos(turn) + at[2] * Math.sin(turn), at[1] * Math.cos(nod) + back * Math.sin(nod)];
+    middle = [width / 2 - x * scale, height / 2 + y * scale];
+  } else {
+    // all of it, as big as it fits; the first, tiny drawing is to see how much room it takes
+    const [w, h, small] = [72, 96, 24];
+    const seen = draw(w, h, small, [w / 2, h - 30]).pixels.flatMap((c, o) => (c ? [[o % w, Math.floor(o / w)]] : []));
+    const [x0, y0, x1, y1] = [0, 1, 2, 3].map((k) => Math[k < 2 ? "min" : "max"](...seen.map((p) => p[k % 2])));
+    const zoom = Math.min((width - 2) / (x1 - x0 + 1), (height - 2) / (y1 - y0 + 1));
+    scale = small * zoom;
+    middle = [width / 2 + (w / 2 - (x0 + x1 + 1) / 2) * zoom, height / 2 + (h - 30 - (y0 + y1 + 1) / 2) * zoom];
+  }
+  const { pixels, spot } = draw(width, height, scale, middle, ITEM_LIGHT);
+  if (body) {
+    // the face: two eyes and a mouth, as small as the head is
+    const big = Math.max(1, Math.round(scale / 40));
+    const dot = ([x, y, z], w, h, color) => {
+      const p = spot(outOf(body.face, [x * HEAD, y * HEAD, z * HEAD]), 0.03);
+      if (p)
+        for (let j = 0; j < h; j++)
+          for (let i = 0; i < w; i++)
+            if (pixels[(p[1] + j) * width + p[0] + i]) pixels[(p[1] + j) * width + p[0] + i] = hexColor(color);
+    };
+    for (const s of [-1, 1]) dot([s * 0.38, 0.06, 0.76], big, big * 2, EYE);
+    dot([-0.1, -0.5, 0.7], big * 2, big, SKINS.indexOf(skin) > 5 ? "#c4666a" : "#8a3b3f");
+  }
+  const data = new Uint8ClampedArray(width * height * 4);
+  pixels.forEach((c, o) => c && data.set([...c.map((v) => v * 255), 255], o * 4));
+  return { w: width, h: height, data };
+};
+/* A frame that looks straight at us from `turn` and `nod`. */
+const facing = (o, turn, nod) => {
+  const z = [-Math.sin(turn) * Math.cos(nod), -Math.sin(nod), Math.cos(turn) * Math.cos(nod)];
+  return frameAt(o, [0, 1, 0], z);
+};
+
+/* What an exercise mostly trains, as the little sign on its picture. */
+const EXERCISE_AIMS = {
+  strength: "body",
+  endurance: "engine",
+};
+/* Drawn once it's about to scroll into view, and kept for as long as the climber looks the same. */
+const exercisePictures = new Map();
+function ExercisePicture({ ex, look, color, aim = "strength", small }) {
+  const canvasRef = useRef(null);
+  const { skin, hair, hairColor, coverColor, beard, top, topColor, bottom, bottomColor } = look;
+  const key = JSON.stringify([ex, skin, hair, hairColor, coverColor, beard, top, topColor, bottom, bottomColor]);
+  useEffect(() => {
+    let live = true;
+    const show = () => {
+      const { w, h, data } = exercisePictures.get(key);
+      canvasRef.current?.getContext("2d").putImageData(new ImageData(data, w, h), 0, 0);
+    };
+    if (exercisePictures.has(key)) {
+      show();
+      return;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return;
+        observer.disconnect();
+        takeTurn(() => {
+          if (!live) return;
+          if (exercisePictures.size > 80) exercisePictures.clear();
+          if (!exercisePictures.has(key)) exercisePictures.set(key, drawExercise(ex, look));
+          show();
+        });
+      },
+      { rootMargin: "200px" }
+    );
+    observer.observe(canvasRef.current);
+    return () => {
+      live = false;
+      observer.disconnect();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  const size = small ? 2 / 3 : 1;
+  return (
+    <span
+      aria-hidden="true"
+      style={{
+        position: "relative",
+        flexShrink: 0,
+        display: "block",
+        width: PICTURE_W * size,
+        height: PICTURE_H * size,
+        marginRight: small ? 4 : 8,
+      }}
+    >
+      <canvas
+        ref={canvasRef}
+        data-picture={ex}
+        width={PICTURE_W}
+        height={PICTURE_H}
+        style={{ display: "block", width: "100%", height: "100%", imageRendering: "pixelated" }}
+      />
+      <span
+        style={{
+          position: "absolute",
+          right: small ? -7 : -10,
+          bottom: small ? -3 : 0,
+          display: "block",
+          padding: 2,
+          background: C.bgDeep,
+        }}
+      >
+        <MenuIcon name={EXERCISE_AIMS[aim]} color={color} size={small ? 12 : 18} />
+      </span>
+    </span>
+  );
+}
+
 /* ----------------------------- TRAINING ------------------------------- */
 /* All training is a session, and a session is a list of blocks. Every block has an `id` and a `kind`:
      climb     { name, minutes, rest, skill, board, steps }: climbs get counted. `rest` is the pause between tries, in seconds,
@@ -25236,7 +25807,7 @@ const EXERCISE_GROUPS = {
 };
 /* `unit`: held for seconds, or done in reps. `load`: weight on top of your own, a weight you lift, or none. `sides`: one arm
    at a time. `type`: what it counts as in the log and for quests. `step`: the kilos it goes up by, and `grow` what goes up if
-   that isn't the weight (see BUILDING UP). The rest is what a new block starts with. */
+   that isn't the weight (see BUILDING UP), and `aim: "endurance"` is for what isn't mostly about strength. The rest is what a new block starts with. */
 const EXERCISES = {
   maxHangs: {
     ...{ name: "MAX HANGS", group: "fingers", unit: "s", load: "added", type: "MAX HANGS", isHang: true, step: 2.5 },
@@ -25258,7 +25829,17 @@ const EXERCISES = {
     how: "Take weight off with a pulley or a band until you can hold it for the whole time. Keep your shoulder pulled in.",
   },
   repeaters: {
-    ...{ name: "REPEATERS", group: "fingers", unit: "s", load: "added", type: "REPEATERS", isHang: true, step: 2.5, grow: "n" },
+    ...{
+      name: "REPEATERS",
+      aim: "endurance",
+      group: "fingers",
+      unit: "s",
+      load: "added",
+      type: "REPEATERS",
+      isHang: true,
+      step: 2.5,
+      grow: "n",
+    },
     ...{ sets: 5, n: 7, reps: 6, off: 3, rest: 150, edge: 15 },
     how: "7 seconds on, 3 off. The last hang of a set should be hard, but you should still finish it.",
   },
@@ -25296,11 +25877,21 @@ const EXERCISES = {
     how: "Pull your elbows back and squeeze your shoulder blades together.",
   },
   wristCurls: {
-    ...{ name: "WRIST CURLS", group: "arms", unit: "reps", load: "lifted", sets: 3, n: 15, rest: 60, step: 1 },
+    ...{ name: "WRIST CURLS", aim: "endurance", group: "arms", unit: "reps", load: "lifted", sets: 3, n: 15, rest: 60, step: 1 },
     how: "Forearm on your thigh, palm up. Curl the weight up, then let it down slowly.",
   },
   reverseCurls: {
-    ...{ name: "REVERSE WRIST CURLS", group: "arms", unit: "reps", load: "lifted", sets: 3, n: 15, rest: 60, step: 0.5 },
+    ...{
+      name: "REVERSE WRIST CURLS",
+      aim: "endurance",
+      group: "arms",
+      unit: "reps",
+      load: "lifted",
+      sets: 3,
+      n: 15,
+      rest: 60,
+      step: 0.5,
+    },
     how: "Forearm on your thigh, palm down. Go light: this side is weaker, and it keeps your elbows healthy.",
   },
   fingerCurls: {
@@ -25308,7 +25899,18 @@ const EXERCISES = {
     how: "Let the bar roll down to your fingertips, then curl your fingers closed again.",
   },
   pushUps: {
-    ...{ name: "PUSH-UPS", group: "push", unit: "reps", load: "added", sets: 3, n: 12, rest: 90, step: 2.5, grow: "n" },
+    ...{
+      name: "PUSH-UPS",
+      aim: "endurance",
+      group: "push",
+      unit: "reps",
+      load: "added",
+      sets: 3,
+      n: 12,
+      rest: 90,
+      step: 2.5,
+      grow: "n",
+    },
     how: "Body in one straight line, elbows close to your sides.",
   },
   press: {
@@ -25316,7 +25918,7 @@ const EXERCISES = {
     how: "Push up over your head without arching your back.",
   },
   pullAparts: {
-    ...{ name: "BAND PULL-APARTS", group: "push", unit: "reps", sets: 3, n: 15, rest: 60 },
+    ...{ name: "BAND PULL-APARTS", aim: "endurance", group: "push", unit: "reps", sets: 3, n: 15, rest: 60 },
     how: "Arms straight out in front. Pull the band apart until it touches your chest.",
   },
   legRaises: {
@@ -25324,11 +25926,11 @@ const EXERCISES = {
     how: "Hang from the bar and lift your legs without swinging. Bent knees are easier.",
   },
   hollow: {
-    ...{ name: "HOLLOW HOLD", group: "core", unit: "s", sets: 3, n: 30, rest: 60 },
+    ...{ name: "HOLLOW HOLD", aim: "endurance", group: "core", unit: "s", sets: 3, n: 30, rest: 60 },
     how: "On your back, lower back pressed into the floor, arms and legs just off it.",
   },
   plank: {
-    ...{ name: "PLANK", group: "core", unit: "s", sets: 3, n: 45, rest: 60 },
+    ...{ name: "PLANK", aim: "endurance", group: "core", unit: "s", sets: 3, n: 45, rest: 60 },
     how: "On your elbows, body in one straight line. Squeeze your glutes.",
   },
   own: { name: "MY EXERCISE", group: "own", unit: "reps", load: "lifted", sets: 3, n: 10, rest: 90, how: "" },
@@ -26140,9 +26742,20 @@ const newBlock = (kind) => ({
     free: { name: "WARM UP", minutes: 10, steps: [] },
   }[kind],
 });
+/* An exercise's picture next to how it's done. */
+const HowTo = ({ block, look }) => {
+  const { how, aim, group } = exerciseOf(block);
+  if (!how) return null;
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
+      <ExercisePicture {...{ ex: block.ex, look, aim, color: EXERCISE_GROUPS[group].color }} />
+      <span style={{ ...textFont(18, C.boneDim), flex: 1, minWidth: 0, lineHeight: 1.15 }}>{how}</span>
+    </div>
+  );
+};
 const blockIcon = (b) => (b.kind === "exercise" ? EXERCISE_GROUPS[exerciseOf(b).group] : BLOCK_KINDS[b.kind]);
 
-const IconRow = ({ icon, color, title, note, onClick }) => (
+const IconRow = ({ icon, picture, color, title, note, onClick }) => (
   <button
     className="cq-btn"
     onClick={onClick}
@@ -26152,7 +26765,7 @@ const IconRow = ({ icon, color, title, note, onClick }) => (
       gap: 12,
       width: "100%",
       marginBottom: 6,
-      padding: 12,
+      padding: picture ? "6px 12px 6px 8px" : 12,
       background: C.panel,
       border: "none",
       borderLeft: `5px solid ${color}`,
@@ -26160,7 +26773,7 @@ const IconRow = ({ icon, color, title, note, onClick }) => (
       textAlign: "left",
     }}
   >
-    <MenuIcon name={icon} color={color} size={24} />
+    {picture || <MenuIcon name={icon} color={color} size={24} />}
     <span style={{ flex: 1, minWidth: 0 }}>
       <span style={{ ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 }}>{title}</span>
       <span style={{ ...textFont(17, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 4 }}>{note}</span>
@@ -26169,6 +26782,7 @@ const IconRow = ({ icon, color, title, note, onClick }) => (
 );
 /* Every exercise there is. */
 function ExercisePicker({ data, noOwn, onPick, onClose }) {
+  const look = climberLook(data.profile);
   return (
     <FullScreen
       title="PICK AN EXERCISE"
@@ -26180,9 +26794,16 @@ function ExercisePicker({ data, noOwn, onPick, onClose }) {
       }
     >
       <Sheet>
+        <div style={{ display: "flex", gap: 18 }}>
+          {Object.entries(EXERCISE_AIMS).map(([aim, icon]) => (
+            <span key={aim} style={{ ...textFont(17, C.boneDim), display: "flex", alignItems: "center", gap: 7 }}>
+              <MenuIcon name={icon} color={C.boneDim} size={16} /> {aim}
+            </span>
+          ))}
+        </div>
         {Object.entries(EXERCISE_GROUPS)
           .filter(([group]) => !noOwn || group !== "own")
-          .map(([group, { label, color, icon }]) => (
+          .map(([group, { label, color }]) => (
             <div key={group} style={{ marginBottom: 14 }}>
               <div style={{ ...pixelFont(8, color), margin: "8px 0" }}>{label}</div>
               {Object.entries(EXERCISES)
@@ -26193,7 +26814,8 @@ function ExercisePicker({ data, noOwn, onPick, onClose }) {
                   return (
                     <IconRow
                       key={key}
-                      {...{ icon, color }}
+                      picture={<ExercisePicture {...{ ex: key, look, color, aim: e.aim }} />}
+                      color={color}
                       title={e.name}
                       note={
                         key === "own"
@@ -26241,7 +26863,7 @@ function BlockPicker({ data, onPick, onClose }) {
 }
 
 const NO_REST = 0;
-function BlockFields({ block, onChange }) {
+function BlockFields({ block, look, onChange }) {
   const set = (next) => {
     const { short: _, ...rest } = block; // the starters' short version no longer fits
     onChange({ ...rest, ...next });
@@ -26293,7 +26915,7 @@ function BlockFields({ block, onChange }) {
             />
           </>
         )}
-        {def.how && <Note>{def.how}</Note>}
+        <HowTo block={block} look={look} />
         <Pair>
           <Num label="SETS" value={block.sets} least={1} most={20} onChange={(sets) => set({ sets })} />
           <Num
@@ -26511,6 +27133,7 @@ function WorkoutEditor({ data, workout, isNew, onSave, onDelete, onReset, onClos
   };
   const { blocks } = draft;
   const starts = blockStarts(blocks);
+  const look = climberLook(data.profile);
   const setBlocks = (next) => change({ blocks: next });
   const move = (n, by) => {
     const next = [...blocks];
@@ -26645,7 +27268,14 @@ function WorkoutEditor({ data, workout, isNew, onSave, onDelete, onReset, onClos
                       textAlign: "left",
                     }}
                   >
-                    <MenuIcon name={icon} color={color} size={20} />
+                    {b.kind === "exercise" ? (
+                      <ExercisePicture
+                        {...{ ex: EXERCISE_PICTURES[b.ex] ? b.ex : "own", look, color, aim: exerciseOf(b).aim }}
+                        small
+                      />
+                    ) : (
+                      <MenuIcon name={icon} color={color} size={20} />
+                    )}
                     <span style={{ flex: 1, minWidth: 0 }}>
                       <span style={{ ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 }}>{blockName(b)}</span>
                       <span style={{ ...textFont(16, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 3 }}>
@@ -26658,7 +27288,7 @@ function WorkoutEditor({ data, workout, isNew, onSave, onDelete, onReset, onClos
                 </div>
                 {isOpen && (
                   <div style={{ padding: "6px 12px 12px" }}>
-                    <BlockFields block={b} onChange={(next) => setBlocks(blocks.map((o) => (o === b ? next : o)))} />
+                    <BlockFields block={b} look={look} onChange={(next) => setBlocks(blocks.map((o) => (o === b ? next : o)))} />
                     <div style={{ display: "flex", justifyContent: "space-between", marginTop: 4 }}>
                       <Btn
                         onClick={() => setBlocks([...blocks.slice(0, n + 1), { ...b, id: uid() }, ...blocks.slice(n + 1)])}
@@ -26719,7 +27349,7 @@ function OneExercise({ data, onStart, onClose }) {
       }
     >
       <Sheet>
-        <BlockFields block={block} onChange={setBlock} />
+        <BlockFields block={block} look={climberLook(data.profile)} onChange={setBlock} />
         <Btn onClick={() => onStart(block)} color={C.magenta} disabled={!isBlockReady(block)} full>
           Start
         </Btn>
@@ -28605,7 +29235,7 @@ function ExerciseStage({ data, session, block, change, at, onGo, onEnd, onLeave 
           </Pair>
         )}
         <KgFields load={def.load} kgs={kgs} onChange={setKgs} />
-        {def.how && <Note>{def.how}</Note>}
+        <HowTo block={block} look={climberLook(data.profile)} />
       </Panel>
       <SessionNav {...{ data, session, change, at, onGo, onEnd, onLeave }} />
     </Page>

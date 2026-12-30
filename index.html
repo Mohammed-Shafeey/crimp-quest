@@ -951,9 +951,9 @@ const renderModel = (model, { k, light = DEFAULT_LIGHT }) => {
     const t = front[i];
     const nx = normals[t], ny = normals[t + 1], nz = normals[t + 2];
     let value = light.ambient + 0.16 * (ny * 0.5 + 0.5);
-    const facing = nx * lx + ny * ly + nz * lz;
-    if (facing > 0 && !blocked(sx, sy, depth[i])) {
-      value += 0.66 * facing;
+    const facing2 = nx * lx + ny * ly + nz * lz;
+    if (facing2 > 0 && !blocked(sx, sy, depth[i])) {
+      value += 0.66 * facing2;
       value += model.gloss * Math.pow(Math.max(0, nx * half[0] + ny * half[1] + nz * half[2]), 24);
     }
     return value;
@@ -6363,25 +6363,25 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
   const tris = [];
   let part = 0;
   const kit = { W, H, CAM, BOARD, onBoard, project };
-  kit.tri = (a, b, c, mat, o = {}) => {
+  kit.tri = (a, b, c, mat2, o = {}) => {
     let n = normalize(cross(sub(b, a), sub(c, a)));
     if (dot(n, sub([0, CAM.y, CAM.z], a)) < 0) n = n.map((v) => -v);
-    tris.push({ a, b, c, n, mat, id: part, glow: o.glow, board: !!o.board, holes: !!o.holes });
+    tris.push({ a, b, c, n, mat: mat2, id: part, glow: o.glow, board: !!o.board, holes: !!o.holes });
   };
   kit.part = () => ++part;
-  kit.quad = (a, b, c, d, mat, o) => {
-    kit.tri(a, b, c, mat, o);
-    kit.tri(a, c, d, mat, o);
+  kit.quad = (a, b, c, d, mat2, o) => {
+    kit.tri(a, b, c, mat2, o);
+    kit.tri(a, c, d, mat2, o);
   };
-  kit.box = (x0, x1, y0, y1, z0, z1, mat, o) => {
+  kit.box = (x0, x1, y0, y1, z0, z1, mat2, o) => {
     kit.part();
-    kit.quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], mat, o);
-    kit.quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], mat, o);
-    kit.quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], mat, o);
-    kit.quad([x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0], mat, o);
-    kit.quad([x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], mat, o);
+    kit.quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], mat2, o);
+    kit.quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], mat2, o);
+    kit.quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], mat2, o);
+    kit.quad([x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0], mat2, o);
+    kit.quad([x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], mat2, o);
   };
-  kit.beam = (p, q, r, mat, r2 = r, o) => {
+  kit.beam = (p, q, r, mat2, r2 = r, o) => {
     kit.part();
     const d = normalize(sub(q, p));
     const s = normalize(cross(d, Math.abs(d[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0]));
@@ -6395,12 +6395,12 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
       ][i % 4];
       return c.map((v, j) => v + k * (s[j] * e[0] + t[j] * e[1]));
     };
-    for (let i = 0; i < 4; i++) kit.quad(at(p, r, i), at(p, r, i + 1), at(q, r2, i + 1), at(q, r2, i), mat, o);
+    for (let i = 0; i < 4; i++) kit.quad(at(p, r, i), at(p, r, i + 1), at(q, r2, i + 1), at(q, r2, i), mat2, o);
   };
-  kit.boardFace = (mat) => {
+  kit.boardFace = (mat2) => {
     kit.part();
     const h = BOARD.w / 2;
-    kit.quad(onBoard(-h, 0), onBoard(h, 0), onBoard(h, BOARD.len), onBoard(-h, BOARD.len), mat, {
+    kit.quad(onBoard(-h, 0), onBoard(h, 0), onBoard(h, BOARD.len), onBoard(-h, BOARD.len), mat2, {
       board: true,
       holes: true
     });
@@ -6564,8 +6564,8 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
   const fromLamp = (L, p, n) => {
     const d = sub(L.p, p);
     const r = Math.hypot(d[0], d[1], d[2]);
-    const facing = dot(n, d) / r;
-    if (facing <= 0) return 0;
+    const facing2 = dot(n, d) / r;
+    if (facing2 <= 0) return 0;
     const q = L.at([p[0] + n[0] * 0.02, p[1] + n[1] * 0.02, p[2] + n[2] * 0.02]);
     if (!q) return 0;
     const cone = 1 - smoothstep(L.inner, L.outer, Math.hypot(q[0] - LAMP_MAP / 2, q[1] - LAMP_MAP / 2) / LF);
@@ -6573,7 +6573,7 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
     const x = Math.floor(q[0]);
     const y = Math.floor(q[1]);
     if (x >= 0 && y >= 0 && x < LAMP_MAP && y < LAMP_MAP && 1 / L.map[y * LAMP_MAP + x] < 1 / q[2] - 0.03) return 0;
-    return cone * Math.pow(facing, 0.7) * L.power / (1 + L.falloff * r * r);
+    return cone * Math.pow(facing2, 0.7) * L.power / (1 + L.falloff * r * r);
   };
   const lit = (p, n, T) => {
     const k = 1 - skyFill + skyFill * n[1];
@@ -7547,7 +7547,7 @@ const createBasement = () => createScene(BASEMENT_VIEW, (kit) => {
       [3.5, -2.1, "blue"],
       [3.75, -1.8, "red"],
       [4.05, -2.2, "yellow"]
-    ].forEach(([x, z, mat]) => beam([x, 0, z], [x + 0.04, 0.12, z], 0.1, mat, 0.05));
+    ].forEach(([x, z, mat2]) => beam([x, 0, z], [x + 0.04, 0.12, z], 0.1, mat2, 0.05));
     box2(DOOR.x0 - 0.1, DOOR.x0, 0, DOOR.top + 0.1, back, back + 0.08, "trim");
     box2(DOOR.x1, DOOR.x1 + 0.1, 0, DOOR.top + 0.1, back, back + 0.08, "trim");
     box2(DOOR.x0 - 0.1, DOOR.x1 + 0.1, DOOR.top, DOOR.top + 0.1, back, back + 0.08, "trim");
@@ -7840,9 +7840,9 @@ const createBasement = () => createScene(BASEMENT_VIEW, (kit) => {
         const dz = p[2] - z;
         const rr = dx * dx + dy * dy + dz * dz;
         const d = Math.sqrt(rr);
-        const facing = (nx * dx + ny * dy + nz * dz) / d;
+        const facing2 = (nx * dx + ny * dy + nz * dz) / d;
         const down = (dy * Math.cos(a) - dx * Math.sin(a)) / d;
-        if (facing > 0 && down > 0.2) warm += (down > 0.45 ? 3 : 1.8) * facing / (1 + 0.07 * rr);
+        if (facing2 > 0 && down > 0.2) warm += (down > 0.45 ? 3 : 1.8) * facing2 / (1 + 0.07 * rr);
       }
       warm = Math.round(warm * T.warm * 12) / 12 * 0.95;
       let cool = dip && y > 3.7 ? -dip * tubeLight(x, y, z, ny, [TUBES[0]]) : 0;
@@ -9050,8 +9050,8 @@ const createMountaintop = () => createScene(MOUNTAINTOP_VIEW, (kit) => {
         const [dx, dy, dz] = [from[0] - px, from[1] - py, from[2] - pz];
         const r2 = dx * dx + dy * dy + dz * dz;
         if (r2 > 7) return null;
-        const facing = (nx * dx + ny * dy + nz * dz) / Math.sqrt(r2);
-        const v = Math.round(glow * (0.25 + 0.75 * Math.max(0, facing)) * 0.8 / (0.35 + r2 * 0.9) * (1 - r2 / 7) * 7) / 7;
+        const facing2 = (nx * dx + ny * dy + nz * dz) / Math.sqrt(r2);
+        const v = Math.round(glow * (0.25 + 0.75 * Math.max(0, facing2)) * 0.8 / (0.35 + r2 * 0.9) * (1 - r2 / 7) * 7) / 7;
         return v > 0 ? [v * 1.25, v * 0.62, v * 0.2] : null;
       });
       f.halo(from, 17, [1, 0.5, 0.16], 0.2 * glow);
@@ -9486,13 +9486,13 @@ const createSpace = () => createScene(SPACE_VIEW, (kit) => {
     [3.22, 0.85, 1.35, 0.15, 0.1, "pink"],
     [2.78, 1.32, 0.95, 0.11, -0.16, "pink"],
     [3.2, 1.42, 0.75, 0.12, 0.14, "pink"]
-  ].map(([x, z, tall, wide, lean, mat]) => {
+  ].map(([x, z, tall, wide, lean, mat2]) => {
     const y = groundAt(x, z) - 0.05;
-    return { foot: [x, y, z], tip: [x + lean, y + tall, z], wide, mat };
+    return { foot: [x, y, z], tip: [x + lean, y + tall, z], wide, mat: mat2 };
   });
   const TINTS = { cyan: [0.08, 0.5, 0.62], pink: [0.62, 0.14, 0.5] };
   const throughCrystal = (p, d) => {
-    for (const { foot, tip, wide, mat } of SPEARS) {
+    for (const { foot, tip, wide, mat: mat2 } of SPEARS) {
       const e = sub(tip, foot);
       const w = sub(p, foot);
       const [b, c] = [dot(d, e), dot(e, e)];
@@ -9503,7 +9503,7 @@ const createSpace = () => createScene(SPACE_VIEW, (kit) => {
       if (along < 0.1 || up < 0 || up > 1) continue;
       const gap = Math.hypot(...[0, 1, 2].map((i) => w[i] + d[i] * along - e[i] * up));
       const reach = wide * 0.8 * Math.min(1, (1 - up) / 0.3);
-      if (gap < reach) return [TINTS[mat], gap < reach * 0.45 ? 1 : 0.6];
+      if (gap < reach) return [TINTS[mat2], gap < reach * 0.45 ? 1 : 0.6];
     }
     return null;
   };
@@ -9531,7 +9531,7 @@ const createSpace = () => createScene(SPACE_VIEW, (kit) => {
     outer: 3.2,
     on: (T) => T.lamps
   }));
-  const shard = (foot, tip, wide, mat) => {
+  const shard = (foot, tip, wide, mat2) => {
     const waist = mix3(foot, tip, 0.7);
     const at = (p, dx, dz) => [p[0] + dx, p[1], p[2] + dz];
     const [left, mid, right] = [
@@ -9542,10 +9542,10 @@ const createSpace = () => createScene(SPACE_VIEW, (kit) => {
     const side = ([a, b], own, top) => {
       part();
       quad(at(foot, ...a), at(foot, ...b), at(waist, ...b), at(waist, ...a), own, { glow: own });
-      tri(at(waist, ...a), at(waist, ...b), tip, top, { glow: top === mat ? mat : own });
+      tri(at(waist, ...a), at(waist, ...b), tip, top, { glow: top === mat2 ? mat2 : own });
     };
-    side([left, mid], mat, `${mat}Tip`);
-    side([mid, right], `${mat}Dark`, mat);
+    side([left, mid], mat2, `${mat2}Tip`);
+    side([mid, right], `${mat2}Dark`, mat2);
   };
   const build = () => {
     part();
@@ -10448,10 +10448,10 @@ const createSpace = () => createScene(SPACE_VIEW, (kit) => {
         const d = l.z - z;
         const r2 = a * a + b * b + d * d;
         if (r2 >= l.reach) continue;
-        const facing = (nx * a + ny * b + nz * d) / Math.sqrt(r2);
-        if (board && facing <= 0) continue;
+        const facing2 = (nx * a + ny * b + nz * d) / Math.sqrt(r2);
+        if (board && facing2 <= 0) continue;
         const near = 1 - r2 / l.reach;
-        const k = l.k * (board ? facing : 0.3 + 0.9 * Math.max(0, facing)) * near / (1 + l.fade * r2);
+        const k = l.k * (board ? facing2 : 0.3 + 0.9 * Math.max(0, facing2)) * near / (1 + l.fade * r2);
         const step = Math.ceil(k * 28) / 28;
         out[0] += l.c[0] * step;
         out[1] += l.c[1] * step;
@@ -10588,9 +10588,9 @@ const createSpace = () => createScene(SPACE_VIEW, (kit) => {
     extraLight: (p, n, T, out) => {
       const off = p[2] * cos - (p[1] - BOARD.y) * sin;
       if (off < -0.05 || off > 0.4 || p[1] < BOARD.y || Math.abs(p[0]) > 2.48) return;
-      const facing = dot(n, T.dir);
-      const tint = facing > 0 && throughCrystal(p, T.dir);
-      if (tint) for (let i = 0; i < 3; i++) out[i] += tint[0][i] * T.col[i] * facing * tint[1] * 1.3;
+      const facing2 = dot(n, T.dir);
+      const tint = facing2 > 0 && throughCrystal(p, T.dir);
+      if (tint) for (let i = 0; i < 3; i++) out[i] += tint[0][i] * T.col[i] * facing2 * tint[1] * 1.3;
       for (const [at, c] of GLOWS) {
         const a = at[0] - p[0];
         const b = at[1] - p[1];
@@ -10750,8 +10750,8 @@ const drawFigure = (groups, { w, h, scale, origin, turn = 0, nod = 0.13, roll = 
     const e = soft;
     const slope2 = (i, j, k) => distance(here, x + i * e, y + j * e, z + k * e) - distance(here, x - i * e, y - j * e, z - k * e);
     const [nx, ny, nz] = normalize([slope2(1, 0, 0), slope2(0, 1, 0), slope2(0, 0, 1)]);
-    const facing = nx * lx + ny * ly + nz * lz;
-    let sun = facing > 0 ? 1 : 0;
+    const facing2 = nx * lx + ny * ly + nz * lz;
+    let sun = facing2 > 0 ? 1 : 0;
     if (sun) {
       const between = alongRay(shading, x, y, z, lx, ly, lz, 0.1);
       for (let s = 0.03, i = 0; i < 14 && s < 0.8; i++) {
@@ -10763,7 +10763,7 @@ const drawFigure = (groups, { w, h, scale, origin, turn = 0, nod = 0.13, roll = 
       sun = Math.max(0, sun);
     }
     const open = clamp(0.35 + distance(bounded, x + nx * 0.07, y + ny * 0.07, z + nz * 0.07) / 0.07 * 0.65);
-    const l = (0.36 + 0.16 * ny) * open + Math.max(0, facing) * (0.25 + 0.75 * sun) * 0.78;
+    const l = (0.36 + 0.16 * ny) * open + Math.max(0, facing2) * (0.25 + 0.75 * sun) * 0.78;
     shade[o] = FIGURE_SHADES.filter((v) => l >= v).length;
   }
   const beside = (o) => [o % w ? o - 1 : -1, o % w < w - 1 ? o + 1 : -1, o - w, o + w < w * h ? o + w : -1];
@@ -13031,7 +13031,7 @@ const inFrame = (frame, groups) => {
     parts: parts.map(([s, color]) => [solid(outOf(frame, s.c), s.r, moved(s.d)), typeof color === "function" ? moved(color) : color])
   }));
 };
-const tipped = (o, angle) => frameAt(o, [0, Math.cos(angle), Math.sin(angle)], [0, -Math.sin(angle), Math.cos(angle)]);
+const tipped = (o, angle, side = 0) => frameAt(o, [Math.sin(side), Math.cos(angle) * Math.cos(side), Math.sin(angle) * Math.cos(side)], [0, -Math.sin(angle), Math.cos(angle)]);
 const bendLimb = (from, to, upper, lower, toward) => {
   const d = Math.min(Math.hypot(...sub(to, from)), (upper + lower) * 0.998);
   const along = normalize(sub(to, from));
@@ -13049,12 +13049,12 @@ const mirrorPose = (pose) => {
   const swap = (limbs) => [...limbs].reverse().map((limb) => Object.fromEntries(Object.entries(limb).map(([k, v]) => [k, mirrored(v)])));
   return { ...pose, legs: swap(pose.legs), arms: swap(pose.arms), head: [pose.head[0], -pose.head[1]] };
 };
-const bentClimber = (look, { hips, lean, bend, head, legs, arms, reach = 1 }) => {
+const bentClimber = (look, { hips, lean, bend, head, legs, arms, reach = 1, side = [0, 0, 0] }) => {
   const { skin, top, topColor, bottomColor, hair, coverColor } = look;
   const shorts = look.bottom === "shorts";
   const groups = [];
-  const pelvis = tipped(hips, lean);
-  const chest = tipped(outOf(pelvis, [0, 0.11, 0]), lean + bend);
+  const pelvis = tipped(hips, lean, side[0]);
+  const chest = tipped(outOf(pelvis, [0, 0.11, 0]), lean + bend, side[1]);
   const flat = (s, k) => solid(s.c, s.r, (x, y, z) => s.d(x, y, z * k) / k);
   const onChest = (y) => y - HIP - 0.11;
   legs.forEach(({ ankle: goal, knee: toward, toes, sole }, i) => {
@@ -13095,10 +13095,10 @@ const bentClimber = (look, { hips, lean, bend, head, legs, arms, reach = 1 }) =>
     onTop.push({ blend: 0.05, parts: [[bone([-0.075, y + 0.01, -0.07], [0.075, y + 0.01, -0.07], 0.07), topColor], ...[-1, 1].map((s) => [bone([s * 0.1, y, 0], [s * 0.03, y - 0.025, 0.1], 0.036), topColor])] });
   }
   groups.push(...inFrame(chest, onTop));
-  arms.forEach(({ hand: goal, elbow: toward }, i) => {
+  arms.forEach(({ hand: goal, elbow: toward, reach: own = reach }, i) => {
     const s = i ? 1 : -1;
     const shoulder = outOf(chest, [s * 0.2, onChest(SHOULDER - 0.06), 0]);
-    const [elbow, hand] = bendLimb(shoulder, goal, UPPER_ARM * reach, FOREARM * reach, toward);
+    const [elbow, hand] = bendLimb(shoulder, goal, UPPER_ARM * own, FOREARM * own, toward);
     const wrist = goAlong(hand, sub(elbow, hand), 0.045);
     const long = top === "long" || top === "hoodie";
     const parts = [
@@ -13108,7 +13108,7 @@ const bentClimber = (look, { hips, lean, bend, head, legs, arms, reach = 1 }) =>
     if (top !== "tank") parts.push([bone(shoulder, mix3(shoulder, elbow, long ? 0.7 : 0.5), 0.083, long ? 0.076 : 0.088), topColor]);
     groups.push({ blend: 0.02, parts }, { parts: [[egg(hand, [0.066, 0.066, 0.066]), skin]] });
   });
-  const neck = tipped(outOf(chest, [0, onChest(1.05), 0]), lean + bend + head[0]);
+  const neck = tipped(outOf(chest, [0, onChest(1.05), 0]), lean + bend + head[0], side[2]);
   const [cos, sin] = [Math.cos(head[1]), Math.sin(head[1])];
   const turned = { ...neck, x: neck.x.map((v, i) => v * cos - neck.z[i] * sin), z: neck.z.map((v, i) => v * cos + neck.x[i] * sin) };
   const face = { ...turned, o: outOf(turned, [0, CLIMBER_HEAD[1] - 1.05, 0.02]) };
@@ -14183,7 +14183,7 @@ const createSky = ({ W, H, CAM }, far) => {
   };
 };
 const homeOrb = (T) => [120 - Math.cos(Math.PI * T.m) * 118, 190 - Math.sin(Math.PI * T.m) * 118];
-const rock = ({ tri, part }, [cx, cy, cz], [rx, ry, rz], seed2, mat, rough = 0.2) => {
+const rock = ({ tri, part }, [cx, cy, cz], [rx, ry, rz], seed2, mat2, rough = 0.2) => {
   part();
   const [rows, cols] = [18, 30];
   const at = (i, j) => {
@@ -14196,11 +14196,11 @@ const rock = ({ tri, part }, [cx, cy, cz], [rx, ry, rz], seed2, mat, rough = 0.2
   };
   for (let i = 0; i < rows; i++)
     for (let j = 0; j < cols; j++) {
-      tri(at(i, j), at(i + 1, j), at(i + 1, j + 1), mat);
-      tri(at(i, j), at(i + 1, j + 1), at(i, j + 1), mat);
+      tri(at(i, j), at(i + 1, j), at(i + 1, j + 1), mat2);
+      tri(at(i, j), at(i + 1, j + 1), at(i, j + 1), mat2);
     }
 };
-const landscape = ({ W, CAM, tri, part }, height, rows, mat, cols = 40) => {
+const landscape = ({ W, CAM, tri, part }, height, rows, mat2, cols = 40) => {
   part();
   const reach = W / 2 / CAM.f * 1.134;
   const at = (row, col) => {
@@ -14210,8 +14210,8 @@ const landscape = ({ W, CAM, tri, part }, height, rows, mat, cols = 40) => {
   };
   for (let i = 0; i + 1 < rows.length; i++)
     for (let j = 0; j < cols; j++) {
-      tri(at(i, j), at(i, j + 1), at(i + 1, j + 1), mat);
-      tri(at(i, j), at(i + 1, j + 1), at(i + 1, j), mat);
+      tri(at(i, j), at(i, j + 1), at(i + 1, j + 1), mat2);
+      tri(at(i, j), at(i + 1, j + 1), at(i + 1, j), mat2);
     }
 };
 const leafBall = (rnd, [cx, cy, cz], [rx, ry, rz], count, size, sway, colors) => Array.from({ length: count }, () => {
@@ -14244,8 +14244,8 @@ const drawFire = (f, [x, y, z], t, on) => {
     const [dx, dy, dz] = [x - px, y + 0.25 - py, z - pz];
     const r2 = dx * dx + dy * dy + dz * dz;
     if (r2 > reach * reach) return null;
-    const facing = Math.max(0, dx * nx + dy * ny + dz * nz) / Math.sqrt(r2 + 0.01);
-    const k = Math.round((facing * 0.8 + 0.2) / (0.4 + r2 * 0.9) * (1 - Math.sqrt(r2) / reach) * strength * 8) / 8;
+    const facing2 = Math.max(0, dx * nx + dy * ny + dz * nz) / Math.sqrt(r2 + 0.01);
+    const k = Math.round((facing2 * 0.8 + 0.2) / (0.4 + r2 * 0.9) * (1 - Math.sqrt(r2) / reach) * strength * 8) / 8;
     return k > 0 ? [1.35 * k, 0.7 * k, 0.26 * k] : null;
   });
   const [cx, floor, near] = f.project([x, y, z]);
@@ -14398,8 +14398,8 @@ const createBedroom = () => createScene(HOME_VIEW, (kit) => {
     box2(1.02, half - 0.04, 0.12, 0.68, back + 0.05, back + 0.5, "wood");
     for (const y of [0.3, 0.49]) box2(1.05, half - 0.07, y, y + 0.012, back + 0.5, back + 0.505, "woodD");
     for (const y of [0.21, 0.4, 0.58]) box2(1.2, 1.25, y, y + 0.02, back + 0.5, back + 0.52, "cream");
-    [["red", 0.05, 0.2], ["blue", 0.04, 0.24], ["green", 0.06, 0.18], ["cream", 0.035, 0.22]].reduce((x, [mat, w, h]) => {
-      box2(x, x + w, 0.73, 0.73 + h, back + 0.1, back + 0.26, mat);
+    [["red", 0.05, 0.2], ["blue", 0.04, 0.24], ["green", 0.06, 0.18], ["cream", 0.035, 0.22]].reduce((x, [mat2, w, h]) => {
+      box2(x, x + w, 0.73, 0.73 + h, back + 0.1, back + 0.26, mat2);
       return x + w + 4e-3;
     }, 0.64);
     beam([LAMP[0], 0.73, LAMP[2]], [LAMP[0], 0.75, LAMP[2]], 0.05, "black");
@@ -14442,8 +14442,8 @@ const createBedroom = () => createScene(HOME_VIEW, (kit) => {
   const extraLight = (p, n, T, out) => {
     const [x, y, z] = sub([0, 2.05, back + 0.05], p);
     const d2 = 0.25 + x * x + y * y + z * z;
-    const facing = Math.max(0, (n[0] * x + n[1] * y + n[2] * z) / Math.sqrt(d2)) * 0.75 + 0.25;
-    const w = (T.day ? 1.15 : 0.35) * facing / d2;
+    const facing2 = Math.max(0, (n[0] * x + n[1] * y + n[2] * z) / Math.sqrt(d2)) * 0.75 + 0.25;
+    const w = (T.day ? 1.15 : 0.35) * facing2 / d2;
     for (let i = 0; i < 3; i++) out[i] += mix3(T.low, [1, 1, 1], T.day ? 0.4 : 0)[i] * w;
     const g = (0.05 + 0.1 * T.lamps) / (0.25 + Math.max(0, roofAt(p[0]) - p[1]) ** 2 + (p[2] + 1.28) ** 2 * 0.5);
     out[0] += g;
@@ -14928,7 +14928,7 @@ const wallFacet = (corners) => {
   };
 };
 const GYM_MESHES = {};
-const boltOn = ({ tri, part }, facet, [shape, u, v, cm, mat, turn = 0]) => {
+const boltOn = ({ tri, part }, facet, [shape, u, v, cm, mat2, turn = 0]) => {
   const { points, triangles, width, height } = GYM_MESHES[shape] = GYM_MESHES[shape] || meshFromHeight(HOLD_SHAPES[shape], 15);
   const k = cm / 100 / Math.max(width, height);
   const [cos, sin] = [Math.cos(turn) * k, Math.sin(turn) * k];
@@ -14937,7 +14937,7 @@ const boltOn = ({ tri, part }, facet, [shape, u, v, cm, mat, turn = 0]) => {
     return facet.at(u + x * cos - y * sin, v + x * sin + y * cos, z * k + 4e-3);
   };
   part();
-  for (let i = 0; i < triangles.length; i += 3) tri(at(triangles[i]), at(triangles[i + 1]), at(triangles[i + 2]), mat);
+  for (let i = 0; i < triangles.length; i += 3) tri(at(triangles[i]), at(triangles[i + 1]), at(triangles[i + 2]), mat2);
 };
 const createGym = () => createScene(HOME_VIEW, (kit) => {
   const { part, quad, box: box2, beam } = kit;
@@ -15094,8 +15094,8 @@ const createGym = () => createScene(HOME_VIEW, (kit) => {
       beam([x, y + 0.15, z], [x, y, z + 0.03], 0.05, "black", 0.085);
       beam([x, y, z + 0.03], [x, y - 0.015, z + 0.032], 0.07, "lampOn", 0.07, { glow: "lamp" });
     }
-    const bell = (x, z, r, mat) => {
-      rock(kit, [x, r, z], [r, r, r * 0.95], 3, mat, 0.02);
+    const bell = (x, z, r, mat2) => {
+      rock(kit, [x, r, z], [r, r, r * 0.95], 3, mat2, 0.02);
       beam([x - r * 0.62, r * 1.5, z], [x - r * 0.5, r * 2.35, z], 0.014, "steel");
       beam([x + r * 0.62, r * 1.5, z], [x + r * 0.5, r * 2.35, z], 0.014, "steel");
       beam([x - r * 0.55, r * 2.35, z], [x + r * 0.55, r * 2.35, z], 0.017, "steel");
@@ -15120,8 +15120,8 @@ const createGym = () => createScene(HOME_VIEW, (kit) => {
   const extraLight = (p, n, T, out) => {
     const [x, y, z] = sub([0, 3.8, back + 0.1], p);
     const d2 = 1 + x * x + y * y + z * z;
-    const facing = Math.max(0, (n[0] * x + n[1] * y + n[2] * z) / Math.sqrt(d2)) * 0.6 + 0.4;
-    const w = (T.day ? 1.7 : 0.3) * facing / d2;
+    const facing2 = Math.max(0, (n[0] * x + n[1] * y + n[2] * z) / Math.sqrt(d2)) * 0.6 + 0.4;
+    const w = (T.day ? 1.7 : 0.3) * facing2 / d2;
     for (let i = 0; i < 3; i++) out[i] += T.low[i] * w;
   };
   const LED_COLORS = [hexColor("#46f07a"), hexColor("#4aa8ff"), hexColor("#ff5cc8")];
@@ -15355,23 +15355,23 @@ const createFinal = () => createScene(HOME_VIEW, (kit) => {
       return [x, y, wallZ(x, y)];
     };
     for (let i = 0; i < across; i++) for (let j = 0; j < up; j++) quad(at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1), "wall");
-    const volume = (x, y, w, h, turn, mat) => {
+    const volume = (x, y, w, h, turn, mat2) => {
       const facet = facetAt(x, y);
       const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
       const spot = (u, v, out) => facet.at(u * cos - v * sin, u * sin + v * cos, out);
       const corner = [[-1, -0.7], [0.3, -1], [1, 0.5], [-0.4, 1]].map(([u, v]) => spot(u * w * 1.3, v * h * 1.15, 0.02));
       const tip = spot(w * 0.2, h * 0.2, 0.34);
       part();
-      corner.forEach((c, i) => tri(c, corner[(i + 1) % 4], tip, mat));
+      corner.forEach((c, i) => tri(c, corner[(i + 1) % 4], tip, mat2));
     };
     PROBLEMS.forEach(
-      ([mat, holds]) => holds.forEach((hold) => {
-        if (typeof hold[0] !== "string") return volume(hold[2], hold[3], hold[0], hold[1], hold[4], mat);
+      ([mat2, holds]) => holds.forEach((hold) => {
+        if (typeof hold[0] !== "string") return volume(hold[2], hold[3], hold[0], hold[1], hold[4], mat2);
         const [shape, x, y, cm, turn = 0] = hold;
-        boltOn(kit, facetAt(x, y), [shape, 0, 0, cm, mat, turn]);
+        boltOn(kit, facetAt(x, y), [shape, 0, 0, cm, mat2, turn]);
       })
     );
-    SCREWED_ON.forEach(([shape, x, y, cm, mat], i) => boltOn(kit, facetAt(x, y), [shape, 0, 0, cm, mat, i]));
+    SCREWED_ON.forEach(([shape, x, y, cm, mat2], i) => boltOn(kit, facetAt(x, y), [shape, 0, 0, cm, mat2, i]));
     box2(-12, 12, stage - 1, 6, -24.4, -24.3, "ink");
     part();
     quad([-12, 5.42, -24], [12, 5.42, -24], [12, 5.42, FINAL.roof], [-12, 5.42, FINAL.roof], "under");
@@ -15676,7 +15676,7 @@ const hangLantern = ({ beam, box: box2 }, [x, y, z], top) => {
   box2(x - 0.07, x + 0.07, y - 0.06, y - 0.03, z - 0.07, z + 0.07, "black");
 };
 const flicker = (t, wind, n = 0) => 1 + wind * 0.12 * (Math.sin(t * 7.3 + n * 5) * Math.sin(t * 4.1 + n));
-const ropePile = ({ beam }, [x, y, z], r, rings, mat, matB) => {
+const ropePile = ({ beam }, [x, y, z], r, rings, mat2, matB) => {
   for (let ring2 = 0; ring2 < rings; ring2++)
     for (let n = 0; n < 18; n++) {
       const at = (m) => {
@@ -15684,7 +15684,7 @@ const ropePile = ({ beam }, [x, y, z], r, rings, mat, matB) => {
         const q = r - ring2 % 2 * 0.02;
         return [x + Math.cos(a) * q, y + 0.018 + ring2 * 0.028, z + Math.sin(a) * q * 0.8];
       };
-      beam(at(n), at(n + 1), 0.017, (n + ring2) % 5 ? mat : matB);
+      beam(at(n), at(n + 1), 0.017, (n + ring2) % 5 ? mat2 : matB);
     }
 };
 const QUEST_BOARD = { x: 1.06, y0: 0.96, y1: 2.03 };
@@ -16124,7 +16124,7 @@ const createCellar = (kit) => {
     part();
     quad([-2, 0, 0], [2, 0, 0], [2, 3, 0], [-2, 3, 0], "brick");
     box2(-2, 2, 0, 0.1, 0, 0.02, "black");
-    for (const [y, r, mat] of [[2.16, 0.035, "pipe"], [2.28, 0.02, "steel"]]) beam([-2, y, 0.12], [2, y, 0.12], r, mat);
+    for (const [y, r, mat2] of [[2.16, 0.035, "pipe"], [2.28, 0.02, "steel"]]) beam([-2, y, 0.12], [2, y, 0.12], r, mat2);
     for (const x of [-1.25, 0.3]) box2(x - 0.02, x + 0.02, 2.1, 2.34, 0, 0.17, "black");
     box2(b.x0 - 0.045, b.x1 + 0.045, b.y0 - 0.045, b.y1 + 0.045, 0.04, 0.13, "black");
     box2(b.x0, b.x1, b.y0, b.y1, 0.13, 0.135, "face");
@@ -16143,8 +16143,8 @@ const createCellar = (kit) => {
     box2(-1.42, 0.02, 0.4, 0.45, 0.03, 0.34, "wood");
     for (const x of [-1.36, -0.08]) box2(x, x + 0.05, 0, 0.4, 0.06, 0.3, "woodD");
     box2(-1.42, 0.02, 0.1, 0.14, 0.03, 0.34, "wood");
-    const bell = (x, y, z, r, mat) => {
-      rock(kit, [x, y + r, z], [r, r, r * 0.9], 3, mat, 0.02);
+    const bell = (x, y, z, r, mat2) => {
+      rock(kit, [x, y + r, z], [r, r, r * 0.9], 3, mat2, 0.02);
       beam([x - r * 0.6, y + r * 1.5, z], [x - r * 0.5, y + r * 2.3, z], 0.013, "steel");
       beam([x + r * 0.6, y + r * 1.5, z], [x + r * 0.5, y + r * 2.3, z], 0.013, "steel");
       beam([x - r * 0.55, y + r * 2.3, z], [x + r * 0.55, y + r * 2.3, z], 0.015, "steel");
@@ -16249,11 +16249,11 @@ const createStudio = (kit) => {
   };
   const { clock: clock2, x: cx, matZ, wallZ, window: window2 } = STUDIO;
   const { x0, x1, y0, y1 } = window2;
-  const roll = (x, y, z, r, mat, core) => {
+  const roll = (x, y, z, r, mat2, core) => {
     const rim = (q, n, deep) => [x + Math.cos(n / 14 * 2 * Math.PI) * q, y + r + Math.sin(n / 14 * 2 * Math.PI) * q, deep];
     part();
-    for (let n = 0; n < 14; n++) quad(rim(r, n, z - 0.3), rim(r, n + 1, z - 0.3), rim(r, n + 1, z), rim(r, n, z), mat);
-    [mat, core, mat, core].forEach((color, ring2) => {
+    for (let n = 0; n < 14; n++) quad(rim(r, n, z - 0.3), rim(r, n + 1, z - 0.3), rim(r, n + 1, z), rim(r, n, z), mat2);
+    [mat2, core, mat2, core].forEach((color, ring2) => {
       const q = r * (1 - ring2 * 0.25);
       part();
       for (let n = 0; n < 14; n++) tri([x, y + r, z + ring2 * 2e-3], rim(q, n, z + ring2 * 2e-3), rim(q, n + 1, z + ring2 * 2e-3), color);
@@ -16627,15 +16627,15 @@ const createObservatory = (kit) => {
     beam([joint[0] - 0.09, 0.93, joint[2]], [joint[0] + 0.09, 0.93, joint[2]], 0.05, "brass");
     const along = normalize([-0.72, 0.5, -0.6]);
     const spot = (k, off = 0) => [joint[0] + along[0] * k, joint[1] + 0.08 + along[1] * k + off, joint[2] + along[2] * k];
-    const tube = (k0, k1, r0, r1, mat) => {
+    const tube = (k0, k1, r0, r1, mat2) => {
       part();
       const s = normalize(cross(along, [0, 1, 0]));
       const u = cross(s, along);
       const at = (k, r, i) => spot(k).map((v, j) => v + r * (s[j] * Math.cos(i / 10 * 2 * Math.PI) + u[j] * Math.sin(i / 10 * 2 * Math.PI)));
       for (let i = 0; i < 10; i++) {
-        quad(at(k0, r0, i), at(k0, r0, i + 1), at(k1, r1, i + 1), at(k1, r1, i), mat);
-        tri(spot(k1), at(k1, r1, i), at(k1, r1, i + 1), mat === "brassB" ? "glass" : mat);
-        tri(spot(k0), at(k0, r0, i), at(k0, r0, i + 1), mat);
+        quad(at(k0, r0, i), at(k0, r0, i + 1), at(k1, r1, i + 1), at(k1, r1, i), mat2);
+        tri(spot(k1), at(k1, r1, i), at(k1, r1, i + 1), mat2 === "brassB" ? "glass" : mat2);
+        tri(spot(k0), at(k0, r0, i), at(k0, r0, i + 1), mat2);
       }
     };
     tube(-0.42, 0.1, 0.055, 0.07, "brass");
@@ -16658,8 +16658,8 @@ const createObservatory = (kit) => {
       const at = (k) => [-1.36 + 0.155 * Math.sin(k / 14 * Math.PI), 0.9 - 0.155 * Math.cos(k / 14 * Math.PI), 0.3];
       beam(at(i), at(i + 1), 0.011, "brassB");
     }
-    [["red", 0.045], ["green", 0.035], ["ink", 0.05]].reduce((y, [mat, tall]) => {
-      box2(-0.84 + y * 0.03, -0.6 + y * 0.03, y, y + tall, 0.12, 0.3, mat === "ink" ? "sea" : mat);
+    [["red", 0.045], ["green", 0.035], ["ink", 0.05]].reduce((y, [mat2, tall]) => {
+      box2(-0.84 + y * 0.03, -0.6 + y * 0.03, y, y + tall, 0.12, 0.3, mat2 === "ink" ? "sea" : mat2);
       return y + tall;
     }, 0.67);
     beam([CANDLE[0], 0.67, CANDLE[2]], [CANDLE[0], 0.68, CANDLE[2]], 0.045, "brass");
@@ -16825,11 +16825,11 @@ const createGymHall = (kit) => {
     });
     for (const dy of [0, 0.12]) beam([-2.6, 2.5 + dy, 0.35], [2.6, 2.5 + dy, 0.35], 0.016, "steel");
     for (let i = 0; i < 20; i++) beam([-2.6 + i * 0.26, 2.5 + i % 2 * 0.12, 0.35], [-2.34 + i * 0.26, 2.5 + (i + 1) % 2 * 0.12, 0.35], 8e-3, "steel");
-    ZONE_MATS.forEach((mat, i) => {
+    ZONE_MATS.forEach((mat2, i) => {
       const x = zoneX(i);
-      box2(x - 0.2, x + 0.2, 1.88, 2.34, 0.34, 0.345, mat);
+      box2(x - 0.2, x + 0.2, 1.88, 2.34, 0.34, 0.345, mat2);
       part();
-      kit.tri([x - 0.2, 1.88, 0.345], [x + 0.2, 1.88, 0.345], [x, 1.76, 0.345], mat);
+      kit.tri([x - 0.2, 1.88, 0.345], [x + 0.2, 1.88, 0.345], [x, 1.76, 0.345], mat2);
       beam([x - 0.215, 2.34, 0.345], [x + 0.215, 2.34, 0.345], 0.014, "wood");
       for (const s of [-0.18, 0.18]) beam([x + s, 2.35, 0.345], [x + s, 2.5, 0.35], 5e-3, "black");
     });
@@ -16930,9 +16930,9 @@ const createGearRoom = (kit) => {
     ...Object.fromEntries(PLAIN.map((name) => [name, () => P[name]]))
   };
   const SHELF = { y: 1, tall: 0.56 };
-  const carabiner = (x, y, mat) => {
+  const carabiner = (x, y, mat2) => {
     const at = (k) => [x + Math.cos(k / 10 * 2 * Math.PI) * 0.035, y + Math.sin(k / 10 * 2 * Math.PI) * 0.06, 0.05];
-    for (let k = 0; k < 10; k++) beam(at(k), at(k + 1), 0.011, k === 1 || k === 2 ? "steel" : mat);
+    for (let k = 0; k < 10; k++) beam(at(k), at(k + 1), 0.011, k === 1 || k === 2 ? "steel" : mat2);
   };
   const build = () => {
     part();
@@ -17065,10 +17065,10 @@ const createPhotoCorner = (kit) => {
     box2(x - 0.045, x + 0.045, 0.86, 0.895, z - 0.035, z + 0.035, "black");
     box2(x + 0.065, x + 0.1, 0.86, 0.875, z - 0.02, z + 0.02, "red");
     beam([x, 0.78, z + 0.05], [x, 0.78, z + 0.12], 0.052, "steel");
-    for (const [r, mat] of [[0.052, "steel"], [0.036, "blue"]]) {
-      const rim = (n) => [x + Math.cos(n / 12 * 2 * Math.PI) * r, 0.78 + Math.sin(n / 12 * 2 * Math.PI) * r, z + (mat === "blue" ? 0.124 : 0.121)];
+    for (const [r, mat2] of [[0.052, "steel"], [0.036, "blue"]]) {
+      const rim = (n) => [x + Math.cos(n / 12 * 2 * Math.PI) * r, 0.78 + Math.sin(n / 12 * 2 * Math.PI) * r, z + (mat2 === "blue" ? 0.124 : 0.121)];
       part();
-      for (let n = 0; n < 12; n++) tri([x, 0.78, rim(0)[2]], rim(n), rim(n + 1), mat);
+      for (let n = 0; n < 12; n++) tri([x, 0.78, rim(0)[2]], rim(n), rim(n + 1), mat2);
     }
     box2(0.28, 1.3, 0.3, 0.35, 0.05, 0.38, "wood");
     for (const at of [0.33, 1.19]) box2(at, at + 0.06, 0, 0.3, 0.09, 0.34, "woodD");
@@ -22436,6 +22436,540 @@ function QuestsTab({ data, bw, persist, onChest }) {
     }))
   );
 }
+const GRIP = 2.5;
+const FINGERS = [
+  { x: 0.074, y: 0.226, long: 0.96 },
+  { x: 0.025, y: 0.238, long: 1.06 },
+  { x: -0.025, y: 0.228, long: 0.99 },
+  { x: -0.072, y: 0.204, long: 0.8 }
+];
+const PHALANGES = [0.112, 0.074, 0.056];
+const FINGER = 0.031;
+const gripHand = ({ at, up, back, s = 1, curl, spread = 0, thumb, arm = [0, -1, 0], reach = 0.5, skin, sleeve }) => {
+  const frame = frameAt(at, up, back);
+  const flat = (p) => outOf(frame, [p[0] * s, p[1], p[2]]);
+  const along = (p) => sub(flat(p), at);
+  const palm = FINGERS.map(({ x, y }) => [bone(flat([x * 0.5, 0.03, 0]), flat([x, y - 0.01, 0]), 0.045, 0.036), skin]);
+  const elbow = goAlong(at, along(arm), reach);
+  const groups = [
+    {
+      blend: 0.05,
+      parts: [
+        ...palm,
+        [bone(flat([0.045, 0.05, -0.02]), flat([thumb[0][0] * 0.9, thumb[0][1], thumb[0][2]]), 0.046, 0.034), skin],
+        [bone(at, elbow, 0.058, 0.082), skin]
+      ]
+    },
+    {
+      blend: 0.012,
+      parts: [
+        [bone(flat(thumb[0]), flat(thumb[1]), 0.036, 0.032), skin],
+        [bone(flat(thumb[1]), flat(thumb[2]), 0.032, 0.029), skin]
+      ]
+    }
+  ];
+  if (sleeve) groups.push({ parts: [[bone(goAlong(at, along(arm), reach * 0.62), elbow, 0.094, 0.104), sleeve]] });
+  FINGERS.forEach(({ x, y, long }, i) => {
+    const bends = Array.isArray(curl[0]) ? curl[i] : curl;
+    let p = [x, y, 0];
+    let turned = 0;
+    const parts = PHALANGES.map((l, k) => {
+      turned += bends[k];
+      const lean = spread * (1.5 - i);
+      const next = goAlong(p, [Math.sin(lean) * Math.cos(turned), Math.cos(turned), -Math.sin(turned)], l * long);
+      const part = [bone(flat(p), flat(next), FINGER - k * 15e-4, FINGER - (k + 1) * 15e-4), skin];
+      p = next;
+      return part;
+    });
+    groups.push({ blend: 8e-3, parts });
+  });
+  return groups;
+};
+const IRON = "#5d6078";
+const IRON_LIGHT = "#8d91ad";
+const CHROME = "#c9cee0";
+const [PLATE_RED, PLATE_BLUE, PLATE_GOLD] = ["#e5484d", "#2f7fe0", "#ffc23d"];
+const [PINE, PINE_STREAK, PINE_DEEP] = ["#efc488", "#dba768", "#8a5530"];
+const roundPlate = (c, axis, r, thick, hole = 0) => {
+  const n = normalize(axis);
+  return solid(c, Math.hypot(r, thick), (x, y, z) => {
+    const [a, b, e] = [x - c[0], y - c[1], z - c[2]];
+    const t = a * n[0] + b * n[1] + e * n[2];
+    const away = Math.sqrt(Math.max(0, a * a + b * b + e * e - t * t));
+    return (overlap(Math.max(away - r, hole - away) + 8e-3, Math.abs(t) - thick + 8e-3) - 8e-3) * 0.9;
+  });
+};
+const brick = (c, half, r = 0.01) => solid(c, Math.hypot(...half), (x, y, z) => block(x - c[0], y - c[1], z - c[2], ...half, r));
+const weightPlate = (c, axis, r, thick, color) => {
+  const n = normalize(axis);
+  const paint = (x, y, z) => {
+    const [a, b, e] = [x - c[0], y - c[1], z - c[2]];
+    const t = a * n[0] + b * n[1] + e * n[2];
+    const away = Math.sqrt(Math.max(0, a * a + b * b + e * e - t * t)) / r;
+    return away < 0.3 ? CHROME : away > 0.62 && away < 0.76 ? IRON_LIGHT : color;
+  };
+  return { parts: [[roundPlate(c, axis, r, thick), paint]] };
+};
+const barbell = (c, axis, half, thick, plates) => {
+  const n = normalize(axis);
+  const at = (t) => c.map((v, i) => v + n[i] * t);
+  return [
+    { parts: [[bone(at(-half), at(half), thick), CHROME]] },
+    ...[-1, 1].flatMap((s) => plates.map(([t, r, wide, color]) => weightPlate(at(s * t), n, r, wide, color)))
+  ];
+};
+const hungWeight = ([x, y, z], from, r = 0.16) => [
+  cord(
+    [from, [lerp(from[0], x, 0.5), lerp(from[1], y + 0.1, 0.5), lerp(from[2], z, 0.5)], [x, y + 0.1, z]],
+    0.012,
+    "#ffd95c",
+    "#e8912f"
+  ),
+  { parts: [[bone([x, y + 0.12, z], [x, y - 0.06, z], 0.018), CHROME]] },
+  weightPlate([x, y, z], [0, 1, 0], r, 0.034, PLATE_RED),
+  weightPlate([x, y + 0.062, z], [0, 1, 0], r * 0.78, 0.028, PLATE_BLUE)
+];
+const HALF_CRIMP = [0.12, 1.42, 0.02];
+const CRIMP_THUMB = [
+  [0.1, 0.1, -0.03],
+  [0.125, 0.19, -0.05],
+  [0.115, 0.26, -0.075]
+];
+const EDGE_TOP = 0.292;
+const edgeRail = (x0, x1, flip = 1, deep = 0.075) => {
+  const [mid, half] = [(x0 + x1) / 2, (x1 - x0) / 2];
+  const front = -0.105;
+  const grain = wood(PINE, PINE_STREAK, 0.4);
+  const paint = (x, y, z) => z < front - deep + 6e-3 && Math.abs(y * flip - EDGE_TOP - 0.065) < 0.066 ? PINE_DEEP : grain(x, y, z);
+  const piece = (y0, y1, z0, z1) => brick([mid, flip * (y0 + y1) / 2, (z0 + z1) / 2], [half, (y1 - y0) / 2, (z1 - z0) / 2], 0.014);
+  return {
+    parts: [
+      [piece(EDGE_TOP - 0.13, EDGE_TOP, front - deep - 0.06, front), paint],
+      [piece(EDGE_TOP - 0.02, EDGE_TOP + 0.15, front - deep - 0.06, front - deep), paint],
+      [piece(EDGE_TOP + 0.13, EDGE_TOP + 0.23, front - deep - 0.06, front), paint]
+    ]
+  };
+};
+const crimpHand = (x, s, skin, sleeve, more) => gripHand({
+  at: [x, 0, 0],
+  up: [0, 1, 0],
+  back: [0, 0, 1],
+  s,
+  curl: HALF_CRIMP,
+  thumb: CRIMP_THUMB,
+  arm: [-0.12, -1, 0.1],
+  skin,
+  sleeve,
+  ...more
+});
+const FEET_FLAT = (wide = 0.13, z = 0) => [-1, 1].map((s) => ({ ankle: [s * wide, 0.15, z], knee: [s * 0.3, 0, 1], toes: [s * 0.35, 0, 1], sole: [0, -1, 0] }));
+const LOOSE_LEGS = (y, back = 0.05) => [-1, 1].map((s) => ({
+  ankle: [s * 0.1, y + (s > 0 ? 0.03 : 0), -back - (s > 0 ? 0.06 : 0)],
+  knee: [s * 0.2, 0, 1],
+  toes: [s * 0.2, -0.55, 1],
+  sole: [0, -1, -0.45]
+}));
+const BAR_AT = 1.7;
+const pullBar = (half, y = BAR_AT, z = 0.02) => ({ parts: [[bone([-half, y, z], [half, y, z], 0.04), CHROME]] });
+const beltWeight = (y) => [
+  cord(
+    [
+      [-0.06, y, 0.17],
+      [0, y - 0.1, 0.2],
+      [0, y - 0.2, 0.2]
+    ],
+    0.012,
+    "#4a4560",
+    IRON_LIGHT
+  ),
+  cord(
+    [
+      [0.06, y, 0.17],
+      [0, y - 0.1, 0.2],
+      [0, y - 0.2, 0.2]
+    ],
+    0.012,
+    "#4a4560",
+    IRON_LIGHT
+  ),
+  weightPlate([0, y - 0.3, 0.2], [0, 0, 1], 0.135, 0.03, PLATE_RED)
+];
+const dumbbell = (c, axis, r = 0.082) => barbell(c, axis, 0.15, 0.022, [
+  [0.11, r, 0.034, IRON],
+  [0.16, r * 0.78, 0.02, IRON_LIGHT]
+]);
+const mat = (half, deep, color = "#3f7fd0", z = 0) => ({ parts: [[brick([0, -0.022, z], [half, 0.022, deep], 0.02), color]] });
+const LYING = 1.45;
+const EXERCISE_PICTURES = {
+  maxHangs: ({ skin, sleeve }) => ({
+    view: { turn: 0.55, nod: -0.34, at: [0, 0.2, 0], wide: 0.98 },
+    groups: [edgeRail(-0.4, 0.4), ...crimpHand(-0.19, 1, skin, sleeve), ...crimpHand(0.19, -1, skin, sleeve)]
+  }),
+  // Seen from behind, since one faces the board.
+  oneArmHangs: () => ({
+    view: { turn: Math.PI + 0.3, nod: 0.02 },
+    groups: [
+      { parts: [[brick([0.14, BAR_AT - 0.04, 0.24], [0.42, 0.14, 0.04], 0.02), wood(PINE, PINE_STREAK, 0.5)]] },
+      { parts: [[brick([0.14, BAR_AT - 0.12, 0.17], [0.37, 0.034, 0.05], 0.012), wood("#f8dcae", PINE, 0.5)]] }
+    ],
+    pose: {
+      ...{ hips: [0.17, 0.7, 0], lean: 0.02, bend: -0.04, side: [-0.34, -0.2, -0.24], head: [-0.16, 0.1], reach: 1.42 },
+      legs: [
+        { ankle: [0.1, 0.33, -0.1], knee: [-0.1, 0, 1], toes: [-0.1, -0.55, 1], sole: [0, -1, -0.45] },
+        { ankle: [0.27, 0.37, -0.02], knee: [0.3, 0, 1], toes: [0.2, -0.55, 1], sole: [0, -1, -0.45] }
+      ],
+      arms: [
+        { hand: [-0.34, 0.62, 0], elbow: [-1, 0, -0.5], reach: 1 },
+        { hand: [0.36, BAR_AT - 0.06, 0.1], elbow: [1, 0, -0.2] }
+      ]
+    }
+  }),
+  repeaters: ({ skin, sleeve }) => ({
+    view: { turn: -0.4, nod: -0.3, at: [0.02, 0.17, 0], wide: 0.98 },
+    groups: [edgeRail(-0.4, 0.4, 1, 0.055), ...crimpHand(-0.19, 1, skin, sleeve), ...crimpHand(0.19, -1, skin, sleeve)],
+    watch: [-0.02, -0.06, 0.34]
+  }),
+  edgeLifts: ({ skin, sleeve }) => ({
+    view: { turn: 0.62, nod: -0.2, at: [0, -0.3, 0], wide: 0.86 },
+    groups: [
+      edgeRail(-0.16, 0.16, -1),
+      ...gripHand({
+        at: [0, 0, 0],
+        up: [0, -1, 0],
+        back: [0, 0, 1],
+        s: 1,
+        curl: HALF_CRIMP,
+        thumb: CRIMP_THUMB,
+        arm: [0.05, -1, 0.12],
+        skin,
+        sleeve
+      }),
+      ...hungWeight([0, -0.68, -0.14], [0, -0.5, -0.14], 0.2)
+    ]
+  }),
+  pinchBlock: ({ skin, sleeve }) => ({
+    view: { turn: 0.5, nod: -0.24, at: [0.02, -0.28, 0], wide: 0.76 },
+    groups: [
+      { parts: [[brick([0, -0.33, 0], [0.085, 0.13, 0.17], 0.02), wood(PINE, PINE_STREAK, 0.4)]] },
+      { parts: [[brick([0, -0.225, 0], [0.09, 0.012, 0.175], 0.01), "#4fd6d0"]] },
+      ...gripHand({
+        ...{ at: [-0.03, 0.05, 0], up: [-0.36, -1, 0], back: [-1, 0.36, 0], s: -1 },
+        ...{
+          curl: [0.4, 0.06, 0.02],
+          thumb: [
+            [0.09, 0.1, -0.13],
+            [0.09, 0.22, -0.23],
+            [0.07, 0.33, -0.27]
+          ],
+          arm: [0, -1, 0],
+          skin,
+          sleeve
+        }
+      }),
+      ...hungWeight([0, -0.64, 0], [0, -0.45, 0], 0.19)
+    ]
+  }),
+  pullUps: () => ({
+    view: { turn: -0.4, nod: 0.02 },
+    groups: [pullBar(0.56, 1.36, 0.2), ...beltWeight(0.9)],
+    pose: {
+      ...{ hips: [0, 0.88, 0], lean: 0.02, bend: -0.12, head: [-0.12, 0], reach: 1.1 },
+      legs: LOOSE_LEGS(0.5),
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.36, 1.36, 0.2], elbow: [s, -1, 0.1] }))
+    }
+  }),
+  // The hips swing in under the hand, and the body curves around it.
+  lockOffs: () => ({
+    view: { turn: -0.3, nod: 0.02 },
+    groups: [pullBar(0.5, 1.36, 0.2)],
+    pose: {
+      ...{ hips: [-0.13, 0.9, 0.02], lean: -0.08, bend: 0, side: [0.42, 0.14, -0.06], head: [-0.08, 0.05], reach: 1.1 },
+      legs: [
+        { ankle: [-0.2, 0.56, -0.12], knee: [-0.35, 0, 1], toes: [-0.1, -0.55, 1], sole: [0, -1, -0.45] },
+        { ankle: [-0.04, 0.53, -0.02], knee: [0.1, 0, 1], toes: [0.1, -0.55, 1], sole: [0, -1, -0.45] }
+      ],
+      arms: [
+        { hand: [-0.27, 1.36, 0.2], elbow: [-1, -1, 0] },
+        { hand: [0.5, 0.86, 0.08], elbow: [0.6, 0.4, -0.6] }
+      ]
+    }
+  }),
+  rows: () => ({
+    view: { turn: -0.95, nod: -0.12 },
+    groups: [-1, 1].flatMap((s) => dumbbell([s * 0.27, 0.56, 0.16], [0, 0, 1], 0.115)),
+    pose: {
+      ...{ hips: [0, 0.52, -0.13], lean: 0.95, bend: 0, head: [-0.75, 0] },
+      legs: FEET_FLAT(0.13),
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.27, 0.56, 0.16], elbow: [s * 0.35, 0.8, -1] }))
+    }
+  }),
+  wristCurls: ({ skin, sleeve, cloth: cloth2 }) => curlPicture({ skin, sleeve, cloth: cloth2 }, 1),
+  reverseCurls: ({ skin, sleeve, cloth: cloth2 }) => curlPicture({ skin, sleeve, cloth: cloth2 }, -1),
+  fingerCurls: ({ skin, sleeve }) => ({
+    view: { turn: 0.42, nod: -0.16, at: [0.05, -0.23, 0], wide: 0.98 },
+    groups: [
+      ...gripHand({
+        ...{
+          at: [0, 0, 0],
+          up: [0, -1, 0],
+          back: [0, 0, -1],
+          s: -1,
+          curl: [0.2, 0.8, 1.3],
+          thumb: [
+            [-0.1, 0.1, -0.02],
+            [-0.14, 0.18, -0.05],
+            [-0.135, 0.255, -0.08]
+          ].map(([x, y, z]) => [-x, y, z])
+        },
+        ...{ arm: [0, -1, 0.05], skin, sleeve }
+      }),
+      ...barbell([0, -0.3, 0.078], [1, 0, 0], 0.46, 0.034, [
+        [0.27, 0.2, 0.035, PLATE_RED],
+        [0.345, 0.15, 0.03, PLATE_BLUE]
+      ])
+    ]
+  }),
+  pushUps: () => ({
+    view: { turn: -1.15, nod: -0.24 },
+    groups: [mat(0.34, 0.72, "#3f7fd0", 0.1)],
+    pose: {
+      ...{ hips: [0, 0.37, -0.05], lean: 1.2, bend: 0, head: [-0.6, 0] },
+      legs: [-1, 1].map((s) => ({ ankle: [s * 0.09, 0.17, -0.44], knee: [0, -1, 0.1], toes: [0, -1, 0.2], sole: [0, -0.2, -1] })),
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.24, 0.065, 0.36], elbow: [s * 0.6, 0.3, -1] }))
+    }
+  }),
+  press: () => ({
+    view: { turn: -0.35, nod: -0.02 },
+    groups: [-1, 1].flatMap((s) => dumbbell([s * 0.36, 1.5, 0.05], [1, 0, 0.1], 0.13)),
+    pose: {
+      ...{ hips: [0, HIP, 0], lean: 0, bend: -0.03, head: [0, 0], reach: 1.3 },
+      legs: FEET_FLAT(0.15),
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.36, 1.5, 0.05], elbow: [s, 0, 0.2] }))
+    }
+  }),
+  pullAparts: () => ({
+    view: { turn: -0.35, nod: -0.12 },
+    groups: [{ parts: [[bone([-0.6, 0.9, 0.2], [0.6, 0.9, 0.2], 0.021), PLATE_RED]] }],
+    pose: {
+      ...{ hips: [0, HIP, 0], lean: 0, bend: -0.06, head: [0.02, 0], reach: 1.05 },
+      legs: FEET_FLAT(0.14),
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.6, 0.9, 0.2], elbow: [s * 0.2, -1, 0] }))
+    }
+  }),
+  legRaises: () => ({
+    view: { turn: -0.95, nod: -0.04 },
+    groups: [pullBar(0.42, BAR_AT, 0)],
+    pose: {
+      ...{ hips: [0, 0.68, 0], lean: -0.12, bend: 0.12, head: [0.02, 0], reach: 1.5 },
+      legs: [-1, 1].map((s) => ({ ankle: [s * 0.085, 0.72, 0.42], knee: [0, 1, 0.1], toes: [0, 0.6, 1], sole: [0, -0.5, 1] })),
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.3, BAR_AT, 0], elbow: [s, 0, -0.1] }))
+    }
+  }),
+  hollow: () => ({
+    view: { turn: -1.25, nod: -0.24 },
+    groups: [mat(0.34, 0.76, "#7a55d8", 0.05)],
+    pose: {
+      ...{ hips: [0, 0.16, 0], lean: -1.42, bend: 0.3, head: [0.28, 0], reach: 1.25 },
+      legs: [-1, 1].map((s) => ({ ankle: [s * 0.06, 0.3, 0.42], knee: [0, 1, 0], toes: [0, 0.35, 1], sole: [0, -0.5, 1] })),
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.27, 0.5, -0.86], elbow: [s, 0.3, 0] }))
+    }
+  }),
+  plank: () => ({
+    view: { turn: -1.15, nod: -0.24 },
+    groups: [mat(0.34, 0.72, "#7a55d8", 0.1)],
+    pose: {
+      ...{ hips: [0, 0.27, -0.05], lean: 1.5, bend: 0, head: [-0.62, 0] },
+      legs: [-1, 1].map((s) => ({ ankle: [s * 0.09, 0.17, -0.44], knee: [0, -1, 0.1], toes: [0, -1, 0.2], sole: [0, -0.2, -1] })),
+      arms: [-1, 1].map((s) => ({ hand: [s * 0.13, 0.06, 0.56], elbow: [s * 0.2, -1, -0.2] }))
+    }
+  }),
+  own: () => ({
+    view: { turn: 0.5, nod: -0.35, roll: 0.35 },
+    groups: barbell([0, 0, 0], [1, 0, 0], 0.4, 0.045, [
+      [0.2, 0.2, 0.05, PLATE_BLUE],
+      [0.3, 0.15, 0.042, PLATE_GOLD]
+    ])
+  })
+};
+function curlPicture({ skin, sleeve, cloth: cloth2 }, palm) {
+  const at = [0, 0, 0.12];
+  return {
+    view: { turn: -0.36, nod: -0.42, at: [0.02, -0.02, 0.22], wide: 0.86 },
+    groups: [
+      {
+        blend: 0.03,
+        parts: [
+          [bone([0, -0.19, -1.1], [0, -0.19, 0], 0.15, 0.13), cloth2],
+          [bone([0, -0.2, 0], [0, -0.62, 0.05], 0.13, 0.11), cloth2]
+        ]
+      },
+      ...gripHand({
+        ...{ at, up: [0, 0.42, 1], back: [0, -palm, palm * 0.42], s: palm, curl: [0.95, 1.35, 0.8] },
+        ...{
+          thumb: [
+            [0.1, 0.1, -0.05],
+            [0.13, 0.17, -0.12],
+            [0.075, 0.235, -0.155]
+          ],
+          arm: [0, -1, -0.4 * palm],
+          reach: 1.1,
+          skin,
+          sleeve
+        }
+      }),
+      ...barbell([0, 0.1 + palm * 0.072, 0.375 - palm * 0.02], [1, 0, 0], 0.33, 0.036, [
+        [0.2, 0.15, 0.045, IRON],
+        [0.28, 0.115, 0.03, IRON_LIGHT]
+      ])
+    ]
+  };
+}
+const stopwatch = (c) => {
+  const [r, thick] = [0.15, 0.035];
+  const face = (x, y, z) => {
+    const [a, b] = [x - c[0], y - c[1]];
+    const d = Math.hypot(a, b) / r;
+    if (z < c[2] + thick - 0.012 || d > 0.82) return PLATE_GOLD;
+    const turn = (Math.atan2(a, b) / 6.283 + 1) % 1;
+    return d > 0.12 && turn < 0.7 ? "#3ddc84" : "#f4f1ff";
+  };
+  return [
+    { parts: [[roundPlate(c, [0, 0, 1], r, thick), face]] },
+    { parts: [[bone([c[0], c[1] + r, c[2]], [c[0], c[1] + r + 0.05, c[2]], 0.03), PLATE_GOLD]] },
+    { parts: [[bone([c[0] + r * 0.72, c[1] + r * 0.76, c[2]], [c[0] + r * 0.92, c[1] + r * 0.96, c[2]], 0.022), PLATE_GOLD]] }
+  ];
+};
+const PICTURE_W = 72;
+const PICTURE_H = 64;
+const drawExercise = (ex, look, width = PICTURE_W, height = PICTURE_H) => {
+  const { skin, top, topColor, bottomColor } = look;
+  const { groups, view, pose, watch } = EXERCISE_PICTURES[ex]({
+    skin,
+    sleeve: top === "long" || top === "hoodie" ? topColor : null,
+    cloth: bottomColor
+  });
+  const { turn = 0, nod = 0, roll = 0, at, wide } = view;
+  const body = pose && bentClimber(look, pose);
+  const all = [
+    ...groups,
+    ...body ? body.groups : [],
+    ...watch ? inFrame(facing(watch, turn, nod), stopwatch([0, 0, 0])) : []
+  ];
+  const draw = (w, h, scale2, origin, light) => drawFigure(all, { turn, nod, roll, w, h, scale: scale2, origin, light, vivid: !pose, ledge: pose ? 0.045 : 0.026 });
+  let scale = width / wide;
+  let middle;
+  if (at) {
+    const back = at[2] * Math.cos(turn) - at[0] * Math.sin(turn);
+    const [x, y] = [at[0] * Math.cos(turn) + at[2] * Math.sin(turn), at[1] * Math.cos(nod) + back * Math.sin(nod)];
+    middle = [width / 2 - x * scale, height / 2 + y * scale];
+  } else {
+    const [w, h, small] = [72, 96, 24];
+    const seen = draw(w, h, small, [w / 2, h - 30]).pixels.flatMap((c, o) => c ? [[o % w, Math.floor(o / w)]] : []);
+    const [x0, y0, x1, y1] = [0, 1, 2, 3].map((k) => Math[k < 2 ? "min" : "max"](...seen.map((p) => p[k % 2])));
+    const zoom = Math.min((width - 2) / (x1 - x0 + 1), (height - 2) / (y1 - y0 + 1));
+    scale = small * zoom;
+    middle = [width / 2 + (w / 2 - (x0 + x1 + 1) / 2) * zoom, height / 2 + (h - 30 - (y0 + y1 + 1) / 2) * zoom];
+  }
+  const { pixels, spot } = draw(width, height, scale, middle, ITEM_LIGHT);
+  if (body) {
+    const big = Math.max(1, Math.round(scale / 40));
+    const dot2 = ([x, y, z], w, h, color) => {
+      const p = spot(outOf(body.face, [x * HEAD, y * HEAD, z * HEAD]), 0.03);
+      if (p) {
+        for (let j = 0; j < h; j++)
+          for (let i = 0; i < w; i++)
+            if (pixels[(p[1] + j) * width + p[0] + i]) pixels[(p[1] + j) * width + p[0] + i] = hexColor(color);
+      }
+    };
+    for (const s of [-1, 1]) dot2([s * 0.38, 0.06, 0.76], big, big * 2, EYE);
+    dot2([-0.1, -0.5, 0.7], big * 2, big, SKINS.indexOf(skin) > 5 ? "#c4666a" : "#8a3b3f");
+  }
+  const data = new Uint8ClampedArray(width * height * 4);
+  pixels.forEach((c, o) => c && data.set([...c.map((v) => v * 255), 255], o * 4));
+  return { w: width, h: height, data };
+};
+const facing = (o, turn, nod) => {
+  const z = [-Math.sin(turn) * Math.cos(nod), -Math.sin(nod), Math.cos(turn) * Math.cos(nod)];
+  return frameAt(o, [0, 1, 0], z);
+};
+const EXERCISE_AIMS = {
+  strength: "body",
+  endurance: "engine"
+};
+const exercisePictures = /* @__PURE__ */ new Map();
+function ExercisePicture({ ex, look, color, aim = "strength", small }) {
+  const canvasRef = useRef(null);
+  const { skin, hair, hairColor, coverColor, beard, top, topColor, bottom, bottomColor } = look;
+  const key = JSON.stringify([ex, skin, hair, hairColor, coverColor, beard, top, topColor, bottom, bottomColor]);
+  useEffect(() => {
+    let live = true;
+    const show = () => {
+      const { w, h, data } = exercisePictures.get(key);
+      canvasRef.current?.getContext("2d").putImageData(new ImageData(data, w, h), 0, 0);
+    };
+    if (exercisePictures.has(key)) {
+      show();
+      return;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return;
+        observer.disconnect();
+        takeTurn(() => {
+          if (!live) return;
+          if (exercisePictures.size > 80) exercisePictures.clear();
+          if (!exercisePictures.has(key)) exercisePictures.set(key, drawExercise(ex, look));
+          show();
+        });
+      },
+      { rootMargin: "200px" }
+    );
+    observer.observe(canvasRef.current);
+    return () => {
+      live = false;
+      observer.disconnect();
+    };
+  }, [key]);
+  const size = small ? 2 / 3 : 1;
+  return /* @__PURE__ */ React.createElement(
+    "span",
+    {
+      "aria-hidden": "true",
+      style: {
+        position: "relative",
+        flexShrink: 0,
+        display: "block",
+        width: PICTURE_W * size,
+        height: PICTURE_H * size,
+        marginRight: small ? 4 : 8
+      }
+    },
+    /* @__PURE__ */ React.createElement(
+      "canvas",
+      {
+        ref: canvasRef,
+        "data-picture": ex,
+        width: PICTURE_W,
+        height: PICTURE_H,
+        style: { display: "block", width: "100%", height: "100%", imageRendering: "pixelated" }
+      }
+    ),
+    /* @__PURE__ */ React.createElement(
+      "span",
+      {
+        style: {
+          position: "absolute",
+          right: small ? -7 : -10,
+          bottom: small ? -3 : 0,
+          display: "block",
+          padding: 2,
+          background: C.bgDeep
+        }
+      },
+      /* @__PURE__ */ React.createElement(MenuIcon, { name: EXERCISE_AIMS[aim], color, size: small ? 12 : 18 })
+    )
+  );
+}
 const BOARDS = { kilter: "Kilter", other: "Other board" };
 const EXERCISE_GROUPS = {
   fingers: { label: "FINGERS", color: C.magenta, icon: "body" },
@@ -22466,7 +23000,17 @@ const EXERCISES = {
     how: "Take weight off with a pulley or a band until you can hold it for the whole time. Keep your shoulder pulled in."
   },
   repeaters: {
-    ...{ name: "REPEATERS", group: "fingers", unit: "s", load: "added", type: "REPEATERS", isHang: true, step: 2.5, grow: "n" },
+    ...{
+      name: "REPEATERS",
+      aim: "endurance",
+      group: "fingers",
+      unit: "s",
+      load: "added",
+      type: "REPEATERS",
+      isHang: true,
+      step: 2.5,
+      grow: "n"
+    },
     ...{ sets: 5, n: 7, reps: 6, off: 3, rest: 150, edge: 15 },
     how: "7 seconds on, 3 off. The last hang of a set should be hard, but you should still finish it."
   },
@@ -22504,11 +23048,21 @@ const EXERCISES = {
     how: "Pull your elbows back and squeeze your shoulder blades together."
   },
   wristCurls: {
-    ...{ name: "WRIST CURLS", group: "arms", unit: "reps", load: "lifted", sets: 3, n: 15, rest: 60, step: 1 },
+    ...{ name: "WRIST CURLS", aim: "endurance", group: "arms", unit: "reps", load: "lifted", sets: 3, n: 15, rest: 60, step: 1 },
     how: "Forearm on your thigh, palm up. Curl the weight up, then let it down slowly."
   },
   reverseCurls: {
-    ...{ name: "REVERSE WRIST CURLS", group: "arms", unit: "reps", load: "lifted", sets: 3, n: 15, rest: 60, step: 0.5 },
+    ...{
+      name: "REVERSE WRIST CURLS",
+      aim: "endurance",
+      group: "arms",
+      unit: "reps",
+      load: "lifted",
+      sets: 3,
+      n: 15,
+      rest: 60,
+      step: 0.5
+    },
     how: "Forearm on your thigh, palm down. Go light: this side is weaker, and it keeps your elbows healthy."
   },
   fingerCurls: {
@@ -22516,7 +23070,18 @@ const EXERCISES = {
     how: "Let the bar roll down to your fingertips, then curl your fingers closed again."
   },
   pushUps: {
-    ...{ name: "PUSH-UPS", group: "push", unit: "reps", load: "added", sets: 3, n: 12, rest: 90, step: 2.5, grow: "n" },
+    ...{
+      name: "PUSH-UPS",
+      aim: "endurance",
+      group: "push",
+      unit: "reps",
+      load: "added",
+      sets: 3,
+      n: 12,
+      rest: 90,
+      step: 2.5,
+      grow: "n"
+    },
     how: "Body in one straight line, elbows close to your sides."
   },
   press: {
@@ -22524,7 +23089,7 @@ const EXERCISES = {
     how: "Push up over your head without arching your back."
   },
   pullAparts: {
-    ...{ name: "BAND PULL-APARTS", group: "push", unit: "reps", sets: 3, n: 15, rest: 60 },
+    ...{ name: "BAND PULL-APARTS", aim: "endurance", group: "push", unit: "reps", sets: 3, n: 15, rest: 60 },
     how: "Arms straight out in front. Pull the band apart until it touches your chest."
   },
   legRaises: {
@@ -22532,11 +23097,11 @@ const EXERCISES = {
     how: "Hang from the bar and lift your legs without swinging. Bent knees are easier."
   },
   hollow: {
-    ...{ name: "HOLLOW HOLD", group: "core", unit: "s", sets: 3, n: 30, rest: 60 },
+    ...{ name: "HOLLOW HOLD", aim: "endurance", group: "core", unit: "s", sets: 3, n: 30, rest: 60 },
     how: "On your back, lower back pressed into the floor, arms and legs just off it."
   },
   plank: {
-    ...{ name: "PLANK", group: "core", unit: "s", sets: 3, n: 45, rest: 60 },
+    ...{ name: "PLANK", aim: "endurance", group: "core", unit: "s", sets: 3, n: 45, rest: 60 },
     how: "On your elbows, body in one straight line. Squeeze your glutes."
   },
   own: { name: "MY EXERCISE", group: "own", unit: "reps", load: "lifted", sets: 3, n: 10, rest: 90, how: "" }
@@ -23234,8 +23799,13 @@ const newBlock = (kind) => ({
     free: { name: "WARM UP", minutes: 10, steps: [] }
   }[kind]
 });
+const HowTo = ({ block: block2, look }) => {
+  const { how, aim, group } = exerciseOf(block2);
+  if (!how) return null;
+  return /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 12, marginBottom: 12 } }, /* @__PURE__ */ React.createElement(ExercisePicture, { ...{ ex: block2.ex, look, aim, color: EXERCISE_GROUPS[group].color } }), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(18, C.boneDim), flex: 1, minWidth: 0, lineHeight: 1.15 } }, how));
+};
 const blockIcon = (b) => b.kind === "exercise" ? EXERCISE_GROUPS[exerciseOf(b).group] : BLOCK_KINDS[b.kind];
-const IconRow = ({ icon, color, title, note, onClick }) => /* @__PURE__ */ React.createElement(
+const IconRow = ({ icon, picture, color, title, note, onClick }) => /* @__PURE__ */ React.createElement(
   "button",
   {
     className: "cq-btn",
@@ -23246,7 +23816,7 @@ const IconRow = ({ icon, color, title, note, onClick }) => /* @__PURE__ */ React
       gap: 12,
       width: "100%",
       marginBottom: 6,
-      padding: 12,
+      padding: picture ? "6px 12px 6px 8px" : 12,
       background: C.panel,
       border: "none",
       borderLeft: `5px solid ${color}`,
@@ -23254,10 +23824,11 @@ const IconRow = ({ icon, color, title, note, onClick }) => /* @__PURE__ */ React
       textAlign: "left"
     }
   },
-  /* @__PURE__ */ React.createElement(MenuIcon, { name: icon, color, size: 24 }),
+  picture || /* @__PURE__ */ React.createElement(MenuIcon, { name: icon, color, size: 24 }),
   /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 } }, title), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(17, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 4 } }, note))
 );
 function ExercisePicker({ data, noOwn, onPick, onClose }) {
+  const look = climberLook(data.profile);
   return /* @__PURE__ */ React.createElement(
     FullScreen,
     {
@@ -23265,14 +23836,15 @@ function ExercisePicker({ data, noOwn, onPick, onClose }) {
       color: C.magenta,
       buttons: /* @__PURE__ */ React.createElement(Btn, { onClick: onClose, color: C.boneDim, small: true }, "Back")
     },
-    /* @__PURE__ */ React.createElement(Sheet, null, Object.entries(EXERCISE_GROUPS).filter(([group]) => !noOwn || group !== "own").map(([group, { label: label2, color, icon }]) => /* @__PURE__ */ React.createElement("div", { key: group, style: { marginBottom: 14 } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, color), margin: "8px 0" } }, label2), Object.entries(EXERCISES).filter(([, e]) => e.group === group).map(([key, e]) => {
+    /* @__PURE__ */ React.createElement(Sheet, null, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 18 } }, Object.entries(EXERCISE_AIMS).map(([aim, icon]) => /* @__PURE__ */ React.createElement("span", { key: aim, style: { ...textFont(17, C.boneDim), display: "flex", alignItems: "center", gap: 7 } }, /* @__PURE__ */ React.createElement(MenuIcon, { name: icon, color: C.boneDim, size: 16 }), " ", aim))), Object.entries(EXERCISE_GROUPS).filter(([group]) => !noOwn || group !== "own").map(([group, { label: label2, color }]) => /* @__PURE__ */ React.createElement("div", { key: group, style: { marginBottom: 14 } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, color), margin: "8px 0" } }, label2), Object.entries(EXERCISES).filter(([, e]) => e.group === group).map(([key, e]) => {
       const block2 = newExercise(key);
       const last = key !== "own" && lastWork(data, block2);
       return /* @__PURE__ */ React.createElement(
         IconRow,
         {
           key,
-          ...{ icon, color },
+          picture: /* @__PURE__ */ React.createElement(ExercisePicture, { ...{ ex: key, look, color, aim: e.aim } }),
+          color,
           title: e.name,
           note: key === "own" ? "Name it, and count reps or seconds" : last ? `Last time: ${setsWords(last)}` : blockWords(block2),
           onClick: () => onPick(block2)
@@ -23303,7 +23875,7 @@ function BlockPicker({ data, onPick, onClose }) {
   );
 }
 const NO_REST = 0;
-function BlockFields({ block: block2, onChange }) {
+function BlockFields({ block: block2, look, onChange }) {
   const set = (next) => {
     const { short: _, ...rest } = block2;
     onChange({ ...rest, ...next });
@@ -23355,7 +23927,7 @@ function BlockFields({ block: block2, onChange }) {
         value: !!def.sides,
         onPick: (sides) => set({ sides })
       }
-    )), def.how && /* @__PURE__ */ React.createElement(Note, null, def.how), /* @__PURE__ */ React.createElement(Pair, null, /* @__PURE__ */ React.createElement(Num, { label: "SETS", value: block2.sets, least: 1, most: 20, onChange: (sets) => set({ sets }) }), /* @__PURE__ */ React.createElement(
+    )), /* @__PURE__ */ React.createElement(HowTo, { block: block2, look }), /* @__PURE__ */ React.createElement(Pair, null, /* @__PURE__ */ React.createElement(Num, { label: "SETS", value: block2.sets, least: 1, most: 20, onChange: (sets) => set({ sets }) }), /* @__PURE__ */ React.createElement(
       Num,
       {
         label: isRepeater(block2) ? "SECONDS ON" : def.unit === "s" ? "SECONDS" : "REPS",
@@ -23531,6 +24103,7 @@ function WorkoutEditor({ data, workout, isNew, onSave, onDelete, onReset, onClos
   };
   const { blocks } = draft;
   const starts = blockStarts(blocks);
+  const look = climberLook(data.profile);
   const setBlocks = (next) => change({ blocks: next });
   const move = (n, by) => {
     const next = [...blocks];
@@ -23653,9 +24226,15 @@ function WorkoutEditor({ data, workout, isNew, onSave, onDelete, onReset, onClos
             textAlign: "left"
           }
         },
-        /* @__PURE__ */ React.createElement(MenuIcon, { name: icon, color, size: 20 }),
+        b.kind === "exercise" ? /* @__PURE__ */ React.createElement(
+          ExercisePicture,
+          {
+            ...{ ex: EXERCISE_PICTURES[b.ex] ? b.ex : "own", look, color, aim: exerciseOf(b).aim },
+            small: true
+          }
+        ) : /* @__PURE__ */ React.createElement(MenuIcon, { name: icon, color, size: 20 }),
         /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 } }, blockName(b)), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(16, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 3 } }, blockWords(b)))
-      ), small("\u25B2", `Move up: ${blockName(b)}`, () => move(n, -1), n === 0), small("\u25BC", `Move down: ${blockName(b)}`, () => move(n, 1), n === blocks.length - 1)), isOpen2 && /* @__PURE__ */ React.createElement("div", { style: { padding: "6px 12px 12px" } }, /* @__PURE__ */ React.createElement(BlockFields, { block: b, onChange: (next) => setBlocks(blocks.map((o) => o === b ? next : o)) }), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", marginTop: 4 } }, /* @__PURE__ */ React.createElement(
+      ), small("\u25B2", `Move up: ${blockName(b)}`, () => move(n, -1), n === 0), small("\u25BC", `Move down: ${blockName(b)}`, () => move(n, 1), n === blocks.length - 1)), isOpen2 && /* @__PURE__ */ React.createElement("div", { style: { padding: "6px 12px 12px" } }, /* @__PURE__ */ React.createElement(BlockFields, { block: b, look, onChange: (next) => setBlocks(blocks.map((o) => o === b ? next : o)) }), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", marginTop: 4 } }, /* @__PURE__ */ React.createElement(
         Btn,
         {
           onClick: () => setBlocks([...blocks.slice(0, n + 1), { ...b, id: uid() }, ...blocks.slice(n + 1)]),
@@ -23685,7 +24264,7 @@ function OneExercise({ data, onStart, onClose }) {
       color: EXERCISE_GROUPS[exerciseOf(block2).group].color,
       buttons: /* @__PURE__ */ React.createElement(Btn, { onClick: () => setBlock(null), color: C.boneDim, small: true }, "Back")
     },
-    /* @__PURE__ */ React.createElement(Sheet, null, /* @__PURE__ */ React.createElement(BlockFields, { block: block2, onChange: setBlock }), /* @__PURE__ */ React.createElement(Btn, { onClick: () => onStart(block2), color: C.magenta, disabled: !isBlockReady(block2), full: true }, "Start"))
+    /* @__PURE__ */ React.createElement(Sheet, null, /* @__PURE__ */ React.createElement(BlockFields, { block: block2, look: climberLook(data.profile), onChange: setBlock }), /* @__PURE__ */ React.createElement(Btn, { onClick: () => onStart(block2), color: C.magenta, disabled: !isBlockReady(block2), full: true }, "Start"))
   );
 }
 const clock = (ms) => {
@@ -25012,7 +25591,7 @@ function ExerciseStage({ data, session, block: block2, change, at, onGo, onEnd, 
       },
       "Take out"
     ))),
-    /* @__PURE__ */ React.createElement(Panel, { style: { padding: "14px 14px 4px", marginBottom: 14 } }, /* @__PURE__ */ React.createElement(PanelHead, { title: "NEXT SET", note: hand && !isOver ? HANDS[hand].toLowerCase() : "", color }), last && /* @__PURE__ */ React.createElement(Note, null, "Last time, ", inDays(last.date), ": ", setsWords(last)), (block2.why || !last) && /* @__PURE__ */ React.createElement(Note, { color: C.gold }, block2.why || "Your first time. Start lighter than you think."), !isTimed && /* @__PURE__ */ React.createElement(Pair, null, /* @__PURE__ */ React.createElement(Num, { label: "REPS", value: made, least: 1, most: 200, onChange: setMade })), /* @__PURE__ */ React.createElement(KgFields, { load: def.load, kgs, onChange: setKgs }), def.how && /* @__PURE__ */ React.createElement(Note, null, def.how)),
+    /* @__PURE__ */ React.createElement(Panel, { style: { padding: "14px 14px 4px", marginBottom: 14 } }, /* @__PURE__ */ React.createElement(PanelHead, { title: "NEXT SET", note: hand && !isOver ? HANDS[hand].toLowerCase() : "", color }), last && /* @__PURE__ */ React.createElement(Note, null, "Last time, ", inDays(last.date), ": ", setsWords(last)), (block2.why || !last) && /* @__PURE__ */ React.createElement(Note, { color: C.gold }, block2.why || "Your first time. Start lighter than you think."), !isTimed && /* @__PURE__ */ React.createElement(Pair, null, /* @__PURE__ */ React.createElement(Num, { label: "REPS", value: made, least: 1, most: 200, onChange: setMade })), /* @__PURE__ */ React.createElement(KgFields, { load: def.load, kgs, onChange: setKgs }), /* @__PURE__ */ React.createElement(HowTo, { block: block2, look: climberLook(data.profile) })),
     /* @__PURE__ */ React.createElement(SessionNav, { ...{ data, session, change, at, onGo, onEnd, onLeave } })
   );
 }
