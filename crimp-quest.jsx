@@ -5172,6 +5172,7 @@ const seed = () => ({
   gymSession: null, // the session going on right now (see TRAINING)
   workouts: [], // the climber's own sessions, and changed starters
   hiddenWorkouts: [], // ids of starters that were thrown out
+  program: null, // the long plan (see THE PROGRAM)
   loot: defaultLoot(), // opened chest items: [{ id, rarity, slot, date, itemId?, name?, image?, color? }]
   wallHolds: [], // placed holds: [{ id, lootItemId, x, y }] — x/y are 0-1 fractions of the wall image
   customItems: [], // user-added catalog items: [{ id, slot, rarity, name, image, w, h }]
@@ -25220,7 +25221,7 @@ function QuestsTab({ data, bw, persist, onChest }) {
 /* All training is a session, and a session is a list of blocks. Every block has an `id` and a `kind`:
      climb     { name, minutes, rest, skill, board, steps }: climbs get counted. `rest` is the pause between tries, in seconds,
                `skill` brings in this week's quest of that kind, and `board` is one of BOARDS, or none for the gym's walls
-     exercise  { ex, sets, n, reps, off, rest, edge, kg }: `ex` is one of EXERCISES, `n` the seconds or reps, `reps` the hangs
+     exercise  { ex, sets, n, reps, off, rest, edge, kg, grow, step }: `ex` is one of EXERCISES, `n` the seconds or reps, `reps` the hangs
                in a set of repeaters with `off` seconds between them. Without `kg` it's what was used last time
      stretch   { keys, seconds }
      test      { tests, minutes, rest, steps }: opens benchmarks
@@ -25234,7 +25235,7 @@ function QuestsTab({ data, bw, persist, onChest }) {
      { plan, name, color, isHard, blocks, readiness, startedAt, stage, stageAt, restUntil, setAt, climbs, circuits, stretched,
        work: { blockId: [{ n, kg, h, t }] } }
    `setAt` is when the next set of an exercise starts, or this one did, and `h` the hand.
-   In the log, `work` is a list: [{ ex, name, edge, hold, sets }]. */
+   In the log, `work` is a list: [{ ex, name, edge, hold, aim, sets }], `aim` being the seconds, reps or hangs asked for. */
 const BOARDS = { kilter: "Kilter", other: "Other board" };
 const EXERCISE_GROUPS = {
   fingers: { label: "FINGERS", color: C.magenta, icon: "body" },
@@ -25245,63 +25246,84 @@ const EXERCISE_GROUPS = {
   own: { label: "YOUR OWN", color: C.bone, icon: "log" },
 };
 /* `unit`: held for seconds, or done in reps. `load`: weight on top of your own, a weight you lift, or none. `sides`: one arm
-   at a time. `type`: what it counts as in the log and for quests. The rest is what a new block starts with. */
+   at a time. `type`: what it counts as in the log and for quests. `step`: the kilos it goes up by, and `grow` what goes up if
+   that isn't the weight (see BUILDING UP). The rest is what a new block starts with. */
 const EXERCISES = {
   maxHangs: {
-    ...{ name: "MAX HANGS", group: "fingers", unit: "s", load: "added", type: "MAX HANGS", isHang: true },
+    ...{ name: "MAX HANGS", group: "fingers", unit: "s", load: "added", type: "MAX HANGS", isHang: true, step: 2.5 },
     ...{ sets: 5, n: 7, rest: 180, edge: 20 },
     how: "Both hands, half crimp, shoulders pulled down. Pick a weight you could hold for about 3 seconds longer.",
   },
   oneArmHangs: {
-    ...{ name: "ONE-ARM HANGS", group: "fingers", unit: "s", load: "added", type: "MAX HANGS", isHang: true, sides: true },
+    ...{
+      name: "ONE-ARM HANGS",
+      group: "fingers",
+      unit: "s",
+      load: "added",
+      type: "MAX HANGS",
+      isHang: true,
+      sides: true,
+      step: 1,
+    },
     ...{ sets: 4, n: 7, rest: 180, edge: 20 },
     how: "Take weight off with a pulley or a band until you can hold it for the whole time. Keep your shoulder pulled in.",
   },
   repeaters: {
-    ...{ name: "REPEATERS", group: "fingers", unit: "s", load: "added", type: "REPEATERS", isHang: true },
+    ...{ name: "REPEATERS", group: "fingers", unit: "s", load: "added", type: "REPEATERS", isHang: true, step: 2.5, grow: "n" },
     ...{ sets: 5, n: 7, reps: 6, off: 3, rest: 150, edge: 15 },
     how: "7 seconds on, 3 off. The last hang of a set should be hard, but you should still finish it.",
   },
   edgeLifts: {
-    ...{ name: "ONE-HAND LIFTS", group: "fingers", unit: "s", load: "lifted", type: "MAX HANGS", sides: true },
+    ...{ name: "ONE-HAND LIFTS", group: "fingers", unit: "s", load: "lifted", type: "MAX HANGS", sides: true, step: 1 },
     ...{ sets: 5, n: 7, rest: 120, edge: 20 },
     how: "Lift a weight off the floor with one hand on an edge block. Straight arm, stand up with your legs.",
   },
   pinchBlock: {
-    ...{ name: "PINCH BLOCK", group: "fingers", unit: "s", load: "lifted", type: "PINCH BLOCK", sides: true },
+    ...{ name: "PINCH BLOCK", group: "fingers", unit: "s", load: "lifted", type: "PINCH BLOCK", sides: true, step: 1 },
     ...{ sets: 5, n: 10, rest: 120, edge: 55 },
     how: "Lift it off the floor and hold it. Squeeze with your thumb, wrist straight.",
   },
   pullUps: {
-    ...{ name: "PULL-UPS", group: "pull", unit: "reps", load: "added", isHang: true, sets: 4, n: 5, rest: 180 },
+    ...{ name: "PULL-UPS", group: "pull", unit: "reps", load: "added", isHang: true, sets: 4, n: 5, rest: 180, step: 2.5 },
     how: "From straight arms to chin over the bar. Add weight once all sets feel easy.",
   },
   lockOffs: {
-    ...{ name: "LOCK-OFFS", group: "pull", unit: "s", load: "added", isHang: true, sides: true, sets: 3, n: 5, rest: 120 },
+    ...{
+      name: "LOCK-OFFS",
+      group: "pull",
+      unit: "s",
+      load: "added",
+      isHang: true,
+      sides: true,
+      sets: 3,
+      n: 5,
+      rest: 120,
+      step: 1,
+    },
     how: "Hold your chin over the bar with one arm. Use the other one, or a band, to help as much as you need.",
   },
   rows: {
-    ...{ name: "ROWS", group: "pull", unit: "reps", load: "lifted", sets: 3, n: 8, rest: 90 },
+    ...{ name: "ROWS", group: "pull", unit: "reps", load: "lifted", sets: 3, n: 8, rest: 90, step: 2.5 },
     how: "Pull your elbows back and squeeze your shoulder blades together.",
   },
   wristCurls: {
-    ...{ name: "WRIST CURLS", group: "arms", unit: "reps", load: "lifted", sets: 3, n: 15, rest: 60 },
+    ...{ name: "WRIST CURLS", group: "arms", unit: "reps", load: "lifted", sets: 3, n: 15, rest: 60, step: 1 },
     how: "Forearm on your thigh, palm up. Curl the weight up, then let it down slowly.",
   },
   reverseCurls: {
-    ...{ name: "REVERSE WRIST CURLS", group: "arms", unit: "reps", load: "lifted", sets: 3, n: 15, rest: 60 },
+    ...{ name: "REVERSE WRIST CURLS", group: "arms", unit: "reps", load: "lifted", sets: 3, n: 15, rest: 60, step: 0.5 },
     how: "Forearm on your thigh, palm down. Go light: this side is weaker, and it keeps your elbows healthy.",
   },
   fingerCurls: {
-    ...{ name: "FINGER CURLS", group: "arms", unit: "reps", load: "lifted", sets: 3, n: 12, rest: 90 },
+    ...{ name: "FINGER CURLS", group: "arms", unit: "reps", load: "lifted", sets: 3, n: 12, rest: 90, step: 2.5 },
     how: "Let the bar roll down to your fingertips, then curl your fingers closed again.",
   },
   pushUps: {
-    ...{ name: "PUSH-UPS", group: "push", unit: "reps", load: "added", sets: 3, n: 12, rest: 90 },
+    ...{ name: "PUSH-UPS", group: "push", unit: "reps", load: "added", sets: 3, n: 12, rest: 90, step: 2.5, grow: "n" },
     how: "Body in one straight line, elbows close to your sides.",
   },
   press: {
-    ...{ name: "SHOULDER PRESS", group: "push", unit: "reps", load: "lifted", sets: 3, n: 8, rest: 90 },
+    ...{ name: "SHOULDER PRESS", group: "push", unit: "reps", load: "lifted", sets: 3, n: 8, rest: 90, step: 2.5 },
     how: "Push up over your head without arching your back.",
   },
   pullAparts: {
@@ -25342,6 +25364,11 @@ const kgWords = (load, kg) => {
   if (load === "lifted") return kg ? tidyKg(kg) : "";
   return !kg ? "bodyweight" : kg > 0 ? `+${tidyKg(kg)}` : `${tidyKg(kg)} of help`;
 };
+const aimWords = (load, aims) => {
+  const [a, b = a] = Object.values(aims);
+  if (a === b) return kgWords(load, a);
+  return `left ${kgWords(load, a) || "0 kg"}, right ${kgWords(load, b) || "0 kg"}`;
+};
 const inMinutes = (seconds) =>
   seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} min`;
 const blockName = (b) =>
@@ -25359,7 +25386,7 @@ const blockWords = (b) => {
     isRepeater(b) ? `${b.sets} × ${b.reps} × ${b.n} s` : `${b.sets} × ${b.n}${unit === "s" ? " s" : ""}`,
     sides && "each side",
     b.edge && `${b.edge} mm`,
-    b.kg != null && kgWords(load, b.kg),
+    b.aims ? aimWords(load, b.aims) : b.kg != null && kgWords(load, b.kg),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -25561,7 +25588,7 @@ const STARTERS = [
     ],
   },
   {
-    ...{ id: "test", name: "TEST DAY", color: C.violet, icon: "stats", isHard: true },
+    ...{ id: "test", name: "TEST DAY", color: C.violet, icon: "stats", isHard: true, isTest: true },
     line: "Benchmarks. Every 6 weeks or so, well rested.",
     blocks: [
       LONG_WARM_UP,
@@ -25584,6 +25611,39 @@ const STARTERS = [
       }),
       { kind: "test", name: "THE 4×4", minutes: 25, short: 20, rest: 240, tests: ["fourByFour"], steps: [] },
       COOL_DOWN,
+    ],
+  },
+  {
+    ...{ id: "check", name: "FINGER TEST", color: C.violet, icon: "stats", isHard: true, isTest: true },
+    line: "Where are your fingers now?",
+    blocks: [
+      FINGER_WARM_UP,
+      {
+        kind: "test",
+        name: "ONE ARM",
+        minutes: 15,
+        short: 15,
+        rest: 180,
+        tests: ["oneArm"],
+        steps: ["3 good tries for each arm at most. The best one counts."],
+      },
+      {
+        kind: "test",
+        name: "PINCH",
+        minutes: 12,
+        short: 0,
+        rest: 120,
+        tests: ["pinch"],
+        steps: ["3 good tries for each hand at most."],
+      },
+      {
+        kind: "test",
+        name: "REPEATERS",
+        minutes: 10,
+        short: 10,
+        tests: ["repeaters"],
+        steps: ["Rest 5 minutes first. One try, all the way."],
+      },
     ],
   },
 ].map((workout) => ({ ...workout, blocks: workout.blocks.map((b, n) => ({ ...b, id: `${workout.id}-${n}` })) }));
@@ -25611,7 +25671,7 @@ const minutesOfBlocks = (blocks) => blocks.reduce((sum, b) => sum + blockMinutes
 const isHardSession = (s) => s.isHard ?? (s.plan ? starterOf(s.plan)?.isHard : ["MAX HANGS", "BOARD / SPRAY"].includes(s.type));
 const suggestWorkout = (data, readiness) => {
   const now = today();
-  const all = workoutsOf(data).filter((w) => w.id !== "test" && w.blocks.length);
+  const all = workoutsOf(data).filter((w) => !isTestDay(w) && w.blocks.length);
   const easy = all.filter((w) => !w.isHard);
   const trained = data.sessions.filter((s) => !isRecovery(s) && s.date <= now);
   const daysSince = (test) => Math.min(Infinity, ...trained.filter(test).map((s) => daysBetween(s.date, now)));
@@ -25651,6 +25711,7 @@ const workOf = (session) =>
       }),
       ...(b.edge && { edge: b.edge }),
       ...(isRepeater(b) && { hold: b.n, off: b.off }),
+      aim: goalOf(b),
       sets: session.work[b.id].map(({ n, kg, h }) => ({ n, ...(kg && { kg }), ...(h && { h }) })),
     }));
 /* What a session counts as: its main type, and `also` the others. */
@@ -25687,12 +25748,305 @@ const setsWords = ({ ex, unit, load, hold, sets }) => {
 };
 const workName = ({ ex, name, edge }) => `${name || EXERCISES[ex]?.name || "EXERCISE"}${edge ? ` ${edge} MM` : ""}`;
 /* The last time an exercise was done, on the same edge. */
-const lastWork = (data, { ex, edge, name }) => {
+const lastWork = (data, { ex, edge, name }, counts = () => true) => {
   const isIt = (w) => w.ex === ex && w.edge === edge && (ex !== "own" || w.name === name);
-  const before = data.sessions.filter((s) => s.work?.some(isIt));
+  const before = data.sessions.filter((s) => s.work?.some(isIt) && counts(s));
   if (!before.length) return null;
   const { date, work } = before.reduce((a, b) => (b.date > a.date ? b : a));
   return { date, ...work.find(isIt) };
+};
+/* ---- building up ---- */
+/* What an exercise asks for next time, from how it went last time. `block.grow` says what goes up once every set worked out:
+   "kg" (what most do by themselves), "n" for reps, seconds or hangs, or "same". */
+const growsBy = (block) =>
+  block.kg != null ? "same" : block.grow || exerciseOf(block).grow || (exerciseOf(block).load ? "kg" : "n");
+const goalOf = (block) => (isRepeater(block) ? block.reps : block.n);
+const kgStepOf = (block) => block.step ?? exerciseOf(block).step ?? 1;
+const nStepOf = (block) => (exerciseOf(block).unit === "s" && !isRepeater(block) && block.n >= 20 ? 5 : 1);
+const AWAY_DAYS = 21; // after which it starts a little lighter
+const FAR_OFF = 0.7; // of what was asked for: too heavy
+
+const aimsFor = (data, block, isEasy) => {
+  const goal = goalOf(block);
+  const def = exerciseOf(block);
+  const hands = def.sides ? ["L", "R"] : [""];
+  const all = (kg) => Object.fromEntries(hands.map((h) => [h, kg]));
+  if (block.kg != null) return { n: goal, aims: all(block.kg), why: "" };
+  const what = { ...block, name: def.name };
+  const last = lastWork(data, what, (s) => !s.easy) || lastWork(data, what);
+  if (!last) return { n: goal, why: "Your first time. Start lighter than you think." };
+  const grow = growsBy(block);
+  const wanted = grow === "n" ? Math.max(goal, last.aim ?? goal) : goal;
+  const results = hands.map((h) => {
+    const mine = last.sets.filter((s) => (s.h || "") === h);
+    const sets = mine.length ? mine : last.sets;
+    const kg = sets.at(-1).kg || 0;
+    const counted = sets.filter((s) => (s.kg || 0) === kg).map((s) => s.n);
+    const isDone = mine.length > 0 && counted.length >= Math.min(2, block.sets) && counted.every((n) => n >= wanted);
+    const isFar = counted.reduce((sum, n) => sum + n, 0) / counted.length < FAR_OFF * wanted;
+    return { h, kg, went: isDone ? 1 : isFar ? -1 : 0 };
+  });
+  const same = Object.fromEntries(results.map(({ h, kg }) => [h, kg]));
+  if (isEasy) return { n: wanted, aims: same, why: "Easy week: fewer sets, nothing heavier." };
+  if (grow === "same") return { n: goal, aims: same, why: "" };
+  const step = kgStepOf(block);
+  const moved = ({ kg }, by) => {
+    // A weight that was never filled in can't go up.
+    if (def.load === "lifted") return kg ? Math.max(0, kg + by * step) : 0;
+    return kg >= 0 && by < 0 ? Math.max(0, kg - step) : kg + by * step; // lighter never turns into help
+  };
+  const away = daysBetween(last.date, today());
+  if (grow === "kg") {
+    const by = (r) => (away > AWAY_DAYS ? -1 : r.went);
+    const aims = Object.fromEntries(results.map((r) => [r.h, Math.round(moved(r, by(r)) * 100) / 100]));
+    const isMoved = results.filter((r) => aims[r.h] !== r.kg);
+    if (away > AWAY_DAYS) return { n: goal, aims, why: `It's been ${away} days, so this starts a step lighter.` };
+    if (!isMoved.length)
+      return { n: goal, aims, why: results.every((r) => !r.went) ? "Same again, until every set works out." : "" };
+    const side = isMoved.length < results.length ? { L: "On your left: ", R: "On your right: " }[isMoved[0].h] : "";
+    const ups = isMoved.filter((r) => r.went > 0);
+    const words = !ups.length
+      ? `last time was a lot too hard, so ${isMoved.every((r) => r.kg < 0) ? `take ${tidyKg(step)} more help` : `go ${tidyKg(step)} lighter`}.`
+      : ups.length < isMoved.length
+        ? `${ups[0].h === "L" ? "left" : "right"} goes up ${tidyKg(step)}, the other side comes down.`
+        : `every set worked out, so ${tidyKg(step)} ${def.load === "added" && isMoved.every((r) => r.kg < 0) ? "less help" : "more"}.`;
+    return { n: goal, aims, why: side ? side + words : words[0].toUpperCase() + words.slice(1) };
+  }
+  const isUp = results.every((r) => r.went > 0) && away <= AWAY_DAYS;
+  const isDown = away > AWAY_DAYS || results.some((r) => r.went < 0);
+  const n = isUp ? wanted + nStepOf(block) : isDown ? Math.max(goal, wanted - nStepOf(block)) : wanted;
+  const unit = isRepeater(block)
+    ? "hang in every set"
+    : def.unit === "s"
+      ? `second${nStepOf(block) > 1 ? "s" : ""}`
+      : "rep in every set";
+  return {
+    n,
+    aims: same,
+    why: isUp
+      ? `Every set worked out, so ${nStepOf(block)} more ${unit}.`
+      : n < wanted
+        ? "A little less this time."
+        : "Same again, until every set works out.",
+  };
+};
+const withAims = (data, blocks, isEasy) =>
+  blocks.map((b) => {
+    if (b.kind !== "exercise") return b;
+    const { n, ...rest } = aimsFor(data, b, isEasy);
+    return { ...b, [isRepeater(b) ? "reps" : "n"]: n, ...rest };
+  });
+
+/* ---- the program ---- */
+/* A long plan in parts of four weeks: three that build up and an easy one that ends with a test. Every part has a focus,
+   which decides on the sessions of its weeks.
+     data.program = { from, start, days, extra, focus, weeks, breaks, moves }
+   `from` is the day it was made and `start` a Sunday. `days` are the training days, 0 being Sunday, and `extra` one that's
+   a bonus. `focus` has a FOCUS for every part, `weeks` the changed sessions of a focus, `breaks` the Sundays of weeks off,
+   which push everything back, and `moves` { slot: a date or "off" }. Nothing is kept about what was done: a planned session
+   is done once the log has one like it in the same week. */
+const FOCUS = {
+  strength: {
+    name: "STRENGTH",
+    color: C.magenta,
+    icon: "body",
+    week: ["fingers", "board", "fingers"],
+    extra: "movement",
+    text: "Heavy hangs and pull-ups, for one-arm strength",
+  },
+  endurance: {
+    name: "ENDURANCE",
+    color: C.green,
+    icon: "engine",
+    week: ["repeaters", "board", "repeaters"],
+    extra: "engine",
+    text: "Repeaters twice a week, and the board to stay strong",
+  },
+  board: {
+    name: "BOARD",
+    color: C.gold,
+    icon: "wall",
+    week: ["board", "fingers", "board"],
+    extra: "movement",
+    text: "Hard climbs on the board, with one finger day",
+  },
+  gym: {
+    name: "GYM",
+    color: C.cyan,
+    icon: "movement",
+    week: ["power", "movement", "send"],
+    extra: "engine",
+    text: "Climbing on the gym's walls",
+  },
+};
+const PART_WEEKS = 4;
+const WEEK_KINDS = [
+  { name: "START", line: "Find weights that feel solid. Leave a little in the tank." },
+  { name: "BUILD", line: "Whatever worked out last week goes up a step." },
+  { name: "BIG", line: "One more set for fingers and pulling. This is the hardest week." },
+  { name: "EASY", line: "Fewer sets, nothing heavier, and a test at the end. This is when you get stronger." },
+];
+const EASY_WEEK = 3;
+const YEAR_OF_FOCUS =
+  "strength endurance board endurance strength board board strength board strength endurance strength strength".split(" ");
+const WEEKDAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+const newProgram = () => ({ days: [0, 2, 4], extra: 6, focus: YEAR_OF_FOCUS, weeks: {}, breaks: [], moves: {} });
+
+const addDays = (date, n) => new Date(Date.parse(date) + n * 86400000).toISOString().slice(0, 10);
+const weekdayOf = (date) => new Date(date).getUTCDay();
+const sundayOf = (date) => addDays(date, -weekdayOf(date));
+/* Which week of the program a day is in: { n, part, kind, focus, sunday }, or { isBreak }, or null outside of it. */
+const programWeek = (program, date) => {
+  if (!program) return null;
+  const sunday = sundayOf(date);
+  if (sunday < program.start) return null;
+  if (program.breaks.includes(sunday)) return { sunday, isBreak: true };
+  const n =
+    Math.round(daysBetween(program.start, sunday) / 7) - program.breaks.filter((b) => b >= program.start && b < sunday).length;
+  const part = Math.floor(n / PART_WEEKS);
+  const focus = program.focus[part];
+  return focus ? { sunday, n, part, kind: n % PART_WEEKS, focus } : null;
+};
+/* The Sunday on which a week of the program starts, with the weeks off counted in. */
+const sundayOfWeek = (program, n) => {
+  let sunday = program.start;
+  for (let left = n; ; sunday = addDays(sunday, 7)) {
+    if (program.breaks.includes(sunday)) continue;
+    if (left-- === 0) return sunday;
+  }
+};
+const weekPlan = (program, focus) => program.weeks[focus] || { week: FOCUS[focus].week, extra: FOCUS[focus].extra };
+const isTestDay = (workout) => !!(workout.isTest || starterOf(workout.id)?.isTest);
+/* The sessions planned for the week of a day: [{ key, date, workout, isExtra, isOff, done, week }]. */
+const slotsOf = (data, date) => {
+  const { program } = data;
+  const week = programWeek(program, date);
+  if (!week || week.isBreak) return [];
+  const { week: ids, extra } = weekPlan(program, week.focus);
+  const workouts = workoutsOf(data);
+  const days = [...program.days].sort();
+  const wanted = days.map((day, i) => ({
+    day,
+    id: week.kind === EASY_WEEK && i === days.length - 1 ? "check" : ids[i % ids.length],
+  }));
+  if (program.extra != null && !days.includes(program.extra)) wanted.push({ day: program.extra, id: extra, isExtra: true });
+  const slots = wanted
+    .map(({ day, id, isExtra = false }, i) => {
+      const key = `${week.sunday}:${i}`;
+      const first = addDays(week.sunday, day);
+      const move = program.moves[key];
+      const isOff = move === "off";
+      return {
+        key,
+        first,
+        date: move && !isOff ? move : first,
+        workout: workouts.find((w) => w.id === id),
+        isExtra,
+        isOff,
+        week,
+        done: null,
+      };
+    })
+    .filter((slot) => slot.workout && slot.first >= program.from)
+    .sort((a, b) => (a.date < b.date ? -1 : 1));
+  // Whatever was done goes with the closest one of its kind.
+  data.sessions
+    .filter((s) => s.plan && sundayOf(s.date) === week.sunday)
+    .sort((a, b) => (a.date < b.date ? -1 : 1))
+    .forEach((s) => {
+      const like = slots.filter((slot) => !slot.done && slot.workout.id === s.plan);
+      like.sort((a, b) => a.isOff - b.isOff || daysBetween(a.date, s.date) - daysBetween(b.date, s.date));
+      if (like.length) Object.assign(like[0], { done: s, isOff: false });
+    });
+  return slots;
+};
+const isOpen = (slot) => !slot.done && !slot.isOff;
+/* The blocks of a session as this week wants them. */
+const blocksInWeek = (workout, week, isShort) => {
+  if (!week || isTestDay(workout)) return blocksOf(workout, isShort);
+  if (week.kind === EASY_WEEK) return blocksOf(workout, true);
+  const blocks = blocksOf(workout, isShort);
+  if (WEEK_KINDS[week.kind].name !== "BIG" || isShort) return blocks;
+  return blocks.map((b) =>
+    b.kind === "exercise" && ["fingers", "pull"].includes(exerciseOf(b).group) ? { ...b, sets: b.sets + 1 } : b
+  );
+};
+const dayName = (date) => new Date(date + "T00:00:00").toLocaleDateString("en", { weekday: "long" });
+
+/* What's up today: { workout, label, reason, slot }. */
+const planToday = (data, readiness) => {
+  const now = today();
+  const slots = slotsOf(data, now);
+  if (!slots.length) {
+    const [workout, reason] = suggestWorkout(data, readiness);
+    return { workout, reason, label: "TODAY'S PICK" };
+  }
+  const open = slots.filter(isOpen);
+  const due = open.filter((s) => s.date === now).sort((a, b) => a.isExtra - b.isExtra)[0];
+  const isHardOn = (date) => data.sessions.some((s) => s.date === date && isHardSession(s));
+  if (due) {
+    const { workout } = due;
+    const isHard = workout.isHard && due.week.kind !== EASY_WEEK;
+    const reason =
+      isHard && isHardOn(addDays(now, -1))
+        ? "Yesterday was already hard. Your fingers would like this better tomorrow."
+        : isHard && readiness <= 4
+          ? "You're tired. Do the short version, or move it."
+          : due.isExtra
+            ? "A bonus. Leave it out if you'd rather rest."
+            : WEEK_KINDS[due.week.kind].line;
+    return { workout, reason, label: due.isExtra ? "TODAY, IF YOU LIKE" : "TODAY", slot: due };
+  }
+  const isDone = data.sessions.some((s) => s.date === now && !isRecovery(s));
+  const missed = !isDone && open.find((s) => s.date < now && !s.isExtra);
+  if (missed)
+    return {
+      workout: missed.workout,
+      label: `FROM ${dayName(missed.date).toUpperCase()}`,
+      reason: "Not done yet. Do it today, move it, or skip it. You don't lose anything.",
+      slot: missed,
+    };
+  const next = open.find((s) => s.date > now) || slotsOf(data, addDays(now, 7)).find(isOpen);
+  const start = isDone ? "Done for today. " : "Rest day. ";
+  if (!next)
+    return { workout: slots.at(-1).workout, label: "THIS WEEK IS DONE", reason: `${start}Nothing left to do this week.` };
+  return {
+    workout: next.workout,
+    label: `NEXT: ${dayName(next.date).toUpperCase()}`,
+    reason: `${start}This one comes next.`,
+    slot: next,
+  };
+};
+
+/* This session and the ones after it, all moved by as many days, or null if they don't fit in the week any more. A bonus day
+   that's in the way goes. */
+const restMoved = (data, slot) => {
+  const now = today();
+  const by = slot.date < now ? daysBetween(slot.date, now) : 1;
+  const saturday = addDays(slot.week.sunday, 6);
+  const open = slotsOf(data, slot.week.sunday).filter(isOpen);
+  const rest = open.filter((s) => !s.isExtra && s.date >= slot.date).map((s) => ({ ...s, to: addDays(s.date, by) }));
+  if (rest.length < 2 || rest.some((s) => s.to > saturday)) return null;
+  const bumped = open.filter((s) => s.isExtra && rest.some((r) => r.to === s.date)).map((s) => ({ ...s, to: "off" }));
+  return { by, rest, bumped };
+};
+
+/* How a day suits a session: { score, text }. Hard sessions want a day off in between. */
+const dayFor = (data, slot, date) => {
+  const others = [-7, 0, 7]
+    .flatMap((n) => slotsOf(data, addDays(date, n)))
+    .filter((s) => s.key !== slot.key && !s.isOff)
+    .map((s) => ({ date: s.done ? s.done.date : s.date, workout: s.workout, isPast: !s.done && s.date < today() }))
+    .filter((s) => !s.isPast);
+  const extra = data.sessions
+    .filter((s) => isHardSession(s) && !isRecovery(s))
+    .map((s) => ({ date: s.date, workout: { name: sessionName(s), isHard: true } }));
+  const near = (gap) => [...others, ...extra].filter((o) => daysBetween(o.date, date) === gap);
+  const [same] = near(0);
+  if (same) return { score: 0, text: `Already has ${same.workout.name}` };
+  const hard = slot.workout.isHard && near(1).find((o) => o.workout.isHard);
+  if (hard) return { score: 1, text: `Right ${hard.date < date ? "after" : "before"} ${hard.workout.name}` };
+  return { score: 2, text: slot.workout.isHard ? "Fingers are rested" : "Free" };
 };
 /* ---- small parts for forms ---- */
 const Num = ({ label, value, step = 1, least = 0, most = 999, onChange }) => {
@@ -25975,16 +26329,21 @@ function BlockFields({ block, onChange }) {
             />
           )}
         </Pair>
-        {def.load && (
-          <Chips
-            label="HOW HEAVY"
-            options={[
-              [false, "Same as last time"],
-              [true, "Always this"],
-            ]}
-            value={block.kg != null}
-            onPick={(isFixed) => set({ kg: isFixed ? (block.kg ?? 0) : undefined })}
-          />
+        <Chips
+          label="WHEN EVERY SET WORKS OUT"
+          options={[
+            ...(def.load ? [["kg", "More weight"]] : []),
+            ["n", isRepeater(block) ? "More hangs" : def.unit === "s" ? "More seconds" : "More reps"],
+            ["same", "Same again"],
+            ...(def.load ? [["fixed", "Always this weight"]] : []),
+          ]}
+          value={block.kg != null ? "fixed" : growsBy(block)}
+          onPick={(grow) => set(grow === "fixed" ? { kg: block.kg ?? 0, grow: undefined } : { kg: undefined, grow })}
+        />
+        {growsBy(block) === "kg" && (
+          <Pair>
+            <Num label="STEP (KG)" value={kgStepOf(block)} step={0.5} least={0.25} most={20} onChange={(step) => set({ step })} />
+          </Pair>
         )}
         {block.kg != null && <KgField load={def.load} kg={block.kg} onChange={(kg) => set({ kg })} />}
       </>
@@ -26373,16 +26732,30 @@ const gymSpot = (n) => {
 function WorkoutPicker({ data, persist, onStretch }) {
   const [readiness, setReadiness] = useState(7);
   const [isShort, setIsShort] = useState(false);
-  const [picked, setPicked] = useState(null);
+  const [picked, setPicked] = useState(null); // { id, key }: a session, and where it is in the week's plan
   const [editing, setEditing] = useState(null); // a session, with `isNew` for one that isn't saved yet
   const [isSingle, setIsSingle] = useState(false);
+  const [isPlanning, setIsPlanning] = useState(false);
+  const [moving, setMoving] = useState(null); // a planned session
   const workouts = workoutsOf(data);
-  const [suggested, reason] = suggestWorkout(data, readiness);
-  const workout = workouts.find((w) => w.id === picked) || suggested;
+  const plan = planToday(data, readiness);
+  const suggested = plan.workout;
+  const slots = slotsOf(data, today());
+  const chosen = picked && workouts.find((w) => w.id === picked.id);
+  const workout = chosen || suggested;
+  const slot = !chosen
+    ? plan.slot
+    : slots.find((s) => s.key === picked.key && s.workout.id === chosen.id) ||
+      slots.find((s) => isOpen(s) && s.workout.id === chosen.id);
+  const isPlan = workout === suggested && slot?.key === plan.slot?.key;
+  const label = isPlan ? plan.label : !slot ? "" : slot.done ? "DONE" : slot.isOff ? "SKIPPED" : dayName(slot.date).toUpperCase();
+  const week = slot && !slot.done ? slot.week : null;
+  const isEasy = !!week && week.kind === EASY_WEEK && !isTestDay(workout);
+  const blocks = workout ? withAims(data, blocksInWeek(workout, week, isShort), isEasy) : [];
   const { show } = useGymHall(data, workout ? zoneOf(workout) : GYM_ZONES[0], false);
-  const pick = ({ id }) => {
+  const pick = ({ id }, key) => {
     playTone(392);
-    setPicked(id);
+    setPicked({ id, key });
   };
   const start = (blocks, about) => {
     const now = Date.now();
@@ -26399,7 +26772,7 @@ function WorkoutPicker({ data, persist, onStretch }) {
       const isThere = mine.some((w) => w.id === next.id);
       return { ...prev, workouts: isThere ? mine.map((w) => (w.id === next.id ? next : w)) : [next, ...mine] };
     });
-    setPicked(next.id);
+    setPicked((prev) => ({ key: prev?.key, id: next.id }));
     setEditing(null);
   };
   const takeOut = ({ id }, isForGood) => {
@@ -26416,7 +26789,7 @@ function WorkoutPicker({ data, persist, onStretch }) {
     <Page
       def={ROOMS.gym}
       show={show}
-      idle={!!editing || isSingle}
+      idle={!!editing || isSingle || isPlanning || !!moving}
       spots={GYM_ZONES.map((zone, n) => {
         const there = workouts.find((w) => zoneOf(w) === zone);
         return (
@@ -26426,14 +26799,21 @@ function WorkoutPicker({ data, persist, onStretch }) {
         );
       })}
     >
+      <div style={{ marginBottom: 14 }}>
+        <ProgramPanel
+          data={data}
+          slots={slots}
+          picked={slot?.key}
+          onPick={(s) => pick(s.workout, s.key)}
+          onOpen={() => setIsPlanning(true)}
+        />
+      </div>
       {workout && (
         <Panel style={{ padding: 12, marginBottom: 14 }} accent={workout.color}>
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
             <MenuIcon name={workout.icon} color={workout.color} size={36} />
             <span style={{ flex: 1, minWidth: 0 }}>
-              {workout === suggested && (
-                <span style={{ ...pixelFont(7, C.gold), display: "block", marginBottom: 7 }}>TODAY'S PICK</span>
-              )}
+              {label && <span style={{ ...pixelFont(7, C.gold), display: "block", marginBottom: 7 }}>{label}</span>}
               <span style={{ ...pixelFont(12, workout.color), display: "block", lineHeight: 1.3 }}>{workout.name}</span>
               {workout.line && (
                 <span style={{ ...textFont(18, C.boneDim), display: "block", lineHeight: 1.05, marginTop: 6 }}>
@@ -26441,15 +26821,13 @@ function WorkoutPicker({ data, persist, onStretch }) {
                 </span>
               )}
             </span>
-            <span style={{ ...pixelFont(8, C.bone), whiteSpace: "nowrap" }}>
-              {minutesOfBlocks(blocksOf(workout, isShort))} MIN
-            </span>
+            <span style={{ ...pixelFont(8, C.bone), whiteSpace: "nowrap" }}>{minutesOfBlocks(blocks)} MIN</span>
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 8 }}>
             <Btn
               onClick={() => {
                 const { id, name, color, isHard } = workout;
-                start(blocksOf(workout, isShort), { plan: id, name, color, isHard: !!isHard });
+                start(blocks, { plan: id, name, color, isHard: !!isHard && !isEasy, ...(isEasy && { easy: true }) });
               }}
               color={workout.color}
               full
@@ -26460,8 +26838,15 @@ function WorkoutPicker({ data, persist, onStretch }) {
               Change
             </Btn>
           </div>
-          {workout === suggested && reason && (
-            <div style={{ ...textFont(18, C.gold), lineHeight: 1.1, margin: "12px 0 0" }}>{reason}</div>
+          {isPlan && plan.reason && (
+            <div style={{ ...textFont(18, C.gold), lineHeight: 1.1, margin: "12px 0 0" }}>{plan.reason}</div>
+          )}
+          {slot && !slot.done && slot.week.sunday === sundayOf(today()) && (
+            <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+              <Btn onClick={() => setMoving(slot)} color={C.panelHi} small>
+                {slot.isOff ? "Plan it again" : "Move or skip"}
+              </Btn>
+            </div>
           )}
           <div style={{ marginTop: 16 }}>
             <Field label={`HOW DO YOU FEEL? ${readiness}/10`}>
@@ -26475,18 +26860,20 @@ function WorkoutPicker({ data, persist, onStretch }) {
                 style={{ width: "100%", accentColor: C.gold }}
               />
             </Field>
-            <Chips
-              label="TIME"
-              options={[
-                [false, "Full"],
-                [true, "Short"],
-              ]}
-              value={isShort}
-              onPick={setIsShort}
-            />
+            {!isEasy && (
+              <Chips
+                label="TIME"
+                options={[
+                  [false, "Full"],
+                  [true, "Short"],
+                ]}
+                value={isShort}
+                onPick={setIsShort}
+              />
+            )}
           </div>
           <div style={{ marginTop: 12 }}>
-            {blocksOf(workout, isShort).map((b) => (
+            {blocks.map((b) => (
               <div
                 key={b.id}
                 style={{
@@ -26514,7 +26901,7 @@ function WorkoutPicker({ data, persist, onStretch }) {
             icon={w.icon}
             color={w.color}
             title={w.name}
-            note={w === suggested ? "TODAY'S PICK" : `${minutesOfBlocks(blocksOf(w, isShort))} MIN`}
+            note={w === suggested && !slots.length ? "TODAY'S PICK" : `${minutesOfBlocks(blocksOf(w, isShort))} MIN`}
             onClick={() => {
               pick(w);
               toTop();
@@ -26574,12 +26961,14 @@ function WorkoutPicker({ data, persist, onStretch }) {
           onClose={() => setEditing(null)}
         />
       )}
+      {isPlanning && <ProgramScreen data={data} persist={persist} onClose={() => setIsPlanning(false)} />}
+      {moving && <MoveScreen data={data} slot={moving} persist={persist} onClose={() => setMoving(null)} />}
       {isSingle && (
         <OneExercise
           data={data}
           onStart={(block) => {
             const { name, group } = exerciseOf(block);
-            start([block], {
+            start(withAims(data, [block]), {
               name,
               color: WORKOUT_COLORS.find((c) => c === EXERCISE_GROUPS[group].color) || C.cyan,
               isHard: group === "fingers",
@@ -26589,6 +26978,446 @@ function WorkoutPicker({ data, persist, onStretch }) {
         />
       )}
     </Page>
+  );
+}
+/* ---- the program's screens ---- */
+const changeProgram = (persist, next) =>
+  persist((prev) =>
+    prev.program ? { ...prev, program: { ...prev.program, ...(typeof next === "function" ? next(prev.program) : next) } } : prev
+  );
+/* Planned sessions, each with where it goes in `to`: a date or "off". */
+const moveSlots = (persist, slots) =>
+  changeProgram(persist, ({ moves }) => {
+    const next = { ...moves };
+    slots.forEach(({ key, first, to }) => {
+      if (to === first) delete next[key];
+      else next[key] = to;
+    });
+    return { moves: next };
+  });
+const dayMonth = (date) => `${Number(date.slice(8))} ${MONTH_ABBR[Number(date.slice(5, 7)) - 1]}`;
+
+/* The week on one line: what's planned, and what's done. */
+const WeekStrip = ({ slots, sunday, picked, onPick }) => (
+  <div style={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: 4 }}>
+    {WEEKDAYS.map((day, i) => {
+      const date = addDays(sunday, i);
+      const here = slots.filter((s) => !s.isOff && (s.done ? s.done.date : s.date) === date);
+      const [slot] = here;
+      const isToday = date === today();
+      const { workout, done } = slot || {};
+      const isLate = slot && !done && date < today();
+      return (
+        <button
+          key={day}
+          disabled={!slot}
+          aria-label={`${dayName(date)}: ${slot ? workout.name + (done ? ", done" : "") : "nothing planned"}`}
+          aria-pressed={!!slot && slot.key === picked}
+          onClick={() => onPick(here.length > 1 && slot.key === picked ? here[1] : slot)}
+          style={{
+            ...{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: 6,
+              padding: "7px 0 6px",
+              cursor: slot ? "pointer" : "default",
+            },
+            ...{ background: done ? workout.color : slot ? C.panelHi : C.bgDeep, opacity: isLate ? 0.6 : 1 },
+            border: `2px ${slot?.isExtra && !done ? "dashed" : "solid"} ${slot && slot.key === picked ? C.bone : slot?.isExtra && !done ? C.boneDim : done ? workout.color : slot ? C.panelHi : C.bgDeep}`,
+          }}
+        >
+          <span style={pixelFont(7, isToday && !done ? C.gold : done ? textOn(workout.color) : C.boneDim)}>
+            {isToday ? "NOW" : day}
+          </span>
+          <span style={{ height: 22, display: "grid", placeItems: "center" }}>
+            {slot ? (
+              <MenuIcon name={workout.icon} color={done ? textOn(workout.color) : workout.color} size={22} />
+            ) : (
+              <span style={{ width: 6, height: 3, background: C.panelHi }} />
+            )}
+          </span>
+          <span style={{ ...pixelFont(7, textOn(workout?.color || C.cyan)), height: 7 }}>{done ? "OK" : ""}</span>
+        </button>
+      );
+    })}
+  </div>
+);
+
+/* Another day for a session, with what that means for the ones around it. */
+function MoveScreen({ data, slot, persist, onClose }) {
+  const days = WEEKDAYS.map((_, i) => addDays(slot.week.sunday, i)).filter((date) => date >= today());
+  const looks = days.map((date) => ({ date, ...dayFor(data, slot, date) }));
+  const best = looks.filter((l) => l.date !== slot.date && l.score === 2)[0];
+  const along = slot.isOff ? null : restMoved(data, slot);
+  const put = (slots) => {
+    moveSlots(persist, slots);
+    onClose();
+  };
+  return (
+    <FullScreen
+      title={`MOVE ${slot.workout.name}`}
+      color={slot.workout.color}
+      buttons={
+        <Btn onClick={onClose} color={C.boneDim} small>
+          Back
+        </Btn>
+      }
+    >
+      <Sheet>
+        <Note>Pick a day in the same week. Hard sessions work best with a day off in between.</Note>
+        {looks.map((look) => {
+          const isNow = look.date === slot.date && !slot.isOff;
+          return (
+            <button
+              key={look.date}
+              className="cq-btn"
+              onClick={() => put([{ ...slot, to: look.date }])}
+              style={{
+                ...{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 12,
+                  width: "100%",
+                  marginBottom: 6,
+                  padding: 12,
+                  textAlign: "left",
+                  cursor: "pointer",
+                },
+                ...{
+                  background: isNow ? C.panelHi : C.panel,
+                  border: "none",
+                  borderLeft: `5px solid ${[C.red, C.gold, C.green][look.score]}`,
+                },
+              }}
+            >
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <span style={{ ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 }}>
+                  {dayName(look.date).toUpperCase()} {dayMonth(look.date)}
+                </span>
+                <span style={{ ...textFont(17, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 4 }}>{look.text}</span>
+              </span>
+              <span style={{ ...pixelFont(8, isNow ? C.boneDim : C.green), whiteSpace: "nowrap" }}>
+                {isNow ? "PLANNED" : look === best ? "BEST" : ""}
+              </span>
+            </button>
+          );
+        })}
+        {along && (
+          <div style={{ marginTop: 14 }}>
+            <Btn onClick={() => put([...along.rest, ...along.bumped])} color={C.cyan} full>
+              Move the rest along too
+            </Btn>
+            <div style={{ height: 8 }} />
+            <Note>
+              {along.rest.map((s) => `${s.workout.name} on ${dayName(s.to)}`).join(", ")}.
+              {along.bumped.length > 0 && " The bonus day drops out."}
+            </Note>
+          </div>
+        )}
+        {!slot.isOff && (
+          <div style={{ marginTop: 14 }}>
+            <Btn onClick={() => put([{ ...slot, to: "off" }])} color={C.panelHi} full>
+              Skip it this week
+            </Btn>
+          </div>
+        )}
+      </Sheet>
+    </FullScreen>
+  );
+}
+
+/* Making a program, or changing the one that's on. */
+function ProgramScreen({ data, persist, onClose }) {
+  const now = today();
+  const thisSunday = sundayOf(now);
+  const isNew = !data.program;
+  const [draft, setDraft] = useState(() => ({
+    ...newProgram(),
+    from: now,
+    start: weekdayOf(now) < 2 ? thisSunday : addDays(thisSunday, 7),
+  }));
+  const [open, setOpen] = useState(null); // a part
+  const [asking, setAsking] = useState(false);
+  const program = data.program || draft;
+  const change = (next) => (isNew ? setDraft((prev) => ({ ...prev, ...next })) : changeProgram(persist, next));
+  const week = programWeek(program, now);
+  const workouts = workoutsOf(data).filter((w) => w.blocks.length);
+  const { days, extra, focus } = program;
+  const isClose = days.some((d) => days.includes((d + 1) % 7));
+  const partNow = isNew
+    ? -1
+    : week?.isBreak
+      ? programWeek({ ...program, breaks: program.breaks.filter((b) => b !== thisSunday) }, now)?.part
+      : week?.part;
+  const isPast = (part) => !isNew && sundayOfWeek(program, (part + 1) * PART_WEEKS - 1) < thisSunday;
+  const isLive = !isNew && now >= program.start;
+  const isOffNow = program.breaks.includes(thisSunday);
+  const lastDay = addDays(sundayOfWeek(program, focus.length * PART_WEEKS - 1), 6);
+  return (
+    <FullScreen
+      title={isNew ? "NEW PROGRAM" : "YOUR PROGRAM"}
+      color={C.green}
+      buttons={
+        <>
+          <Btn onClick={onClose} color={C.boneDim} small>
+            {isNew ? "Back" : "Done"}
+          </Btn>
+          {isNew && (
+            <Btn
+              onClick={() => {
+                persist((prev) => ({ ...prev, program: draft }));
+                playJingle(QUEST_JINGLE);
+                onClose();
+              }}
+              color={C.green}
+              disabled={!days.length || !focus.length}
+              small
+            >
+              Start
+            </Btn>
+          )}
+        </>
+      }
+    >
+      <Sheet>
+        <Note>
+          Parts of 4 weeks: 3 that build up, then an easy one with a test at the end. Weights go up by themselves when all your
+          sets work out.
+        </Note>
+        <Chips
+          label="TRAINING DAYS"
+          options={WEEKDAYS.map((day, i) => [i, day])}
+          value={days}
+          onPick={(day) => {
+            const next = days.includes(day) ? days.filter((d) => d !== day) : [...days, day].sort();
+            if (next.length) change({ days: next, ...(day === extra && { extra: null }) });
+          }}
+        />
+        {isClose && (
+          <Note color={C.gold}>Some of these days are back to back. Hard sessions work best with a day off in between.</Note>
+        )}
+        <Chips
+          label="BONUS DAY, WHEN YOU FEEL LIKE IT"
+          options={[[null, "None"], ...WEEKDAYS.map((day, i) => [i, day]).filter(([i]) => !days.includes(i))]}
+          value={extra}
+          onPick={(day) => change({ extra: day })}
+        />
+        {isNew && (
+          <Chips
+            label="START"
+            options={[
+              [thisSunday, "This week"],
+              [addDays(thisSunday, 7), "Next week"],
+            ]}
+            value={draft.start}
+            onPick={(start) => change({ start })}
+          />
+        )}
+        <div style={{ display: "flex", justifyContent: "space-between", margin: "14px 0 10px" }}>
+          <span style={pixelFont(9, C.green)}>THE PARTS</span>
+          <span style={textFont(17, C.boneDim)}>
+            until {dayMonth(lastDay).toLowerCase()} {lastDay.slice(0, 4)}
+          </span>
+        </div>
+        {focus.map((key, part) => {
+          const { name, color, icon, text } = FOCUS[key];
+          const from = sundayOfWeek(program, part * PART_WEEKS);
+          const to = addDays(sundayOfWeek(program, (part + 1) * PART_WEEKS - 1), 6);
+          const isOpenPart = open === part;
+          const isOver = isPast(part);
+          const plan = weekPlan(program, key);
+          const setPlan = (next) => change({ weeks: { ...program.weeks, [key]: { ...plan, ...next } } });
+          const list = days.map((_, i) => plan.week[i % plan.week.length]);
+          const pickOne = (label, value, onPick) => (
+            <Field key={label} label={label}>
+              <select aria-label={label} style={inputStyle} value={value} onChange={(e) => onPick(e.target.value)}>
+                {!workouts.some((w) => w.id === value) && <option value={value}>Nothing</option>}
+                {workouts.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          );
+          return (
+            <div
+              key={part}
+              data-part={part}
+              style={{ background: C.panel, borderLeft: `5px solid ${color}`, marginBottom: 6, opacity: isOver ? 0.55 : 1 }}
+            >
+              <button
+                onClick={() => !isOver && setOpen(isOpenPart ? null : part)}
+                aria-expanded={isOpenPart}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 10,
+                  width: "100%",
+                  padding: 10,
+                  background: "transparent",
+                  border: "none",
+                  cursor: "pointer",
+                  textAlign: "left",
+                }}
+              >
+                <MenuIcon name={icon} color={color} size={20} />
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span style={{ ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 }}>{name}</span>
+                  <span style={{ ...textFont(16, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 3 }}>
+                    {dayMonth(from).toLowerCase()} to {dayMonth(to).toLowerCase()}
+                  </span>
+                </span>
+                <span style={pixelFont(8, isOver ? C.boneDim : C.gold)}>{part === partNow ? "NOW" : isOver ? "DONE" : ""}</span>
+              </button>
+              {isOpenPart && (
+                <div style={{ padding: "2px 12px 12px" }}>
+                  <Note>{text}</Note>
+                  <Chips
+                    label="FOCUS"
+                    options={Object.entries(FOCUS).map(([k, f]) => [k, f.name])}
+                    value={key}
+                    onPick={(next) => change({ focus: focus.map((f, i) => (i === part ? next : f)) })}
+                  />
+                  <div style={{ ...pixelFont(8, color), margin: "4px 0 8px" }}>IN EVERY {name} WEEK</div>
+                  {list.map((id, i) =>
+                    pickOne(WEEKDAYS[[...days].sort()[i]], id, (next) =>
+                      setPlan({ week: list.map((o, k) => (k === i ? next : o)) })
+                    )
+                  )}
+                  {extra != null && pickOne(`${WEEKDAYS[extra]} (BONUS)`, plan.extra, (next) => setPlan({ extra: next }))}
+                  {focus.length > 1 && (
+                    <Btn
+                      onClick={() => {
+                        change({ focus: focus.filter((_, i) => i !== part) });
+                        setOpen(null);
+                      }}
+                      color={C.red}
+                      small
+                    >
+                      Take out
+                    </Btn>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+        <div style={{ margin: "12px 0 24px" }}>
+          <Btn onClick={() => change({ focus: [...focus, "strength"] })} color={C.cyan} full>
+            + Add 4 weeks
+          </Btn>
+        </div>
+        {!isNew && (
+          <>
+            {isLive && (week || isOffNow) && (
+              <>
+                <Btn
+                  onClick={() =>
+                    change({
+                      breaks: isOffNow ? program.breaks.filter((b) => b !== thisSunday) : [...program.breaks, thisSunday],
+                    })
+                  }
+                  color={C.gold}
+                  full
+                >
+                  {isOffNow ? "Train this week after all" : "Take this week off"}
+                </Btn>
+                <div style={{ height: 8 }} />
+                <Note>For when you're sick, sore or away. Everything after it moves back a week.</Note>
+              </>
+            )}
+            <Btn
+              onClick={() => {
+                if (!asking) return setAsking(true);
+                persist((prev) => ({ ...prev, program: null }));
+                onClose();
+              }}
+              color={asking ? C.red : C.panelHi}
+              small
+            >
+              {asking ? "Really end it?" : "End the program"}
+            </Btn>
+          </>
+        )}
+      </Sheet>
+    </FullScreen>
+  );
+}
+/* The program on the Train page: this week, or a way in. */
+function ProgramPanel({ data, slots, picked, onPick, onOpen }) {
+  const { program } = data;
+  const now = today();
+  const week = programWeek(program, now);
+  if (!program)
+    return (
+      <IconRow
+        icon="send"
+        color={C.green}
+        title="START A PROGRAM"
+        note="A year of training that builds up by itself, with easy weeks in between"
+        onClick={onOpen}
+      />
+    );
+  if (!week || week.isBreak) {
+    const isBefore = now < program.start;
+    return (
+      <IconRow
+        icon="send"
+        color={C.green}
+        title={week ? "WEEK OFF" : isBefore ? `STARTS ${formatDayHeader(program.start)}` : "PROGRAM DONE"}
+        note={
+          week
+            ? "Rest well. The program goes on next week."
+            : isBefore
+              ? "Tap to look at your program or change it"
+              : "All parts are finished. Tap to add more weeks."
+        }
+        onClick={onOpen}
+      />
+    );
+  }
+  const { name, color } = FOCUS[week.focus];
+  const total = program.focus.length * PART_WEEKS;
+  return (
+    <Panel style={{ padding: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 12 }}>
+        <span style={{ minWidth: 0 }}>
+          <span style={{ ...pixelFont(10, color), display: "block", lineHeight: 1.4 }}>{name}</span>
+          <span style={{ ...textFont(17, C.boneDim), display: "block", marginTop: 3 }}>
+            {WEEK_KINDS[week.kind].name.toLowerCase()} week · {week.n + 1} of {total}
+          </span>
+        </span>
+        <Btn onClick={onOpen} color={C.panelHi} small>
+          Program
+        </Btn>
+      </div>
+      <WeekStrip slots={slots} sunday={week.sunday} picked={picked} onPick={onPick} />
+      {slots.some((s) => s.isOff) && (
+        <div style={{ ...textFont(17, C.boneDim), marginTop: 10 }}>
+          Skipped:{" "}
+          {slots
+            .filter((s) => s.isOff)
+            .map((s) => (
+              <button
+                key={s.key}
+                onClick={() => onPick(s)}
+                style={{
+                  ...textFont(17, C.cyan),
+                  padding: "0 6px 0 0",
+                  background: "transparent",
+                  border: "none",
+                  textDecoration: "underline",
+                  cursor: "pointer",
+                }}
+              >
+                {s.workout.name.toLowerCase()}
+              </button>
+            ))}
+        </div>
+      )}
+    </Panel>
   );
 }
 /* ---- counting climbs ---- */
@@ -26682,12 +27511,14 @@ function ClimbCounter({ climbs, onChange, board }) {
 function StageTest({ scale, entries, bw, since, persist }) {
   const [typing, setTyping] = useState(false);
   const best = bestFor(entries, scale, bw);
-  const now = entries.find((e) => e.scale === scale.key && e.sessionStart === since);
+  const now = entries.filter((e) => e.scale === scale.key && e.sessionStart === since);
+  const isAll = now.length >= (scale.splitByHand ? 2 : 1);
   return (
     <div style={{ marginTop: 12 }}>
       <div style={{ ...textFont(19, C.bone), lineHeight: 1.15 }}>{scale.how}</div>
       <div style={{ ...textFont(18, C.gold), margin: "8px 0 10px" }}>
-        {now ? `Logged: ${scale.fmt(scale.metric(now, bw))}. ` : ""}
+        {now.length > 0 &&
+          `Logged: ${now.map((e) => [e.hand, scale.fmt(scale.metric(e, bw))].filter(Boolean).join(" ")).join(", ")}. `}
         {best
           ? `Your record: ${scale.fmt(scale.metric(best, bw))} (${scale.tiers[tierIndex(scale, scale.metric(best, bw))].name})`
           : "No record yet."}
@@ -26702,9 +27533,9 @@ function StageTest({ scale, entries, bw, since, persist }) {
           onCancel={() => setTyping(false)}
         />
       ) : (
-        !now && (
+        !isAll && (
           <Btn onClick={() => setTyping(true)} color={scale.color}>
-            Log result
+            {now.length ? "Log the other hand" : "Log result"}
           </Btn>
         )
       )}
@@ -26771,7 +27602,8 @@ const SessionNav = ({ data, session, change, at, onGo, onEnd, onLeave }) => {
         <BlockPicker
           data={data}
           onPick={(block) => {
-            change({ blocks: [...session.blocks.slice(0, at + 1), block, ...session.blocks.slice(at + 1)] });
+            const [ready] = withAims(data, [block], session.easy);
+            change({ blocks: [...session.blocks.slice(0, at + 1), ready, ...session.blocks.slice(at + 1)] });
             setAdding(false);
           }}
           onClose={() => setAdding(false)}
@@ -26998,6 +27830,7 @@ const KgFields = ({ load, kgs, onChange }) =>
 const startKgs = (block, last, sets = []) => {
   const kgOf = (h) => {
     const latest = (list) => list?.filter((s) => (s.h || "") === h).at(-1);
+    if (block.aims && !latest(sets)) return block.aims[h] ?? 0;
     const set = latest(sets) || (block.kg == null && (latest(last?.sets) || last?.sets.at(-1)));
     return set ? set.kg || 0 : block.kg || 0;
   };
@@ -27270,9 +28103,12 @@ function ExerciseStage({ data, session, block, change, at, onGo, onEnd, onLeave 
       </Panel>
       <Panel style={{ padding: "14px 14px 4px", marginBottom: 14 }}>
         <PanelHead title="NEXT SET" note={hand && !isOver ? HANDS[hand].toLowerCase() : ""} color={color} />
-        <Note color={C.gold}>
-          {last ? `Last time, ${inDays(last.date)}: ${setsWords(last)}` : "Your first time. Start lighter than you think."}
-        </Note>
+        {last && (
+          <Note>
+            Last time, {inDays(last.date)}: {setsWords(last)}
+          </Note>
+        )}
+        {(block.why || !last) && <Note color={C.gold}>{block.why || "Your first time. Start lighter than you think."}</Note>}
         {!isTimed && (
           <Pair>
             <Num label="REPS" value={made} least={1} most={200} onChange={setMade} />
@@ -27313,9 +28149,20 @@ function SessionEnd({ data, session, persist, onDone, onBack }) {
   const [heaviest] = useState(() => newHeaviest(work, data));
   const hasClimbs = climbs.length > 0 || session.blocks.some((b) => b.kind === "climb");
   const save = () => {
-    const { plan, name, isHard, readiness } = session;
+    const { plan, name, isHard, readiness, easy } = session;
     const done = {
-      ...{ id: uid(), date, ...typesFor({ ...session, work }), ...(plan && { plan }), name, color, isHard, minutes, climbs },
+      ...{
+        id: uid(),
+        date,
+        ...typesFor({ ...session, work }),
+        ...(plan && { plan }),
+        name,
+        color,
+        isHard,
+        ...(easy && { easy }),
+        minutes,
+        climbs,
+      },
       ...(circuits.length && { circuits }),
       ...(work.length && { work }),
       ...{ readiness, note },
@@ -28898,7 +29745,8 @@ const sessionSummary = (s) => {
 };
 
 /* A month, with a mark for every session of a day. */
-function MonthCalendar({ sessions, picked, onPick }) {
+function MonthCalendar({ data, picked, onPick }) {
+  const { sessions, program } = data;
   const now = today();
   const [month, setMonth] = useState(now.slice(0, 7));
   const [year, m] = month.split("-").map(Number);
@@ -28927,6 +29775,11 @@ function MonthCalendar({ sessions, picked, onPick }) {
       {by < 0 ? "◀" : "▶"}
     </button>
   );
+  const planned = {};
+  if (program && month >= now.slice(0, 7))
+    for (let day = sundayOf(`${month}-01`); day.slice(0, 7) <= month; day = addDays(day, 7))
+      slotsOf(data, day).forEach((s) => isOpen(s) && s.date >= now && (planned[s.date] = planned[s.date] || []).push(s));
+  const lastMonth = program ? addDays(sundayOfWeek(program, program.focus.length * PART_WEEKS - 1), 6).slice(0, 7) : "";
   const blanks = new Date(year, m - 1, 1).getDay();
   const days = new Date(year, m, 0).getDate();
   return (
@@ -28936,7 +29789,7 @@ function MonthCalendar({ sessions, picked, onPick }) {
         <span style={pixelFont(10, C.bone)}>
           {MONTH_NAMES[m - 1]} {year}
         </span>
-        {arrow(1, month >= now.slice(0, 7))}
+        {arrow(1, month >= now.slice(0, 7) && month >= lastMonth)}
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: 4 }}>
         {["S", "M", "T", "W", "T", "F", "S"].map((d, i) => (
@@ -28951,13 +29804,14 @@ function MonthCalendar({ sessions, picked, onPick }) {
           const date = `${month}-${String(i + 1).padStart(2, "0")}`;
           const done = byDate[date] || [];
           const isPicked = date === picked;
+          const plan = planned[date] || [];
           const isFuture = date > now;
           return (
             <button
               key={date}
-              aria-label={`${formatDayHeader(date)}: ${plural(done.length, "session")}`}
+              aria-label={`${formatDayHeader(date)}: ${plural(done.length, "session")}${plan.length ? `, ${plan.length} planned` : ""}`}
               aria-pressed={isPicked}
-              disabled={isFuture}
+              disabled={isFuture && !plan.length}
               onClick={() => onPick(isPicked ? null : date)}
               style={{
                 ...{
@@ -28972,13 +29826,19 @@ function MonthCalendar({ sessions, picked, onPick }) {
                   background: done.length ? C.panelHi : C.bgDeep,
                   border: `2px solid ${isPicked ? C.bone : date === now ? C.gold : "transparent"}`,
                 },
-                ...{ cursor: "pointer", opacity: isFuture ? 0.4 : 1 },
+                ...{ cursor: "pointer", opacity: isFuture && !plan.length ? 0.4 : 1 },
               }}
             >
               <span style={pixelFont(8, done.length ? C.bone : C.boneDim)}>{i + 1}</span>
               <span style={{ display: "flex", gap: 2, height: 7 }}>
                 {done.slice(0, 4).map((s) => (
                   <span key={s.id} style={{ width: 7, height: 7, background: sessionColor(s) }} />
+                ))}
+                {plan.slice(0, 4 - done.length).map((s) => (
+                  <span
+                    key={s.key}
+                    style={{ width: 7, height: 7, boxSizing: "border-box", border: `2px solid ${s.workout.color}` }}
+                  />
                 ))}
               </span>
             </button>
@@ -29208,6 +30068,8 @@ function ForgottenSession({ data, day, onSave, onClose }) {
 function LogTab({ data, persist }) {
   const [picked, setPicked] = useState(null); // a day
   const [isAdding, setIsAdding] = useState(false);
+  const [moving, setMoving] = useState(null);
+  const planned = picked >= today() ? slotsOf(data, picked).filter((s) => isOpen(s) && s.date === picked) : [];
   const [page, setPage] = useState(0);
 
   // The flags over the camp: one for each day of this week, Sunday first.
@@ -29241,7 +30103,7 @@ function LogTab({ data, persist }) {
     <Page
       def={ROOMS.log}
       show={show}
-      idle={isAdding}
+      idle={isAdding || !!moving}
       spots={
         <SceneSpot
           grid={ROOMS.log.grid}
@@ -29253,7 +30115,7 @@ function LogTab({ data, persist }) {
     >
       <Panel style={{ padding: 14, marginBottom: 10 }}>
         <MonthCalendar
-          sessions={data.sessions}
+          data={data}
           picked={picked}
           onPick={(day) => {
             setPicked(day);
@@ -29261,12 +30123,24 @@ function LogTab({ data, persist }) {
           }}
         />
       </Panel>
-      <div style={{ marginBottom: 16 }}>
-        <Btn onClick={() => setIsAdding(true)} color={C.gold} full>
-          + Add {picked ? `to ${formatDayHeader(picked).toLowerCase()}` : "something you did"}
-        </Btn>
-      </div>
-      {!dates.length || (picked && !grouped[picked]) ? (
+      {planned.map((s) => (
+        <IconRow
+          key={s.key}
+          icon={s.workout.icon}
+          color={s.workout.color}
+          title={s.workout.name}
+          note={`Planned${s.isExtra ? " as a bonus" : ""} · ${FOCUS[s.week.focus].name.toLowerCase()}, ${WEEK_KINDS[s.week.kind].name.toLowerCase()} week · tap to move it`}
+          onClick={() => setMoving(s)}
+        />
+      ))}
+      {!(picked > today()) && (
+        <div style={{ marginBottom: 16 }}>
+          <Btn onClick={() => setIsAdding(true)} color={C.gold} full>
+            + Add {picked ? `to ${formatDayHeader(picked).toLowerCase()}` : "something you did"}
+          </Btn>
+        </div>
+      )}
+      {planned.length > 0 && !grouped[picked] ? null : !dates.length || (picked && !grouped[picked]) ? (
         <Panel style={{ padding: 20, textAlign: "center" }}>
           <div style={textFont(20, C.boneDim)}>
             {picked ? "Nothing on this day." : "Nothing here yet. Sessions from the Train page land here by themselves."}
@@ -29299,6 +30173,17 @@ function LogTab({ data, persist }) {
         <div style={{ ...pixelFont(9, C.green), marginBottom: 12 }}>THE YEAR</div>
         <ActivityGrid sessions={data.sessions} />
       </Panel>
+      {moving && (
+        <MoveScreen
+          data={data}
+          slot={moving}
+          persist={persist}
+          onClose={() => {
+            setMoving(null);
+            setPicked(null);
+          }}
+        />
+      )}
       {isAdding && <ForgottenSession data={data} day={picked || today()} onSave={add} onClose={() => setIsAdding(false)} />}
     </Page>
   );
