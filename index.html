@@ -610,14 +610,6 @@ const SCALES = {
 const GYM_SCALES = ["send", "flash", "powerHour", "fourByFour", "dyno", "cleanFeet"];
 const FINGER_SCALES = ["repeaters", "twoArm", "oneArm", "pinch"];
 const SCALE_ORDER = [...GYM_SCALES, ...FINGER_SCALES];
-const SESSION_TYPES = [
-  "MAX HANGS",
-  "REPEATERS",
-  "PINCH BLOCK",
-  "BOARD / SPRAY",
-  "CLIMBING",
-  "REST"
-];
 const RARITY = {
   common: { label: "COMMON", color: C.boneDim },
   rare: { label: "RARE", color: C.cyan },
@@ -4703,6 +4695,7 @@ const trainingXPBreakdown = (data, bw) => {
   const bonus = data.adminBonusXP || 0;
   return { activity, rankUps, consistency, quests, bonus, total: activity + rankUps + consistency + quests + bonus };
 };
+const hasType = (s, type) => s.type === type || !!s.also?.includes(type);
 const isRecovery = (s) => s.type === "REST" || s.type === "STRETCH";
 const isGymSession = (s) => s.type === "CLIMBING" || s.type === "BOARD / SPRAY";
 const isTop = (climb) => climb.r !== "fall";
@@ -4733,7 +4726,7 @@ const triesByClimb = (data) => {
   found.forEach((tries) => tries.sort((a, b) => a.t - b.t));
   return found;
 };
-const lastTapIn = (session) => Math.max(session.stageAt, ...[...session.climbs, ...session.circuits || []].map((c) => c.t));
+const lastTapIn = (session) => Math.max(session.stageAt, ...[...session.climbs, ...session.circuits || [], ...Object.values(session.work || {}).flat()].map((c) => c.t));
 const isSessionOn = (session) => !!session && Date.now() - lastTapIn(session) < FORGOTTEN_MS;
 const withWallSession = (data, session) => {
   const entries = data.entries.filter((e) => e.session !== session.id);
@@ -4777,7 +4770,17 @@ const WEEKLY_SKILLS = ["movement", "reading", "power", "engine", "body"];
 const SWAPS_PER_WEEK = 2;
 const quest = (id, skill, name, goal, text, tip, log) => ({ id, skill, name, goal, text, tip, xp: skill === "boss" ? 80 : 30, ...log });
 const daysBetween = (a, b) => Math.abs(Date.parse(b) - Date.parse(a)) / 864e5;
-const isFingerSession = (s) => ["MAX HANGS", "REPEATERS", "PINCH BLOCK"].includes(s.type);
+const isFingerSession = (s) => ["MAX HANGS", "REPEATERS", "PINCH BLOCK"].some((type) => hasType(s, type));
+const daysWith = (d, wk, ...exercises) => {
+  const sets = {};
+  weekSessions(d.sessions, wk).forEach(
+    (s) => s.work?.forEach((w) => {
+      const day = sets[s.date] = sets[s.date] || {};
+      day[w.ex] = (day[w.ex] || 0) + w.sets.length;
+    })
+  );
+  return Object.values(sets).filter((day) => exercises.every((ex) => day[ex] >= 3)).length;
+};
 const wallSessions = (d, wk) => {
   const running = d.gymSession && weekKeyOf(localDateStr(new Date(d.gymSession.startedAt))) === wk ? [d.gymSession] : [];
   return [...weekSessions(d.sessions, wk), ...running];
@@ -4816,7 +4819,7 @@ const QUEST_POOL = [
   quest("pw_limit", "power", "THE IMPOSSIBLE MOVE", 3, "Pick 3 moves you can't do. Give each 5 real tries.", "Rest 3 minutes between tries. Getting closer is the win here."),
   quest("pw_rest", "power", "PATIENCE", 10, "Rest 3 full minutes before 10 hard tries.", "Strength comes back slowly. Most climbers rest half as long as they should."),
   quest("pw_board", "power", "BOARD MEETING", 8, "Send 8 climbs on a board or spray wall.", "Pull hard with your toes. On a board, when your feet cut, it's usually over.", {
-    adds: (d, wk) => wallTops(d, wk).length
+    adds: (d, wk) => wallTops(d, wk).length + wallSessions(d, wk).flatMap((s) => s.climbs || []).filter((c) => c.on && isTop(c)).length
   }),
   quest("pw_cut", "power", "CUT LOOSE", 8, "Let your feet swing off on purpose 8 times, and place them again with control.", "Big holds only. Tighten your stomach before you let go with your feet."),
   quest("pw_squeeze", "power", "BEAR HUG", 5, "Send 5 climbs on slopers, pinches or big shapes you have to squeeze.", "Stay under the hold and keep your hips close. Squeeze from your chest, not just your hands."),
@@ -4836,14 +4839,20 @@ const QUEST_POOL = [
     adds: (d, wk) => longCircuits(d, wk).length
   }),
   quest("en_hour", "engine", "BEAT THE CLOCK", 1, "Do the POWER HOUR benchmark.", "Your 10 best sends in 60 minutes. A gym session fills it in for you.", loggedScale("powerHour")),
-  quest("bd_push", "body", "THE OTHER HALF", 2, "Do 3 sets of push-ups and 3 sets of band pull-aparts, on 2 days.", "Climbing only pulls. Pushing keeps your shoulders and elbows happy."),
-  quest("bd_hips", "body", "OPEN HIPS", 3, "Stretch your hips for 10 minutes, 3 times.", "Frog, deep lunge and pancake. Open hips bring you closer to the wall."),
-  quest("bd_limber", "body", "LOOSEN UP", 3, "Do the STRETCH routine on 3 days.", "It's five minutes, on the main menu. Best when you're warm, so right after climbing.", {
-    count: (d, wk) => new Set(weekSessions(d.sessions, wk).filter((s) => s.type === "STRETCH").map((s) => s.date)).size
+  quest("bd_push", "body", "THE OTHER HALF", 2, "Do 3 sets of push-ups and 3 sets of band pull-aparts, on 2 days.", "Climbing only pulls. Pushing keeps your shoulders and elbows happy.", {
+    adds: (d, wk) => daysWith(d, wk, "pushUps", "pullAparts")
   }),
-  quest("bd_core", "body", "HOLLOW", 2, "Do 3 rounds of leg raises and hollow holds, on 2 days.", "This is what keeps your feet on when the wall gets steep."),
+  quest("bd_hips", "body", "OPEN HIPS", 3, "Stretch your hips for 10 minutes, 3 times.", "Frog, deep lunge and pancake. Open hips bring you closer to the wall."),
+  quest("bd_limber", "body", "LOOSEN UP", 3, "Do the STRETCH routine on 3 days.", "It's five minutes, on the Train page. Best when you're warm, so right after climbing.", {
+    count: (d, wk) => new Set(weekSessions(d.sessions, wk).filter((s) => hasType(s, "STRETCH")).map((s) => s.date)).size
+  }),
+  quest("bd_core", "body", "HOLLOW", 2, "Do 3 rounds of leg raises and hollow holds, on 2 days.", "This is what keeps your feet on when the wall gets steep.", {
+    adds: (d, wk) => daysWith(d, wk, "legRaises", "hollow")
+  }),
   quest("bd_warmup", "body", "NO COLD STARTS", 3, "Warm up for 15 minutes before you climb hard, 3 times.", "Get your pulse up, move your shoulders and wrists, then 5 climbs that slowly get harder."),
-  quest("bd_wrists", "body", "BULLETPROOF WRISTS", 3, "Do 3 sets of wrist curls, up and down, on 3 days.", "Light weight, slow on the way down. It's insurance for your fingers and elbows."),
+  quest("bd_wrists", "body", "BULLETPROOF WRISTS", 3, "Do 3 sets of wrist curls, up and down, on 3 days.", "Light weight, slow on the way down. It's insurance for your fingers and elbows.", {
+    adds: (d, wk) => daysWith(d, wk, "wristCurls", "reverseCurls")
+  }),
   quest("bd_fingers", "body", "STEEL FINGERS", 1, "Log 2 finger sessions this week, with a day off in between.", "Hangs, repeaters or pinch block. Fingers get stronger on the day off.", {
     check: (d, bw, wk) => {
       const days = weekSessions(d.sessions, wk).filter(isFingerSession).map((s) => s.date);
@@ -5083,7 +5092,11 @@ const seed = () => ({
   quests: [],
   // one per week (see WEEKLY QUESTS)
   gymSession: null,
-  // the gym session going on right now (see GYM SESSION)
+  // the session going on right now (see TRAINING)
+  workouts: [],
+  // the climber's own sessions, and changed starters
+  hiddenWorkouts: [],
+  // ids of starters that were thrown out
   loot: defaultLoot(),
   // opened chest items: [{ id, rarity, slot, date, itemId?, name?, image?, color? }]
   wallHolds: [],
@@ -5358,10 +5371,8 @@ const PAGE_NAMES = {
   climbs: "MY CLIMBS",
   wall: "WALL",
   shop: "SHOP",
-  timer: "TIMER",
-  stretch: "STRETCH",
   log: "LOG",
-  gym: "GYM",
+  gym: "TRAIN",
   quests: "QUESTS",
   charts: "CHARTS",
   items: "SETTINGS"
@@ -5619,7 +5630,7 @@ function CrimpQuest() {
     trainingLevel >= TRAINING_LEVEL_MAX ? "Max training level reached." : `${nextThresh - trainingXP} XP to Training Lvl ${trainingLevel + 1}.`,
     " ",
     "From logging sessions, hitting new ranks, and training consistency \u2014 separate from Rank Level."
-  ))), page === "climbs" && /* @__PURE__ */ React.createElement(ClimbsTab, { data, persist }), page === "wall" && /* @__PURE__ */ React.createElement(WallTab, { data, persist, trainingLevel }), page === "shop" && /* @__PURE__ */ React.createElement(ShopTab, { data, persist }), page === "timer" && /* @__PURE__ */ React.createElement(TimerTab, { data }), page === "stretch" && /* @__PURE__ */ React.createElement(StretchTab, { data, persist }), page === "log" && /* @__PURE__ */ React.createElement(LogTab, { data, persist, onGym: () => switchPage("gym") }), page === "gym" && /* @__PURE__ */ React.createElement(GymTab, { data, bw, persist, onDone: back }), page === "quests" && /* @__PURE__ */ React.createElement(QuestsTab, { data, bw, persist, onChest: () => switchPage("profile") }), page === "charts" && /* @__PURE__ */ React.createElement(ChartsPage, { data, bw }), over);
+  ))), page === "climbs" && /* @__PURE__ */ React.createElement(ClimbsTab, { data, persist }), page === "wall" && /* @__PURE__ */ React.createElement(WallTab, { data, persist, trainingLevel }), page === "shop" && /* @__PURE__ */ React.createElement(ShopTab, { data, persist }), page === "log" && /* @__PURE__ */ React.createElement(LogTab, { data, persist }), page === "gym" && /* @__PURE__ */ React.createElement(TrainTab, { data, bw, persist, onDone: back }), page === "quests" && /* @__PURE__ */ React.createElement(QuestsTab, { data, bw, persist, onChest: () => switchPage("profile") }), page === "charts" && /* @__PURE__ */ React.createElement(ChartsPage, { data, bw }), over);
 }
 function Shell({ children }) {
   return /* @__PURE__ */ React.createElement("div", { style: { minHeight: "100vh", background: C.bg, position: "relative" } }, /* @__PURE__ */ React.createElement("style", null, `
@@ -16857,7 +16868,7 @@ const createGymHall = (kit) => {
     GYM_ZONES.forEach((zone, i) => {
       const [cx, cy] = project([zoneX(i), 2.1, 0.345]).map(Math.round);
       const lit = i === on || !show?.only;
-      drawIcon(f, PLAN_ICONS[zone] || zone, cx - 12, cy - 13, 2, [1, 1, 1], mix3(tone[i], SHADE, 0.72), lit ? 1 : 0.5);
+      drawIcon(f, zone === "test" ? "stats" : zone, cx - 12, cy - 13, 2, [1, 1, 1], mix3(tone[i], SHADE, 0.72), lit ? 1 : 0.5);
       if (i === on) f.halo([zoneX(i), 2.55, 0.4], 20, [1, 0.95, 0.8], 0.4);
     });
     if (!show) return;
@@ -22312,7 +22323,7 @@ function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) 
       onClick: () => onGo("gym"),
       style: { ...pixelFont(13, C.bgDeep), padding: "17px 6px 15px", background: C.magenta, border: "none", borderTop: "4px solid #ff86ae", borderBottom: "4px solid #a81f51", cursor: "pointer" }
     },
-    data.gymSession ? "KEEP CLIMBING" : "GYM SESSION"
+    data.gymSession ? "KEEP TRAINING" : "TRAIN"
   ), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 7, marginTop: -3 } }, [
     ["climbs", "MY CLIMBS", C.cyan],
     ["log", "LOG", C.gold]
@@ -22326,7 +22337,7 @@ function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) 
     },
     /* @__PURE__ */ React.createElement(MenuIcon, { name: id, color, size: 24 }),
     label2
-  ))), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: 5 } }, /* @__PURE__ */ React.createElement(MenuButton, { name: "wall", label: "WALL", color: C.cyan, badge: holdsWaiting, onClick: () => onGo("wall") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "shop", label: "SHOP", color: C.gold, onClick: () => onGo("shop") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "timer", label: "TIMER", color: C.magenta, onClick: () => onGo("timer") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "stretch", label: "STRETCH", color: C.violet, onClick: () => onGo("stretch") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "stats", label: "STATS", color: C.gold, onClick: () => onGo("stats") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "charts", label: "CHART", color: C.green, onClick: () => onGo("charts") })))));
+  ))), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 5 } }, /* @__PURE__ */ React.createElement(MenuButton, { name: "wall", label: "WALL", color: C.cyan, badge: holdsWaiting, onClick: () => onGo("wall") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "shop", label: "SHOP", color: C.gold, onClick: () => onGo("shop") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "stats", label: "STATS", color: C.gold, onClick: () => onGo("stats") }), /* @__PURE__ */ React.createElement(MenuButton, { name: "charts", label: "CHART", color: C.green, onClick: () => onGo("charts") })))));
 }
 const QUEST_JINGLE = [659.25, 783.99, 1046.5];
 const StepBar = ({ count, goal, color, height = 10 }) => /* @__PURE__ */ React.createElement("span", { role: "img", "aria-label": `${count} of ${goal}`, style: { display: "flex", gap: 2, flex: 1 } }, Array.from({ length: goal }, (_, i) => /* @__PURE__ */ React.createElement("span", { key: i, style: { flex: 1, height, background: i < count ? color : C.bgDeep, boxShadow: i < count ? "inset 0 -3px 0 rgba(0,0,0,0.35)" : "none" } })));
@@ -22422,101 +22433,928 @@ function QuestsTab({ data, bw, persist, onChest }) {
     }))
   );
 }
+const BOARDS = { kilter: "Kilter", other: "Other board" };
+const EXERCISE_GROUPS = {
+  fingers: { label: "FINGERS", color: C.magenta, icon: "body" },
+  pull: { label: "PULLING", color: C.cyan, icon: "power" },
+  arms: { label: "FOREARMS", color: C.gold, icon: "engine" },
+  push: { label: "PUSHING", color: C.green, icon: "movement" },
+  core: { label: "CORE", color: C.violet, icon: "stretch" },
+  own: { label: "YOUR OWN", color: C.bone, icon: "log" }
+};
+const EXERCISES = {
+  maxHangs: {
+    ...{ name: "MAX HANGS", group: "fingers", unit: "s", load: "added", type: "MAX HANGS", isHang: true },
+    ...{ sets: 5, n: 7, rest: 180, edge: 20 },
+    how: "Both hands, half crimp, shoulders pulled down. Pick a weight you could hold for about 3 seconds longer."
+  },
+  oneArmHangs: {
+    ...{ name: "ONE-ARM HANGS", group: "fingers", unit: "s", load: "added", type: "MAX HANGS", isHang: true, sides: true },
+    ...{ sets: 4, n: 7, rest: 180, edge: 20 },
+    how: "Take weight off with a pulley or a band until you can hold it for the whole time. Keep your shoulder pulled in."
+  },
+  repeaters: {
+    ...{ name: "REPEATERS", group: "fingers", unit: "s", load: "added", type: "REPEATERS", isHang: true },
+    ...{ sets: 5, n: 7, reps: 6, off: 3, rest: 150, edge: 15 },
+    how: "7 seconds on, 3 off. The last hang of a set should be hard, but you should still finish it."
+  },
+  edgeLifts: {
+    ...{ name: "ONE-HAND LIFTS", group: "fingers", unit: "s", load: "lifted", type: "MAX HANGS", sides: true },
+    ...{ sets: 5, n: 7, rest: 120, edge: 20 },
+    how: "Lift a weight off the floor with one hand on an edge block. Straight arm, stand up with your legs."
+  },
+  pinchBlock: {
+    ...{ name: "PINCH BLOCK", group: "fingers", unit: "s", load: "lifted", type: "PINCH BLOCK", sides: true },
+    ...{ sets: 5, n: 10, rest: 120, edge: 55 },
+    how: "Lift it off the floor and hold it. Squeeze with your thumb, wrist straight."
+  },
+  pullUps: {
+    ...{ name: "PULL-UPS", group: "pull", unit: "reps", load: "added", isHang: true, sets: 4, n: 5, rest: 180 },
+    how: "From straight arms to chin over the bar. Add weight once all sets feel easy."
+  },
+  lockOffs: {
+    ...{ name: "LOCK-OFFS", group: "pull", unit: "s", load: "added", isHang: true, sides: true, sets: 3, n: 5, rest: 120 },
+    how: "Hold your chin over the bar with one arm. Use the other one, or a band, to help as much as you need."
+  },
+  rows: {
+    ...{ name: "ROWS", group: "pull", unit: "reps", load: "lifted", sets: 3, n: 8, rest: 90 },
+    how: "Pull your elbows back and squeeze your shoulder blades together."
+  },
+  wristCurls: {
+    ...{ name: "WRIST CURLS", group: "arms", unit: "reps", load: "lifted", sets: 3, n: 15, rest: 60 },
+    how: "Forearm on your thigh, palm up. Curl the weight up, then let it down slowly."
+  },
+  reverseCurls: {
+    ...{ name: "REVERSE WRIST CURLS", group: "arms", unit: "reps", load: "lifted", sets: 3, n: 15, rest: 60 },
+    how: "Forearm on your thigh, palm down. Go light: this side is weaker, and it keeps your elbows healthy."
+  },
+  fingerCurls: {
+    ...{ name: "FINGER CURLS", group: "arms", unit: "reps", load: "lifted", sets: 3, n: 12, rest: 90 },
+    how: "Let the bar roll down to your fingertips, then curl your fingers closed again."
+  },
+  pushUps: {
+    ...{ name: "PUSH-UPS", group: "push", unit: "reps", load: "added", sets: 3, n: 12, rest: 90 },
+    how: "Body in one straight line, elbows close to your sides."
+  },
+  press: {
+    ...{ name: "SHOULDER PRESS", group: "push", unit: "reps", load: "lifted", sets: 3, n: 8, rest: 90 },
+    how: "Push up over your head without arching your back."
+  },
+  pullAparts: {
+    ...{ name: "BAND PULL-APARTS", group: "push", unit: "reps", sets: 3, n: 15, rest: 60 },
+    how: "Arms straight out in front. Pull the band apart until it touches your chest."
+  },
+  legRaises: {
+    ...{ name: "LEG RAISES", group: "core", unit: "reps", isHang: true, sets: 3, n: 8, rest: 60 },
+    how: "Hang from the bar and lift your legs without swinging. Bent knees are easier."
+  },
+  hollow: {
+    ...{ name: "HOLLOW HOLD", group: "core", unit: "s", sets: 3, n: 30, rest: 60 },
+    how: "On your back, lower back pressed into the floor, arms and legs just off it."
+  },
+  plank: {
+    ...{ name: "PLANK", group: "core", unit: "s", sets: 3, n: 45, rest: 60 },
+    how: "On your elbows, body in one straight line. Squeeze your glutes."
+  },
+  own: { name: "MY EXERCISE", group: "own", unit: "reps", load: "lifted", sets: 3, n: 10, rest: 90, how: "" }
+};
+const exerciseOf = (block2) => {
+  const known = EXERCISES[block2.ex] || EXERCISES.own;
+  if (known !== EXERCISES.own) return known;
+  const { name, unit = known.unit, load, sides } = block2;
+  return { ...known, name: name || known.name, unit, load, sides };
+};
+const newExercise = (ex) => {
+  const { sets, n, reps, off, rest, edge, name, unit, load } = EXERCISES[ex];
+  const asked = { sets, n, reps, off, rest, edge, ...ex === "own" && { name, unit, load } };
+  return { id: uid(), kind: "exercise", ex, ...Object.fromEntries(Object.entries(asked).filter(([, v]) => v !== void 0)) };
+};
+const isRepeater = (block2) => exerciseOf(block2).unit === "s" && block2.reps > 1;
+const tidyKg = (kg) => `${Math.round(Math.abs(kg) * 100) / 100} kg`;
+const kgWords = (load, kg) => {
+  if (!load) return "";
+  if (load === "lifted") return kg ? tidyKg(kg) : "";
+  return !kg ? "bodyweight" : kg > 0 ? `+${tidyKg(kg)}` : `${tidyKg(kg)} of help`;
+};
+const inMinutes = (seconds) => seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} min`;
+const blockName = (b) => b.kind === "exercise" ? exerciseOf(b).name : b.kind === "stretch" ? "STRETCH" : b.name || (b.kind === "test" ? SCALES[b.tests[0]].name : "CLIMB");
+const blockWords = (b) => {
+  if (b.kind === "stretch") return `${plural(b.keys.length, "stretch", "stretches")}, ${b.seconds} s each`;
+  if (b.kind !== "exercise") return `${b.minutes} min`;
+  const { unit, load, sides } = exerciseOf(b);
+  return [
+    isRepeater(b) ? `${b.sets} \xD7 ${b.reps} \xD7 ${b.n} s` : `${b.sets} \xD7 ${b.n}${unit === "s" ? " s" : ""}`,
+    sides && "each side",
+    b.edge && `${b.edge} mm`,
+    b.kg != null && kgWords(load, b.kg)
+  ].filter(Boolean).join(" \xB7 ");
+};
+const SECONDS_PER_REP = 4;
+const SWITCH_HANDS = 20;
+const setSeconds = (b) => isRepeater(b) ? b.reps * (b.n + b.off) - b.off : exerciseOf(b).unit === "s" ? b.n : b.n * SECONDS_PER_REP;
+const blockMinutes = (b) => {
+  if (b.kind === "stretch") return Math.max(1, Math.round(stretchSeconds(stretchSteps(b.keys, b.seconds)) / 60));
+  if (b.kind !== "exercise") return b.minutes;
+  const once = setSeconds(b) + 8;
+  const set = exerciseOf(b).sides ? 2 * once + SWITCH_HANDS : once;
+  return Math.max(1, Math.round((b.sets * set + (b.sets - 1) * b.rest) / 60));
+};
 const WARM_UP = {
+  kind: "climb",
   name: "WARM UP",
-  minutes: [15, 10],
-  steps: ["Get your pulse up: skip, jog or row for 3 minutes.", "Circle your shoulders, hips and wrists.", "Climb 5 climbs, each a little harder than the last. No small holds yet."]
+  minutes: 15,
+  short: 10,
+  steps: [
+    "Get your pulse up: skip, jog or row for 3 minutes.",
+    "Circle your shoulders, hips and wrists.",
+    "Climb 5 climbs, each a little harder than the last. No small holds yet."
+  ]
+};
+const LONG_WARM_UP = { ...WARM_UP, minutes: 20, short: 15 };
+const FINGER_WARM_UP = {
+  kind: "free",
+  name: "WARM UP",
+  minutes: 12,
+  short: 10,
+  steps: [
+    "Get your pulse up: skip, jog or row for 3 minutes.",
+    "Circle your shoulders and wrists, then open and close your hands 20 times.",
+    "5 easy hangs with your feet on the floor. Start on big holds, end on the edge you'll use."
+  ]
 };
 const COOL_DOWN = {
+  kind: "climb",
   name: "COOL DOWN",
-  minutes: [5, 5],
+  minutes: 5,
+  short: 5,
   steps: ["One very easy climb, up and down.", "Stretch your forearms, chest and hips for a minute each."]
 };
-const GYM_PLANS = {
-  movement: {
-    name: "TECHNIQUE DAY",
-    color: C.cyan,
+const climbBlock = (name, minutes, short, more) => ({ kind: "climb", name, minutes, short, ...more });
+const exerciseBlock = (ex, more) => ({ ...newExercise(ex), ...more });
+const STARTERS = [
+  {
+    ...{ id: "board", name: "BOARD DAY", color: C.gold, icon: "wall", isHard: true },
+    line: "Few climbs, all of them hard.",
+    blocks: [
+      LONG_WARM_UP,
+      climbBlock("BOARD WARM UP", 10, 10, {
+        board: "kilter",
+        rest: 90,
+        steps: ["5 or 6 board climbs, starting four grades under your best.", "Pull with your toes from the first one."]
+      }),
+      climbBlock("LIMIT BOULDERS", 40, 25, {
+        board: "kilter",
+        rest: 240,
+        steps: [
+          "Pick 3 or 4 climbs at your best grade or harder.",
+          "Up to 6 good tries on each. Rest 4 minutes, even if you feel ready.",
+          "Stop when you fall lower than you did before."
+        ]
+      }),
+      climbBlock("SOLID SENDS", 15, 0, {
+        board: "kilter",
+        rest: 120,
+        steps: ["4 climbs two grades under your best.", "Do each one twice, the second time without your feet cutting loose."]
+      }),
+      exerciseBlock("pullUps", { short: 0 }),
+      COOL_DOWN
+    ]
+  },
+  {
+    ...{ id: "fingers", name: "FINGER DAY", color: C.magenta, icon: "body", isHard: true },
+    line: "Strong fingers, strong pull.",
+    blocks: [
+      FINGER_WARM_UP,
+      exerciseBlock("oneArmHangs"),
+      exerciseBlock("pullUps", { n: 4 }),
+      exerciseBlock("pinchBlock", { sets: 4 }),
+      exerciseBlock("wristCurls", { short: 0 }),
+      exerciseBlock("reverseCurls", { short: 0 })
+    ]
+  },
+  {
+    ...{ id: "repeaters", name: "REPEATER DAY", color: C.green, icon: "engine", isHard: true },
+    line: "Fingers that last.",
+    blocks: [
+      FINGER_WARM_UP,
+      exerciseBlock("repeaters"),
+      exerciseBlock("pullUps", { sets: 3, n: 8, rest: 120 }),
+      exerciseBlock("wristCurls", { short: 0 }),
+      exerciseBlock("hollow", { short: 0 })
+    ]
+  },
+  {
+    ...{ id: "movement", name: "TECHNIQUE DAY", color: C.cyan, icon: "movement" },
     line: "Easy climbs, done beautifully.",
-    stages: [
+    blocks: [
       { ...WARM_UP, steps: [...WARM_UP.steps, "Place every foot without a sound."] },
-      { name: "DRILL ONE", minutes: [20, 15], skill: "movement", steps: ["Two or three grades under your best. If it's hard, you'll forget the drill."] },
-      { name: "DRILL TWO", minutes: [20, 15], skill: "reading", steps: ["Stand back from the wall before each climb. The work happens on the ground."] },
-      { name: "PERFECT REPEATS", minutes: [20, 15], rest: 90, steps: ["Pick 3 climbs you sent with a fight.", "Repeat each one 3 times. Every time, make one move smoother.", "Stop when it feels like a warm-up climb."] },
-      { name: "PLAY", minutes: [10, 0], steps: ["Climb whatever looks fun.", "Try one thing you're bad at while nobody's counting."] },
+      climbBlock("DRILL ONE", 20, 15, {
+        skill: "movement",
+        steps: ["Two or three grades under your best. If it's hard, you'll forget the drill."]
+      }),
+      climbBlock("DRILL TWO", 20, 15, {
+        skill: "reading",
+        steps: ["Stand back from the wall before each climb. The work happens on the ground."]
+      }),
+      climbBlock("PERFECT REPEATS", 20, 15, {
+        rest: 90,
+        steps: [
+          "Pick 3 climbs you sent with a fight.",
+          "Repeat each one 3 times. Every time, make one move smoother.",
+          "Stop when it feels like a warm-up climb."
+        ]
+      }),
+      climbBlock("PLAY", 10, 0, { steps: ["Climb whatever looks fun.", "Try one thing you're bad at while nobody's counting."] }),
       COOL_DOWN
     ]
   },
-  power: {
-    name: "POWER DAY",
-    color: C.magenta,
+  {
+    ...{ id: "power", name: "POWER DAY", color: C.magenta, icon: "power", isHard: true },
     line: "Hard moves, long rests.",
-    isHard: true,
-    stages: [
-      { ...WARM_UP, minutes: [20, 15] },
-      { name: "WAKE UP", minutes: [10, 5], rest: 60, steps: ["3 climbs of medium grade, climbed fast and sharp.", "A few jumps between big holds."] },
-      { name: "LIMIT MOVES", minutes: [30, 20], rest: 180, steps: ["Pick 2 or 3 climbs you can't do yet.", "Work on the hardest 1 to 4 moves. Never more than 5 tries in a row on one move.", "Rest 3 minutes between good tries. Stop when you get weaker, not when you're empty."] },
-      { name: "SKY TIME", minutes: [15, 10], rest: 90, skill: "power", steps: ["Quality over quantity: rest until you feel springy again."] },
-      { name: "STRENGTH", minutes: [10, 0], rest: 120, steps: ["3 sets of 5 pull-ups. Add weight if that's easy.", "3 sets of 10 push-ups.", "3 sets of 8 leg raises."] },
+    blocks: [
+      LONG_WARM_UP,
+      climbBlock("WAKE UP", 10, 5, {
+        rest: 60,
+        steps: ["3 climbs of medium grade, climbed fast and sharp.", "A few jumps between big holds."]
+      }),
+      climbBlock("LIMIT MOVES", 30, 20, {
+        rest: 180,
+        steps: [
+          "Pick 2 or 3 climbs you can't do yet.",
+          "Work on the hardest 1 to 4 moves. Never more than 5 tries in a row on one move.",
+          "Rest 3 minutes between good tries. Stop when you get weaker, not when you're empty."
+        ]
+      }),
+      climbBlock("SKY TIME", 15, 10, {
+        rest: 90,
+        skill: "power",
+        steps: ["Quality over quantity: rest until you feel springy again."]
+      }),
+      exerciseBlock("pullUps", { sets: 3, rest: 120, short: 0 }),
+      exerciseBlock("pushUps", { n: 10, rest: 60, short: 0 }),
+      exerciseBlock("legRaises", { short: 0 }),
       COOL_DOWN
     ]
   },
-  engine: {
-    name: "PUMP DAY",
-    color: C.green,
+  {
+    ...{ id: "engine", name: "PUMP DAY", color: C.green, icon: "engine" },
     line: "Climb more, rest less.",
-    stages: [
+    blocks: [
       WARM_UP,
-      { name: "MILEAGE", minutes: [20, 15], rest: 60, steps: ["8 to 10 climbs you can always do, with a minute of rest between them.", "Breathe out on every move."] },
-      { name: "ENGINE ROOM", minutes: [25, 20], rest: 240, skill: "engine", steps: ["You should be able to finish, but only just. Drop a grade if you fall early."] },
-      { name: "CORE", minutes: [10, 0], rest: 60, steps: ["3 rounds: 8 leg raises, a 30 second hollow hold and a 45 second plank."] },
+      climbBlock("MILEAGE", 20, 15, {
+        rest: 60,
+        steps: ["8 to 10 climbs you can always do, with a minute of rest between them.", "Breathe out on every move."]
+      }),
+      climbBlock("ENGINE ROOM", 25, 20, {
+        rest: 240,
+        skill: "engine",
+        steps: ["You should be able to finish, but only just. Drop a grade if you fall early."]
+      }),
+      exerciseBlock("legRaises", { rest: 30, short: 0 }),
+      exerciseBlock("hollow", { rest: 30, short: 0 }),
+      exerciseBlock("plank", { rest: 30, short: 0 }),
       COOL_DOWN
     ]
   },
-  send: {
-    name: "SEND DAY",
-    color: C.gold,
+  {
+    ...{ id: "send", name: "SEND DAY", color: C.gold, icon: "send", isHard: true },
     line: "Fresh, picky and patient.",
-    isHard: true,
-    stages: [
-      { ...WARM_UP, minutes: [20, 15], steps: [...WARM_UP.steps, "Finish with one climb two grades under your best."] },
-      { name: "READ", minutes: [10, 5], steps: ["Pick one project and two climbs you could flash.", "Talk through every hand and foot. Find the crux, and a plan B for it."] },
-      { name: "FLASH TRIES", minutes: [15, 10], rest: 180, steps: ["One real try at each of the two. Commit to the plan.", "Fell? Work out why, then move on."] },
-      { name: "THE PROJECT", minutes: [35, 25], rest: 300, skill: "boss", steps: ["First sort out the single moves, then link them.", "At most 6 tries from the start, 5 minutes of rest between them."] },
-      { name: "VICTORY LAP", minutes: [5, 0], steps: ["Your favorite easy climb, as smoothly as you can."] },
+    blocks: [
+      { ...LONG_WARM_UP, steps: [...WARM_UP.steps, "Finish with one climb two grades under your best."] },
+      climbBlock("READ", 10, 5, {
+        steps: [
+          "Pick one project and two climbs you could flash.",
+          "Talk through every hand and foot. Find the crux, and a plan B for it."
+        ]
+      }),
+      climbBlock("FLASH TRIES", 15, 10, {
+        rest: 180,
+        steps: ["One real try at each of the two. Commit to the plan.", "Fell? Work out why, then move on."]
+      }),
+      climbBlock("THE PROJECT", 35, 25, {
+        rest: 300,
+        skill: "boss",
+        steps: [
+          "First sort out the single moves, then link them.",
+          "At most 6 tries from the start, 5 minutes of rest between them."
+        ]
+      }),
+      climbBlock("VICTORY LAP", 5, 0, { steps: ["Your favorite easy climb, as smoothly as you can."] }),
       COOL_DOWN
     ]
   },
-  test: {
-    name: "TEST DAY",
-    color: C.violet,
+  {
+    ...{ id: "test", name: "TEST DAY", color: C.violet, icon: "stats", isHard: true },
     line: "Benchmarks. Every 6 weeks or so, well rested.",
-    isHard: true,
-    stages: [
-      { ...WARM_UP, minutes: [20, 15] },
-      { name: "CLEAN FEET", minutes: [15, 15], tests: ["cleanFeet"], steps: [] },
-      { name: "LONGEST DYNO", minutes: [10, 10], rest: 90, tests: ["dyno"], steps: ["6 jumps at most. The best one counts."] },
-      { name: "FLASH TEST", minutes: [15, 0], rest: 180, steps: ["Pick 3 new climbs around your best flash grade, and give each one try.", "Mark a flash below and the benchmark fills itself in."] },
-      { name: "THE 4\xD74", minutes: [25, 20], rest: 240, tests: ["fourByFour"], steps: [] },
+    blocks: [
+      LONG_WARM_UP,
+      { kind: "test", name: "CLEAN FEET", minutes: 15, short: 15, tests: ["cleanFeet"], steps: [] },
+      {
+        kind: "test",
+        name: "LONGEST DYNO",
+        minutes: 10,
+        short: 10,
+        rest: 90,
+        tests: ["dyno"],
+        steps: ["6 jumps at most. The best one counts."]
+      },
+      climbBlock("FLASH TEST", 15, 0, {
+        rest: 180,
+        steps: [
+          "Pick 3 new climbs around your best flash grade, and give each one try.",
+          "Mark a flash below and the benchmark fills itself in."
+        ]
+      }),
+      { kind: "test", name: "THE 4\xD74", minutes: 25, short: 20, rest: 240, tests: ["fourByFour"], steps: [] },
       COOL_DOWN
     ]
   }
+].map((workout) => ({ ...workout, blocks: workout.blocks.map((b, n) => ({ ...b, id: `${workout.id}-${n}` })) }));
+const starterOf = (id) => STARTERS.find((s) => s.id === id);
+const workoutsOf = (data) => {
+  const mine = data.workouts || [];
+  const hidden = data.hiddenWorkouts || [];
+  const starters = STARTERS.filter((s) => !hidden.includes(s.id)).map((s) => mine.find((w) => w.id === s.id) || s);
+  return [...mine.filter((w) => !starterOf(w.id)), ...starters];
 };
-const PLAN_ICONS = { test: "stats" };
-const stagesOf = ({ plan, short }) => GYM_PLANS[plan].stages.map((stage) => ({ ...stage, minutes: stage.minutes[short ? 1 : 0] })).filter((stage) => stage.minutes > 0);
-const planMinutes = (plan, short) => stagesOf({ plan, short }).reduce((sum, stage) => sum + stage.minutes, 0);
-const suggestPlan = (data, readiness) => {
+const toFive = (minutes) => Math.max(5, Math.round(minutes / 5) * 5);
+const shortBlock = (b) => {
+  const { short, ...block2 } = b;
+  if (block2.kind === "exercise") return { ...block2, sets: Math.max(2, Math.ceil(block2.sets * 0.6)) };
+  if (block2.kind === "stretch") return block2;
+  return { ...block2, minutes: short || toFive(block2.minutes * 0.7) };
+};
+const blocksOf = (workout, isShort) => isShort ? workout.blocks.filter((b) => b.short !== 0).map(shortBlock) : workout.blocks.map(({ short: _, ...block2 }) => block2);
+const minutesOfBlocks = (blocks) => blocks.reduce((sum, b) => sum + blockMinutes(b), 0);
+const isHardSession = (s) => s.isHard ?? (s.plan ? starterOf(s.plan)?.isHard : ["MAX HANGS", "BOARD / SPRAY"].includes(s.type));
+const suggestWorkout = (data, readiness) => {
   const now = today();
-  const daysSince = (test) => Math.min(Infinity, ...data.sessions.filter((s) => !isRecovery(s) && s.date <= now && test(s)).map((s) => daysBetween(s.date, now)));
-  const isHard = (s) => s.plan ? GYM_PLANS[s.plan]?.isHard : s.type === "MAX HANGS" || s.type === "BOARD / SPRAY";
-  if (readiness <= 4) return ["movement", "You're tired, so keep the climbs easy and climb them well."];
-  if ([1, 2, 3].every((n) => data.sessions.some((s) => !isRecovery(s) && daysBetween(s.date, now) === n && s.date < now)))
-    return ["movement", "You've trained 3 days in a row. Take today off, or keep it very easy."];
-  const waited = (plan2) => daysSince((s) => s.plan === plan2);
-  const longest = (plans) => plans.reduce((a, b) => waited(b) > waited(a) ? b : a);
-  if (daysSince(isHard) <= 1) return [longest(["movement", "engine"]), "Yesterday or today was already hard. Give your fingers a break."];
-  const plan = longest(["power", "movement", "send", "engine"]);
-  return [plan, waited(plan) === Infinity ? "You haven't done this one yet." : `It's been ${waited(plan)} days since your last one.`];
+  const all = workoutsOf(data).filter((w) => w.id !== "test" && w.blocks.length);
+  const easy = all.filter((w) => !w.isHard);
+  const trained = data.sessions.filter((s) => !isRecovery(s) && s.date <= now);
+  const daysSince = (test) => Math.min(Infinity, ...trained.filter(test).map((s) => daysBetween(s.date, now)));
+  const waited = ({ id }) => daysSince((s) => s.plan === id);
+  const longest = (list) => list.reduce((a, b) => waited(b) > waited(a) ? b : a);
+  const calm = easy.find((w) => w.id === "movement") || easy[0];
+  if (!all.length) return [workoutsOf(data)[0], ""];
+  if (calm && readiness <= 4) return [calm, "You're tired, so keep the climbs easy and climb them well."];
+  if (calm && [1, 2, 3].every((n) => trained.some((s) => daysBetween(s.date, now) === n)))
+    return [calm, "You've trained 3 days in a row. Take today off, or keep it very easy."];
+  if (calm && daysSince(isHardSession) <= 1)
+    return [longest(easy), "Yesterday or today was already hard. Give your fingers a break."];
+  const workout = longest(all);
+  return [
+    workout,
+    waited(workout) === Infinity ? "You haven't done this one yet." : `It's been ${waited(workout)} days since your last one.`
+  ];
 };
+const runningOf = ({ gymSession: s }) => {
+  if (!s || s.blocks) return s;
+  const from = starterOf(s.plan);
+  return from ? { ...s, name: from.name, color: from.color, isHard: from.isHard, blocks: blocksOf(from, s.short) } : null;
+};
+const workOf = (session) => session.blocks.filter((b) => session.work?.[b.id]?.length).map((b) => ({
+  ex: b.ex,
+  ...b.ex === "own" && {
+    name: exerciseOf(b).name,
+    unit: exerciseOf(b).unit,
+    load: exerciseOf(b).load,
+    sides: exerciseOf(b).sides
+  },
+  ...b.edge && { edge: b.edge },
+  ...isRepeater(b) && { hold: b.n, off: b.off },
+  sets: session.work[b.id].map(({ n, kg, h }) => ({ n, ...kg && { kg }, ...h && { h } }))
+}));
+const typesFor = ({ blocks = [], work, climbs, circuits = [], stretched }) => {
+  const hasClimbed = climbs.length > 0 || circuits.length > 0 || blocks.some((b) => b.kind === "climb");
+  const types = [
+    hasClimbed && (blocks.some((b) => b.board) ? "BOARD / SPRAY" : "CLIMBING"),
+    ...work.map((w) => EXERCISES[w.ex]?.type),
+    work.some((w) => !EXERCISES[w.ex]?.type) && "STRENGTH",
+    stretched && "STRETCH"
+  ].filter(Boolean);
+  const [type = "OTHER", ...also] = new Set(types);
+  return { type, ...also.length && { also } };
+};
+const setsWords = ({ ex, unit, load, hold, sets }) => {
+  const def = { ...EXERCISES[ex], ...unit && { unit, load } };
+  const s = def.unit === "s" && !hold ? " s" : "";
+  const inWords = (list) => {
+    const counts = list.map((x) => x.n);
+    const same = counts.every((n) => n === counts[0]);
+    const kgs = [...new Set(list.map((x) => x.kg || 0))];
+    const weight = kgs.length === 1 ? kgWords(def.load, kgs[0]) : `${kgWords(def.load, Math.min(...kgs)) || "0 kg"} to ${kgWords(def.load, Math.max(...kgs))}`;
+    const many = same ? `${counts.length} \xD7 ${counts[0]}${s}` : `${counts.join(", ")}${s}`;
+    return !weight ? many : weight === "bodyweight" ? `${many} at bodyweight` : `${many} with ${weight}`;
+  };
+  const [left, right] = ["L", "R"].map((h) => sets.filter((x) => x.h === h));
+  if (!left.length && !right.length) return inWords(sets);
+  const both = [left, right].map((list) => list.length && inWords(list));
+  if (both[0] === both[1]) return `${both[0]} \xB7 each side`;
+  return [both[0] && `left ${both[0]}`, both[1] && `right ${both[1]}`].filter(Boolean).join(" \xB7 ");
+};
+const workName = ({ ex, name, edge }) => `${name || EXERCISES[ex]?.name || "EXERCISE"}${edge ? ` ${edge} MM` : ""}`;
+const lastWork = (data, { ex, edge, name }) => {
+  const isIt = (w) => w.ex === ex && w.edge === edge && (ex !== "own" || w.name === name);
+  const before = data.sessions.filter((s) => s.work?.some(isIt));
+  if (!before.length) return null;
+  const { date, work } = before.reduce((a, b) => b.date > a.date ? b : a);
+  return { date, ...work.find(isIt) };
+};
+const Num = ({ label: label2, value, step = 1, least = 0, most = 999, onChange }) => {
+  const [typed, setTyped] = useState(null);
+  const set = (v) => onChange(Math.round(clamp(v, least, most) * 100) / 100);
+  const button = (by) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      className: "cq-btn",
+      "aria-label": `${by < 0 ? "Less" : "More"}: ${label2.toLowerCase()}`,
+      onClick: () => {
+        setTyped(null);
+        set((Number(value) || 0) + by * step);
+      },
+      style: {
+        ...pixelFont(13, C.bone),
+        width: 38,
+        flexShrink: 0,
+        padding: 0,
+        background: C.panelHi,
+        border: "none",
+        cursor: "pointer"
+      }
+    },
+    by < 0 ? "\u2212" : "+"
+  );
+  return /* @__PURE__ */ React.createElement(Field, { label: label2 }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 3, height: 42 } }, button(-1), /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      "aria-label": label2,
+      inputMode: "decimal",
+      value: typed ?? value,
+      onChange: (e) => {
+        const text = e.target.value.replace(",", ".");
+        setTyped(text);
+        if (text !== "" && !isNaN(text)) set(Number(text));
+      },
+      onBlur: () => setTyped(null),
+      style: { ...inputStyle, minWidth: 0, padding: "0 2px", textAlign: "center" }
+    }
+  ), button(1)));
+};
+const Pair = ({ children }) => /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "0 10px" } }, children);
+const Chips = ({ label: label2, options, value, onPick }) => /* @__PURE__ */ React.createElement(Field, { label: label2 }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 } }, options.map(([key, text]) => /* @__PURE__ */ React.createElement(Chip, { key: String(key), picked: Array.isArray(value) ? value.includes(key) : value === key, onClick: () => onPick(key) }, text))));
+const KgField = ({ load, kg, onChange }) => {
+  const [isHelp, setIsHelp] = useState(kg < 0);
+  const helps = kg < 0 || isHelp && !kg;
+  if (!load) return null;
+  if (load === "lifted") return /* @__PURE__ */ React.createElement(Num, { label: "WEIGHT (KG)", value: kg, onChange });
+  return /* @__PURE__ */ React.createElement(Pair, null, /* @__PURE__ */ React.createElement(
+    Chips,
+    {
+      label: "WEIGHT",
+      options: [
+        ["extra", "Extra"],
+        ["help", "Help"]
+      ],
+      value: helps ? "help" : "extra",
+      onPick: (as) => {
+        setIsHelp(as === "help");
+        onChange((as === "help" ? -1 : 1) * Math.abs(kg));
+      }
+    }
+  ), /* @__PURE__ */ React.createElement(Num, { label: helps ? "KG OF HELP" : "EXTRA KG", value: Math.abs(kg), onChange: (v) => onChange(helps ? -v : v) }));
+};
+const BLOCK_KINDS = {
+  climb: { label: "Climbing", icon: "movement", color: C.cyan, text: "Minutes on the wall, with your climbs counted" },
+  exercise: { label: "Exercise", icon: "power", color: C.magenta, text: "Hangs, pull-ups, pinch block, wrist curls and more" },
+  stretch: { label: "Stretch", icon: "stretch", color: C.violet, text: "Your climber shows you how" },
+  test: { label: "Test", icon: "stats", color: C.gold, text: "A benchmark, saved in your stats" },
+  free: { label: "Anything else", icon: "timer", color: C.green, text: "A clock and your own notes" }
+};
+const newBlock = (kind) => ({
+  id: uid(),
+  kind,
+  ...{
+    climb: { name: "CLIMBING", minutes: 20, rest: 120, steps: [] },
+    stretch: { keys: STRETCHES.map((s) => s.key), seconds: HOLD_SECONDS },
+    test: { name: SCALES.repeaters.name, minutes: 10, tests: ["repeaters"], steps: [] },
+    free: { name: "WARM UP", minutes: 10, steps: [] }
+  }[kind]
+});
+const blockIcon = (b) => b.kind === "exercise" ? EXERCISE_GROUPS[exerciseOf(b).group] : BLOCK_KINDS[b.kind];
+const IconRow = ({ icon, color, title, note, onClick }) => /* @__PURE__ */ React.createElement(
+  "button",
+  {
+    className: "cq-btn",
+    onClick,
+    style: {
+      display: "flex",
+      alignItems: "center",
+      gap: 12,
+      width: "100%",
+      marginBottom: 6,
+      padding: 12,
+      background: C.panel,
+      border: "none",
+      borderLeft: `5px solid ${color}`,
+      cursor: "pointer",
+      textAlign: "left"
+    }
+  },
+  /* @__PURE__ */ React.createElement(MenuIcon, { name: icon, color, size: 24 }),
+  /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 } }, title), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(17, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 4 } }, note))
+);
+function ExercisePicker({ data, onPick, onClose }) {
+  return /* @__PURE__ */ React.createElement(
+    FullScreen,
+    {
+      title: "PICK AN EXERCISE",
+      color: C.magenta,
+      buttons: /* @__PURE__ */ React.createElement(Btn, { onClick: onClose, color: C.boneDim, small: true }, "Back")
+    },
+    /* @__PURE__ */ React.createElement(Sheet, null, Object.entries(EXERCISE_GROUPS).map(([group, { label: label2, color, icon }]) => /* @__PURE__ */ React.createElement("div", { key: group, style: { marginBottom: 14 } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, color), margin: "8px 0" } }, label2), Object.entries(EXERCISES).filter(([, e]) => e.group === group).map(([key, e]) => {
+      const block2 = newExercise(key);
+      const last = key !== "own" && lastWork(data, block2);
+      return /* @__PURE__ */ React.createElement(
+        IconRow,
+        {
+          key,
+          ...{ icon, color },
+          title: e.name,
+          note: key === "own" ? "Name it, and count reps or seconds" : last ? `Last time: ${setsWords(last)}` : blockWords(block2),
+          onClick: () => onPick(block2)
+        }
+      );
+    }))))
+  );
+}
+function BlockPicker({ data, onPick, onClose }) {
+  const [isExercise, setIsExercise] = useState(false);
+  if (isExercise) return /* @__PURE__ */ React.createElement(ExercisePicker, { data, onPick, onClose: () => setIsExercise(false) });
+  return /* @__PURE__ */ React.createElement(
+    FullScreen,
+    {
+      title: "ADD TO THE SESSION",
+      buttons: /* @__PURE__ */ React.createElement(Btn, { onClick: onClose, color: C.boneDim, small: true }, "Back")
+    },
+    /* @__PURE__ */ React.createElement(Sheet, null, Object.entries(BLOCK_KINDS).map(([kind, { label: label2, icon, color, text }]) => /* @__PURE__ */ React.createElement(
+      IconRow,
+      {
+        key: kind,
+        ...{ icon, color },
+        title: label2.toUpperCase(),
+        note: text,
+        onClick: () => kind === "exercise" ? setIsExercise(true) : onPick(newBlock(kind))
+      }
+    )))
+  );
+}
+const NO_REST = 0;
+function BlockFields({ block: block2, onChange }) {
+  const set = (next) => {
+    const { short: _, ...rest } = block2;
+    onChange({ ...rest, ...next });
+  };
+  const { kind } = block2;
+  if (kind === "exercise") {
+    const def = exerciseOf(block2);
+    const isOwn = block2.ex === "own";
+    return /* @__PURE__ */ React.createElement(React.Fragment, null, isOwn && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Field, { label: "NAME" }, /* @__PURE__ */ React.createElement(
+      "input",
+      {
+        "aria-label": "Exercise name",
+        style: inputStyle,
+        maxLength: 24,
+        value: block2.name,
+        onChange: (e) => set({ name: e.target.value.toUpperCase() })
+      }
+    )), /* @__PURE__ */ React.createElement(
+      Chips,
+      {
+        label: "COUNT",
+        options: [
+          ["reps", "Reps"],
+          ["s", "Seconds"]
+        ],
+        value: def.unit,
+        onPick: (unit) => set({ unit })
+      }
+    ), /* @__PURE__ */ React.createElement(
+      Chips,
+      {
+        label: "WEIGHT",
+        options: [
+          ["lifted", "I lift it"],
+          ["added", "On top of mine"],
+          [void 0, "None"]
+        ],
+        value: def.load,
+        onPick: (load) => set({ load, kg: void 0 })
+      }
+    ), /* @__PURE__ */ React.createElement(
+      Chips,
+      {
+        label: "SIDES",
+        options: [
+          [false, "Both at once"],
+          [true, "One at a time"]
+        ],
+        value: !!def.sides,
+        onPick: (sides) => set({ sides })
+      }
+    )), def.how && /* @__PURE__ */ React.createElement(Note, null, def.how), /* @__PURE__ */ React.createElement(Pair, null, /* @__PURE__ */ React.createElement(Num, { label: "SETS", value: block2.sets, least: 1, most: 20, onChange: (sets) => set({ sets }) }), /* @__PURE__ */ React.createElement(
+      Num,
+      {
+        label: isRepeater(block2) ? "SECONDS ON" : def.unit === "s" ? "SECONDS" : "REPS",
+        value: block2.n,
+        least: 1,
+        most: 600,
+        onChange: (n) => set({ n })
+      }
+    ), isRepeater(block2) && /* @__PURE__ */ React.createElement(Num, { label: "HANGS IN A SET", value: block2.reps, least: 2, most: 60, onChange: (reps) => set({ reps }) }), isRepeater(block2) && /* @__PURE__ */ React.createElement(Num, { label: "SECONDS OFF", value: block2.off, least: 1, most: 60, onChange: (off) => set({ off }) }), /* @__PURE__ */ React.createElement(Num, { label: "REST (SECONDS)", value: block2.rest, step: 15, most: 900, onChange: (rest) => set({ rest }) }), block2.edge != null && /* @__PURE__ */ React.createElement(
+      Num,
+      {
+        label: block2.ex === "pinchBlock" ? "WIDTH (MM)" : "EDGE (MM)",
+        value: block2.edge,
+        least: 4,
+        most: 150,
+        onChange: (edge) => set({ edge })
+      }
+    )), def.load && /* @__PURE__ */ React.createElement(
+      Chips,
+      {
+        label: "HOW HEAVY",
+        options: [
+          [false, "Same as last time"],
+          [true, "Always this"]
+        ],
+        value: block2.kg != null,
+        onPick: (isFixed) => set({ kg: isFixed ? block2.kg ?? 0 : void 0 })
+      }
+    ), block2.kg != null && /* @__PURE__ */ React.createElement(KgField, { load: def.load, kg: block2.kg, onChange: (kg) => set({ kg }) }));
+  }
+  if (kind === "stretch")
+    return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
+      Chips,
+      {
+        label: "WHICH ONES",
+        options: STRETCHES.map((s) => [s.key, s.name]),
+        value: block2.keys,
+        onPick: (key) => {
+          const keys = STRETCHES.map((s) => s.key).filter((k) => k === key !== block2.keys.includes(k));
+          if (keys.length) set({ keys });
+        }
+      }
+    ), /* @__PURE__ */ React.createElement(Pair, null, /* @__PURE__ */ React.createElement(
+      Num,
+      {
+        label: "SECONDS EACH",
+        value: block2.seconds,
+        step: 5,
+        least: 10,
+        most: 180,
+        onChange: (seconds) => set({ seconds })
+      }
+    )));
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, kind === "test" ? /* @__PURE__ */ React.createElement(Field, { label: "BENCHMARK" }, /* @__PURE__ */ React.createElement(
+    "select",
+    {
+      "aria-label": "Benchmark",
+      style: inputStyle,
+      value: block2.tests[0],
+      onChange: (e) => set({ tests: [e.target.value], name: SCALES[e.target.value].name, steps: [] })
+    },
+    SCALE_ORDER.filter((k) => !["send", "flash", "powerHour"].includes(k)).map((k) => /* @__PURE__ */ React.createElement("option", { key: k, value: k }, SCALES[k].name))
+  )) : /* @__PURE__ */ React.createElement(Field, { label: "NAME" }, /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      "aria-label": "Block name",
+      style: inputStyle,
+      maxLength: 24,
+      value: block2.name,
+      onChange: (e) => set({ name: e.target.value.toUpperCase() })
+    }
+  )), /* @__PURE__ */ React.createElement(Pair, null, /* @__PURE__ */ React.createElement(Num, { label: "MINUTES", value: block2.minutes, step: 5, least: 1, most: 240, onChange: (minutes) => set({ minutes }) }), kind !== "free" && /* @__PURE__ */ React.createElement(Num, { label: "REST (SECONDS)", value: block2.rest || NO_REST, step: 30, most: 900, onChange: (rest) => set({ rest }) })), kind === "climb" && /* @__PURE__ */ React.createElement(
+    Chips,
+    {
+      label: "WHERE",
+      options: [[void 0, "Gym walls"], ...Object.entries(BOARDS)],
+      value: block2.board,
+      onPick: (board) => set({ board })
+    }
+  ), kind === "climb" && /* @__PURE__ */ React.createElement(
+    Chips,
+    {
+      label: "DRILL FROM THIS WEEK'S QUESTS",
+      options: [[void 0, "None"], ...["movement", "reading", "power", "engine", "boss"].map((k) => [k, SKILLS[k].label])],
+      value: block2.skill,
+      onPick: (skill) => set({ skill })
+    }
+  ), /* @__PURE__ */ React.createElement(Field, { label: "WHAT TO DO, ONE THING PER LINE" }, /* @__PURE__ */ React.createElement(
+    "textarea",
+    {
+      "aria-label": "What to do",
+      rows: 4,
+      style: { ...inputStyle, resize: "vertical", lineHeight: 1.2 },
+      value: block2.steps.join("\n"),
+      onChange: (e) => set({ steps: e.target.value.split("\n") })
+    }
+  )));
+}
+const isBlockReady = (b) => b.kind === "exercise" ? !!exerciseOf(b).name.trim() : b.kind === "stretch" || !!b.name.trim();
+const tidyBlock = (b) => b.steps ? { ...b, steps: b.steps.map((s) => s.trim()).filter(Boolean) } : b;
+const WORKOUT_COLORS = [C.cyan, C.magenta, C.green, C.gold, C.violet];
+const WORKOUT_ICONS = [
+  "wall",
+  "body",
+  "power",
+  "engine",
+  "movement",
+  "send",
+  "climbs",
+  "reading",
+  "boss",
+  "timer",
+  "stretch",
+  "stats"
+];
+function WorkoutEditor({ data, workout, isNew, onSave, onDelete, onReset, onClose }) {
+  const [draft, setDraft] = useState(workout);
+  const [open, setOpen] = useState(null);
+  const [adding, setAdding] = useState(false);
+  const [asking, setAsking] = useState(null);
+  const change = (next) => {
+    setAsking(null);
+    setDraft((prev) => ({ ...prev, ...next }));
+  };
+  const { blocks } = draft;
+  const setBlocks = (next) => change({ blocks: next });
+  const move = (n, by) => {
+    const next = [...blocks];
+    [next[n], next[n + by]] = [next[n + by], next[n]];
+    setBlocks(next);
+  };
+  const isChanged = JSON.stringify(draft) !== JSON.stringify(workout);
+  const isReady = draft.name.trim() && blocks.length > 0 && blocks.every(isBlockReady);
+  const small = (text, label2, onClick, isOff) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      "aria-label": label2,
+      disabled: isOff,
+      onClick,
+      style: {
+        ...pixelFont(13, isOff ? C.panelHi : C.bone),
+        minWidth: 34,
+        height: 36,
+        padding: "0 8px",
+        background: "transparent",
+        border: "none",
+        cursor: "pointer"
+      }
+    },
+    text
+  );
+  if (adding)
+    return /* @__PURE__ */ React.createElement(
+      BlockPicker,
+      {
+        data,
+        onPick: (block2) => {
+          setBlocks([...blocks, block2]);
+          setOpen(block2.id);
+          setAdding(false);
+          setTimeout(() => document.querySelector(`[data-id="${block2.id}"]`)?.scrollIntoView({ block: "center" }), 50);
+        },
+        onClose: () => setAdding(false)
+      }
+    );
+  return /* @__PURE__ */ React.createElement(
+    FullScreen,
+    {
+      title: isNew ? "NEW SESSION" : "CHANGE SESSION",
+      color: draft.color,
+      buttons: /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
+        Btn,
+        {
+          onClick: () => isChanged && asking !== "leave" ? setAsking("leave") : onClose(),
+          color: asking === "leave" ? C.red : C.boneDim,
+          small: true
+        },
+        asking === "leave" ? "Drop changes?" : "Back"
+      ), /* @__PURE__ */ React.createElement(
+        Btn,
+        {
+          onClick: () => onSave({ ...draft, name: draft.name.trim(), blocks: blocks.map(tidyBlock) }),
+          color: C.green,
+          disabled: !isReady,
+          small: true
+        },
+        "Save"
+      ))
+    },
+    /* @__PURE__ */ React.createElement(Sheet, null, /* @__PURE__ */ React.createElement(Field, { label: "NAME" }, /* @__PURE__ */ React.createElement(
+      "input",
+      {
+        "aria-label": "Session name",
+        style: inputStyle,
+        maxLength: 22,
+        value: draft.name,
+        onChange: (e) => change({ name: e.target.value.toUpperCase() })
+      }
+    )), /* @__PURE__ */ React.createElement(Field, { label: "LOOK" }, /* @__PURE__ */ React.createElement(Swatches, { colors: WORKOUT_COLORS, picked: draft.color, label: "Color", onPick: (color) => change({ color }) }), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: 5, marginTop: 8 } }, WORKOUT_ICONS.map((icon) => /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        key: icon,
+        "aria-label": `Picture: ${icon}`,
+        "aria-pressed": draft.icon === icon,
+        onClick: () => change({ icon }),
+        style: {
+          display: "grid",
+          placeItems: "center",
+          padding: 6,
+          background: C.panel,
+          border: `2px solid ${draft.icon === icon ? draft.color : C.panelHi}`,
+          cursor: "pointer"
+        }
+      },
+      /* @__PURE__ */ React.createElement(MenuIcon, { name: icon, color: draft.color, size: 24 })
+    )))), /* @__PURE__ */ React.createElement(
+      Chips,
+      {
+        label: "HOW HARD",
+        options: [
+          [true, "Hard"],
+          [false, "Easy"]
+        ],
+        value: !!draft.isHard,
+        onPick: (isHard) => change({ isHard })
+      }
+    ), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", margin: "8px 0 10px" } }, /* @__PURE__ */ React.createElement("span", { style: pixelFont(9, draft.color) }, "BLOCKS"), /* @__PURE__ */ React.createElement("span", { style: textFont(17, C.boneDim) }, "about ", minutesOfBlocks(blocks), " min")), blocks.map((b, n) => {
+      const { icon, color } = blockIcon(b);
+      const isOpen = open === b.id;
+      return /* @__PURE__ */ React.createElement(
+        "div",
+        {
+          key: b.id,
+          "data-block": b.kind,
+          "data-id": b.id,
+          style: { background: C.panel, borderLeft: `5px solid ${color}`, marginBottom: 6 }
+        },
+        /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center" } }, /* @__PURE__ */ React.createElement(
+          "button",
+          {
+            onClick: () => setOpen(isOpen ? null : b.id),
+            "aria-expanded": isOpen,
+            style: {
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              flex: 1,
+              minWidth: 0,
+              padding: "10px 0 10px 10px",
+              background: "transparent",
+              border: "none",
+              cursor: "pointer",
+              textAlign: "left"
+            }
+          },
+          /* @__PURE__ */ React.createElement(MenuIcon, { name: icon, color, size: 20 }),
+          /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(9, C.bone), display: "block", lineHeight: 1.4 } }, blockName(b)), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(16, C.boneDim), display: "block", lineHeight: 1.1, marginTop: 3 } }, blockWords(b)))
+        ), small("\u25B2", `Move up: ${blockName(b)}`, () => move(n, -1), n === 0), small("\u25BC", `Move down: ${blockName(b)}`, () => move(n, 1), n === blocks.length - 1)),
+        isOpen && /* @__PURE__ */ React.createElement("div", { style: { padding: "6px 12px 12px" } }, /* @__PURE__ */ React.createElement(BlockFields, { block: b, onChange: (next) => setBlocks(blocks.map((o) => o === b ? next : o)) }), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", marginTop: 4 } }, /* @__PURE__ */ React.createElement(
+          Btn,
+          {
+            onClick: () => setBlocks([...blocks.slice(0, n + 1), { ...b, id: uid() }, ...blocks.slice(n + 1)]),
+            color: C.panelHi,
+            small: true
+          },
+          "Copy"
+        ), /* @__PURE__ */ React.createElement(Btn, { onClick: () => setBlocks(blocks.filter((o) => o !== b)), color: C.red, small: true }, "Take out")))
+      );
+    }), /* @__PURE__ */ React.createElement("div", { style: { margin: "12px 0 24px" } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => setAdding(true), color: C.cyan, full: true }, "+ Add a block")), !isNew && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", gap: 8 } }, onReset ? /* @__PURE__ */ React.createElement(Btn, { onClick: onReset, color: C.panelHi, small: true }, "Back to the original") : /* @__PURE__ */ React.createElement("span", null), /* @__PURE__ */ React.createElement(
+      Btn,
+      {
+        onClick: () => asking === "delete" ? onDelete() : setAsking("delete"),
+        color: asking === "delete" ? C.red : C.panelHi,
+        small: true
+      },
+      asking === "delete" ? "Really delete it?" : "Delete"
+    )))
+  );
+}
+function OneExercise({ data, onStart, onClose }) {
+  const [block2, setBlock] = useState(null);
+  if (!block2) return /* @__PURE__ */ React.createElement(ExercisePicker, { data, onPick: setBlock, onClose });
+  return /* @__PURE__ */ React.createElement(
+    FullScreen,
+    {
+      title: exerciseOf(block2).name,
+      color: EXERCISE_GROUPS[exerciseOf(block2).group].color,
+      buttons: /* @__PURE__ */ React.createElement(Btn, { onClick: () => setBlock(null), color: C.boneDim, small: true }, "Back")
+    },
+    /* @__PURE__ */ React.createElement(Sheet, null, /* @__PURE__ */ React.createElement(BlockFields, { block: block2, onChange: setBlock }), /* @__PURE__ */ React.createElement(Btn, { onClick: () => onStart(block2), color: C.magenta, disabled: !isBlockReady(block2), full: true }, "Start"))
+  );
+}
 const clock = (ms) => {
   const s = Math.max(0, Math.ceil(ms / 1e3));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -22529,65 +23367,223 @@ const useNow = () => {
   }, []);
   return now;
 };
+const ALARM_LATE_MS = 5e3;
 const useAlarm = (at) => useEffect(() => {
   const wait = at - Date.now();
   if (!(wait > 0)) return;
-  const timer = setTimeout(() => Date.now() - at < 5e3 && playJingle([880, 880, 1174.66]), wait);
+  const timer = setTimeout(() => Date.now() - at < ALARM_LATE_MS && playJingle([880, 880, 1174.66]), wait);
   return () => clearTimeout(timer);
 }, [at]);
-function GymTab({ data, bw, persist, onDone }) {
-  return data.gymSession && GYM_PLANS[data.gymSession.plan] ? /* @__PURE__ */ React.createElement(RunningSession, { data, bw, persist, onDone }) : /* @__PURE__ */ React.createElement(PlanPicker, { data, persist });
+function TrainTab({ data, bw, persist, onDone }) {
+  const [isStretching, setIsStretching] = useState(false);
+  const goStretch = (is) => {
+    setIsStretching(is);
+    window.scrollTo(0, 0);
+  };
+  if (runningOf(data)) return /* @__PURE__ */ React.createElement(RunningSession, { data, bw, persist, onDone });
+  if (isStretching) return /* @__PURE__ */ React.createElement(StretchTab, { data, persist, onClose: () => goStretch(false) });
+  return /* @__PURE__ */ React.createElement(WorkoutPicker, { data, persist, onStretch: () => goStretch(true) });
 }
 const useGymHall = (data, zone, only) => {
   const { show, act, tapClimber } = useClimber(data, { cups: NO_CUPS });
   Object.assign(show, { zone, only });
   return { show, act, tapClimber };
 };
+const zoneOf = ({ color }) => GYM_ZONES[Math.max(0, WORKOUT_COLORS.indexOf(color))];
 const gymSpot = (n) => {
   const [x] = viewPixel(ROOMS.gym.view, [zoneX(n), 0, 0.345]);
   return [x - 22, PAGE_CEILING, x + 22, ROOMS.gym.grid[1] - 6];
 };
-function PlanPicker({ data, persist }) {
+function WorkoutPicker({ data, persist, onStretch }) {
   const [readiness, setReadiness] = useState(7);
-  const [short, setShort] = useState(false);
-  const [suggested, reason] = suggestPlan(data, readiness);
+  const [isShort, setIsShort] = useState(false);
   const [picked, setPicked] = useState(null);
-  const open = picked || suggested;
-  const plan = GYM_PLANS[open];
-  const { show } = useGymHall(data, open, false);
-  const pick = (key) => {
+  const [editing, setEditing] = useState(null);
+  const [isSingle, setIsSingle] = useState(false);
+  const workouts = workoutsOf(data);
+  const [suggested, reason] = suggestWorkout(data, readiness);
+  const workout = workouts.find((w) => w.id === picked) || suggested;
+  const { show } = useGymHall(data, workout ? zoneOf(workout) : GYM_ZONES[0], false);
+  const pick = ({ id }) => {
     playTone(392);
-    setPicked(key);
+    setPicked(id);
   };
-  const start = () => {
+  const start = (blocks, about) => {
     const now = Date.now();
-    persist((prev) => ({ ...prev, gymSession: { plan: open, short, readiness, startedAt: now, stage: 0, stageAt: now, restUntil: 0, climbs: [] } }));
+    persist((prev) => ({
+      ...prev,
+      gymSession: { ...about, blocks, readiness, startedAt: now, stage: 0, stageAt: now, restUntil: 0, climbs: [], work: {} }
+    }));
     playJingle(QUEST_JINGLE);
     window.scrollTo(0, 0);
   };
+  const put = (next) => {
+    persist((prev) => {
+      const mine = prev.workouts || [];
+      const isThere = mine.some((w) => w.id === next.id);
+      return { ...prev, workouts: isThere ? mine.map((w) => w.id === next.id ? next : w) : [next, ...mine] };
+    });
+    setPicked(next.id);
+    setEditing(null);
+  };
+  const takeOut = ({ id }, isForGood) => {
+    persist((prev) => ({
+      ...prev,
+      workouts: (prev.workouts || []).filter((w) => w.id !== id),
+      ...isForGood && starterOf(id) && { hiddenWorkouts: [...prev.hiddenWorkouts || [], id] }
+    }));
+    setEditing(null);
+    if (isForGood) setPicked(null);
+  };
+  const isChanged = (w) => !!starterOf(w.id) && (data.workouts || []).some((o) => o.id === w.id);
   return /* @__PURE__ */ React.createElement(
     Page,
     {
       def: ROOMS.gym,
       show,
-      spots: GYM_ZONES.map((key, n) => /* @__PURE__ */ React.createElement(SceneSpot, { key, grid: ROOMS.gym.grid, label: `${GYM_PLANS[key].name} wall`, box: gymSpot(n), onTap: () => pick(key) }))
+      idle: !!editing || isSingle,
+      spots: GYM_ZONES.map((zone, n) => {
+        const there = workouts.find((w) => zoneOf(w) === zone);
+        return there && /* @__PURE__ */ React.createElement(SceneSpot, { key: zone, grid: ROOMS.gym.grid, label: `${there.name} wall`, box: gymSpot(n), onTap: () => pick(there) });
+      })
     },
-    /* @__PURE__ */ React.createElement(Panel, { style: { padding: 12, marginBottom: 14 }, accent: plan.color }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 12, marginBottom: 12 } }, /* @__PURE__ */ React.createElement(MenuIcon, { name: PLAN_ICONS[open] || open, color: plan.color, size: 36 }), /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, open === suggested && /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(7, C.gold), display: "block", marginBottom: 7 } }, "TODAY'S PICK"), /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(12, plan.color), display: "block" } }, plan.name), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(18, C.boneDim), display: "block", lineHeight: 1.05, marginTop: 6 } }, plan.line)), /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(8, C.bone), whiteSpace: "nowrap" } }, planMinutes(open, short), " MIN")), /* @__PURE__ */ React.createElement(Btn, { onClick: start, color: plan.color, full: true }, "Start"), open === suggested && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(18, C.gold), lineHeight: 1.1, margin: "12px 0 0" } }, reason), /* @__PURE__ */ React.createElement("div", { style: { marginTop: 12 } }, stagesOf({ plan: open, short }).map((stage) => /* @__PURE__ */ React.createElement("div", { key: stage.name, style: { display: "flex", justifyContent: "space-between", padding: "4px 0", borderTop: `1px solid ${C.panelHi}`, ...textFont(18, C.bone) } }, /* @__PURE__ */ React.createElement("span", null, stage.name), /* @__PURE__ */ React.createElement("span", { style: { color: C.boneDim } }, stage.minutes, " min"))))),
-    /* @__PURE__ */ React.createElement(Panel, { style: { padding: "14px 14px 4px", marginBottom: 14 } }, /* @__PURE__ */ React.createElement(Field, { label: `HOW DO YOU FEEL? ${readiness}/10` }, /* @__PURE__ */ React.createElement("input", { type: "range", min: "1", max: "10", "aria-label": "How do you feel?", value: readiness, onChange: (e) => setReadiness(Number(e.target.value)), style: { width: "100%", accentColor: C.gold } })), /* @__PURE__ */ React.createElement(Field, { label: "TIME" }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 6 } }, /* @__PURE__ */ React.createElement(Chip, { picked: !short, onClick: () => setShort(false) }, "Full"), /* @__PURE__ */ React.createElement(Chip, { picked: short, onClick: () => setShort(true) }, "Short")))),
-    GYM_ZONES.filter((key) => key !== open).map((key) => /* @__PURE__ */ React.createElement(
+    workout && /* @__PURE__ */ React.createElement(Panel, { style: { padding: 12, marginBottom: 14 }, accent: workout.color }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 12, marginBottom: 12 } }, /* @__PURE__ */ React.createElement(MenuIcon, { name: workout.icon, color: workout.color, size: 36 }), /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, workout === suggested && /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(7, C.gold), display: "block", marginBottom: 7 } }, "TODAY'S PICK"), /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(12, workout.color), display: "block", lineHeight: 1.3 } }, workout.name), workout.line && /* @__PURE__ */ React.createElement("span", { style: { ...textFont(18, C.boneDim), display: "block", lineHeight: 1.05, marginTop: 6 } }, workout.line)), /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(8, C.bone), whiteSpace: "nowrap" } }, minutesOfBlocks(blocksOf(workout, isShort)), " MIN")), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 8 } }, /* @__PURE__ */ React.createElement(
+      Btn,
+      {
+        onClick: () => {
+          const { id, name, color, isHard } = workout;
+          start(blocksOf(workout, isShort), { plan: id, name, color, isHard: !!isHard });
+        },
+        color: workout.color,
+        full: true
+      },
+      "Start"
+    ), /* @__PURE__ */ React.createElement(Btn, { onClick: () => setEditing(workout), color: C.panelHi }, "Change")), workout === suggested && reason && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(18, C.gold), lineHeight: 1.1, margin: "12px 0 0" } }, reason), /* @__PURE__ */ React.createElement("div", { style: { marginTop: 16 } }, /* @__PURE__ */ React.createElement(Field, { label: `HOW DO YOU FEEL? ${readiness}/10` }, /* @__PURE__ */ React.createElement(
+      "input",
+      {
+        type: "range",
+        min: "1",
+        max: "10",
+        "aria-label": "How do you feel?",
+        value: readiness,
+        onChange: (e) => setReadiness(Number(e.target.value)),
+        style: { width: "100%", accentColor: C.gold }
+      }
+    )), /* @__PURE__ */ React.createElement(
+      Chips,
+      {
+        label: "TIME",
+        options: [
+          [false, "Full"],
+          [true, "Short"]
+        ],
+        value: isShort,
+        onPick: setIsShort
+      }
+    )), /* @__PURE__ */ React.createElement("div", { style: { marginTop: 12 } }, blocksOf(workout, isShort).map((b) => /* @__PURE__ */ React.createElement(
+      "div",
+      {
+        key: b.id,
+        style: {
+          display: "flex",
+          justifyContent: "space-between",
+          gap: 10,
+          padding: "4px 0",
+          borderTop: `1px solid ${C.panelHi}`,
+          ...textFont(18, C.bone)
+        }
+      },
+      /* @__PURE__ */ React.createElement("span", null, blockName(b)),
+      /* @__PURE__ */ React.createElement("span", { style: { color: C.boneDim, textAlign: "right" } }, blockWords(b))
+    )))),
+    /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, C.boneDim), margin: "18px 2px 10px" } }, "YOUR SESSIONS"),
+    workouts.filter((w) => w !== workout).map((w) => /* @__PURE__ */ React.createElement(
       SlimRow,
       {
-        key,
-        icon: PLAN_ICONS[key] || key,
-        color: GYM_PLANS[key].color,
-        title: GYM_PLANS[key].name,
-        note: key === suggested ? "TODAY'S PICK" : `${planMinutes(key, short)} MIN`,
+        key: w.id,
+        icon: w.icon,
+        color: w.color,
+        title: w.name,
+        note: w === suggested ? "TODAY'S PICK" : `${minutesOfBlocks(blocksOf(w, isShort))} MIN`,
         onClick: () => {
-          pick(key);
+          pick(w);
           toTop();
         }
       }
-    ))
+    )),
+    /* @__PURE__ */ React.createElement("div", { style: { margin: "10px 0 6px" } }, /* @__PURE__ */ React.createElement(
+      Btn,
+      {
+        onClick: () => setEditing({ id: uid(), isNew: true, name: "MY SESSION", color: C.cyan, icon: "climbs", isHard: false, blocks: [] }),
+        color: C.green,
+        full: true
+      },
+      "+ New session"
+    )),
+    (data.hiddenWorkouts || []).length > 0 && /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        onClick: () => persist((prev) => ({ ...prev, hiddenWorkouts: [] })),
+        style: {
+          ...pixelFont(8, C.boneDim),
+          display: "block",
+          margin: "4px auto 0",
+          padding: 10,
+          background: "transparent",
+          border: "none",
+          cursor: "pointer"
+        }
+      },
+      "BRING BACK DELETED STARTERS"
+    ),
+    /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, C.boneDim), margin: "20px 2px 10px" } }, "JUST ONE THING"),
+    /* @__PURE__ */ React.createElement(
+      IconRow,
+      {
+        icon: "timer",
+        color: C.magenta,
+        title: "ONE EXERCISE",
+        note: "Hangs, pull-ups, pinch block or anything else, with a timer",
+        onClick: () => setIsSingle(true)
+      }
+    ),
+    /* @__PURE__ */ React.createElement(
+      IconRow,
+      {
+        icon: "stretch",
+        color: C.violet,
+        title: "STRETCH",
+        note: `The whole routine, ${Math.round(stretchSeconds(ALL_STRETCHES) / 60)} minutes`,
+        onClick: onStretch
+      }
+    ),
+    editing && /* @__PURE__ */ React.createElement(
+      WorkoutEditor,
+      {
+        data,
+        workout: editing,
+        isNew: editing.isNew,
+        onSave: ({ isNew: _, ...next }) => put(next),
+        onDelete: () => takeOut(editing, true),
+        onReset: isChanged(editing) ? () => takeOut(editing, false) : null,
+        onClose: () => setEditing(null)
+      }
+    ),
+    isSingle && /* @__PURE__ */ React.createElement(
+      OneExercise,
+      {
+        data,
+        onStart: (block2) => {
+          const { name, group } = exerciseOf(block2);
+          start([block2], {
+            name,
+            color: WORKOUT_COLORS.find((c) => c === EXERCISE_GROUPS[group].color) || C.cyan,
+            isHard: group === "fingers"
+          });
+        },
+        onClose: () => setIsSingle(false)
+      }
+    )
   );
 }
 const CLIMB_RESULTS = {
@@ -22603,23 +23599,50 @@ const GradeStepper = ({ grade, onChange }) => {
       className: "cq-btn",
       "aria-label": by < 0 ? "Easier" : "Harder",
       onClick: () => onChange(Math.max(0, Math.min(HARDEST_GRADE, grade + by))),
-      style: { ...pixelFont(16, C.bone), width: 52, height: 48, padding: 0, background: C.panelHi, border: "none", cursor: "pointer" }
+      style: {
+        ...pixelFont(16, C.bone),
+        width: 52,
+        height: 48,
+        padding: 0,
+        background: C.panelHi,
+        border: "none",
+        cursor: "pointer"
+      }
     },
     by < 0 ? "\u2212" : "+"
   );
   return /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 } }, step(-1), /* @__PURE__ */ React.createElement("span", { style: pixelFont(22, C.bone) }, "V", grade), step(1));
 };
-function ClimbCounter({ climbs, onChange }) {
+function ClimbCounter({ climbs, onChange, board }) {
   const [grade, setGrade] = useState(climbs.length ? climbs[climbs.length - 1].g : 3);
   const add = (r) => {
     playTone(r === "fall" ? 220 : 659.25);
-    onChange((prev) => [...prev, { g: grade, r, t: Date.now() }]);
+    onChange((prev) => [...prev, { g: grade, r, t: Date.now(), ...board && { on: board } }]);
   };
-  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 } }, /* @__PURE__ */ React.createElement(PanelHead, { title: "CLIMBS", note: `${climbs.filter(isTop).length} sent`, color: C.gold }), /* @__PURE__ */ React.createElement(GradeStepper, { grade, onChange: setGrade }), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6 } }, Object.entries(CLIMB_RESULTS).map(([key, { label: label2, color }]) => /* @__PURE__ */ React.createElement(Btn, { key, color, onClick: () => add(key) }, label2))), climbs.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 5, marginTop: 12 } }, climbs.slice(-14).map((c, i) => /* @__PURE__ */ React.createElement("span", { key: `${c.t}-${i}`, style: { ...pixelFont(8, c.r === "fall" ? C.boneDim : C.bgDeep), padding: "5px 5px 4px", background: c.r === "fall" ? C.bgDeep : CLIMB_RESULTS[c.r].color } }, "V", c.g)), /* @__PURE__ */ React.createElement(
+  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 } }, /* @__PURE__ */ React.createElement(PanelHead, { title: "CLIMBS", note: `${climbs.filter(isTop).length} sent`, color: C.gold }), /* @__PURE__ */ React.createElement(GradeStepper, { grade, onChange: setGrade }), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6 } }, Object.entries(CLIMB_RESULTS).map(([key, { label: label2, color }]) => /* @__PURE__ */ React.createElement(Btn, { key, color, onClick: () => add(key) }, label2))), climbs.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 5, marginTop: 12 } }, climbs.slice(-14).map((c, i) => /* @__PURE__ */ React.createElement(
+    "span",
+    {
+      key: `${c.t}-${i}`,
+      style: {
+        ...pixelFont(8, c.r === "fall" ? C.boneDim : C.bgDeep),
+        padding: "5px 5px 4px",
+        background: c.r === "fall" ? C.bgDeep : CLIMB_RESULTS[c.r].color
+      }
+    },
+    "V",
+    c.g
+  )), /* @__PURE__ */ React.createElement(
     "button",
     {
       onClick: () => onChange((prev) => prev.slice(0, -1)),
-      style: { ...pixelFont(8, C.boneDim), marginLeft: "auto", padding: "8px 4px", background: "transparent", border: "none", cursor: "pointer" }
+      style: {
+        ...pixelFont(8, C.boneDim),
+        marginLeft: "auto",
+        padding: "8px 4px",
+        background: "transparent",
+        border: "none",
+        cursor: "pointer"
+      }
     },
     "UNDO"
   )));
@@ -22640,67 +23663,378 @@ function StageTest({ scale, entries, bw, since, persist }) {
     }
   ) : !now && /* @__PURE__ */ React.createElement(Btn, { onClick: () => setTyping(true), color: scale.color }, "Log result"));
 }
-function RunningSession({ data, bw, persist, onDone }) {
-  const session = data.gymSession;
-  const plan = GYM_PLANS[session.plan];
-  const stages = stagesOf(session);
-  const at = Math.min(session.stage, stages.length - 1);
-  const stage = stages[at];
-  const [finishing, setFinishing] = useState(false);
-  const [covered, setCovered] = useState(false);
+const SessionHead = ({ session, at, onGo }) => {
   const now = useNow();
-  useWakeLock(!finishing);
-  const change = (next) => persist((prev) => prev.gymSession ? { ...prev, gymSession: { ...prev.gymSession, ...typeof next === "function" ? next(prev.gymSession) : next } } : prev);
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(PanelHead, { title: session.name, note: `${Math.floor((now - session.startedAt) / 6e4)} min in`, color: session.color }), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 3, marginBottom: 16 } }, session.blocks.map((b, i) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      key: b.id,
+      "aria-label": blockName(b),
+      "aria-current": i === at ? "step" : void 0,
+      onClick: () => i !== at && onGo(i),
+      style: {
+        flex: Math.max(4, blockMinutes(b)),
+        minWidth: 0,
+        height: 26,
+        padding: "7px 0",
+        background: "transparent",
+        border: "none",
+        cursor: "pointer"
+      }
+    },
+    /* @__PURE__ */ React.createElement("span", { style: { display: "block", height: 12, background: i < at ? session.color : i === at ? C.bone : C.bgDeep } })
+  ))));
+};
+const SessionNav = ({ data, session, change, at, onGo, onEnd, onLeave }) => {
+  const [adding, setAdding] = useState(false);
+  const next = session.blocks[at + 1];
+  const quiet = { ...pixelFont(8, C.boneDim), padding: 10, background: "transparent", border: "none", cursor: "pointer" };
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "auto minmax(0, 1fr)", gap: 8 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => at > 0 ? onGo(at - 1) : onLeave(), color: C.boneDim }, "Back"), /* @__PURE__ */ React.createElement(Btn, { onClick: () => next ? onGo(at + 1) : onEnd(), color: session.color, full: true }, next ? `Next: ${blockName(next)}` : "Finish")), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-around", marginTop: 14 } }, /* @__PURE__ */ React.createElement("button", { onClick: () => setAdding(true), style: quiet }, "+ ADD A BLOCK"), next && /* @__PURE__ */ React.createElement("button", { onClick: onEnd, style: quiet }, "END SESSION HERE")), adding && /* @__PURE__ */ React.createElement(
+    BlockPicker,
+    {
+      data,
+      onPick: (block2) => {
+        change({ blocks: [...session.blocks.slice(0, at + 1), block2, ...session.blocks.slice(at + 1)] });
+        setAdding(false);
+      },
+      onClose: () => setAdding(false)
+    }
+  ));
+};
+const StepList = ({ steps, color }) => steps.length > 0 && /* @__PURE__ */ React.createElement(
+  "ul",
+  {
+    style: {
+      ...textFont(20, C.bone),
+      lineHeight: 1.12,
+      listStyle: "none",
+      padding: 0,
+      margin: "14px 0 0",
+      display: "grid",
+      gap: 8
+    }
+  },
+  steps.map((line) => /* @__PURE__ */ React.createElement("li", { key: line, style: { display: "flex", gap: 8 } }, /* @__PURE__ */ React.createElement("span", { "aria-hidden": "true", style: { width: 8, height: 8, marginTop: 7, flexShrink: 0, background: color } }), line))
+);
+function RunningSession({ data, bw, persist, onDone }) {
+  const session = runningOf(data);
+  const at = Math.min(session.stage, session.blocks.length - 1);
+  const block2 = session.blocks[at];
+  const [isEnding, setIsEnding] = useState(false);
+  const [isStretching, setIsStretching] = useState(false);
+  useWakeLock(!isEnding);
+  const change = (next) => persist(
+    (prev) => prev.gymSession ? { ...prev, gymSession: { ...prev.gymSession, ...typeof next === "function" ? next(prev.gymSession) : next } } : prev
+  );
   const goTo = (n) => {
-    change({ stage: n, stageAt: Date.now(), restUntil: 0 });
+    change({ stage: n, stageAt: Date.now(), restUntil: 0, setAt: 0 });
+    setIsStretching(false);
     window.scrollTo(0, 0);
   };
-  const stageEnd = session.stageAt + stage.minutes * 6e4;
+  const end = (is) => {
+    setIsEnding(is);
+    window.scrollTo(0, 0);
+  };
+  const [doneAtStart] = useState(() => {
+    const { all, boss } = questsThisWeek(data, bw);
+    return [...all, boss].filter((q) => q?.done).map((q) => q.id);
+  });
+  const parts = { data, bw, persist, session, block: block2, change, at, onGo: goTo, onEnd: () => end(true), onLeave: onDone };
+  if (isEnding) return /* @__PURE__ */ React.createElement(SessionEnd, { ...{ data, session, persist, onDone }, onBack: () => end(false) });
+  if (block2.kind === "exercise") return /* @__PURE__ */ React.createElement(ExerciseStage, { key: block2.id, ...parts });
+  if (isStretching)
+    return /* @__PURE__ */ React.createElement(
+      StretchTab,
+      {
+        data,
+        block: block2,
+        onClose: (isDone) => {
+          if (isDone) change({ stretched: true });
+          if (isDone && at < session.blocks.length - 1) goTo(at + 1);
+          else setIsStretching(false);
+          window.scrollTo(0, 0);
+        }
+      }
+    );
+  return /* @__PURE__ */ React.createElement(ClimbStage, { key: block2.id, ...parts, doneAtStart, onStretch: () => setIsStretching(true) });
+}
+const useSessionHall = (data, session) => {
+  const zone = zoneOf(session);
+  const { show, act, tapClimber } = useGymHall(data, zone, true);
+  const spots = /* @__PURE__ */ React.createElement(
+    SceneSpot,
+    {
+      grid: ROOMS.gym.grid,
+      label: "Your climber",
+      box: [...gymSpot(GYM_ZONES.indexOf(zone)).slice(0, 3), 168],
+      onTap: tapClimber
+    }
+  );
+  return { act, hall: { def: ROOMS.gym, show, overlap: 80, spots } };
+};
+function ClimbStage({ data, bw, persist, session, block: block2, change, at, doneAtStart, onGo, onEnd, onLeave, onStretch }) {
+  const [covered, setCovered] = useState(false);
+  const now = useNow();
+  const minutes = blockMinutes(block2);
+  const stageEnd = session.stageAt + minutes * 6e4;
   useAlarm(stageEnd);
   useAlarm(session.restUntil);
   const resting = session.restUntil > now;
   const over = now >= stageEnd;
+  const { act, hall } = useSessionHall(data, session);
   const { week, all, boss } = questsThisWeek(data, bw);
-  const mine = stage.skill && [...all, boss].find((q) => q && q.skill === stage.skill);
-  const [doneAtStart] = useState(() => [...all, boss].filter((q) => q?.done).map((q) => q.id));
-  const drill = mine && doneAtStart.includes(mine.id) ? questById[pickQuest(stage.skill, randomFrom(`${session.startedAt}`), [mine.id])] : null;
-  const { show, act, tapClimber } = useGymHall(data, session.plan, true);
-  const hall = {
-    ...{ def: ROOMS.gym, show, overlap: 80, idle: covered },
-    spots: /* @__PURE__ */ React.createElement(SceneSpot, { grid: ROOMS.gym.grid, label: "Your climber", box: [...gymSpot(GYM_ZONES.indexOf(session.plan)).slice(0, 3), 168], onTap: tapClimber })
-  };
+  const mine = block2.skill && [...all, boss].find((q) => q && q.skill === block2.skill);
+  const drill = mine && doneAtStart.includes(mine.id) ? questById[pickQuest(block2.skill, randomFrom(`${session.startedAt}`), [mine.id])] : null;
   const count = (next) => {
     const climbs = next(session.climbs);
     if (climbs.length > session.climbs.length) act({ flash: "cheer", send: "flex", fall: "admire" }[climbs.at(-1).r]);
     change((prev) => ({ climbs: next(prev.climbs) }));
   };
-  if (finishing)
-    return /* @__PURE__ */ React.createElement(Page, { ...hall }, /* @__PURE__ */ React.createElement(SessionEnd, { ...{ data, session, plan, persist, onDone }, onBack: () => setFinishing(false) }));
-  return /* @__PURE__ */ React.createElement(Page, { ...hall }, /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: plan.color }, /* @__PURE__ */ React.createElement(PanelHead, { title: plan.name, note: `${Math.floor((now - session.startedAt) / 6e4)} min in`, color: plan.color }), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 3, marginBottom: 16 } }, stages.map((s, i) => /* @__PURE__ */ React.createElement(
-    "button",
+  const hasClimbs = block2.kind === "climb" || block2.kind === "test";
+  return /* @__PURE__ */ React.createElement(Page, { ...hall, idle: covered }, /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: session.color }, /* @__PURE__ */ React.createElement(SessionHead, { session, at, onGo }), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 } }, /* @__PURE__ */ React.createElement("h2", { style: { ...pixelFont(15, C.bone), lineHeight: 1.35, margin: 0 } }, blockName(block2)), /* @__PURE__ */ React.createElement("span", { style: pixelFont(18, over ? C.green : session.color) }, over ? "TIME!" : clock(Math.min(stageEnd - now, minutes * 6e4)))), block2.board && /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, C.gold), marginTop: 8 } }, BOARDS[block2.board].toUpperCase()), block2.kind === "stretch" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
+    StepList,
     {
-      key: s.name,
-      "aria-label": s.name,
-      "aria-current": i === at ? "step" : void 0,
-      onClick: () => i !== at && goTo(i),
-      style: { flex: s.minutes, height: 26, padding: "7px 0", background: "transparent", border: "none", cursor: "pointer" }
-    },
-    /* @__PURE__ */ React.createElement("span", { style: { display: "block", height: 12, background: i < at ? plan.color : i === at ? C.bone : C.bgDeep } })
-  ))), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 } }, /* @__PURE__ */ React.createElement("h2", { style: { ...pixelFont(15, C.bone), lineHeight: 1.35, margin: 0 } }, stage.name), /* @__PURE__ */ React.createElement("span", { style: pixelFont(18, over ? C.green : plan.color) }, over ? "TIME!" : clock(Math.min(stageEnd - now, stage.minutes * 6e4)))), stage.steps.length > 0 && /* @__PURE__ */ React.createElement("ul", { style: { ...textFont(20, C.bone), lineHeight: 1.12, listStyle: "none", padding: 0, margin: "14px 0 0", display: "grid", gap: 8 } }, stage.steps.map((line) => /* @__PURE__ */ React.createElement("li", { key: line, style: { display: "flex", gap: 8 } }, /* @__PURE__ */ React.createElement("span", { "aria-hidden": "true", style: { width: 8, height: 8, marginTop: 7, flexShrink: 0, background: plan.color } }), line))), (stage.tests || []).map((key) => /* @__PURE__ */ React.createElement(StageTest, { key, scale: SCALES[key], entries: data.entries, bw, since: session.startedAt, persist })), stage.rest && /* @__PURE__ */ React.createElement(
+      steps: block2.keys.map((key) => STRETCHES.find((s) => s.key === key).name.toLowerCase()),
+      color: session.color
+    }
+  ), /* @__PURE__ */ React.createElement("div", { style: { marginTop: 16 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: onStretch, color: C.violet, full: true }, "Start stretching"))) : /* @__PURE__ */ React.createElement(StepList, { steps: block2.steps, color: session.color }), (block2.tests || []).map((key) => /* @__PURE__ */ React.createElement(StageTest, { key, scale: SCALES[key], entries: data.entries, bw, since: session.startedAt, persist })), block2.rest > 0 && /* @__PURE__ */ React.createElement(
     "button",
     {
       className: "cq-btn",
-      onClick: () => change({ restUntil: resting ? 0 : Date.now() + stage.rest * 1e3 }),
-      style: { ...pixelFont(11, resting ? C.bgDeep : C.bone), width: "100%", marginTop: 16, padding: "14px 8px", background: resting ? C.cyan : C.panelHi, border: "none", cursor: "pointer" }
+      onClick: () => change({ restUntil: resting ? 0 : Date.now() + block2.rest * 1e3 }),
+      style: {
+        ...pixelFont(11, resting ? C.bgDeep : C.bone),
+        width: "100%",
+        marginTop: 16,
+        padding: "14px 8px",
+        background: resting ? C.cyan : C.panelHi,
+        border: "none",
+        cursor: "pointer"
+      }
     },
-    resting ? `RESTING ${clock(Math.min(session.restUntil - now, stage.rest * 1e3))}` : `REST ${clock(stage.rest * 1e3)}`
-  )), drill ? /* @__PURE__ */ React.createElement("div", { style: { background: C.panel, borderLeft: `5px solid ${SKILLS[drill.skill].color}`, padding: 12, marginBottom: 14 } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(7, SKILLS[drill.skill].color), marginBottom: 7 } }, "FOR PRACTICE"), /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(10, C.bone), marginBottom: 8 } }, drill.name), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(20, C.bone), lineHeight: 1.1 } }, drill.text), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.1, marginTop: 6 } }, drill.tip)) : mine && /* @__PURE__ */ React.createElement(QuestCard, { quest: mine, onCount: (by) => persist((prev) => countQuest(prev, week.weekKey, mine.id, by)) }), /* @__PURE__ */ React.createElement(ClimbCounter, { climbs: session.climbs, onChange: count }), /* @__PURE__ */ React.createElement(GymWalls, { data, persist, atGym: true, onCover: setCovered }), /* @__PURE__ */ React.createElement(BoulderCards, { data, persist, onCover: setCovered }), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "auto minmax(0, 1fr)", gap: 8 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => at > 0 ? goTo(at - 1) : onDone(), color: C.boneDim }, "Back"), /* @__PURE__ */ React.createElement(Btn, { onClick: () => at < stages.length - 1 ? goTo(at + 1) : setFinishing(true), color: plan.color, full: true }, at < stages.length - 1 ? `Next: ${stages[at + 1].name}` : "Finish")), at < stages.length - 1 && /* @__PURE__ */ React.createElement("button", { onClick: () => setFinishing(true), style: { ...pixelFont(8, C.boneDim), display: "block", margin: "14px auto 0", padding: 10, background: "transparent", border: "none", cursor: "pointer" } }, "END SESSION HERE"));
+    resting ? `RESTING ${clock(Math.min(session.restUntil - now, block2.rest * 1e3))}` : `REST ${clock(block2.rest * 1e3)}`
+  )), drill ? /* @__PURE__ */ React.createElement("div", { style: { background: C.panel, borderLeft: `5px solid ${SKILLS[drill.skill].color}`, padding: 12, marginBottom: 14 } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(7, SKILLS[drill.skill].color), marginBottom: 7 } }, "FOR PRACTICE"), /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(10, C.bone), marginBottom: 8 } }, drill.name), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(20, C.bone), lineHeight: 1.1 } }, drill.text), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.1, marginTop: 6 } }, drill.tip)) : mine && /* @__PURE__ */ React.createElement(QuestCard, { quest: mine, onCount: (by) => persist((prev) => countQuest(prev, week.weekKey, mine.id, by)) }), hasClimbs && /* @__PURE__ */ React.createElement(ClimbCounter, { climbs: session.climbs, onChange: count, board: block2.board }), hasClimbs && /* @__PURE__ */ React.createElement(GymWalls, { data, persist, atGym: true, onCover: setCovered }), hasClimbs && /* @__PURE__ */ React.createElement(BoulderCards, { data, persist, onCover: setCovered }), /* @__PURE__ */ React.createElement(SessionNav, { ...{ data, session, change, at, onGo, onEnd, onLeave } }));
+}
+const GET_READY = 5;
+const SET_LATE = 20;
+const placeInSet = (block2, setAt, now) => {
+  if (!setAt) return { phase: "wait" };
+  const t = (now - setAt) / 1e3;
+  const isTimed = exerciseOf(block2).unit === "s";
+  if (t < 0) return { phase: isTimed && -t <= GET_READY ? "ready" : "rest", left: Math.ceil(-t) };
+  if (!isTimed) return { phase: "wait" };
+  if (t >= setSeconds(block2)) return { phase: "over", late: t - setSeconds(block2), hang: block2.reps };
+  if (!isRepeater(block2)) return { phase: "on", hang: 1, left: Math.ceil(block2.n - t) };
+  const cycle = block2.n + block2.off;
+  const hang = Math.floor(t / cycle);
+  const into = t - hang * cycle;
+  return into < block2.n ? { phase: "on", hang: hang + 1, left: Math.ceil(block2.n - into) } : { phase: "off", hang: hang + 1, left: Math.ceil(cycle - into) };
+};
+const HANDS = { L: "LEFT", R: "RIGHT" };
+const KgFields = ({ load, kgs, onChange }) => !load ? null : Object.keys(kgs).length === 1 ? /* @__PURE__ */ React.createElement(KgField, { load, kg: kgs[""], onChange: (kg) => onChange({ "": kg }) }) : load === "lifted" ? /* @__PURE__ */ React.createElement(Pair, null, Object.entries(HANDS).map(([h, label2]) => /* @__PURE__ */ React.createElement(Num, { key: h, label: `${label2} (KG)`, value: kgs[h], onChange: (kg) => onChange({ ...kgs, [h]: kg }) }))) : Object.entries(HANDS).map(([h, label2]) => /* @__PURE__ */ React.createElement("div", { key: h }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, C.cyan), margin: "4px 0 8px" } }, label2), /* @__PURE__ */ React.createElement(KgField, { load, kg: kgs[h], onChange: (kg) => onChange({ ...kgs, [h]: kg }) })));
+const startKgs = (block2, last, sets = []) => {
+  const kgOf = (h) => {
+    const latest = (list) => list?.filter((s) => (s.h || "") === h).at(-1);
+    const set = latest(sets) || block2.kg == null && (latest(last?.sets) || last?.sets.at(-1));
+    return set ? set.kg || 0 : block2.kg || 0;
+  };
+  return Object.fromEntries((exerciseOf(block2).sides ? ["L", "R"] : [""]).map((h) => [h, kgOf(h)]));
+};
+const PHASES = {
+  ready: ["GET READY", C.red],
+  on: ["HOLD", C.magenta],
+  off: ["SHAKE", C.cyan],
+  rest: ["REST", C.gold],
+  over: ["REST", C.gold]
+};
+const inDays = (date) => {
+  const days = daysBetween(date, today());
+  return days === 0 ? "today" : days === 1 ? "yesterday" : days < 14 ? `${days} days ago` : `on ${formatDayHeader(date).toLowerCase()}`;
+};
+function ExerciseStage({ data, session, block: block2, change, at, onGo, onEnd, onLeave }) {
+  const def = exerciseOf(block2);
+  const { color } = EXERCISE_GROUPS[def.group];
+  const isTimed = def.unit === "s";
+  const isRep = isRepeater(block2);
+  const goal = isRep ? block2.reps : block2.n;
+  const sets = session.work?.[block2.id] || [];
+  const doneBy = (h) => sets.filter((s) => (s.h || "") === h).length;
+  const hands = def.sides ? ["L", "R"] : [""];
+  const hand = def.sides && doneBy("R") < doneBy("L") ? "R" : hands[0];
+  const isDone = hands.every((h) => doneBy(h) >= block2.sets);
+  const [last] = useState(() => lastWork(data, { ...block2, name: def.name }));
+  const [kgs, setKgs] = useState(() => startKgs(block2, last, sets));
+  const [made, setMade] = useState(goal);
+  const [open, setOpen] = useState(null);
+  const [sound, setSound] = useState(true);
+  const beep = (freq, dur, gain) => sound && playTone(freq, dur, gain);
+  const { show, act, tapClimber } = useClimber(data, { cups: NO_CUPS, toolSize: [74, 36] });
+  const { setAt = 0 } = session;
+  const place = placeInSet(block2, setAt, Date.now());
+  const { phase, left, hang } = place;
+  const [, redraw] = useState("");
+  useEffect(() => {
+    if (!setAt) return;
+    const tick = () => {
+      const p = placeInSet(block2, setAt, Date.now());
+      redraw([setAt, p.phase, p.hang, p.left].join());
+    };
+    const timer = setInterval(tick, 100);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [setAt, JSON.stringify(block2)]);
+  const logSet = (n) => {
+    const t = Date.now();
+    const set = { n, ...def.load && kgs[hand] && { kg: kgs[hand] }, ...hand && { h: hand }, t };
+    const doneNow = (h) => doneBy(h) + (h === hand);
+    const isLast = hands.every((h) => doneNow(h) >= block2.sets);
+    const pause = hand === "L" ? SWITCH_HANDS : block2.rest;
+    change((prev) => ({
+      work: { ...prev.work, [block2.id]: [...prev.work?.[block2.id] || [], set] },
+      setAt: isLast ? 0 : t + Math.max(pause, isTimed ? GET_READY : 0) * 1e3
+    }));
+    setMade(goal);
+    setOpen(null);
+    if (!isLast) return beep(660, 0.2);
+    act("cheer");
+    if (sound) playJingle(QUEST_JINGLE);
+  };
+  const setSets = (next) => change((prev) => ({ work: { ...prev.work, [block2.id]: next(prev.work?.[block2.id] || []) } }));
+  useEffect(() => {
+    if (phase !== "over") return;
+    if (place.late < SET_LATE) logSet(goal);
+    else change({ setAt: 0 });
+  }, [phase]);
+  const before = useRef(phase);
+  useEffect(() => {
+    if (phase === "on") beep(880, 0.15);
+    if (phase === "off") beep(330);
+    if (phase === "wait" && before.current === "rest" && !isTimed && setAt && sound) playJingle([880, 880, 1174.66]);
+    before.current = phase;
+  }, [phase, hang]);
+  useEffect(() => {
+    if (left <= 3 && phase !== "over") beep(440, 0.05);
+  }, [left]);
+  const isOver = isDone && phase === "wait";
+  const [phaseName, phaseColor] = isOver ? ["ALL DONE", C.green] : PHASES[phase] || [isTimed ? "SECONDS" : "REPS", color];
+  const total = { ready: GET_READY, on: block2.n, off: block2.off, rest: hand === "R" ? SWITCH_HANDS : block2.rest }[phase];
+  Object.assign(show, {
+    glow: hexColor(phaseColor),
+    progress: isOver ? 1 : total ? clamp((total - left + 1) / total, 0, 1) : 0,
+    hanging: phase === "on" && !!def.isHang
+  });
+  const face = isOver ? "NICE" : phase === "wait" ? isTimed ? block2.n : made : phase === "over" ? 0 : left > 99 ? clock(left * 1e3) : left;
+  const setNo = Math.min(block2.sets, doneBy(hand)) + (doneBy(hand) < block2.sets ? 1 : 0);
+  const { view, grid } = ROOMS.timer;
+  const { x0, x1, y0, y1 } = CELLAR.board;
+  const [left0, top0] = viewPixel(view, [x0, y1, 0.13]);
+  const [right0, bottom0] = viewPixel(view, [x1, y0, 0.13]);
+  const [standX, standY] = viewPixel(view, [CELLAR.rigX, 0, CELLAR.z]);
+  const start = () => {
+    change({ setAt: Date.now() + GET_READY * 1e3 });
+    beep(220);
+    toTop();
+  };
+  const letGo = () => logSet(isRep ? Math.max(1, phase === "off" ? hang : hang - 1) : Math.max(1, Math.round((Date.now() - setAt) / 1e3)));
+  const picked = sets[open];
+  return /* @__PURE__ */ React.createElement(
+    Page,
+    {
+      def: ROOMS.timer,
+      show,
+      spots: /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
+        "div",
+        {
+          style: {
+            ...{ position: "absolute", left: `${left0 / grid[0] * 100}%`, top: `${top0 / grid[1] * 100}%` },
+            ...{ width: `${(right0 - left0) / grid[0] * 100}%`, height: `${(bottom0 - top0) / grid[1] * 100}%` },
+            ...{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "space-evenly" },
+            ...{ paddingBottom: "4%", boxSizing: "border-box", pointerEvents: "none" }
+          }
+        },
+        /* @__PURE__ */ React.createElement("span", { style: boardText(7, phaseColor) }, phaseName),
+        /* @__PURE__ */ React.createElement("span", { role: "timer", style: boardText(String(face).length > 3 ? 22 : 29, C.bone) }, face),
+        /* @__PURE__ */ React.createElement("span", { style: { ...boardText(5, C.boneDim), display: "flex", gap: "1.6em" } }, /* @__PURE__ */ React.createElement("span", null, "SET ", /* @__PURE__ */ React.createElement("b", { style: { fontWeight: "normal", color: C.bone } }, `${setNo}/${block2.sets}`)), isRep && (phase === "on" || phase === "off") && /* @__PURE__ */ React.createElement("span", null, "HANG ", /* @__PURE__ */ React.createElement("b", { style: { fontWeight: "normal", color: C.bone } }, `${hang}/${block2.reps}`)), def.sides && !isOver && /* @__PURE__ */ React.createElement("b", { style: { fontWeight: "normal", color: C.cyan } }, HANDS[hand]))
+      ), /* @__PURE__ */ React.createElement(SceneSpot, { grid, label: "Your climber", box: [standX - 34, standY - 150, standX + 34, standY], onTap: tapClimber }))
+    },
+    /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: phaseColor }, /* @__PURE__ */ React.createElement(SessionHead, { session, at, onGo }), /* @__PURE__ */ React.createElement("h2", { style: { ...pixelFont(14, C.bone), lineHeight: 1.35, margin: 0 } }, def.name), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(19, C.boneDim), margin: "6px 0 14px" } }, blockWords(block2)), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8 } }, /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0 } }, phase === "on" || phase === "off" || phase === "over" ? /* @__PURE__ */ React.createElement(Btn, { onClick: letGo, color: C.magenta, disabled: phase === "over", full: true }, "Let go") : phase === "ready" ? /* @__PURE__ */ React.createElement(Btn, { onClick: () => change({ setAt: 0 }), color: C.boneDim, full: true }, "Not yet") : phase === "rest" ? /* @__PURE__ */ React.createElement(Btn, { onClick: () => change({ setAt: isTimed ? Date.now() + GET_READY * 1e3 : 0 }), color: C.gold, full: true }, "Skip rest") : isTimed ? /* @__PURE__ */ React.createElement(Btn, { onClick: start, color: isOver ? C.panelHi : color, full: true }, isOver ? "One more set" : sets.length ? "Next set" : "Start") : /* @__PURE__ */ React.createElement(Btn, { onClick: () => logSet(made), color: isOver ? C.panelHi : color, full: true }, isOver ? "One more set" : `Did ${made}`)), phase === "rest" && /* @__PURE__ */ React.createElement(Btn, { onClick: () => change({ setAt: setAt + 3e4 }), color: C.panelHi }, "+30 s"), /* @__PURE__ */ React.createElement(Btn, { onClick: () => setSound(!sound), color: sound ? C.cyan : C.panelHi, small: true }, sound ? "\u{1F50A}" : "\u{1F507}")), isTimed && phase === "wait" && !isOver && /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        onClick: () => logSet(goal),
+        style: {
+          ...pixelFont(8, C.boneDim),
+          display: "block",
+          margin: "8px auto -6px",
+          padding: 8,
+          background: "transparent",
+          border: "none",
+          cursor: "pointer"
+        }
+      },
+      "LOG A SET WITHOUT THE CLOCK"
+    ), sets.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 5, marginTop: 14 } }, sets.map((s, i) => /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        key: s.t,
+        "aria-label": `Set ${i + 1}`,
+        "aria-expanded": i === open,
+        onClick: () => setOpen(i === open ? null : i),
+        style: {
+          ...pixelFont(8, i === open ? C.bgDeep : C.bone),
+          padding: "9px 7px 8px",
+          background: i === open ? C.gold : C.panelHi,
+          border: "none",
+          cursor: "pointer"
+        }
+      },
+      [s.h, `${s.n}${isTimed && !isRep ? "s" : ""}`, s.kg && `${s.kg > 0 && def.load === "added" ? "+" : ""}${s.kg}kg`].filter(Boolean).join(" ")
+    ))), picked && /* @__PURE__ */ React.createElement("div", { key: open, style: { background: C.bgDeep, padding: 12, marginTop: 8 } }, /* @__PURE__ */ React.createElement(Pair, null, /* @__PURE__ */ React.createElement(
+      Num,
+      {
+        label: isRep ? "HANGS" : isTimed ? "SECONDS" : "REPS",
+        value: picked.n,
+        least: 1,
+        most: 600,
+        onChange: (n) => setSets((all) => all.map((s, i) => i === open ? { ...s, n } : s))
+      }
+    )), /* @__PURE__ */ React.createElement(
+      KgField,
+      {
+        load: def.load,
+        kg: picked.kg || 0,
+        onChange: (kg) => setSets((all) => all.map((s, i) => i === open ? { ...s, kg } : s))
+      }
+    ), /* @__PURE__ */ React.createElement(
+      Btn,
+      {
+        onClick: () => {
+          setSets((all) => all.filter((_, i) => i !== open));
+          setOpen(null);
+        },
+        color: C.red,
+        small: true
+      },
+      "Take out"
+    ))),
+    /* @__PURE__ */ React.createElement(Panel, { style: { padding: "14px 14px 4px", marginBottom: 14 } }, /* @__PURE__ */ React.createElement(PanelHead, { title: "NEXT SET", note: hand && !isOver ? HANDS[hand].toLowerCase() : "", color }), /* @__PURE__ */ React.createElement(Note, { color: C.gold }, last ? `Last time, ${inDays(last.date)}: ${setsWords(last)}` : "Your first time. Start lighter than you think."), !isTimed && /* @__PURE__ */ React.createElement(Pair, null, /* @__PURE__ */ React.createElement(Num, { label: "REPS", value: made, least: 1, most: 200, onChange: setMade })), /* @__PURE__ */ React.createElement(KgFields, { load: def.load, kgs, onChange: setKgs }), def.how && /* @__PURE__ */ React.createElement(Note, null, def.how)),
+    /* @__PURE__ */ React.createElement(SessionNav, { ...{ data, session, change, at, onGo, onEnd, onLeave } })
+  );
 }
 const FORGOTTEN_MS = 4 * 36e5;
-function SessionEnd({ data, session, plan, persist, onDone, onBack }) {
+const newHeaviest = (work, data) => work.flatMap((w) => {
+  const kgOf = (list) => Math.max(-Infinity, ...list.flatMap((o) => o.sets.map((s) => s.kg || 0)));
+  const before = kgOf(data.sessions.flatMap((s) => s.work || []).filter((o) => workName(o) === workName(w)));
+  const now = kgOf([w]);
+  return before > -Infinity && now > before ? [[workName(w), kgWords(w.load || EXERCISES[w.ex].load, now)]] : [];
+});
+function SessionEnd({ data, session, persist, onDone, onBack }) {
   const [note, setNote] = useState("");
   const [asking, setAsking] = useState(false);
-  const { climbs, circuits = [] } = session;
+  const { hall } = useSessionHall(data, session);
+  const { climbs, circuits = [], color } = session;
   const [endedAt] = useState(() => {
     const last = lastTapIn(session);
     return Date.now() - last > FORGOTTEN_MS ? last : Date.now();
@@ -22708,10 +24042,21 @@ function SessionEnd({ data, session, plan, persist, onDone, onBack }) {
   const minutes = Math.max(1, Math.round((endedAt - session.startedAt) / 6e4));
   const date = localDateStr(new Date(session.startedAt));
   const tops = climbs.filter(isTop);
+  const work = workOf(session);
   const [bests] = useState(() => newGymBests(climbs, data.entries, date));
+  const [heaviest] = useState(() => newHeaviest(work, data));
+  const hasClimbs = climbs.length > 0 || session.blocks.some((b) => b.kind === "climb");
   const save = () => {
-    const done = { id: uid(), date, type: "CLIMBING", plan: session.plan, minutes, climbs, ...circuits.length && { circuits }, readiness: session.readiness, note };
-    persist((prev) => prev.gymSession ? { ...prev, gymSession: null, sessions: [done, ...prev.sessions], entries: [...prev.entries, ...bests] } : prev);
+    const { plan, name, isHard, readiness } = session;
+    const done = {
+      ...{ id: uid(), date, ...typesFor({ ...session, work }), ...plan && { plan }, name, color, isHard, minutes, climbs },
+      ...circuits.length && { circuits },
+      ...work.length && { work },
+      ...{ readiness, note }
+    };
+    persist(
+      (prev) => prev.gymSession ? { ...prev, gymSession: null, sessions: [done, ...prev.sessions], entries: [...prev.entries, ...bests] } : prev
+    );
     playJingle(LEVEL_UP_JINGLE);
     onDone();
   };
@@ -22722,13 +24067,45 @@ function SessionEnd({ data, session, plan, persist, onDone, onBack }) {
   };
   const facts = [
     ["TIME", `${minutes} min`],
-    ["SENT", tops.length],
-    ["HARDEST", tops.length ? `V${Math.max(...tops.map((c) => c.g))}` : "\u2013"],
-    ["FLASHED", tops.length ? `${Math.round(100 * tops.filter((c) => c.r === "flash").length / tops.length)}%` : "\u2013"],
-    ...circuits.length ? [["CIRCUITS", circuits.length], ["CIRCUIT MOVES", movesIn(circuits)]] : []
+    ...hasClimbs ? [
+      ["SENT", tops.length],
+      ["HARDEST", tops.length ? `V${Math.max(...tops.map((c) => c.g))}` : "\u2013"],
+      ["FLASHED", tops.length ? `${Math.round(100 * tops.filter((c) => c.r === "flash").length / tops.length)}%` : "\u2013"]
+    ] : [["SETS", work.reduce((sum, w) => sum + w.sets.length, 0)]],
+    ...circuits.length ? [
+      ["CIRCUITS", circuits.length],
+      ["CIRCUIT MOVES", movesIn(circuits)]
+    ] : []
   ];
-  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14 }, accent: plan.color }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(14, plan.color), textAlign: "center", margin: "8px 0 18px" } }, "GOOD WORK!"), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 14 } }, facts.map(([label2, value]) => /* @__PURE__ */ React.createElement("div", { key: label2, style: { background: C.bgDeep, padding: 12, textAlign: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(14, C.bone), marginBottom: 8 } }, value), /* @__PURE__ */ React.createElement("div", { style: pixelFont(7, C.boneDim) }, label2)))), bests.map((e) => /* @__PURE__ */ React.createElement("div", { key: e.scale, style: { display: "flex", justifyContent: "space-between", background: C.gold, padding: "10px 12px", marginBottom: 8, ...pixelFont(9, C.bgDeep) } }, /* @__PURE__ */ React.createElement("span", null, "NEW ", SCALES[e.scale].name), /* @__PURE__ */ React.createElement("span", null, SCALES[e.scale].fmt(SCALES[e.scale].metric(e))))), /* @__PURE__ */ React.createElement(Field, { label: "NOTE" }, /* @__PURE__ */ React.createElement("input", { style: inputStyle, value: note, onChange: (e) => setNote(e.target.value), placeholder: "what worked, what didn't, what's next" })), /* @__PURE__ */ React.createElement(Btn, { onClick: save, color: plan.color, full: true }, "Save session"), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", marginTop: 12 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: onBack, color: C.boneDim, small: true }, "Keep climbing"), /* @__PURE__ */ React.createElement(Btn, { onClick: drop, color: C.red, small: true }, asking ? "Really delete it?" : "Don't save")));
+  const news = [...bests.map((e) => [SCALES[e.scale].name, SCALES[e.scale].fmt(SCALES[e.scale].metric(e))]), ...heaviest];
+  return /* @__PURE__ */ React.createElement(Page, { ...hall }, /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14 }, accent: color }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(14, color), textAlign: "center", margin: "8px 0 18px" } }, "GOOD WORK!"), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 14 } }, facts.map(([label2, value]) => /* @__PURE__ */ React.createElement("div", { key: label2, style: { background: C.bgDeep, padding: 12, textAlign: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(14, C.bone), marginBottom: 8 } }, value), /* @__PURE__ */ React.createElement("div", { style: pixelFont(7, C.boneDim) }, label2)))), news.map(([what, value]) => /* @__PURE__ */ React.createElement(
+    "div",
+    {
+      key: what,
+      style: {
+        display: "flex",
+        justifyContent: "space-between",
+        gap: 10,
+        background: C.gold,
+        padding: "10px 12px",
+        marginBottom: 8,
+        lineHeight: 1.4,
+        ...pixelFont(9, C.bgDeep)
+      }
+    },
+    /* @__PURE__ */ React.createElement("span", null, "NEW ", what),
+    /* @__PURE__ */ React.createElement("span", { style: { textAlign: "right" } }, value)
+  )), /* @__PURE__ */ React.createElement(WorkList, { work }), /* @__PURE__ */ React.createElement(Field, { label: "NOTE" }, /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      style: inputStyle,
+      value: note,
+      onChange: (e) => setNote(e.target.value),
+      placeholder: "what worked, what didn't, what's next"
+    }
+  )), /* @__PURE__ */ React.createElement(Btn, { onClick: save, color, full: true }, "Save session"), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", marginTop: 12 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: onBack, color: C.boneDim, small: true }, "Keep going"), /* @__PURE__ */ React.createElement(Btn, { onClick: drop, color: C.red, small: true }, asking ? "Really delete it?" : "Don't save"))));
 }
+const WorkList = ({ work = [] }) => work.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 12 } }, work.map((w, i) => /* @__PURE__ */ React.createElement("div", { key: i, style: { padding: "7px 0", borderTop: `1px solid ${C.panelHi}` } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, EXERCISE_GROUPS[EXERCISES[w.ex]?.group || "own"].color), lineHeight: 1.4 } }, workName(w)), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(18, C.bone), lineHeight: 1.1, marginTop: 3 } }, setsWords(w)))));
 const CHEST_NOTES = {
   daily: "First session of the day. Never legendary.",
   standard: "One per Training Level, full quest week and beaten boss.",
@@ -23407,7 +24784,6 @@ function ScaleCard({ scale, entries, bw, open, onToggle, onAdd, onDelete }) {
     );
   }))));
 }
-const GRACE_SECONDS = 5;
 const useWakeLock = (active) => {
   useEffect(() => {
     if (!active || !navigator.wakeLock) return;
@@ -23434,193 +24810,6 @@ const useWakeLock = (active) => {
   }, [active]);
 };
 const boardText = (size, color) => ({ ...pixelFont(0, color), fontSize: `calc(min(100vw, ${PAGE_WIDTH}px) * ${size / 240})`, lineHeight: 1 });
-function TimerTab({ data }) {
-  const [work, setWork] = useState(7);
-  const [rest, setRest] = useState(3);
-  const [reps, setReps] = useState(6);
-  const [sets, setSets] = useState(5);
-  const [betweenSets, setBetweenSets] = useState(150);
-  const [sound, setSound] = useState(true);
-  const [running, setRunning] = useState(false);
-  const [phase, setPhase] = useState("idle");
-  const [left, setLeft] = useState(0);
-  const [rep, setRep] = useState(1);
-  const [set, setSet] = useState(1);
-  const audioRef = useRef(null);
-  const endTimeRef = useRef(null);
-  const beep = useCallback(
-    (freq, dur = 0.09) => {
-      if (!sound) return;
-      try {
-        if (!audioRef.current) {
-          audioRef.current = new (window.AudioContext || window.webkitAudioContext)();
-        }
-        const ctx = audioRef.current;
-        const o = ctx.createOscillator();
-        const g = ctx.createGain();
-        o.type = "square";
-        o.frequency.value = freq;
-        g.gain.value = 0.06;
-        o.connect(g);
-        g.connect(ctx.destination);
-        o.start();
-        o.stop(ctx.currentTime + dur);
-      } catch {
-      }
-    },
-    [sound]
-  );
-  const reset = () => {
-    setRunning(false);
-    setPhase("idle");
-    setLeft(0);
-    setRep(1);
-    setSet(1);
-    endTimeRef.current = null;
-  };
-  const startPhase = (nextPhase, seconds) => {
-    setPhase(nextPhase);
-    setLeft(seconds);
-    endTimeRef.current = Date.now() + seconds * 1e3;
-  };
-  const start = () => {
-    setRep(1);
-    setSet(1);
-    setRunning(true);
-    startPhase("grace", GRACE_SECONDS);
-    beep(220);
-  };
-  useEffect(() => {
-    if (!running) return;
-    const tick = () => {
-      const remaining = Math.max(0, Math.round((endTimeRef.current - Date.now()) / 1e3));
-      if (remaining > 0) {
-        if (remaining <= 3) beep(440, 0.05);
-        setLeft(remaining);
-        return;
-      }
-      if (phase === "grace") {
-        startPhase("hang", work);
-        beep(880);
-        return;
-      }
-      if (phase === "hang") {
-        if (rep >= reps) {
-          if (set >= sets) {
-            setRunning(false);
-            setPhase("done");
-            endTimeRef.current = null;
-            beep(1200, 0.4);
-            return;
-          }
-          startPhase("setrest", betweenSets);
-          beep(660, 0.2);
-          return;
-        }
-        startPhase("rest", rest);
-        beep(330);
-        return;
-      }
-      if (phase === "rest") {
-        setRep(rep + 1);
-        startPhase("hang", work);
-        beep(880);
-        return;
-      }
-      if (phase === "setrest") {
-        setSet(set + 1);
-        setRep(1);
-        startPhase("hang", work);
-        beep(880);
-      }
-    };
-    const id = setInterval(tick, 1e3);
-    const onVisible = () => {
-      if (!document.hidden) tick();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      clearInterval(id);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [running, left, phase, rep, set, reps, sets, work, rest, betweenSets, beep]);
-  useWakeLock(running);
-  const phaseColor = phase === "grace" ? C.red : phase === "hang" ? C.magenta : phase === "rest" ? C.cyan : phase === "setrest" ? C.gold : C.boneDim;
-  const phaseLabel = phase === "grace" ? "GET READY" : phase === "hang" ? "HANG" : phase === "rest" ? "REST" : phase === "setrest" ? "SET REST" : phase === "done" ? "DONE" : "READY";
-  const phaseTotal = phase === "grace" ? GRACE_SECONDS : phase === "hang" ? work : phase === "rest" ? rest : phase === "setrest" ? betweenSets : 0;
-  const fillPct = phaseTotal > 1 ? Math.min(100, Math.max(0, (phaseTotal - left) / (phaseTotal - 1) * 100)) : phaseTotal === 1 ? 100 : 0;
-  const { show, act, tapClimber } = useClimber(data, { cups: NO_CUPS, toolSize: [74, 36] });
-  useEffect(() => {
-    if (phase === "done") act("cheer");
-  }, [phase]);
-  Object.assign(show, { glow: phase === "idle" ? hexColor(C.gold) : hexColor(phase === "done" ? C.green : phaseColor), progress: fillPct / 100, hanging: phase === "hang" && running });
-  const { view, grid } = ROOMS.timer;
-  const { x0, x1, y0, y1 } = CELLAR.board;
-  const [left0, top0] = viewPixel(view, [x0, y1, 0.13]);
-  const [right0, bottom0] = viewPixel(view, [x1, y0, 0.13]);
-  const [standX, standY] = viewPixel(view, [CELLAR.rigX, 0, CELLAR.z]);
-  const face = phase === "idle" ? work : phase === "done" ? "NICE" : left;
-  return /* @__PURE__ */ React.createElement(
-    Page,
-    {
-      def: ROOMS.timer,
-      show,
-      spots: /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
-        "div",
-        {
-          style: {
-            position: "absolute",
-            left: `${left0 / grid[0] * 100}%`,
-            top: `${top0 / grid[1] * 100}%`,
-            width: `${(right0 - left0) / grid[0] * 100}%`,
-            height: `${(bottom0 - top0) / grid[1] * 100}%`,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "space-evenly",
-            paddingBottom: "4%",
-            boxSizing: "border-box",
-            pointerEvents: "none"
-          }
-        },
-        /* @__PURE__ */ React.createElement("span", { style: boardText(7, phase === "idle" ? C.gold : phase === "done" ? C.green : phaseColor) }, phaseLabel),
-        /* @__PURE__ */ React.createElement("span", { role: "timer", style: boardText(String(face).length > 3 ? 22 : 29, C.bone) }, face),
-        /* @__PURE__ */ React.createElement("span", { style: { ...boardText(5, C.boneDim), display: "flex", gap: "1.6em" } }, /* @__PURE__ */ React.createElement("span", null, "REP ", /* @__PURE__ */ React.createElement("b", { style: { fontWeight: "normal", color: C.bone } }, rep, "/", reps)), /* @__PURE__ */ React.createElement("span", null, "SET ", /* @__PURE__ */ React.createElement("b", { style: { fontWeight: "normal", color: C.bone } }, set, "/", sets)))
-      ), /* @__PURE__ */ React.createElement(SceneSpot, { grid, label: "Your climber", box: [standX - 34, standY - 150, standX + 34, standY], onTap: tapClimber }))
-    },
-    /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: phaseColor }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8, justifyContent: "center" } }, !running && phase !== "done" && /* @__PURE__ */ React.createElement(Btn, { onClick: start, color: C.magenta }, "Start"), running && /* @__PURE__ */ React.createElement(Btn, { onClick: () => setRunning(false), color: C.gold }, "Pause"), !running && phase !== "idle" && phase !== "done" && /* @__PURE__ */ React.createElement(Btn, { onClick: () => setRunning(true), color: C.green }, "Resume"), /* @__PURE__ */ React.createElement(Btn, { onClick: reset, color: C.panelHi }, "Reset"), /* @__PURE__ */ React.createElement(Btn, { onClick: () => setSound(!sound), color: sound ? C.cyan : C.panelHi, small: true }, sound ? "\u{1F50A}" : "\u{1F507}"))),
-    /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14 } }, /* @__PURE__ */ React.createElement(
-      "div",
-      {
-        style: {
-          fontFamily: "'Press Start 2P', monospace",
-          fontSize: 9,
-          color: C.boneDim,
-          marginBottom: 12
-        }
-      },
-      "PROTOCOL"
-    ), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 } }, [
-      ["HANG (S)", work, setWork],
-      ["REST (S)", rest, setRest],
-      ["REPS / SET", reps, setReps],
-      ["SETS", sets, setSets],
-      ["SET REST (S)", betweenSets, setBetweenSets]
-    ].map(([label2, val, setter], i) => /* @__PURE__ */ React.createElement(Field, { key: i, label: label2 }, /* @__PURE__ */ React.createElement(
-      "input",
-      {
-        style: inputStyle,
-        inputMode: "numeric",
-        value: val,
-        onChange: (e) => {
-          const v = parseInt(e.target.value, 10);
-          setter(isNaN(v) ? 0 : v);
-        },
-        disabled: running
-      }
-    )))), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: "'VT323', monospace", fontSize: 17, color: C.boneDim, lineHeight: 1.4 } }, "Defaults are your endurance protocol: 5\xD76 at 7s on / 3s off, 50\u201360% of max load, 2\u20133 min between sets."))
-  );
-}
 const HOLD_SECONDS = 30;
 const ANGEL_REPS = 10;
 const ANGEL_SECONDS = 4;
@@ -23642,18 +24831,26 @@ const STRETCHES = [
   { key: "lats", name: "LAT STRETCH", feel: "Lats and armpits", text: "Stand the stick in front of you and hold it up high. Push your hips back and let your chest sink between your arms." },
   { key: "angels", name: "WALL ANGELS", feel: "Shoulders and upper back", text: "Back, head and arms flat on the wall. Slide your arms up and down slowly, along with your climber.", reps: ANGEL_REPS }
 ];
-const STRETCH_STEPS = [];
-STRETCHES.forEach(
-  (stretch) => (stretch.sides || [null]).forEach((_, side) => {
-    const add = (seconds, isHold) => STRETCH_STEPS.push({ stretch, side, seconds, isHold, from: STRETCH_STEPS.reduce((sum, s) => sum + s.seconds, 0) });
-    add(side ? SWITCH_SECONDS : SETTLE_SECONDS, false);
-    add(stretch.reps ? stretch.reps * ANGEL_SECONDS : HOLD_SECONDS, true);
-  })
-);
-const STRETCH_SECONDS = STRETCH_STEPS.reduce((sum, s) => sum + s.seconds, 0);
+const stretchSteps = (keys, hold) => {
+  const steps = [];
+  STRETCHES.filter((s) => keys.includes(s.key)).forEach(
+    (stretch) => (stretch.sides || [null]).forEach((_, side) => {
+      const add = (seconds, isHold) => steps.push({ stretch, side, seconds, isHold, from: stretchSeconds(steps) });
+      add(side ? SWITCH_SECONDS : SETTLE_SECONDS, false);
+      add(stretch.reps ? stretch.reps * ANGEL_SECONDS : hold, true);
+    })
+  );
+  return steps;
+};
+const stretchSeconds = (steps) => steps.reduce((sum, s) => sum + s.seconds, 0);
+const ALL_STRETCHES = stretchSteps(STRETCHES.map((s) => s.key), HOLD_SECONDS);
 const STRETCH_LOGGED_FROM = 120;
 const STRETCH_AWAY_MS = 2e4;
-function StretchTab({ data, persist }) {
+function StretchTab({ data, persist, block: block2, onClose }) {
+  const hold = block2?.seconds || HOLD_SECONDS;
+  const steps = useMemo(() => block2 ? stretchSteps(block2.keys, hold) : ALL_STRETCHES, [block2, hold]);
+  const length = stretchSeconds(steps);
+  const stretches = STRETCHES.filter((s) => steps.some((o) => o.stretch === s));
   const [picked, setPicked] = useState(0);
   const [sound, setSound] = useState(true);
   const [run, setRun] = useState(null);
@@ -23661,11 +24858,11 @@ function StretchTab({ data, persist }) {
   const [, redraw] = useState(0);
   const secondsIn = (r) => r.at + (r.since ? (Date.now() - r.since) / 1e3 : 0);
   const settled = (r, at = secondsIn(r)) => ({ at, since: r.since && Date.now(), spent: r.spent + (r.since ? (Date.now() - r.since) / 1e3 : 0) });
-  const now = run ? Math.min(secondsIn(run), STRETCH_SECONDS) : 0;
-  const stepNo = STRETCH_STEPS.findLastIndex((s) => now >= s.from);
-  const step = STRETCH_STEPS[stepNo];
+  const now = run ? Math.min(secondsIn(run), length) : 0;
+  const stepNo = steps.findLastIndex((s) => now >= s.from);
+  const step = steps[stepNo];
   const isRunning = !!run?.since;
-  const stretch = run ? step.stretch : STRETCHES[picked];
+  const stretch = run ? step.stretch : stretches[picked];
   const into = now - step.from;
   const left = Math.max(1, Math.ceil(step.seconds - into));
   const rep = Math.min(ANGEL_REPS, Math.floor(into / ANGEL_SECONDS) + 1);
@@ -23696,7 +24893,7 @@ function StretchTab({ data, persist }) {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [run]);
-  const isOver = !!run && now >= STRETCH_SECONDS;
+  const isOver = !!run && now >= length;
   useEffect(() => {
     if (!isRunning || isOver) return;
     if (step.isHold) beep(880, 0.25);
@@ -23714,10 +24911,10 @@ function StretchTab({ data, persist }) {
   useEffect(() => {
     if (!isOver) return;
     const spent = settled(run).spent;
-    const isFirst = !data.sessions.some((s) => s.type === "STRETCH" && s.date === today());
-    const isEnough = spent >= STRETCH_LOGGED_FROM;
-    if (isEnough && isFirst) persist((prev) => ({ ...prev, sessions: [{ id: uid(), type: "STRETCH", date: today(), minutes: Math.max(1, Math.round(spent / 60)) }, ...prev.sessions] }));
-    setResult(!isEnough ? "short" : isFirst ? "logged" : "again");
+    const isFirst = !data.sessions.some((s) => hasType(s, "STRETCH") && s.date === today());
+    const isEnough = spent >= Math.min(STRETCH_LOGGED_FROM, length / 2);
+    if (isEnough && isFirst && !block2) persist((prev) => ({ ...prev, sessions: [{ id: uid(), type: "STRETCH", date: today(), minutes: Math.max(1, Math.round(spent / 60)) }, ...prev.sessions] }));
+    setResult(!isEnough ? "short" : block2 ? "session" : isFirst ? "logged" : "again");
     setRun(null);
     act("cheer");
     if (sound) playJingle(QUEST_JINGLE);
@@ -23728,18 +24925,18 @@ function StretchTab({ data, persist }) {
     toTop();
   };
   const jump = (by) => {
-    const target = by > 0 ? STRETCH_STEPS[stepNo + 1] : STRETCH_STEPS[into > 3 ? stepNo : Math.max(0, stepNo - 1)];
-    setRun(settled(run, target ? target.from : STRETCH_SECONDS));
+    const target = by > 0 ? steps[stepNo + 1] : steps[into > 3 ? stepNo : Math.max(0, stepNo - 1)];
+    setRun(settled(run, target ? target.from : length));
   };
   const stop = () => {
-    setPicked(STRETCHES.indexOf(stretch));
+    setPicked(stretches.indexOf(stretch));
     setRun(null);
   };
   const color = result ? C.green : !run ? C.violet : !isRunning ? C.boneDim : step.isHold ? C.gold : C.cyan;
   Object.assign(show, {
     glow: hexColor(color),
     pose: result ? null : { key: stretch.key, mirror: run ? step.side === 1 : false },
-    ticks: isCounting ? ANGEL_REPS : run ? step.seconds : HOLD_SECONDS,
+    ticks: isCounting ? ANGEL_REPS : run ? step.seconds : hold,
     progress: result ? 1 : !run ? 0 : isCounting ? rep / ANGEL_REPS : (step.seconds - left + 1) / step.seconds
   });
   const runRef = useRef(run);
@@ -23754,10 +24951,10 @@ function StretchTab({ data, persist }) {
   const [clockX, clockY] = viewPixel(view, [STUDIO.clock.x, STUDIO.clock.y, 0.05]);
   const [standX, standY] = viewPixel(view, [STUDIO.x, 0, STUDIO.matZ]);
   const label2 = result ? "DONE" : !run ? "SECONDS" : !isRunning ? "PAUSED" : isCounting ? "REPS" : step.isHold ? "HOLD" : step.side ? "SWITCH" : "GET SET";
-  const face = result ? "NICE" : isCounting ? rep : run ? left : stretch.reps ? `${stretch.reps}x` : HOLD_SECONDS;
+  const face = result ? "NICE" : isCounting ? rep : run ? left : stretch.reps ? `${stretch.reps}x` : hold;
   const side = stretch.sides && (run ? stretch.sides[step.side] : "BOTH SIDES");
-  const upNext = run && STRETCH_STEPS.slice(stepNo + 1).find((s) => s.isHold && s.stretch !== stretch)?.stretch;
-  const current = run ? STRETCHES.indexOf(stretch) : result ? -1 : picked;
+  const upNext = run && steps.slice(stepNo + 1).find((s) => s.isHold && s.stretch !== stretch)?.stretch;
+  const current = run ? stretches.indexOf(stretch) : result ? -1 : picked;
   return /* @__PURE__ */ React.createElement(
     Page,
     {
@@ -23777,11 +24974,12 @@ function StretchTab({ data, persist }) {
       ), result && /* @__PURE__ */ React.createElement(SceneSpot, { grid, label: "Your climber", box: [standX - 34, standY - 150, standX + 34, standY], onTap: tapClimber }))
     },
     /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: color }, result ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(13, C.green), marginBottom: 10 } }, "ALL STRETCHED"), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(19, C.bone), lineHeight: 1.1, marginBottom: 14 } }, {
+      session: "Well done. It goes into the log with the rest of your session.",
       logged: "It's in your log. Come back tomorrow: a few minutes most days beats an hour once a month.",
       again: "Second round today. It's already in your log.",
       short: "You skipped most of it, so this one isn't in your log."
-    }[result]), /* @__PURE__ */ React.createElement(Btn, { onClick: () => setResult(null), color: C.green, full: true }, "Back to the list")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 } }, /* @__PURE__ */ React.createElement("span", { style: pixelFont(13, color) }, stretch.name), /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(8, C.boneDim), whiteSpace: "nowrap" } }, STRETCHES.indexOf(stretch) + 1, "/", STRETCHES.length)), /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(9, C.cyan), margin: "10px 0 8px", minHeight: 9 } }, side), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(19, C.bone), lineHeight: 1.1, minHeight: "3.3em" } }, stretch.text), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.1, margin: "6px 0 12px" } }, upNext ? `Next: ${upNext.name.toLowerCase()}` : run ? "Last one" : `You feel it here: ${stretch.feel.toLowerCase()}`), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8 } }, !run ? /* @__PURE__ */ React.createElement("span", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: start, color: C.magenta, full: true }, "Start \u2014 ", Math.round(STRETCH_SECONDS / 60), " min")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Btn, { onClick: () => jump(-1), color: C.violet, small: true }, "\u25C0"), /* @__PURE__ */ React.createElement("span", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => setRun({ ...settled(run), since: isRunning ? null : Date.now() }), color: isRunning ? C.gold : C.green, full: true }, isRunning ? "Pause" : "Resume")), /* @__PURE__ */ React.createElement(Btn, { onClick: () => jump(1), color: C.violet, small: true }, "\u25B6")), /* @__PURE__ */ React.createElement(Btn, { onClick: () => setSound(!sound), color: sound ? C.cyan : C.panelHi, small: true }, sound ? "\u{1F50A}" : "\u{1F507}")))),
-    STRETCHES.map((s, n) => {
+    }[result]), /* @__PURE__ */ React.createElement(Btn, { onClick: () => onClose(result !== "short"), color: C.green, full: true }, block2 ? "Go on" : "Back to training")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 } }, /* @__PURE__ */ React.createElement("span", { style: pixelFont(13, color) }, stretch.name), /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(8, C.boneDim), whiteSpace: "nowrap" } }, stretches.indexOf(stretch) + 1, "/", stretches.length)), /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(9, C.cyan), margin: "10px 0 8px", minHeight: 9 } }, side), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(19, C.bone), lineHeight: 1.1, minHeight: "3.3em" } }, stretch.text), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.1, margin: "6px 0 12px" } }, upNext ? `Next: ${upNext.name.toLowerCase()}` : run ? "Last one" : `You feel it here: ${stretch.feel.toLowerCase()}`), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8 } }, !run ? /* @__PURE__ */ React.createElement("span", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: start, color: C.magenta, full: true }, "Start \u2014 ", Math.max(1, Math.round(length / 60)), " min")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Btn, { onClick: () => jump(-1), color: C.violet, small: true }, "\u25C0"), /* @__PURE__ */ React.createElement("span", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => setRun({ ...settled(run), since: isRunning ? null : Date.now() }), color: isRunning ? C.gold : C.green, full: true }, isRunning ? "Pause" : "Resume")), /* @__PURE__ */ React.createElement(Btn, { onClick: () => jump(1), color: C.violet, small: true }, "\u25B6")), /* @__PURE__ */ React.createElement(Btn, { onClick: () => setSound(!sound), color: sound ? C.cyan : C.panelHi, small: true }, sound ? "\u{1F50A}" : "\u{1F507}")))),
+    stretches.map((s, n) => {
       const isDone = result || run && n < current;
       return /* @__PURE__ */ React.createElement(
         SlimRow,
@@ -23791,7 +24989,7 @@ function StretchTab({ data, persist }) {
           color: n === current ? color : C.panelHi,
           title: s.name,
           done: isDone,
-          note: isDone ? "DONE" : s.reps ? `${s.reps} REPS` : s.sides ? `2 x ${HOLD_SECONDS}s` : `${HOLD_SECONDS}s`,
+          note: isDone ? "DONE" : s.reps ? `${s.reps} REPS` : s.sides ? `2 x ${hold}s` : `${hold}s`,
           onClick: () => {
             if (run) return;
             playTone(392);
@@ -23803,6 +25001,7 @@ function StretchTab({ data, persist }) {
       );
     }),
     run && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 14 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: stop, color: C.boneDim, full: true }, "Stop")),
+    !run && !result && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 14 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => onClose(false), color: C.boneDim, full: true }, block2 ? "Back to your session" : "Back to training")),
     !run && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.15, margin: "14px 2px 0" } }, "You need a wall and a stick. Stretch until it pulls, not until it hurts, and keep breathing.")
   );
 }
@@ -23876,16 +25075,37 @@ function ActivityGrid({ sessions }) {
     }
   ))))), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 4, marginTop: 8 } }, /* @__PURE__ */ React.createElement("span", { style: { fontFamily: "'VT323', monospace", fontSize: 14, color: C.boneDim } }, "Less"), [0, 1, 2, 3].map((lvl) => /* @__PURE__ */ React.createElement("div", { key: lvl, style: { width: 11, height: 11, borderRadius: 2, background: activityColor(lvl) } })), /* @__PURE__ */ React.createElement("span", { style: { fontFamily: "'VT323', monospace", fontSize: 14, color: C.boneDim } }, "More")));
 }
-const formatDayHeader = (dateStr) => {
-  const d = /* @__PURE__ */ new Date(dateStr + "T00:00:00");
-  return d.toLocaleDateString(void 0, { weekday: "short", month: "short", day: "numeric" }).toUpperCase();
-};
+const MONTH_NAMES = [
+  "JANUARY",
+  "FEBRUARY",
+  "MARCH",
+  "APRIL",
+  "MAY",
+  "JUNE",
+  "JULY",
+  "AUGUST",
+  "SEPTEMBER",
+  "OCTOBER",
+  "NOVEMBER",
+  "DECEMBER"
+];
+const formatDayHeader = (dateStr) => (/* @__PURE__ */ new Date(dateStr + "T00:00:00")).toLocaleDateString(void 0, { weekday: "short", month: "short", day: "numeric" }).toUpperCase();
 const LOG_DAYS_PER_PAGE = 5;
+const TYPE_COLORS = {
+  "MAX HANGS": C.magenta,
+  REPEATERS: C.green,
+  "PINCH BLOCK": C.magenta,
+  "BOARD / SPRAY": C.gold,
+  STRENGTH: C.magenta,
+  STRETCH: C.violet,
+  REST: C.boneDim
+};
+const sessionColor = (s) => s.color || starterOf(s.plan)?.color || TYPE_COLORS[s.type] || C.cyan;
+const sessionName = (s) => s.name || starterOf(s.plan)?.name || s.type;
 const sessionSummary = (s) => {
   const tops = topsOf(s);
   const best = Math.max(-1, ...(s.climbs || []).filter(isTop).map((c) => c.g));
   return [
-    s.plan && GYM_PLANS[s.plan]?.name.toLowerCase(),
     s.sets && s.reps && `${s.sets}\xD7${s.reps}`,
     s.load,
     s.minutes && `${s.minutes} min`,
@@ -23894,20 +25114,248 @@ const sessionSummary = (s) => {
     s.circuits?.length && `${movesIn(s.circuits)} moves in circuits`
   ].filter(Boolean);
 };
-function LogTab({ data, persist, onGym }) {
-  const [form, setForm] = useState({
-    date: today(),
-    type: "MAX HANGS",
-    sets: "",
-    reps: "",
-    load: "",
-    minutes: "",
-    sent: "",
-    readiness: 7,
-    note: ""
-  });
-  const isGym = isGymSession(form);
-  const isRest = form.type === "REST";
+function MonthCalendar({ sessions, picked, onPick }) {
+  const now = today();
+  const [month, setMonth] = useState(now.slice(0, 7));
+  const [year, m] = month.split("-").map(Number);
+  const byDate = {};
+  sessions.forEach((s) => (byDate[s.date] = byDate[s.date] || []).push(s));
+  const move = (by) => {
+    setMonth(localDateStr(new Date(year, m - 1 + by, 1)).slice(0, 7));
+    onPick(null);
+  };
+  const arrow = (by, isOff) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      className: "cq-btn",
+      "aria-label": by < 0 ? "Month before" : "Month after",
+      disabled: isOff,
+      onClick: () => move(by),
+      style: {
+        ...pixelFont(10, isOff ? C.panelHi : C.bone),
+        width: 44,
+        height: 40,
+        padding: 0,
+        background: "transparent",
+        border: "none",
+        cursor: "pointer"
+      }
+    },
+    by < 0 ? "\u25C0" : "\u25B6"
+  );
+  const blanks = new Date(year, m - 1, 1).getDay();
+  const days = new Date(year, m, 0).getDate();
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", margin: "-6px 0 8px" } }, arrow(-1), /* @__PURE__ */ React.createElement("span", { style: pixelFont(10, C.bone) }, MONTH_NAMES[m - 1], " ", year), arrow(1, month >= now.slice(0, 7))), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: 4 } }, ["S", "M", "T", "W", "T", "F", "S"].map((d, i) => /* @__PURE__ */ React.createElement("span", { key: i, style: { ...pixelFont(7, C.boneDim), textAlign: "center", paddingBottom: 2 } }, d)), Array.from({ length: blanks }, (_, i) => /* @__PURE__ */ React.createElement("span", { key: `b${i}` })), Array.from({ length: days }, (_, i) => {
+    const date = `${month}-${String(i + 1).padStart(2, "0")}`;
+    const done = byDate[date] || [];
+    const isPicked = date === picked;
+    const isFuture = date > now;
+    return /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        key: date,
+        "aria-label": `${formatDayHeader(date)}: ${plural(done.length, "session")}`,
+        "aria-pressed": isPicked,
+        disabled: isFuture,
+        onClick: () => onPick(isPicked ? null : date),
+        style: {
+          ...{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "space-between",
+            height: 40,
+            padding: "7px 0 6px"
+          },
+          ...{
+            background: done.length ? C.panelHi : C.bgDeep,
+            border: `2px solid ${isPicked ? C.bone : date === now ? C.gold : "transparent"}`
+          },
+          ...{ cursor: "pointer", opacity: isFuture ? 0.4 : 1 }
+        }
+      },
+      /* @__PURE__ */ React.createElement("span", { style: pixelFont(8, done.length ? C.bone : C.boneDim) }, i + 1),
+      /* @__PURE__ */ React.createElement("span", { style: { display: "flex", gap: 2, height: 7 } }, done.slice(0, 4).map((s) => /* @__PURE__ */ React.createElement("span", { key: s.id, style: { width: 7, height: 7, background: sessionColor(s) } })))
+    );
+  })));
+}
+const SessionCard = ({ session: s, isFirst, onDelete }) => {
+  const [asking, setAsking] = useState(false);
+  const parts = sessionSummary(s);
+  return /* @__PURE__ */ React.createElement(
+    "div",
+    {
+      style: {
+        paddingTop: isFirst ? 0 : 12,
+        marginTop: isFirst ? 0 : 12,
+        borderTop: isFirst ? "none" : `1px solid ${C.panelHi}`
+      }
+    },
+    /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(9, sessionColor(s)), lineHeight: 1.5 } }, sessionName(s)), /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        onClick: () => asking ? onDelete() : setAsking(true),
+        style: {
+          ...pixelFont(8, C.red),
+          whiteSpace: "nowrap",
+          margin: "-6px -6px 0 0",
+          padding: 8,
+          background: "transparent",
+          border: "none",
+          cursor: "pointer"
+        }
+      },
+      asking ? "REALLY?" : "DEL"
+    )),
+    parts.length > 0 && /* @__PURE__ */ React.createElement("div", { style: textFont(19, C.bone) }, parts.join(" \xB7 ")),
+    s.work && /* @__PURE__ */ React.createElement("div", { style: { margin: "6px 0 -8px" } }, /* @__PURE__ */ React.createElement(WorkList, { work: s.work })),
+    s.readiness != null && s.readiness !== "" && /* @__PURE__ */ React.createElement("div", { style: textFont(17, C.gold) }, "felt ", s.readiness, "/10"),
+    s.note && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.2, marginTop: 4 } }, s.note)
+  );
+};
+function ForgottenSession({ data, day, onSave, onClose }) {
+  const [workout, setWorkout] = useState(null);
+  const [picksExercise, setPicksExercise] = useState(false);
+  const [date, setDate] = useState(day);
+  const [minutes, setMinutes] = useState(0);
+  const [climbs, setClimbs] = useState([]);
+  const [work, setWork] = useState([]);
+  const [readiness, setReadiness] = useState(7);
+  const [note, setNote] = useState("");
+  const pick = (next) => {
+    setWorkout(next);
+    setPicksExercise(false);
+    setMinutes(next.blocks.length ? toFive(minutesOfBlocks(next.blocks)) : 0);
+    setClimbs([]);
+    setWork(
+      next.blocks.filter((b) => b.kind === "exercise").map((block2) => ({
+        block: block2,
+        sets: block2.sets,
+        n: isRepeater(block2) ? block2.reps : block2.n,
+        kgs: startKgs(block2, lastWork(data, { ...block2, name: exerciseOf(block2).name }))
+      }))
+    );
+  };
+  const back = /* @__PURE__ */ React.createElement(Btn, { onClick: () => workout ? setWorkout(null) : onClose(), color: C.boneDim, small: true }, "Back");
+  if (picksExercise)
+    return /* @__PURE__ */ React.createElement(
+      ExercisePicker,
+      {
+        data,
+        onPick: (block2) => pick({
+          name: exerciseOf(block2).name,
+          color: EXERCISE_GROUPS[exerciseOf(block2).group].color,
+          isHard: exerciseOf(block2).group === "fingers",
+          blocks: [block2]
+        }),
+        onClose: () => setPicksExercise(false)
+      }
+    );
+  if (!workout)
+    return /* @__PURE__ */ React.createElement(FullScreen, { title: "WHAT DID YOU DO?", color: C.gold, buttons: back }, /* @__PURE__ */ React.createElement(Sheet, null, workoutsOf(data).map((w) => /* @__PURE__ */ React.createElement(
+      SlimRow,
+      {
+        key: w.id,
+        icon: w.icon,
+        color: w.color,
+        title: w.name,
+        note: "",
+        onClick: () => pick({ ...w, blocks: blocksOf(w, false) })
+      }
+    )), /* @__PURE__ */ React.createElement("div", { style: { height: 12 } }), /* @__PURE__ */ React.createElement(SlimRow, { icon: "timer", color: C.magenta, title: "ONE EXERCISE", note: "", onClick: () => setPicksExercise(true) }), /* @__PURE__ */ React.createElement(
+      SlimRow,
+      {
+        icon: "stretch",
+        color: C.violet,
+        title: "STRETCH",
+        note: "",
+        onClick: () => pick({ type: "STRETCH", name: "STRETCH", color: C.violet, blocks: [] })
+      }
+    ), /* @__PURE__ */ React.createElement(
+      SlimRow,
+      {
+        icon: "reading",
+        color: C.boneDim,
+        title: "REST DAY",
+        note: "",
+        onClick: () => pick({ type: "REST", name: "REST DAY", color: C.boneDim, blocks: [] })
+      }
+    )));
+  const { type, id, name, color, isHard, blocks } = workout;
+  const hasClimbs = blocks.some((b) => b.kind === "climb");
+  const board = blocks.find((b) => b.board)?.board;
+  const isOk = date && date <= today();
+  const save = () => {
+    const base = { id: uid(), date };
+    if (type) return onSave({ ...base, type, ...minutes > 0 && { minutes }, ...type === "REST" && { readiness }, note });
+    const done = Object.fromEntries(
+      work.map(({ block: block2, sets, n, kgs }) => [
+        block2.id,
+        Array.from({ length: sets }, () => Object.entries(kgs).map(([h, kg]) => ({ n, kg, ...h && { h } }))).flat()
+      ])
+    );
+    const list = workOf({ blocks, work: done });
+    const noon = Date.parse(`${date}T12:00:00`);
+    const timed = climbs.map((c, i) => ({ ...c, t: noon + i * 36e5 }));
+    onSave({
+      ...{ ...base, ...typesFor({ blocks, work: list, climbs }), ...id && { plan: id }, name, color, isHard: !!isHard },
+      ...{ ...minutes > 0 && { minutes }, climbs: timed, ...list.length && { work: list }, readiness, note }
+    });
+  };
+  const setOne = (at, next) => setWork(work.map((w, i) => i === at ? { ...w, ...next } : w));
+  return /* @__PURE__ */ React.createElement(
+    FullScreen,
+    {
+      title: name,
+      color,
+      buttons: /* @__PURE__ */ React.createElement(React.Fragment, null, back, /* @__PURE__ */ React.createElement(Btn, { onClick: save, color: C.green, disabled: !isOk, small: true }, "Save"))
+    },
+    /* @__PURE__ */ React.createElement(Sheet, null, /* @__PURE__ */ React.createElement(Field, { label: "DATE" }, /* @__PURE__ */ React.createElement(DateInput, { "aria-label": "Date", value: date, onChange: setDate })), type !== "REST" && /* @__PURE__ */ React.createElement(Pair, null, /* @__PURE__ */ React.createElement(Num, { label: "MINUTES", value: minutes, step: 5, most: 600, onChange: setMinutes })), hasClimbs && /* @__PURE__ */ React.createElement(ClimbCounter, { climbs, onChange: (next) => setClimbs(next), board }), work.map(({ block: block2, sets, n, kgs }, i) => {
+      const def = exerciseOf(block2);
+      return /* @__PURE__ */ React.createElement(Panel, { key: block2.id, style: { padding: "12px 12px 2px", marginBottom: 10 } }, /* @__PURE__ */ React.createElement(PanelHead, { title: def.name, note: block2.edge ? `${block2.edge} mm` : "", color: EXERCISE_GROUPS[def.group].color }), /* @__PURE__ */ React.createElement(Pair, null, /* @__PURE__ */ React.createElement(
+        Num,
+        {
+          label: def.sides ? "SETS EACH SIDE" : "SETS",
+          value: sets,
+          most: 20,
+          onChange: (next) => setOne(i, { sets: next })
+        }
+      ), /* @__PURE__ */ React.createElement(
+        Num,
+        {
+          label: isRepeater(block2) ? "HANGS IN A SET" : def.unit === "s" ? "SECONDS" : "REPS",
+          value: n,
+          least: 1,
+          most: 600,
+          onChange: (next) => setOne(i, { n: next })
+        }
+      )), sets > 0 && /* @__PURE__ */ React.createElement(KgFields, { load: def.load, kgs, onChange: (next) => setOne(i, { kgs: next }) }));
+    }), type !== "STRETCH" && /* @__PURE__ */ React.createElement(Field, { label: `HOW DID YOU FEEL? ${readiness}/10` }, /* @__PURE__ */ React.createElement(
+      "input",
+      {
+        type: "range",
+        min: "1",
+        max: "10",
+        "aria-label": "How did you feel?",
+        value: readiness,
+        onChange: (e) => setReadiness(Number(e.target.value)),
+        style: { width: "100%", accentColor: C.gold }
+      }
+    )), /* @__PURE__ */ React.createElement(Field, { label: "NOTE" }, /* @__PURE__ */ React.createElement(
+      "input",
+      {
+        "aria-label": "Note",
+        style: inputStyle,
+        value: note,
+        onChange: (e) => setNote(e.target.value),
+        placeholder: "how the fingers felt, pump, anything off"
+      }
+    )))
+  );
+}
+function LogTab({ data, persist }) {
+  const [picked, setPicked] = useState(null);
+  const [isAdding, setIsAdding] = useState(false);
   const [page, setPage] = useState(0);
   const { show, act, tapClimber } = useClimber(data, { cups: NO_CUPS });
   const trained = new Set(data.sessions.filter((s) => !isRecovery(s)).map((s) => s.date));
@@ -23917,177 +25365,54 @@ function LogTab({ data, persist, onGym }) {
     return trained.has(localDateStr(day));
   });
   const [standX, standY] = viewPixel(ROOMS.log.view, CAMP_PLACE);
-  const add = () => {
-    const { sets, reps, load, minutes, sent, ...rest } = form;
-    const s = { id: uid(), ...rest, ...isRest ? {} : isGym ? { minutes, sent } : { sets, reps, load } };
-    persist((prev) => ({ ...prev, sessions: [s, ...prev.sessions] }));
-    setForm({ ...form, sets: "", reps: "", load: "", minutes: "", sent: "", note: "" });
+  const add = (session) => {
+    const bests = newGymBests(session.climbs || [], data.entries, session.date);
+    persist((prev) => ({ ...prev, sessions: [session, ...prev.sessions], entries: [...prev.entries, ...bests] }));
+    setIsAdding(false);
+    setPicked(null);
     setPage(0);
     act("cheer");
+    playJingle(QUEST_JINGLE);
     toTop();
   };
   const del = (id) => persist((prev) => ({ ...prev, sessions: prev.sessions.filter((s) => s.id !== id) }));
-  const sessions = [...data.sessions].sort((a, b) => a.date < b.date ? 1 : -1);
   const grouped = {};
-  sessions.forEach((s) => {
-    (grouped[s.date] = grouped[s.date] || []).push(s);
-  });
-  const dates = Object.keys(grouped).sort((a, b) => a < b ? 1 : -1);
+  data.sessions.forEach((s) => (grouped[s.date] = grouped[s.date] || []).push(s));
+  const dates = picked ? [picked] : Object.keys(grouped).sort().reverse();
   const pageCount = Math.max(1, Math.ceil(dates.length / LOG_DAYS_PER_PAGE));
   const safePage = Math.min(page, pageCount - 1);
-  const pageDates = dates.slice(safePage * LOG_DAYS_PER_PAGE, safePage * LOG_DAYS_PER_PAGE + LOG_DAYS_PER_PAGE);
   return /* @__PURE__ */ React.createElement(
     Page,
     {
       def: ROOMS.log,
       show,
-      spots: /* @__PURE__ */ React.createElement(SceneSpot, { grid: ROOMS.log.grid, label: "Your climber", box: [standX - 38, standY - 135, standX + 40, standY + 4], onTap: tapClimber })
-    },
-    /* @__PURE__ */ React.createElement(
-      "button",
-      {
-        className: "cq-btn",
-        onClick: onGym,
-        style: { ...menuPanel, background: C.panel, borderColor: C.magenta, width: "100%", display: "flex", alignItems: "center", gap: 12, padding: 12, marginBottom: 14, cursor: "pointer", textAlign: "left" }
-      },
-      /* @__PURE__ */ React.createElement(MenuIcon, { name: "power", color: C.magenta }),
-      /* @__PURE__ */ React.createElement("span", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.magenta), display: "block", marginBottom: 6 } }, data.gymSession ? "SESSION RUNNING" : "AT THE GYM?"), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(17, C.boneDim), lineHeight: 1.05, display: "block" } }, data.gymSession ? "Go back to your gym session." : "Start a guided gym session. It logs itself when you finish.")),
-      /* @__PURE__ */ React.createElement("span", { style: pixelFont(10, C.bone) }, "\u25B6")
-    ),
-    /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 } }, /* @__PURE__ */ React.createElement(
-      "div",
-      {
-        style: {
-          fontFamily: "'Press Start 2P', monospace",
-          fontSize: 9,
-          color: C.magenta,
-          marginBottom: 14
-        }
-      },
-      "NEW SESSION"
-    ), /* @__PURE__ */ React.createElement(Field, { label: "TYPE" }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 } }, SESSION_TYPES.map((t) => /* @__PURE__ */ React.createElement(
-      Btn,
-      {
-        key: t,
-        small: true,
-        color: form.type === t ? C.magenta : C.panelHi,
-        onClick: () => setForm({ ...form, type: t })
-      },
-      t
-    )))), /* @__PURE__ */ React.createElement(Field, { label: "DATE" }, /* @__PURE__ */ React.createElement(DateInput, { "aria-label": "Date", value: form.date, onChange: (date) => setForm({ ...form, date }) })), !isRest && /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 } }, (isGym ? [
-      ["minutes", "MINUTES"],
-      ["sent", "CLIMBS SENT"]
-    ] : [
-      ["sets", "SETS"],
-      ["reps", "REPS / SET"]
-    ]).map(([key, label2]) => /* @__PURE__ */ React.createElement(Field, { key, label: label2 }, /* @__PURE__ */ React.createElement("input", { style: inputStyle, inputMode: "numeric", value: form[key], onChange: (e) => setForm({ ...form, [key]: e.target.value }) })))), !isRest && !isGym && /* @__PURE__ */ React.createElement(Field, { label: "LOAD" }, /* @__PURE__ */ React.createElement(
-      "input",
-      {
-        style: inputStyle,
-        value: form.load,
-        onChange: (e) => setForm({ ...form, load: e.target.value }),
-        placeholder: "e.g. bodyweight, +20kg, 13kg assist"
-      }
-    )), /* @__PURE__ */ React.createElement(Field, { label: `READINESS \u2014 ${form.readiness}/10` }, /* @__PURE__ */ React.createElement(
-      "input",
-      {
-        type: "range",
-        min: "1",
-        max: "10",
-        value: form.readiness,
-        onChange: (e) => setForm({ ...form, readiness: parseInt(e.target.value, 10) }),
-        style: { width: "100%", accentColor: C.gold }
-      }
-    )), /* @__PURE__ */ React.createElement(Field, { label: "NOTE" }, /* @__PURE__ */ React.createElement(
-      "input",
-      {
-        style: inputStyle,
-        value: form.note,
-        onChange: (e) => setForm({ ...form, note: e.target.value }),
-        placeholder: "how the fingers felt, pump, anything off"
-      }
-    )), /* @__PURE__ */ React.createElement(Btn, { onClick: add, color: C.magenta, full: true }, "Save session")),
-    /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 } }, /* @__PURE__ */ React.createElement(
-      "div",
-      {
-        style: {
-          fontFamily: "'Press Start 2P', monospace",
-          fontSize: 9,
-          color: C.green,
-          marginBottom: 12
-        }
-      },
-      "ACTIVITY"
-    ), /* @__PURE__ */ React.createElement(ActivityGrid, { sessions })),
-    dates.length === 0 ? /* @__PURE__ */ React.createElement(Panel, { style: { padding: 20, textAlign: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: "'VT323', monospace", fontSize: 20, color: C.boneDim } }, "No sessions logged. Train something.")) : pageDates.map((date) => /* @__PURE__ */ React.createElement(Panel, { key: date, style: { padding: 12, marginBottom: 8 } }, /* @__PURE__ */ React.createElement(
-      "div",
-      {
-        style: {
-          fontFamily: "'Press Start 2P', monospace",
-          fontSize: 9,
-          color: C.gold,
-          marginBottom: 10
-        }
-      },
-      formatDayHeader(date)
-    ), grouped[date].map((s, i) => {
-      const parts = sessionSummary(s);
-      return /* @__PURE__ */ React.createElement(
-        "div",
+      idle: isAdding,
+      spots: /* @__PURE__ */ React.createElement(
+        SceneSpot,
         {
-          key: s.id,
-          style: {
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "flex-start",
-            paddingTop: i > 0 ? 10 : 0,
-            marginTop: i > 0 ? 10 : 0,
-            borderTop: i > 0 ? `1px solid ${C.panelHi}` : "none"
-          }
-        },
-        /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(
-          "div",
-          {
-            style: {
-              fontFamily: "'Press Start 2P', monospace",
-              fontSize: 9,
-              color: C.cyan,
-              marginBottom: 6
-            }
-          },
-          s.type
-        ), parts.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { fontFamily: "'VT323', monospace", fontSize: 19, color: C.bone } }, parts.join(" \xB7 ")), s.readiness != null && /* @__PURE__ */ React.createElement("div", { style: { fontFamily: "'VT323', monospace", fontSize: 17, color: C.gold } }, "readiness ", s.readiness, "/10"), s.note && /* @__PURE__ */ React.createElement(
-          "div",
-          {
-            style: {
-              fontFamily: "'VT323', monospace",
-              fontSize: 17,
-              color: C.boneDim,
-              lineHeight: 1.3,
-              marginTop: 4
-            }
-          },
-          s.note
-        )),
-        /* @__PURE__ */ React.createElement(
-          "button",
-          {
-            onClick: () => del(s.id),
-            style: {
-              background: "transparent",
-              border: "none",
-              color: C.red,
-              fontFamily: "'Press Start 2P', monospace",
-              fontSize: 8,
-              cursor: "pointer",
-              padding: 4
-            }
-          },
-          "DEL"
-        )
-      );
-    }))),
-    pageCount > 1 && /* @__PURE__ */ React.createElement(Panel, { style: { padding: 10, display: "flex", alignItems: "center", justifyContent: "space-between" } }, /* @__PURE__ */ React.createElement(Btn, { small: true, disabled: safePage === 0, onClick: () => setPage(safePage - 1) }, "Prev"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: "'VT323', monospace", fontSize: 17, color: C.boneDim } }, "Page ", safePage + 1, " / ", pageCount), /* @__PURE__ */ React.createElement(Btn, { small: true, disabled: safePage >= pageCount - 1, onClick: () => setPage(safePage + 1) }, "Next"))
+          grid: ROOMS.log.grid,
+          label: "Your climber",
+          box: [standX - 38, standY - 135, standX + 40, standY + 4],
+          onTap: tapClimber
+        }
+      )
+    },
+    /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 10 } }, /* @__PURE__ */ React.createElement(
+      MonthCalendar,
+      {
+        sessions: data.sessions,
+        picked,
+        onPick: (day) => {
+          setPicked(day);
+          setPage(0);
+        }
+      }
+    )),
+    /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 16 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => setIsAdding(true), color: C.gold, full: true }, "+ Add ", picked ? `to ${formatDayHeader(picked).toLowerCase()}` : "something you did")),
+    !dates.length || picked && !grouped[picked] ? /* @__PURE__ */ React.createElement(Panel, { style: { padding: 20, textAlign: "center" } }, /* @__PURE__ */ React.createElement("div", { style: textFont(20, C.boneDim) }, picked ? "Nothing on this day." : "Nothing here yet. Sessions from the Train page land here by themselves.")) : dates.slice(safePage * LOG_DAYS_PER_PAGE, (safePage + 1) * LOG_DAYS_PER_PAGE).map((date) => /* @__PURE__ */ React.createElement(Panel, { key: date, style: { padding: 12, marginBottom: 8 } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(9, C.gold), marginBottom: 10 } }, formatDayHeader(date)), grouped[date].map((s, i) => /* @__PURE__ */ React.createElement(SessionCard, { key: s.id, session: s, isFirst: i === 0, onDelete: () => del(s.id) })))),
+    pageCount > 1 && /* @__PURE__ */ React.createElement(Panel, { style: { padding: 10, display: "flex", alignItems: "center", justifyContent: "space-between" } }, /* @__PURE__ */ React.createElement(Btn, { small: true, disabled: safePage === 0, onClick: () => setPage(safePage - 1) }, "Newer"), /* @__PURE__ */ React.createElement("div", { style: textFont(17, C.boneDim) }, "Page ", safePage + 1, " / ", pageCount), /* @__PURE__ */ React.createElement(Btn, { small: true, disabled: safePage >= pageCount - 1, onClick: () => setPage(safePage + 1) }, "Older")),
+    /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginTop: 14 } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(9, C.green), marginBottom: 12 } }, "THE YEAR"), /* @__PURE__ */ React.createElement(ActivityGrid, { sessions: data.sessions })),
+    isAdding && /* @__PURE__ */ React.createElement(ForgottenSession, { data, day: picked || today(), onSave: add, onClose: () => setIsAdding(false) })
   );
 }
 const CONSTELLATION_STARS = 9;
