@@ -13887,6 +13887,8 @@ const figureTint = (hex) =>
   "#" + mix3(hexColor(hex), [1, 0.96, 0.84], 0.35).map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
 
 const EYE = "#1d1226";
+/* The face, as small stamps on the head. Faces are { blink, joy, tired, strain }: `strain` is 0 to 3, from calm to giving
+   everything, and `tired` is out of breath. */
 const climberMarks = ({ skin, hair, hairColor, beard }) => {
   const [deep] = figureRamp(skin).map((c) => "#" + c.map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join(""));
   const lips = SKINS.indexOf(skin) > 5 ? "#c4666a" : "#8a3b3f";
@@ -13895,15 +13897,44 @@ const climberMarks = ({ skin, hair, hairColor, beard }) => {
     ...[-1, 1].flatMap((s) => [
       {
         p: [s * 0.4, 0.02, 0.76],
-        stamp: ({ blink, joy }) => (blink ? ["....", "....", "####"] : joy ? [".##.", "#..#", "#..#"] : [".##.", "#ww#", "####", "####", ".##."]),
+        stamp: ({ blink, joy, tired, strain }) =>
+          strain > 2
+            ? s < 0 ? ["##..", ".##.", "..##", ".##.", "##.."] : ["..##", ".##.", "##..", ".##.", "..##"]
+            : blink || tired
+              ? ["....", "....", "####"]
+              : joy
+                ? [".##.", "#..#", "#..#"]
+                : strain > 1
+                  ? ["....", "####", "#ww#", "####"]
+                  : [".##.", "#ww#", "####", "####", ".##."],
         colors: { "#": EYE, w: "#ffffff" },
       },
-      { p: [s * 0.42, 0.38, 0.72], stamp: () => ["####"], colors: { "#": bald ? deep : hairColor } },
-      { p: [s * 0.62, -0.24, 0.6], stamp: () => ["##"], colors: { "#": "#e0705f" }, soft: 0.5 },
+      {
+        p: [s * 0.42, 0.38, 0.72],
+        // pulled together, and lower the harder it gets
+        stamp: ({ strain }) => (!strain ? ["####"] : [...(strain > 1 ? ["....", "...."] : []), ...(s < 0 ? ["##..", ".###", "...#"] : ["..##", "###.", "#..."])]),
+        colors: { "#": bald ? deep : hairColor },
+      },
+      { p: [s * 0.62, -0.24, 0.6], stamp: ({ strain, tired }) => (strain > 1 || tired ? ["####", "####", ".##."] : ["##"]), colors: { "#": "#e0705f" }, soft: 0.5 },
     ]),
-    beard === "beard"
-      ? { p: [0, -0.56, 0.75], stamp: () => ["####"], colors: { "#": lips } }
-      : { p: [0, -0.52, 0.7], stamp: ({ joy }) => (joy ? ["######", "#wwww#", ".####."] : ["#....#", ".####."]), colors: { "#": lips, w: "#ffffff" } },
+    {
+      p: beard === "beard" ? [0, -0.56, 0.75] : [0, -0.52, 0.7],
+      stamp: ({ joy, tired, strain }) =>
+        strain > 2
+          ? ["dddddddddd", "dwwdwwdwwd", "dddddddddd", "dwdwwdwwdd", "dddddddddd"]
+          : strain > 1
+            ? ["dddddddddd", "dwwdwwdwwd", "dddddddddd"]
+            : strain
+              ? ["#####"]
+              : tired
+                ? [".###.", "#ddd#", "#ddd#", ".###."]
+                : beard === "beard"
+                  ? ["####"]
+                  : joy
+                    ? ["######", "#wwww#", ".####."]
+                    : ["#....#", ".####."],
+      colors: { "#": lips, w: "#ffffff", d: "#4a1f2b" },
+    },
   ].map((m) => ({ ...m, p: m.p.map((v) => v * HEAD) }));
 };
 // Where the head can point, as [turn, nod].
@@ -14243,7 +14274,8 @@ const angelArms = (k) =>
    first needed and then kept, one per call at most. `frame` is 0 or 1 for a
    breath in or out, or the step of the wall angels. `poses` may be others, and
    those may have `things(way)`: shapes that come with them, where `way` is -1
-   if they're mirrored. */
+   if they're mirrored. Hanging with their back to us, those
+   with a `glance` look over their left shoulder when `deeper`. */
 const createStretcher = ({ w, h, feet, light, poses = STRETCH_POSES }) => {
   let kept = {};
   let look = null;
@@ -14254,6 +14286,7 @@ const createStretcher = ({ w, h, feet, light, poses = STRETCH_POSES }) => {
     let pose = key === "angels" ? { ...whole, arms: angelArms(frame / (ANGEL_STEPS - 1)) } : { ...whole, ...(frame && whole.deeper) };
     let [turn, nod] = pose.view;
     if (mirror) [pose, turn] = [mirrorPose(pose), -turn];
+    if (frame && pose.glance) pose = { ...pose, head: [pose.head[0], 5 - ((turn + 2 * Math.PI) % (2 * Math.PI))] };
     const { groups, face } = bentClimber(look, pose, gear);
     if (pose.things) groups.push(...pose.things(mirror ? -1 : 1));
     if (pose.stick) groups.push({ parts: [[bone(...pose.stick, 0.021), STICK_COLOR]] });
@@ -14261,7 +14294,12 @@ const createStretcher = ({ w, h, feet, light, poses = STRETCH_POSES }) => {
     // Lying down, the face is on its side, and so are its marks.
     const across = face.y[0] * Math.cos(turn) + face.y[2] * Math.sin(turn);
     const marks = climberMarks(look).map((m) => ({ ...m, at: drawn.spot(outOf(face, m.p)) }));
-    return { ...drawn, marks, tilt: Math.abs(across) > 0.8 ? Math.sign(across) : 0 };
+    const back = face.o[2] * Math.cos(turn) - face.o[0] * Math.sin(turn);
+    const head = [
+      w / 2 + (face.o[0] * Math.cos(turn) + face.o[2] * Math.sin(turn)) * scale,
+      feet - (face.o[1] * Math.cos(nod) + back * Math.sin(nod)) * scale,
+    ];
+    return { ...drawn, marks, head, tilt: Math.abs(across) > 0.8 ? Math.sign(across) : 0 };
   };
   return {
     dress: (next, worn = {}) => {
@@ -14271,7 +14309,8 @@ const createStretcher = ({ w, h, feet, light, poses = STRETCH_POSES }) => {
       look = next;
       gear = worn;
     },
-    draw: ({ key, mirror, frame, scale, blink }, put) => {
+    /* Returns where the middle of the head is. */
+    draw: ({ key, mirror, frame, scale, ...mood }, put) => {
       const idOf = (n) => `${key} ${!!mirror} ${n}`;
       const id = idOf(frame);
       // Nothing new to draw now? Then the next step of this one, ahead of time.
@@ -14281,15 +14320,17 @@ const createStretcher = ({ w, h, feet, light, poses = STRETCH_POSES }) => {
       shown.pixels.forEach((c, o) => c && put(o % w, Math.floor(o / w), c));
       for (const { at, stamp, colors, soft = 1 } of shown.marks) {
         if (!at) continue;
-        const rows = stamp({ blink });
+        const rows = stamp(mood);
         rows.forEach((row, j) =>
           [...row].forEach((ch, i) => {
             const [a, b] = [i - (row.length >> 1), j - (rows.length >> 1)];
             const [x, y] = shown.tilt ? [at[0] - b * shown.tilt, at[1] + a * shown.tilt] : [at[0] + a, at[1] + b];
-            if (ch !== "." && shown.pixels[y * w + x]) put(x, y, hexColor(colors[ch]), soft);
+            const isOnHead = Math.hypot(x - shown.head[0], y - shown.head[1]) < 0.215 * scale;
+            if (ch !== "." && isOnHead && shown.pixels[y * w + x]) put(x, y, hexColor(colors[ch]), soft);
           })
         );
       }
+      return shown.head;
     },
   };
 };
@@ -15000,7 +15041,7 @@ const stageClimber = ({ at, scale }) => {
   const u = scale / 95;
   const size = { w: 2 * Math.round(62 * u), h: Math.round(170 * u) };
   const climber = createClimber({ ...size, scale, feet: size.h - 8, light: [-0.45, 0.8, 0.62] });
-  return (f, { look, gear, mood, since, shift = [0, 0] }, t, wind, tint) => {
+  return (f, { look, gear, mood, since, tired, shift = [0, 0] }, t, wind, tint) => {
     climber.dress(look, gear);
     const [standX, ground] = [homeX + shift[0], homeY];
     const standY = homeY + shift[1];
@@ -15017,6 +15058,7 @@ const stageClimber = ({ at, scale }) => {
         pose: doing.pose,
         look: doing.look || idle,
         joy: doing.joy,
+        tired: tired && !busy,
         lift: wind && Math.sin(t * 1.8) > 0.2 ? 1 : 0,
         blink: wind > 0 && !doing.joy && (t % 4.1 < 0.15 || (t + 2) % 12.3 < 0.15),
       },
@@ -17295,6 +17337,7 @@ const createTrophyHall = (kit) => {
 /* ---- timer: the training cellar ---- */
 /* The scoreboard's face is left empty: the page writes the time on it. */
 const CELLAR = { board: { x0: -1.37, x1: 0.02, y0: 0.93, y1: 1.72 }, rigX: 0.74, grip: 1.55, z: 0.5 };
+const SWEAT = hexColor("#7fd4ff");
 const createCellar = (kit) => {
   const { part, quad, box, beam, project, CAM } = kit;
   const P = hexColors({
@@ -17384,17 +17427,33 @@ const createCellar = (kit) => {
   const size = { w: 170, h: 226, feet: 212 };
   let trainer = null;
   /* The climber at work, and what they do it with. */
-  const drawTraining = (f, { look, gear, exercise: { ex, mirror }, isOn }, t, wind, tint) => {
+  const drawTraining = (f, { look, gear, exercise: { ex, mirror }, isOn, strain }, t, wind, tint) => {
     trainer = trainer || createStretcher({ ...size, light: [-0.45, 0.8, 0.62], poses: TIMER_POSES });
     trainer.dress(look, gear);
-    const { shift: [aside, up] = [0, 0], shadow: [wide, deep, dark] } = TIMER_POSES[ex];
+    const { shift: [aside, up] = [0, 0], shadow: [wide, deep, dark], glance, hardest = 0 } = TIMER_POSES[ex];
     const x0 = matX + Math.round((mirror ? -aside : aside) * scale);
     for (let y = Math.floor(-deep * scale); y <= deep * scale; y++)
       for (let x = Math.floor(-wide * scale); x <= wide * scale; x++)
         if (Math.hypot(x / wide, y / deep) < scale) f.pixel(x0 + x, matY + y, SHADE, dark);
-    trainer.draw({ key: ex, mirror, frame: wind && !isOn && t % 3 > 1.6 ? 1 : 0, scale, blink: wind > 0 && t % 4.3 < 0.2 }, (x, y, c, a) =>
-      f.pixel(x0 - (size.w >> 1) + x, matY - size.feet + y - Math.round(up * scale), tint ? c.map((v, i) => v * tint[i]) : c, a)
+    // Hanging, they start looking at the clock when it gets hard. A rep is hard at one end only.
+    const frame = isOn ? (glance && strain > 0.45 ? 1 : 0) : wind && t % 3 > 1.6 ? 1 : 0;
+    const level = isOn || frame === hardest ? (strain > 0.7 ? 3 : strain > 0.4 ? 2 : strain > 0.12 ? 1 : 0) : 1;
+    const shiver = wind && level > 2 && t % 0.16 < 0.08 ? 1 : 0;
+    const [left, top] = [x0 - (size.w >> 1) + shiver, matY - size.feet - Math.round(up * scale)];
+    const lit = (c) => (tint ? c.map((v, i) => v * tint[i]) : c);
+    const head = trainer.draw({ key: ex, mirror, frame, scale, strain: level, blink: wind > 0 && level < 2 && t % 4.3 < 0.2 }, (x, y, c, a) =>
+      f.pixel(left + x, top + y, lit(c), a)
     );
+    // sweat, flying off to both sides
+    if (level > 1 && wind)
+      for (let i = 0; i < (level > 2 ? 6 : 3); i++) {
+        const k = (t * 0.9 + i * 0.37) % 1;
+        const way = i % 2 ? 1 : -1;
+        const x = Math.round(left + head[0] + way * (0.2 + 0.03 * (i >> 1) + 0.14 * k) * scale);
+        const y = Math.round(top + head[1] - (0.14 - 0.05 * (i >> 1) + 0.22 * k - 0.5 * k * k) * scale);
+        drawPatch(f, x, y, 2, 3, SWEAT, 1 - k * k);
+        f.pixel(x, y, [1, 1, 1], 1 - k * k);
+      }
   };
   let shown = false;
   const animate = (f, T, t, wind, show) => {
@@ -27052,6 +27111,7 @@ const TWO_HANDS = {
   view: [Math.PI + 0.12, -0.04],
   shadow: AIR,
   ...{ hips: [0, 0.66, 0], lean: 0, bend: -0.03, head: [-0.16, 0], reach: 1.42 },
+  glance: true,
   legs: LOOSE_LEGS(0.29),
   arms: [-1, 1].map((s) => ({ hand: [s * 0.24, 1.7, 0.1], elbow: [s, 0, -0.2] })),
 };
@@ -27071,6 +27131,7 @@ const TIMER_POSES = {
     view: [Math.PI + 0.16, -0.04],
     shadow: AIR,
     shift: [0.12, 0.08],
+    glance: true,
     ...EXERCISE_PICTURES.oneArmHangs({}).pose,
     ...{ hips: [0.2, 0.61, 0], side: [-0.36, -0.22, -0.2] },
     arms: [
@@ -27084,7 +27145,8 @@ const TIMER_POSES = {
   },
   pullUps: {
     ...TWO_HANDS,
-    ...{ hips: [0, 1.0, 0], bend: -0.12, reach: 1.1 },
+    glance: false,
+    ...{ hips: [0, 1.0, 0], bend: -0.12, reach: 1.1, head: [-0.16, 1.7] },
     legs: LOOSE_LEGS(0.62),
     arms: [-1, 1].map((s) => ({ hand: [s * 0.36, 1.6, 0.14], elbow: [s, -1, 0.1] })),
     deeper: {
@@ -27096,6 +27158,7 @@ const TIMER_POSES = {
   lockOffs: {
     view: [Math.PI - 0.2, -0.04],
     shadow: AIR,
+    glance: true,
     ...mirrorPose({
       ...{ hips: [-0.13, 1.06, 0.02], lean: -0.04, bend: 0, side: [0.42, 0.14, -0.06], head: [-0.1, 0], reach: 1.1 },
       legs: [
@@ -27113,6 +27176,7 @@ const TIMER_POSES = {
     view: [-0.75, -0.08],
     arms: [-1, 1].map((s) => ({ hand: [s * 0.28, 1.66, 0], elbow: [s, 0, -0.1] })),
     things: () => [pullBar(0.42, 1.66, 0)],
+    glance: false,
     ...{ lean: -0.12, bend: 0.12, head: [0.02, 0] },
     legs: [-1, 1].map((s) => ({ ankle: [s * 0.085, 0.75, 0.42], knee: [0, 1, 0.1], toes: [0, 0.6, 1], sole: [0, -0.5, 1] })),
     deeper: { lean: 0, bend: 0, legs: LOOSE_LEGS(0.33, 0) },
@@ -27177,6 +27241,7 @@ const TIMER_POSES = {
   pushUps: onFloor({
     view: [-1.25, -0.2],
     ...EXERCISE_PICTURES.pushUps({}).pose,
+    hardest: 1,
     deeper: {
       ...{ hips: [0, 0.27, -0.05], lean: 1.42 },
       arms: [-1, 1].map((s) => ({ hand: [s * 0.24, 0.065, 0.36], elbow: [s * 0.6, 0.6, -1] })),
@@ -27242,8 +27307,13 @@ const drawExercise = (ex, look, width = PICTURE_W, height = PICTURE_H) => {
           for (let i = 0; i < w; i++)
             if (pixels[(p[1] + j) * width + p[0] + i]) pixels[(p[1] + j) * width + p[0] + i] = hexColor(color);
     };
-    for (const s of [-1, 1]) dot([s * 0.38, 0.06, 0.76], big, big * 2, EYE);
-    dot([-0.1, -0.5, 0.7], big * 2, big, SKINS.indexOf(skin) > 5 ? "#c4666a" : "#8a3b3f");
+    const isStraining = !!EXERCISE_PICTURES[ex]; // eyes shut tight, teeth together
+    for (const s of [-1, 1])
+      isStraining ? dot([s * 0.42, 0.02, 0.74], big * 2, big, EYE) : dot([s * 0.38, 0.06, 0.76], big, big * 2, EYE);
+    if (isStraining) {
+      dot([-0.14, -0.4, 0.72], big * 4, big * 3, "#4a1f2b");
+      dot([-0.08, -0.47, 0.72], big * 2, big, "#ffffff");
+    } else dot([-0.1, -0.5, 0.7], big * 2, big, SKINS.indexOf(skin) > 5 ? "#c4666a" : "#8a3b3f");
   }
   const data = new Uint8ClampedArray(width * height * 4);
   pixels.forEach((c, o) => c && data.set([...c.map((v) => v * 255), 255], o * 4));
@@ -30622,12 +30692,22 @@ function ExerciseStage({ data, session, block, change, at, onGo, onEnd, onLeave 
   const isOver = isDone && phase === "wait";
   const [phaseName, phaseColor] = isOver ? ["ALL DONE", C.green] : PHASES[phase] || [isTimed ? "SECONDS" : "REPS", color];
   const total = { ready: GET_READY, on: block.n, off: block.off, rest: hand === "R" ? SWITCH_HANDS : block.rest }[phase];
+  // How hard it is, 0 to 1: more with every second of a hold, every hang of a set and every set.
+  const setsIn = Math.min(1, doneBy(hand) / block.sets);
+  const into = (block.n - left) / Math.max(1, block.n - 1);
+  const strain = isTimed
+    ? phase === "on"
+      ? (isRep ? (hang - 1 + into) / block.reps : into) * 0.85 + setsIn * 0.2
+      : 0
+    : 0.45 + setsIn * 0.4;
   // Not spread: `show` reads the clock each time it's asked.
   const isAtWork = TIMER_POSES[block.ex] && (isTimed ? phase === "on" : phase === "wait" && !isOver);
   Object.assign(show, {
     glow: hexColor(phaseColor),
     progress: isOver ? 1 : total ? clamp((total - left + 1) / total, 0, 1) : 0,
     isOn: phase === "on",
+    strain,
+    tired: phase === "off" || (phase === "rest" && sets.length > 0 && total - left < Math.min(20, total / 2)),
     exercise: isAtWork ? { ex: block.ex, mirror: hand === "R" } : null,
   });
   const face = isOver
