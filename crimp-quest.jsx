@@ -571,6 +571,12 @@ const normalize = ([x, y, z]) => {
   return [x / l, y / l, z / l];
 };
 
+/* Clear plastic: nearly invisible seen straight on, milky where it curves out
+   of sight. How solid it looks, from how much it faces the viewer (0 to 1). */
+const clearCover = (facing) => 0.14 + 0.6 * Math.pow(1 - Math.min(1, facing), 1.3);
+const CLEAR_RIM = 0.46; // the flat rim is seen edge-on inside, so it's cloudier
+const CLEAR_EDGE = 0.72;
+
 /* Turns a height function into a mesh. height(x, y) covers -1.1..1.1 and
    returns how far the hold sticks out there; 0 or less means bare wall. */
 const MESH_CELLS = 52;
@@ -714,6 +720,7 @@ const renderModel = (model, { k, light = DEFAULT_LIGHT }) => {
     const nx = normals[t], ny = normals[t + 1], nz = normals[t + 2];
     let value = light.ambient + 0.16 * (ny * 0.5 + 0.5);
     const facing = nx * lx + ny * ly + nz * lz;
+    if (model.clear) return value + 0.08 + 0.7 * Math.max(0, facing);
     if (facing > 0 && !blocked(sx, sy, depth[i])) {
       value += 0.66 * facing;
       value += model.gloss * Math.pow(Math.max(0, nx * half[0] + ny * half[1] + nz * half[2]), 24);
@@ -721,15 +728,19 @@ const renderModel = (model, { k, light = DEFAULT_LIGHT }) => {
     return value;
   };
 
+  // Clear holds have a small sharp glint of their own.
+  const glint = (t) => Math.pow(Math.max(0, normals[t] * half[0] + normals[t + 1] * half[1] + normals[t + 2] * half[2]), 60);
+
   const tinted = (c) => c.map((v, i) => Math.min(255, v * light.tint[i]));
   const ramp = model.ramp.map(tinted);
   const secondRamp = model.second?.ramp.map(tinted);
   const data = new Uint8ClampedArray(w * h * 4);
   const shade = new Int8Array(w * h).fill(-1);
   const other = new Uint8Array(w * h); // pixels in the set's second color
+  const cover = new Uint8Array(w * h).fill(255);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      let hits = 0, sum = 0, others = 0;
+      let hits = 0, sum = 0, others = 0, toward = 0, shine = 0, glow = 0;
       for (let j = 0; j < S; j++) {
         for (let i = 0; i < S; i++) {
           const sx = x * S + i;
@@ -738,6 +749,12 @@ const renderModel = (model, { k, light = DEFAULT_LIGHT }) => {
           if (front[s] < 0) continue;
           hits++;
           sum += brightness(s, sx, sy);
+          if (model.clear) {
+            toward += normals[front[s] + 2];
+            shine += glint(front[s]);
+            // Light that went through gathers on the far side.
+            glow += smoothstep(0.3, 0.75, -(normals[front[s]] * lx + normals[front[s] + 1] * ly));
+          }
           if (model.mesh.second?.[front[s] / 3]) others++;
         }
       }
@@ -745,6 +762,13 @@ const renderModel = (model, { k, light = DEFAULT_LIGHT }) => {
       if (others && others * 2 >= hits) other[p] = 1;
       // Lightest color is kept for shine; 0 is kept for the outline.
       if (hits * 2 >= S * S) shade[p] = Math.max(1, Math.min(ramp.length - 1, 1 + Math.floor((sum / hits) * (ramp.length - 1))));
+      if (model.clear && hits) {
+        // On its own there's no wall behind to give it shape, so it's cloudier.
+        const bright = smoothstep(0.05, 0.6, shine / hits);
+        const back = glow / hits;
+        shade[p] = bright > 0.6 ? ramp.length - 1 : bright > 0.1 || back > 0.6 ? ramp.length - 2 : back > 0.2 ? ramp.length - 3 : Math.min(ramp.length - 2, shade[p]);
+        cover[p] = 255 * Math.max(bright, 0.7 * back, other[p] ? 0.75 : 0.14 + clearCover(toward / hits));
+      }
     }
   }
   const solid = (x, y) => x >= 0 && y >= 0 && x < w && y < h && shade[y * w + x] >= 0;
@@ -762,7 +786,15 @@ const renderModel = (model, { k, light = DEFAULT_LIGHT }) => {
         continue;
       }
       const lit = !solid(x, y - 1) || !solid(x + (lx < 0 ? -1 : 1), y);
-      if (!solid(x, y + 1) || !solid(x + (lx < 0 ? 1 : -1), y)) color = 0;
+      const under = !solid(x, y + 1) || !solid(x + (lx < 0 ? 1 : -1), y);
+      if (model.clear) {
+        // Its edges catch the light instead of being drawn around.
+        const edge = under || lit;
+        if (edge) color = under ? 3 : ramp.length - 2;
+        data.set([...colors[color], edge ? 230 : cover[y * w + x]], (y * w + x) * 4);
+        continue;
+      }
+      if (under) color = 0;
       else if (lit) color = Math.min(color, 1);
       data.set([...colors[color], 255], (y * w + x) * 4);
     }
@@ -4052,9 +4084,9 @@ const holdModel = ({ itemId, color }) => {
 const holdIcons = {};
 /* A model's picture, as big as fits in w x h pixels. */
 const modelPicture = (model, w, h) => {
-  const { ramp, second, gloss } = model;
+  const { ramp, second, gloss, clear } = model;
   const mesh = model.iconMesh ? model.iconMesh() : model.mesh;
-  return renderModel({ ramp, second, gloss, mesh }, { k: Math.min(w / mesh.width, h / mesh.height) });
+  return renderModel({ ramp, second, gloss, clear, mesh }, { k: Math.min(w / mesh.width, h / mesh.height) });
 };
 const holdIcon = (itemId, color) => {
   const key = `${itemId} ${color}`;
@@ -4276,6 +4308,170 @@ const SLIPFACE = {
   }),
 };
 
+/* ---------------------------- THIN ICE ------------------------------ */
+/* Clear holds without any texture, like the ones setters use when they want
+   nobody to stop halfway: smooth shells of see-through plastic, screwed down
+   by a flat rim. Each is a bit of water caught as it froze.
+   - line: the outline, "x,y x,y ...", rounded off
+   - high, power: how tall it is, and how round (see `stone`)
+   - carve: hollows it out or leans it over
+   - screws: how many, along the rim. Small holds have a `bolt` instead
+   - size: in cm along the longer side. Shapes cover -1..1 with y up. */
+const ICE = [
+  {
+    name: "Wave",
+    size: 76,
+    line: "-0.98,0.3 -0.76,0.52 -0.4,0.36 0,0.14 0.36,0.28 0.64,0.58 0.92,0.52 0.95,0.12 0.66,-0.26 0.16,-0.5 -0.36,-0.42 -0.76,-0.1",
+    high: 0.46,
+    power: 0.6,
+    carve: (h, x, y) => h * (1 - 0.6 * scoop(x, y, 0.02, 0.16, 0.6, 0.3)),
+    screws: 7,
+  },
+  {
+    name: "Floe",
+    size: 68,
+    line: "-0.96,0.08 -0.7,0.5 -0.16,0.44 0.3,0.62 0.82,0.46 0.95,0 0.66,-0.4 0.12,-0.42 -0.4,-0.6 -0.84,-0.4",
+    high: 0.5,
+    power: 0.5,
+    carve: (h, x, y) => smoothMin(h, 0.24 + 0.3 * y + 0.12 * Math.sin(x * 3.4), 0.16),
+    screws: 7,
+  },
+  {
+    name: "Splash",
+    size: 62,
+    line: "-0.12,0.94 0.14,0.84 0.3,0.44 0.64,0.16 0.96,-0.12 0.92,-0.48 0.56,-0.56 0.1,-0.42 -0.4,-0.62 -0.82,-0.7 -0.94,-0.38 -0.62,-0.02 -0.42,0.36 -0.34,0.74",
+    high: 0.5,
+    power: 0.6,
+    carve: (h, x, y) => h * (1 - 0.4 * scoop(x, y, 0.4, 0.42, 0.5, 0.36, -40)),
+    screws: 6,
+  },
+  {
+    name: "Current",
+    size: 58,
+    line: "-0.98,-0.3 -0.84,-0.02 -0.5,0.1 -0.22,0.3 0.14,0.42 0.5,0.24 0.78,0.22 0.98,0.4 0.94,0.02 0.66,-0.2 0.34,-0.14 0.06,0 -0.24,-0.2 -0.56,-0.42 -0.86,-0.48",
+    high: 0.36,
+    power: 0.55,
+    screws: 6,
+  },
+  {
+    name: "Drop",
+    size: 52,
+    line: "0.06,0.96 0.2,0.86 0.3,0.56 0.54,0.18 0.64,-0.28 0.42,-0.74 -0.04,-0.92 -0.48,-0.72 -0.6,-0.3 -0.42,0.14 -0.12,0.6",
+    high: 0.6,
+    power: 0.5,
+    carve: (h, x, y) => smoothMin(h, 0.4 + 0.5 * x - 0.14 * y - 0.5 * (y + 0.3) ** 2 - 0.4 * x * x, 0.14),
+    screws: 5,
+  },
+  {
+    name: "Swirl",
+    size: 48,
+    line: "-0.9,0.1 -0.62,0.62 -0.1,0.74 0.34,0.5 0.42,0.1 0.7,-0.16 0.98,-0.12 0.86,-0.5 0.44,-0.72 -0.1,-0.7 -0.66,-0.44",
+    high: 0.52,
+    power: 0.55,
+    carve: (h, x, y) => h * (1 - 0.5 * scoop(x, y, 0.5, 0.1, 0.5, 0.5)),
+    screws: 5,
+  },
+  {
+    name: "Swell",
+    size: 40,
+    line: "-0.97,0.14 -0.7,0.42 -0.2,0.36 0.3,0.46 0.8,0.4 0.95,0.08 0.7,-0.3 0.24,-0.54 -0.3,-0.5 -0.76,-0.24",
+    high: 0.56,
+    power: 0.5,
+    carve: (h, x, y) => h * bowl(x, y, 0.02, 0.78, 0.6),
+    screws: 5,
+  },
+  {
+    name: "Icicle",
+    size: 36,
+    line: "-0.34,0.86 0.04,0.96 0.38,0.76 0.4,0.32 0.24,-0.14 0.14,-0.56 0.06,-0.96 -0.12,-0.62 -0.24,-0.2 -0.4,0.2 -0.48,0.58",
+    high: 0.44,
+    power: 0.55,
+    bolt: "-0.03,0.4",
+  },
+  {
+    name: "Crest",
+    size: 32,
+    line: "-0.96,-0.08 -0.62,0.14 -0.1,0.2 0.4,0.32 0.94,0.2 0.72,-0.1 0.24,-0.26 -0.4,-0.32",
+    high: 0.4,
+    power: 0.5,
+    carve: (h, x, y) => smoothMin(h, 0.2 + 0.5 * y - 0.1 * x, 0.08),
+    bolt: "0,0",
+  },
+  {
+    name: "Puddle",
+    size: 26,
+    line: "-0.92,0.1 -0.56,0.56 -0.02,0.4 0.4,0.62 0.86,0.3 0.8,-0.2 0.34,-0.36 0.02,-0.64 -0.5,-0.48",
+    high: 0.32,
+    power: 0.45,
+    bolt: "0,0.02",
+  },
+  {
+    name: "Bead",
+    size: 16,
+    line: "-0.88,-0.1 -0.66,0.56 -0.06,0.86 0.6,0.62 0.9,0.02 0.6,-0.58 -0.04,-0.74 -0.62,-0.6",
+    high: 0.66,
+    power: 0.5,
+    bolt: "0,0",
+  },
+  {
+    name: "Chip",
+    size: 11,
+    line: "-0.94,-0.16 -0.6,0.3 0,0.34 0.66,0.44 0.94,0.02 0.44,-0.34 -0.4,-0.4",
+    high: 0.5,
+    power: 0.45,
+    carve: (h, x, y) => smoothMin(h, 0.24 + 0.5 * y, 0.1),
+  },
+];
+const ICE_RAMP = ["#3d5570", "#5f7d9c", "#86a5c2", "#abc6dc", "#cbdfee", "#e4f0f8", "#ffffff"].map(hexToRgb);
+const ICE_RIM_RAMP = ["#34496a", "#4f6b92", "#6f8db6", "#8ba8cd", "#a3bfdf", "#c4d9ee", "#ffffff"].map(hexToRgb);
+const ICE_PAINT = { ramp: ICE_RAMP, second: { ramp: ICE_RIM_RAMP }, gloss: 0.5, clear: true };
+const ICE_RIM_CM = 2.4;
+const ICE_CELLS = 52;
+const ICE_SCREW = [52, 66, 88, 255];
+/* The outline moved inward by `far`. */
+const inset = (line, far) =>
+  line.map(([x, y], i) => {
+    const [a, b] = [line.at(i - 1), line[(i + 1) % line.length]];
+    const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+    const long = Math.hypot(dx, dy) || 1;
+    // The outlines run clockwise, so inward is to the right.
+    return [x + (dy / long) * far, y - (dx / long) * far];
+  });
+const THIN_ICE = {
+  id: "thin_ice",
+  name: "Thin Ice",
+  rarity: "epic",
+  holds: ICE.map(({ name, size, line, high, power, carve, screws = 0, bolt }, n) => {
+    const id = `thin_ice_${n + 1}`;
+    const corners = numbers(line);
+    const rim = screws ? (2 * ICE_RIM_CM) / size : 0;
+    const round = smoothLine([corners.at(-1), ...corners, corners[0], corners[1]]).slice(4, 4 + corners.length * 4);
+    const body = stone(rim ? inset(corners, rim) : corners, high, power, carve);
+    const height = (x, y) => (insideOutline(round, x, y) ? 0.03 + body(x, y) : 0);
+    const spots = inset(round, rim / 2).filter((_, i, all) => {
+      const step = all.length / screws;
+      return Math.floor((i + 0.5) / step) !== Math.floor((i - 0.5) / step);
+    });
+    let mesh = null;
+    HOLD_MODELS[id] = {
+      ...ICE_PAINT,
+      long: size,
+      get mesh() {
+        if (mesh) return mesh;
+        const made = gymMesh({ height, slick: rim ? (x, y) => !body(x, y) : null, size, bolt: numbers(bolt)[0] }, ICE_CELLS);
+        const [cx, cy] = made.center;
+        const rimDots = rim ? spots.map(([x, y]) => [[x - cx, y - cy, 0.03], ICE_SCREW]) : [];
+        return (mesh = { ...made, dots: [...made.dots.map(([point]) => [point, ICE_SCREW]), ...rimDots] });
+      },
+      get cm() {
+        return (size * this.mesh.width) / Math.max(this.mesh.width, this.mesh.height);
+      },
+    };
+    const px = Math.round(size / CM_PER_SPRITE_PX);
+    return { id, name: `Thin Ice ${name}`, w: px, h: px };
+  }),
+};
+
 const HOLD_SETS = {
   ocean_slopers: collection({
     id: "ocean_slopers",
@@ -4404,9 +4600,10 @@ const HOLD_SETS = {
     ],
   }),
   slipface: collection(SLIPFACE),
+  thin_ice: collection(THIN_ICE),
   blood_orange: BLOOD_ORANGE,
 };
-const HOLD_SET_ORDER = ["ocean_slopers", "cherry_breakers", "soft_venom", "honeycomb", "mint_fire", "punch_city", "green_undies", "lynx", "slipface", "blood_orange"];
+const HOLD_SET_ORDER = ["ocean_slopers", "cherry_breakers", "soft_venom", "honeycomb", "mint_fire", "punch_city", "green_undies", "lynx", "slipface", "thin_ice", "blood_orange"];
 
 /* Given away once: takes over the shop's set slot, free, until claimed. */
 const GIFT_SET = "blood_orange";
@@ -6648,6 +6845,7 @@ const carries = (itemId) => {
   const model = HOLD_MODELS[itemId];
   if (!model) return false;
   if (model.volume) return true;
+  if (model.clear) return false; // hollow, with nothing to screw into
   if (model.long < CARRIER_FROM_CM) return false;
   if (carriers[itemId] === undefined) carriers[itemId] = flatShare(itemId) >= CARRIER_SHARE;
   return carriers[itemId];
@@ -7142,12 +7340,17 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
       put(q[0], q[2], q[3]);
     });
   };
+  /* How much of the sun reaches a point: 0, 1, or less than all of it through
+     clear holds. */
+  const CLEAR_SHADE = 0.62;
   const inSun = (p, n) => {
     const q = sunAt([p[0] + n[0] * 0.03, p[1] + n[1] * 0.03, p[2] + n[2] * 0.03]);
     const x = Math.floor(q[0]);
     const y = Math.floor(q[1]);
-    if (x < 0 || y < 0 || x >= SUN_MAP || y >= SUN_MAP) return true;
-    return sun.z[y * SUN_MAP + x] <= q[2] + 0.035;
+    if (x < 0 || y < 0 || x >= SUN_MAP || y >= SUN_MAP) return 1;
+    const i = y * SUN_MAP + x;
+    if (sun.z[i] > q[2] + 0.035) return 0;
+    return sun.clear && sun.clear[i] > q[2] + 0.035 ? CLEAR_SHADE : 1;
   };
   const LF = LAMP_MAP * 0.42;
   const drawLampMap = (L) => {
@@ -7178,7 +7381,8 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
     const x = Math.floor(q[0]);
     const y = Math.floor(q[1]);
     if (x >= 0 && y >= 0 && x < LAMP_MAP && y < LAMP_MAP && 1 / L.map[y * LAMP_MAP + x] < 1 / q[2] - 0.03) return 0;
-    return (cone * Math.pow(facing, 0.7) * L.power) / (1 + L.falloff * r * r);
+    const through = L.clear && x >= 0 && y >= 0 && x < LAMP_MAP && y < LAMP_MAP && 1 / L.clear[y * LAMP_MAP + x] < 1 / q[2] - 0.03 ? CLEAR_SHADE : 1;
+    return (through * cone * Math.pow(facing, 0.7) * L.power) / (1 + L.falloff * r * r);
   };
 
   /* Light arriving at a point: sky, bounce, sun, lamps. */
@@ -7187,7 +7391,8 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
     const b = bounce * (0.55 - 0.45 * n[1]) * (T.day === false ? 0.3 : 1);
     const out = [T.amb[0] * k + T.col[0] * b, T.amb[1] * k + T.col[1] * b, T.amb[2] * k + T.col[2] * b * 0.85];
     const s = dot(n, T.dir);
-    if (s > 0 && inSun(p, n)) for (let i = 0; i < 3; i++) out[i] += T.col[i] * s;
+    const sunlight = s > 0 ? s * inSun(p, n) : 0;
+    if (sunlight) for (let i = 0; i < 3; i++) out[i] += T.col[i] * sunlight;
     for (const L of lamps) {
       if (L.level <= 0) continue;
       const v = fromLamp(L, p, n) * L.level;
@@ -7201,6 +7406,7 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
      A hold in the scene keeps, for every sample it covers, where that is and
      which way it faces, so it can be lit like everything else. */
   const meshes = {};
+  const EYE = [0, CAM.y, CAM.z];
   /* Where the line of sight through a sample meets the board's plane, `out` off it. */
   const boardHit = (sx, sy, out) => {
     const d = [(sx / SS - W / 2) / CAM.f, -(sy / SS - CAM.horizon) / CAM.f, -1];
@@ -7307,15 +7513,21 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
         }
         if (list.length * 2 < SS * SS) continue;
         let own = model.ramp[4];
+        let cover = 1;
+        if (model.clear) {
+          own = model.ramp[2];
+          const facing = list.reduce((sum, q) => sum + Math.abs(dot(q.n, normalize(sub(EYE, q.p)))), 0) / list.length;
+          cover = others * 2 > list.length ? CLEAR_RIM : clearCover(facing);
+        }
         if (others * 2 > list.length) {
           const { ramp, grit } = model.second;
-          own = ramp[grit && (left + x + top + y) % 2 ? 2 : 4];
+          own = ramp[model.clear || (grit && (left + x + top + y) % 2) ? 2 : 4];
         } else if (model.under) {
           // Some sets are painted a cooler or deeper color underneath.
           const up = list.reduce((sum, q) => sum + dot(q.n, upB), 0) / list.length;
           own = mix3(own, model.under, smoothstep(0.05, -0.6, up));
         }
-        data.set([...own, 255], (y * w + x) * 4);
+        data.set([...own, 255 * cover], (y * w + x) * 4);
         samples[y * w + x] = list;
       }
     }
@@ -7352,6 +7564,7 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
       samples: kept,
       tris: holdTris,
       modelled: true,
+      clear: !!model.clear,
       thin,
       frame,
       at: [middle[0] / SS / W, middle[1] / SS / H],
@@ -7378,7 +7591,21 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
     }
     return r;
   };
-  /* Calls each(pixel, lit color, sample, own color) for a hold's pixels. */
+  /* The glint on clear plastic, 0 to 1 per color: the sun or moon, the lamps,
+     and the bright sky or ceiling overhead, mirrored toward the viewer. */
+  const glint = ({ p, n }, T, out) => {
+    const v = normalize(sub(EYE, p));
+    const k = 2 * dot(n, v);
+    const mirror = [n[0] * k - v[0], n[1] * k - v[1], n[2] * k - v[2]];
+    const add = (c, amount) => {
+      for (let i = 0; i < 3; i++) out[i] += c[i] * amount;
+    };
+    add(T.col, 1.6 * smoothstep(0.86, 0.97, dot(mirror, T.dir)));
+    for (const L of lamps) if (L.level > 0) add(L.color, 0.9 * L.level * smoothstep(0.9, 0.98, dot(mirror, normalize(sub(L.p, p)))));
+    add(T.amb, 0.55 * smoothstep(0.7, 0.86, mirror[1]) * smoothstep(0.995, 0.95, mirror[1]));
+  };
+  /* Calls each(pixel, lit color, sample, own color, cover) for a hold's pixels.
+     `cover` is how much it hides what's behind: 1 unless it's clear. */
   const holdPixels = (r, T, each) => {
     const has = (x, y) => x >= 0 && y >= 0 && x < r.w && y < r.h && r.samples[y * r.w + x];
     for (let y = 0; y < r.h; y++) {
@@ -7397,13 +7624,23 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
         if (r.modelled && !(has(x, y + 1) && has(x, y - 1) && has(x + 1, y) && has(x - 1, y))) {
           edge = has(x, y + 1) ? (r.thin ? 1 : 0.68) : r.thin ? 0.6 : 0.42;
         }
+        if (r.clear && edge < 1) edge = has(x, y + 1) && has(x + 1, y) ? 1.5 : 0.62;
         const own = [0, 1, 2].map((i) => (r.data[o + i] / 255) * edge);
-        each(
-          Y * W + X,
-          stepLight(L, lightSteps).map((v, i) => v * own[i]),
-          list[0],
-          own
-        );
+        const color = stepLight(L, lightSteps).map((v, i) => v * own[i]);
+        let cover = r.data[o + 3] / 255;
+        if (r.clear && cover < 1) {
+          if (edge !== 1) cover = CLEAR_EDGE;
+          const shine = [0, 0, 0];
+          for (const q of list) glint(q, T, shine);
+          const bright = clamp(Math.max(...shine) / list.length);
+          if (bright > 0) {
+            // Light goes on top of what's behind, so the shine hides it.
+            const all = cover + (1 - cover) * bright;
+            for (let i = 0; i < 3; i++) color[i] = (color[i] * cover + shine[i] / list.length) / all;
+            cover = all;
+          }
+        }
+        each(Y * W + X, color, list[0], own, cover);
       }
     }
   };
@@ -7425,9 +7662,16 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
     if (!boardOnly) drawSunMap(T.dir);
     sun.z.set(sun.base);
     lamps.forEach((L) => L.map.set(L.base));
-    const onSun = keepNearest(sun.z);
-    const onLamp = lamps.map((L) => keepNearest(L.map));
-    holds.forEach((r) =>
+    // Clear holds get maps of their own, and only when there are any.
+    const anyClear = holds.some((r) => r.clear);
+    sun.clear = anyClear ? new Float32Array(SUN_MAP * SUN_MAP).fill(-1e9) : null;
+    lamps.forEach((L) => (L.clear = anyClear ? new Float32Array(LAMP_MAP * LAMP_MAP) : null));
+    const maps = [
+      [keepNearest(sun.z), lamps.map((L) => keepNearest(L.map))],
+      anyClear && [keepNearest(sun.clear), lamps.map((L) => keepNearest(L.clear))],
+    ];
+    holds.forEach((r) => {
+      const [onSun, onLamp] = maps[r.clear ? 1 : 0];
       placeFlat(r).tris.forEach(([a, b, c]) => {
         rasterize(...sunAt(a), ...sunAt(b), ...sunAt(c), SUN_MAP, SUN_MAP, onSun);
         lamps.forEach((L, i) => {
@@ -7435,8 +7679,8 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
           const [p, q, s] = [L.at(a), L.at(b), L.at(c)];
           if (p && q && s) rasterize(...p, ...q, ...s, LAMP_MAP, LAMP_MAP, onLamp[i]);
         });
-      })
-    );
+      });
+    });
     yield;
     for (let o = 0; o < W * H; o++) {
       if (o % (W * LIGHT_ROWS) === 0) yield;
@@ -7463,7 +7707,13 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
       }
     }
     holds.forEach((r) =>
-      holdPixels(r, T, (o, c, q, own) => {
+      holdPixels(r, T, (o, c, q, own, cover) => {
+        if (cover < 1) {
+          for (let i = 0; i < 3; i++) {
+            c[i] = lerp(draft[o * 3 + i], c[i], cover);
+            own[i] = lerp(surface[2][o * 3 + i], own[i], cover);
+          }
+        }
         draft.set(c, o * 3);
         depthStill[o] = Math.max(depthStill[o], 1 / (CAM.z - q.p[2]));
         surface[0].set(q.p, o * 3);
@@ -7592,9 +7842,9 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
       });
     });
     floating.forEach((r) =>
-      holdPixels(placeFlat(r), T, (o, c) =>
+      holdPixels(placeFlat(r), T, (o, c, q, own, cover) =>
         out.set(
-          c.map((v) => shadeBytes[Math.round(clamp(v) * shades)]),
+          c.map((v, i) => lerp(out[o * 4 + i], shadeBytes[Math.round(clamp(v) * shades)], cover)),
           o * 4
         )
       )
@@ -24041,7 +24291,7 @@ const fitPicture = (src, [w, h]) => {
   for (let y = 0; y < sh; y++) {
     for (let x = 0; x < sw; x++) {
       const from = (Math.floor((y + 0.5) / k) * sprite.w + Math.floor((x + 0.5) / k)) * 4;
-      if (sprite.data[from + 3] > 127) data.set(sprite.data.subarray(from, from + 4), (y * sw + x) * 4);
+      data.set(sprite.data.subarray(from, from + 4), (y * sw + x) * 4);
     }
   }
   return { w: sw, h: sh, data };
@@ -25069,8 +25319,10 @@ function RevealStage({ item, chest, fused, open, onReady }) {
           const angle = (i / parts.length) * 2 * Math.PI + t * (2 + 9 * waited * waited);
           const r = 8 + Math.min(W * 0.33, 62) * near;
           const [px, py] = [cx + Math.cos(angle) * r - picture.w / 2, H * 0.45 + Math.sin(angle) * r * 0.8 - picture.h / 2];
-          for (let o = 0; o < picture.w * picture.h; o++)
-            if (picture.data[o * 4 + 3] > 127) put(px + (o % picture.w), py + Math.floor(o / picture.w), mix3([0, 1, 2].map((k) => picture.data[o * 4 + k] / 255), [1, 1, 1], waited ** 3));
+          for (let o = 0; o < picture.w * picture.h; o++) {
+            const [r, g, b, a] = picture.data.subarray(o * 4, o * 4 + 4);
+            if (a) put(px + (o % picture.w), py + Math.floor(o / picture.w), mix3([r / 255, g / 255, b / 255], [1, 1, 1], waited ** 3), a / 255);
+          }
         });
       }
 
