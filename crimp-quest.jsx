@@ -24961,14 +24961,20 @@ function LootReveal({ item, chest, fused, isNew, left, onNext, onClose }) {
 }
 
 /* Now and then a chest holds a new scene for the main menu instead of an
-   item. Each is found once, and isn't an item: it can't be sold or merged. */
+   item. Each is found once, and isn't an item: it can't be sold or merged.
+   The chance is for any scene of that rarity still to be found, so more scenes
+   don't make them turn up more often. */
 const SCENE_CHANCE = { epic: { daily: 0.02, standard: 0.06, rankup: 0.12 }, legendary: { standard: 0.02, rankup: 0.05 } };
 const findScene = (tier, data) => {
+  const missing = Object.values(HOME_SCENES).filter(({ key }) => !(data.foundScenes || []).includes(key));
   let roll = Math.random();
-  for (const { key, label, rarity } of Object.values(HOME_SCENES)) {
-    if (!rarity || (data.foundScenes || []).includes(key)) continue;
+  for (const rarity of Object.keys(SCENE_CHANCE)) {
+    const scenes = missing.filter((s) => s.rarity === rarity);
+    if (!scenes.length) continue;
     roll -= SCENE_CHANCE[rarity][tier] || 0;
-    if (roll < 0) return { id: uid(), slot: "scene", scene: key, name: label, rarity, image: SCENE_PICTURES[key] };
+    if (roll >= 0) continue;
+    const { key, label } = scenes[Math.floor(Math.random() * scenes.length)];
+    return { id: uid(), slot: "scene", scene: key, name: label, rarity, image: SCENE_PICTURES[key] };
   }
   return null;
 };
