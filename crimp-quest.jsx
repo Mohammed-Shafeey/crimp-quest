@@ -14550,15 +14550,25 @@ const drawChestModel = (key, { w, h, scale, open = 0, glow = "#2a1a2e" }) => {
   const groups = key === "holdbox" ? holdBoxShape(open, glow) : chestShape(CHEST_STYLES[key], open, glow);
   return drawFigure(groups, { w, h, scale, origin: [w / 2, h - Math.round(0.16 * scale)], ...(key === "holdbox" ? BOX_LOOK : CHEST_LOOK) });
 };
-/* The picture used all over the app, cropped to the chest. */
-const chestPictures = {};
-const chestPicture = (key) => {
-  if (!chestPictures[key]) {
-    const { w, h, pixels } = drawChestModel(key, { w: 72, h: 64, scale: 82, open: key === "holdbox" ? 1 : 0 });
+/* A closed chest, or the open box of holds, `width` pixels wide and cropped to
+   it. Drawn at that size: shrinking a bigger picture would break its lines. */
+const chestSprites = {};
+const chestSprite = (key, width) => {
+  const id = `${key} ${width}`;
+  if (!chestSprites[id]) {
+    const isBox = key === "holdbox";
+    const scale = width / (isBox ? 0.97 : 0.8);
+    const { w, h, pixels } = drawChestModel(key, { w: 2 * Math.ceil(0.52 * scale), h: Math.ceil(0.82 * scale), scale, open: isBox ? 1 : 0 });
     const data = new Uint8ClampedArray(w * h * 4);
     pixels.forEach((c, o) => c && data.set([...c.map((v) => v * 255), 255], o * 4));
-    chestPictures[key] = renderToUrl(trimRender({ left: 0, top: 0, w, h, data }));
+    chestSprites[id] = trimRender({ left: 0, top: 0, w, h, data });
   }
+  return chestSprites[id];
+};
+/* The picture used all over the app. */
+const chestPictures = {};
+const chestPicture = (key) => {
+  if (!chestPictures[key]) chestPictures[key] = renderToUrl(chestSprite(key, key === "holdbox" ? 72 : 66));
   return chestPictures[key];
 };
 
@@ -15026,7 +15036,13 @@ const drawChest = (f, { picture, count, color }, at, t, wind) => {
   const { w, h } = picture;
   const beat = wind ? 0.5 + 0.5 * Math.sin(t * 2.4) : 0.5;
   f.halo([at[0], at[1] + 0.16, at[2]], 30, color, 0.16 + 0.12 * beat);
-  for (let x = -w / 2; x < w / 2; x++) f.pixel(Math.round(cx + x), floor, SHADE, 0.5);
+  // Its shadow gets lighter toward the edge.
+  const [wide, deep] = [w * 0.6, w * 0.2];
+  for (let y = Math.floor(-deep); y <= deep; y++)
+    for (let x = Math.floor(-wide); x <= wide; x++) {
+      const inside = 1 - Math.hypot(x / wide, y / deep);
+      if (inside > 0) f.pixel(cx + 2 + x, floor - Math.round(w * 0.14) + y, SHADE, Math.min(4, Math.ceil(inside * 9)) * 0.11);
+    }
   const hop = wind && t % 5 < 0.5 ? Math.round(3 * Math.sin((t % 5) * 2 * Math.PI)) : 0;
   drawPicture(f, picture, cx - (w >> 1), floor - h - Math.max(0, hop));
   const text = String(Math.min(99, count));
@@ -15100,7 +15116,7 @@ const DEN = {
   climber: [0, 0.1, 0.9], // where they stand
   toolX: 0.87, // the middle of the training board
   shelf: { x0: -1.38, x1: -0.62, y: 0.86 },
-  chest: [1.02, 0, 0.75],
+  chest: [0.94, 0, 0.75],
   signY: 2.17,
 };
 const denPixel = (p) => viewPixel(DEN_VIEW, p);
@@ -15327,7 +15343,7 @@ const HOME_VIEW = {
   camera: { y: 1.2, z: 4.2, f: 504, horizon: 196 },
   board: { w: 1, len: 0.5, y: 1, lean: 0 }, // no board here, but the engine wants one
 };
-const HOME_CHEST = [0.76, 0, 0.12];
+const HOME_CHEST = [0.77, 0, -0.25];
 const HOME_SCALE = HOME_VIEW.camera.f / HOME_VIEW.camera.z; // pixels per metre where they stand
 const HOME_FEET = [HOME_VIEW.width / 2, HOME_VIEW.camera.horizon + HOME_VIEW.camera.y * HOME_SCALE];
 const homePixel = (p) => viewPixel(HOME_VIEW, p);
@@ -15830,7 +15846,7 @@ const createHills = () =>
       log: () => P.log,
       sheep: () => P.white,
     };
-    const FIRE = [0.98, 0.03, -1.5];
+    const FIRE = [0.62, 0.03, -2];
     const TENT = { x: 1.05, z: -4.4 };
     const build = () => {
       landscape(kit, height, [3.4, 2.6, 2, 1.5, 1, 0.5, 0, -0.5, -1, -1.4, -1.8, -2.2, -2.7, -3.2, -3.8, -4.5, -5.3, -6.2, -7.2, -8.4, -9.8, -11.4, -13.2, -15.3, -17.7, -20.4, -23.5, -27, -29, -31, -33.5, -36, -39, -42, -46, -50, -55, -60, -66, -72], "grass", 72);
@@ -16023,7 +16039,7 @@ const createBeach = () =>
       wood: (x, y) => (noise(x * 20, y * 5) > 0.5 ? P.wood : P.trunkB),
       shell: () => P.shell,
     };
-    const FIRE = [0.95, 0.02, -1.35];
+    const FIRE = [1.02, 0.02, -2.2];
     const PALM = { foot: [-1.3, 0, -2.2], top: [-0.72, 2.62, -2] };
     const trunkAt = (a) => {
       const p = mix3(PALM.foot, PALM.top, a);
@@ -25448,7 +25464,7 @@ function useClimber(data, { cups, chest, toolSize }) {
 
   const look = climberLook(data.profile);
   const worn = Object.fromEntries(GEAR_SLOTS.map(({ key }) => [key, wornItem(data, key)]));
-  const pictures = useSprites([...Object.values(worn).map((i) => i?.image), chest?.tier.image].filter(Boolean));
+  const pictures = useSprites(Object.values(worn).map((i) => i?.image).filter(Boolean));
   const gear = useMemo(() => {
     const items = [worn.shoes, worn.chalk, worn.harness];
     return {
@@ -25460,14 +25476,13 @@ function useClimber(data, { cups, chest, toolSize }) {
   const toolId = worn.trainingTool?.itemId;
   const tool = useMemo(() => toolSize && ITEM_MODELS[toolId] && drawItem(toolId, ...toolSize), [toolId]); // eslint-disable-line react-hooks/exhaustive-deps
   const toolPicture = useMemo(() => tool || (toolSize && fitPicture(worn.trainingTool?.image, toolSize)), [tool, worn.trainingTool, pictures]); // eslint-disable-line react-hooks/exhaustive-deps
-  const chestPicture = useMemo(() => fitPicture(chest?.tier.image, [40, 36]), [chest?.tier, pictures]); // eslint-disable-line react-hooks/exhaustive-deps
   const show = {
     name: data.profile.name || "CLIMBER",
     look,
     gear,
     cups: cups.map((rarity) => hexColor(RARITY[rarity].color)),
     tool: toolPicture,
-    chest: chest && chestPicture && { picture: chestPicture, count: chest.count, color: hexColor(chest.tier.color) },
+    chest: chest && { picture: chestSprite(chest.tier.key, 54), count: chest.count, color: hexColor(chest.tier.color) },
     get mood() {
       return stage.current.mood;
     },
@@ -25523,7 +25538,7 @@ function ClimberPage({ data, persist, cups, title, onTitle, chest, onChest, chil
           <SceneSpot {...spot} label="Training tool" box={toolBox} onTap={() => toggle("trainingTool")} />
           <SceneSpot {...spot} label={`Titles: ${cups.length} cups`} box={shelfBox} onTap={onTitle} />
           <SceneSpot {...spot} label="Your climber" box={[standX - 38, standY - 150, standX + 40, standY + 4]} onTap={tapClimber} />
-          {chest && <SceneSpot {...spot} label={`${chest.count} chests to open`} box={[chestX - 24, chestY - 48, chestX + 26, chestY + 4]} onTap={onChest} />}
+          {chest && <SceneSpot {...spot} label={`${chest.count} chests to open`} box={[chestX - 28, chestY - 52, chestX + 30, chestY + 4]} onTap={onChest} />}
         </>
       }
     >
@@ -25747,7 +25762,7 @@ function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) 
               <LivingWall key={key} def={scene} renders={NO_HOLDS} show={show} />
               <SceneSpot grid={scene.grid} label="Your climber" box={[feetX - 48, feetY - 190, feetX + 50, feetY + 4]} onTap={tapClimber} />
               {chests.best && (
-                <SceneSpot grid={scene.grid} label={`${chests.best.count} chests to open`} box={[chestX - 24, chestY - 48, chestX + 26, chestY + 6]} onTap={() => onGo("profile")} />
+                <SceneSpot grid={scene.grid} label={`${chests.best.count} chests to open`} box={[chestX - 28, chestY - 52, chestX + 30, chestY + 4]} onTap={() => onGo("profile")} />
               )}
             </div>
           )}
@@ -25926,10 +25941,7 @@ function QuestsTab({ data, bw, persist, onChest }) {
   // There's one quest of each kind, and a swap keeps the kind.
   const [picked, setPicked] = useState(null);
   const [doneAtStart] = useState(() => [...all, boss].filter((q) => q?.done).map((q) => q.skill));
-  const gold = CHEST_TIERS.standard.image;
   const waiting = chestsWaiting(data, bw).byTier.standard;
-  const pictures = useSprites([gold]);
-  const prize = useMemo(() => [fitPicture(gold, [28, 22]), fitPicture(gold, [40, 36])], [gold, pictures]);
   if (!week || !boss) return null;
   const { weekKey } = week;
   const swaps = swapsLeft(week);
@@ -25945,8 +25957,8 @@ function QuestsTab({ data, bw, persist, onChest }) {
     boss: note(boss),
     notes: all.map(note),
     picked: current.skill,
-    reward: { count: done.length, goal: all.length, small: prize[0] },
-    chest: waiting > 0 && prize[1] && { picture: prize[1], count: waiting, color: hexColor(CHEST_TIERS.standard.color) },
+    reward: { count: done.length, goal: all.length, small: chestSprite("standard", 26) },
+    chest: waiting > 0 && { picture: chestSprite("standard", 42), count: waiting, color: hexColor(CHEST_TIERS.standard.color) },
   };
   const at = ({ x, y, w, h }) => [x - 2, y - 2, x + w + 2, y + h + 2];
   const spot = { grid: ROOMS.quests.grid };
