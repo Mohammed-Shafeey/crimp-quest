@@ -4239,11 +4239,8 @@ const duneAt = (line, ripples, x, y) => {
   const wave = ripples * Math.sin(near * 38) * Math.min(1, up * 4) * smoothstep(0.03, 0.12, near);
   return { high: 0.04 + high * (0.25 * up + 0.75 * Math.sin((up * Math.PI) / 2)) + wave, slick: false };
 };
-const DUNE_PAINT = {
-  ramp: ["#4a0a26", "#8f1a38", "#c22e48", "#e84656", "#fb6468", "#ff7d7c", "#ff9a94"].map(hexToRgb), // coral
-  second: { ramp: ["#140a30", "#1f1145", "#2b1759", "#392071", "#4a2d89", "#6343a6", "#9a7be0"].map(hexToRgb) },
-  gloss: 0.12,
-};
+const DUNE_RAMP = ["#4c0730", "#8a1457", "#bd2878", "#dd4296", "#f262ae", "#fb7fc0", "#ffa3d3"].map(hexToRgb);
+const DUNE_PAINT = { ramp: DUNE_RAMP, second: { ramp: slickRamp(DUNE_RAMP) }, gloss: 0.12 };
 const DUNE_CELLS = 52;
 const BIG_BOLT_FROM_CM = 40;
 const SLIPFACE = {
@@ -4267,7 +4264,7 @@ const SLIPFACE = {
           { height: (x, y) => seen(x, y).high, slick: (x, y) => seen(x, y).slick, size, bolt: bolt && spun(...bolt, -turn) },
           DUNE_CELLS
         );
-        const hole = [DUNE_PAINT.second.ramp[0], size >= BIG_BOLT_FROM_CM ? STAMPS.bolt : ["#"]];
+        const hole = [DARK_MARK, size >= BIG_BOLT_FROM_CM ? STAMPS.bolt : ["#"]];
         return (mesh = { ...made, dots: made.dots.map(([point]) => [point, ...hole]) });
       },
       get cm() {
