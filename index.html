@@ -4154,6 +4154,175 @@ const collection = (set) => {
     }))
   };
 };
+const DUNES = [
+  {
+    name: "Seif",
+    size: 72,
+    turn: -62,
+    bolt: [0.32, 0.3],
+    crests: [
+      "-0.98,0.02,0.06,0.04,0.05 -0.64,-0.2,0.22,0.16,0.2 -0.3,-0.17,0.32,0.2,0.26 0,0,0.3,0.19,0.22",
+      "0.98,-0.02,0.06,0.04,0.05 0.64,0.2,0.22,0.16,0.2 0.3,0.17,0.32,0.2,0.26 0,0,0.3,0.19,0.22"
+    ]
+  },
+  {
+    name: "Star",
+    size: 62,
+    bolt: [-0.12, 0.1],
+    crests: [
+      "0,0,0.5,0.36,0.44 0.2,0.34,0.4,0.28,0.38 0.24,0.66,0.26,0.2,0.27 0.1,0.96,0.08,0.06,0.1",
+      "0,0,0.5,0.36,0.44 -0.38,0.02,0.4,0.28,0.38 -0.68,-0.13,0.26,0.2,0.27 -0.88,-0.42,0.08,0.06,0.1",
+      "0,0,0.5,0.36,0.44 0.18,-0.34,0.4,0.28,0.38 0.45,-0.52,0.26,0.2,0.27 0.8,-0.55,0.08,0.06,0.1"
+    ]
+  },
+  {
+    name: "Barchanoid",
+    size: 56,
+    turn: -152,
+    ripples: 0.02,
+    bolt: [-0.48, -0.36],
+    crests: [
+      "-0.98,0.34,0.06,0.05,0.07 -0.82,0.02,0.24,0.2,0.24 -0.48,-0.14,0.36,0.32,0.42 -0.18,0,0.32,0.26,0.4 0,0.1,0.28,0.2,0.38 0.18,0,0.32,0.26,0.4 0.48,-0.14,0.36,0.32,0.42 0.82,0.02,0.24,0.2,0.24 0.98,0.34,0.06,0.05,0.07"
+    ]
+  },
+  {
+    name: "Barchan",
+    size: 46,
+    turn: -125,
+    ripples: 0.022,
+    bolt: [0, -0.42],
+    crests: [
+      "-0.84,0.66,0.06,0.06,0.08 -0.74,0.2,0.3,0.22,0.24 -0.42,-0.12,0.46,0.34,0.44 0,-0.22,0.52,0.38,0.56 0.42,-0.12,0.46,0.34,0.44 0.74,0.2,0.3,0.22,0.24 0.84,0.66,0.06,0.06,0.08"
+    ]
+  },
+  {
+    name: "Dome",
+    size: 42,
+    turn: -122,
+    ripples: 0.012,
+    bolt: [0, -0.26],
+    crests: [
+      "-0.92,0.3,0.06,0.06,0.08 -0.8,0.32,0.18,0.18,0.5 -0.5,0.32,0.32,0.32,0.9 0,0.32,0.4,0.38,1.1 0.5,0.32,0.32,0.32,0.9 0.8,0.32,0.18,0.18,0.5 0.92,0.3,0.06,0.06,0.08"
+    ]
+  },
+  {
+    name: "Parabolic",
+    size: 38,
+    turn: -138,
+    bolt: [0, 0.06],
+    crests: [
+      "-0.62,-0.78,0.1,0.08,0.14 -0.58,-0.26,0.3,0.28,0.34 -0.36,0.18,0.42,0.38,0.5 0,0.34,0.46,0.42,0.62 0.36,0.18,0.42,0.38,0.5 0.58,-0.26,0.3,0.28,0.34 0.62,-0.78,0.1,0.08,0.14"
+    ]
+  },
+  {
+    name: "Whaleback",
+    size: 36,
+    turn: -78,
+    bolt: [0, -0.1],
+    crests: [
+      "-0.98,-0.04,0.1,0.06,0.1 -0.5,0.06,0.42,0.28,0.38 0,0.02,0.54,0.34,0.46 0.45,-0.08,0.44,0.28,0.4 0.96,-0.04,0.1,0.06,0.1"
+    ]
+  },
+  {
+    name: "Transverse",
+    size: 32,
+    turn: -168,
+    bolt: [0.02, -0.16],
+    crests: [
+      "-0.94,-0.02,0.08,0.08,0.12 -0.5,0.04,0.28,0.3,0.4 0.1,0.1,0.34,0.36,0.52 0.6,0.06,0.24,0.26,0.36 0.94,-0.04,0.08,0.08,0.12"
+    ]
+  },
+  {
+    name: "Lunette",
+    size: 26,
+    turn: -70,
+    bolt: [0, -0.34],
+    crests: [
+      "-0.9,0.34,0.1,0.08,0.14 -0.5,-0.04,0.34,0.28,0.36 0,-0.18,0.44,0.36,0.44 0.5,-0.04,0.34,0.28,0.36 0.9,0.34,0.1,0.08,0.14"
+    ]
+  },
+  {
+    name: "Comma",
+    size: 22,
+    turn: -104,
+    bolt: [-0.4, -0.24],
+    crests: [
+      "-0.66,0.14,0.3,0.26,0.36 -0.4,-0.02,0.42,0.36,0.52 0.05,-0.1,0.38,0.32,0.44 0.5,0.08,0.24,0.2,0.24 0.86,0.46,0.08,0.06,0.08"
+    ]
+  },
+  {
+    name: "Drift",
+    size: 18,
+    turn: -158,
+    crests: [
+      "-0.92,-0.14,0.08,0.08,0.1 -0.4,-0.1,0.26,0.28,0.4 0.2,0.06,0.32,0.34,0.44 0.9,0.04,0.1,0.08,0.1"
+    ]
+  },
+  {
+    name: "Ripple",
+    size: 13,
+    turn: -58,
+    crests: [
+      "-0.88,0.2,0.1,0.08,0.16 -0.4,-0.02,0.36,0.28,0.42 0.4,-0.02,0.36,0.28,0.42 0.88,0.2,0.1,0.08,0.16"
+    ]
+  },
+  {
+    name: "Grain",
+    size: 9,
+    turn: -130,
+    crests: [
+      "-0.9,0.12,0.08,0.08,0.1 -0.74,0.15,0.24,0.24,0.46 -0.4,0.15,0.4,0.42,0.76 0,0.15,0.46,0.48,0.9 0.4,0.15,0.4,0.42,0.76 0.74,0.15,0.24,0.24,0.46 0.9,0.12,0.08,0.08,0.1"
+    ]
+  }
+];
+const duneAt = (line, ripples, x, y) => {
+  const [near, , , i, t] = nearestOnLine(line, false, x, y);
+  const [a, b] = [line[i], line[i + 1]];
+  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+  const side = Math.max(-1, Math.min(1, (dx * (y - a[1]) - dy * (x - a[0])) / (Math.hypot(dx, dy) * near || 1)));
+  const [high, slip, sand] = [2, 3, 4].map((k) => lerp(a[k], b[k], t));
+  const up = 1 - near / lerp(sand, slip, (side + 1) / 2);
+  if (up <= 0) return { high: 0, slick: side > 0 };
+  if (side > 0) return { high: 0.04 + high * up ** 1.4, slick: true };
+  const wave = ripples * Math.sin(near * 38) * Math.min(1, up * 4) * smoothstep(0.03, 0.12, near);
+  return { high: 0.04 + high * (0.25 * up + 0.75 * Math.sin(up * Math.PI / 2)) + wave, slick: false };
+};
+const DUNE_RAMP = ["#4c0730", "#8a1457", "#bd2878", "#dd4296", "#f262ae", "#fb7fc0", "#ffa3d3"].map(hexToRgb);
+const DUNE_PAINT = { ramp: DUNE_RAMP, second: { ramp: slickRamp(DUNE_RAMP) }, gloss: 0.12 };
+const DUNE_CELLS = 52;
+const BIG_BOLT_FROM_CM = 40;
+const SLIPFACE = {
+  id: "slipface",
+  name: "Slipface",
+  rarity: "epic",
+  holds: DUNES.map(({ name, size, turn = 0, ripples = 0, bolt, crests }, n) => {
+    const id = `slipface_${n + 1}`;
+    const lines = crests.map((crest) => smoothLine(numbers(crest)));
+    const seen = (x, y) => {
+      const at = spun(x, y, turn);
+      return lines.map((line) => duneAt(line, ripples, ...at)).reduce((a, b) => b.high > a.high ? b : a);
+    };
+    let mesh = null;
+    HOLD_MODELS[id] = {
+      ...DUNE_PAINT,
+      long: size,
+      get mesh() {
+        if (mesh) return mesh;
+        const made = gymMesh(
+          { height: (x, y) => seen(x, y).high, slick: (x, y) => seen(x, y).slick, size, bolt: bolt && spun(...bolt, -turn) },
+          DUNE_CELLS
+        );
+        const hole = [DARK_MARK, size >= BIG_BOLT_FROM_CM ? STAMPS.bolt : ["#"]];
+        return mesh = { ...made, dots: made.dots.map(([point]) => [point, ...hole]) };
+      },
+      get cm() {
+        return size * this.mesh.width / Math.max(this.mesh.width, this.mesh.height);
+      }
+    };
+    const px = Math.round(size / CM_PER_SPRITE_PX);
+    return { id, name: `Slipface ${name}`, w: px, h: px };
+  })
+};
 const HOLD_SETS = {
   ocean_slopers: collection({
     id: "ocean_slopers",
@@ -4281,9 +4450,10 @@ const HOLD_SETS = {
       { id: "lynx_20", name: "Lynx #20", w: 34, h: 31 }
     ]
   }),
+  slipface: collection(SLIPFACE),
   blood_orange: BLOOD_ORANGE
 };
-const HOLD_SET_ORDER = ["ocean_slopers", "cherry_breakers", "soft_venom", "honeycomb", "mint_fire", "punch_city", "green_undies", "lynx", "blood_orange"];
+const HOLD_SET_ORDER = ["ocean_slopers", "cherry_breakers", "soft_venom", "honeycomb", "mint_fire", "punch_city", "green_undies", "lynx", "slipface", "blood_orange"];
 const GIFT_SET = "blood_orange";
 const giftPending = (data) => !(data.claimedGifts || []).includes(GIFT_SET);
 const giftedHolds = (data) => giftPending(data) ? [] : HOLD_SETS[GIFT_SET].holds.map((hold) => data.loot.find((i) => i.tier === "shop" && i.itemId === hold.id)).filter(Boolean);
