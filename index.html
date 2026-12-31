@@ -5151,7 +5151,7 @@ const QUEST_POOL = [
   quest("rd_flash", "reading", "FLASH HUNT", 4, "Flash 4 climbs no more than one grade under your best flash.", "Look at it from both sides. Find the crux, the rest and the finish before you touch it."),
   quest("rd_onetry", "reading", "ONE SHOT EACH", 5, "Give 5 new climbs one try each, then walk away.", "One try means you read harder and hold on longer. Come back for them next week."),
   quest("rd_crux", "reading", "CALL THE CRUX", 6, "Before you climb, point at the hardest move. Get it right 6 times.", "Bad holds, long reaches, missing feet: something always gives it away."),
-  quest("rd_beta", "reading", "BETA THIEF", 3, "Watch others on climbs you've tried, and steal 3 pieces of beta that work for you.", "Don't watch their hands. Watch their hips and feet."),
+  quest("rd_less", "reading", "ONE HOLD LESS", 4, "Send 4 climbs, then send each one again without one of its holds.", "Leave out the hold you like best, and read the new way before you pull on. Start with climbs that feel easy."),
   quest("rd_film", "reading", "GAME TAPE", 3, "Film 3 tries at something hard. Find one thing to fix in each, then fix it.", "Look at the second before you fell. The mistake is usually one move earlier than you think."),
   quest("rd_memory", "reading", "EYES CLOSED", 4, "Learn 4 climbs by heart: turn around and talk through every move, then send.", "Can't remember a foot? That's the one you'll miss on the wall."),
   quest("rd_planb", "reading", "PLAN B", 4, "Find two ways through the crux of 4 climbs before you leave the ground.", "If the first way fails, switch at once instead of hanging there thinking."),
@@ -5231,6 +5231,7 @@ const hasNewBest = (d, bw, wk) => SCALE_ORDER.some((k) => {
   });
 });
 const RETIRED_QUESTS = [
+  quest("rd_beta", "reading", "BETA THIEF", 3, "Watch others on climbs you've tried, and steal 3 pieces of beta that work for you.", "Don't watch their hands. Watch their hips and feet."),
   {
     id: "q_onearm",
     text: "Log a one-arm max attempt, either hand",
@@ -5391,11 +5392,20 @@ const drawWeek = (weekKey, avoid = []) => {
   const [bossId, ...questIds] = ["boss", ...WEEKLY_SKILLS].map((skill) => pickQuest(skill, rand, avoid));
   return { weekKey, questIds, bossId };
 };
+const REPLACED_QUESTS = { rd_beta: "rd_less" };
+const withReplacements = (week, data, bw) => ({
+  ...week,
+  questIds: week.questIds.map((id) => REPLACED_QUESTS[id] && !questState(id, week, data, bw).done ? REPLACED_QUESTS[id] : id)
+});
 const withThisWeek = (data, bw) => {
   const weekKey = weekKeyOf(today());
   const weeks = data.quests || [];
   const current = weeks.find((w) => w.weekKey === weekKey);
-  if (current?.bossId) return data;
+  if (current?.bossId) {
+    const week2 = withReplacements(current, data, bw);
+    if (week2.questIds.join() === current.questIds.join()) return data;
+    return { ...data, quests: weeks.map((w) => w === current ? week2 : w) };
+  }
   const last = weeks.filter((w) => w !== current).sort((a, b) => weekOrder(b.weekKey) - weekOrder(a.weekKey))[0];
   const draw = drawWeek(weekKey, last ? [...last.questIds, last.bossId] : []);
   const done = questsOf(current, data, bw).filter((q) => q.done).map((q) => q.id);
@@ -24945,21 +24955,15 @@ const DRILL_PICTURES = {
       )
     ]
   }),
-  binoculars: () => ({
-    view: { turn: 0.55, nod: -0.3, at: [0, 0, 0], wide: 0.94 },
+  // two holds, and one that's off limits
+  holdLess: () => ({
+    view: { turn: 0.4, nod: -0.14, at: [0, 0, 0], wide: 1.06 },
     groups: [
-      ...[-1, 1].flatMap((s) => [
-        { parts: [[bone([s * 0.15, 0, -0.26], [s * 0.15, 0, 0], 0.075, 0.09), "#3a3356"]] },
-        {
-          parts: [
-            [
-              roundPlate([s * 0.17, 0, 0.14], [0, 0, 1], 0.145, 0.13),
-              (x, y, z) => z < 0.262 ? z > 0.2 || z < 0.05 ? SIGN_GOLD : "#4a4270" : Math.hypot(x - s * 0.17, y) > 0.115 ? SIGN_GOLD : Math.hypot(x - s * 0.17 + 0.035, y - 0.04) < 0.03 ? "#e9fbff" : "#3f8fd8"
-            ]
-          ]
-        }
-      ]),
-      { parts: [[brick([0, 0.02, -0.02], [0.08, 0.04, 0.1], 0.02), "#3a3356"]] }
+      { parts: [[brick([0, 0, -0.12], [0.42, 0.44, 0.04], 0.01), GYM_WALL]] },
+      { parts: [[egg([-0.2, -0.27, -0.04], [0.15, 0.09, 0.09]), HOLD_GREEN]] },
+      { parts: [[egg([0.2, 0.28, -0.04], [0.15, 0.09, 0.09]), HOLD_CYAN]] },
+      { parts: [[egg([0, 0, -0.04], [0.23, 0.14, 0.09]), SIGN_GOLD]] },
+      ...[-1, 1].map((s) => ({ parts: [[bone([-0.17, s * 0.17, 0.12], [0.17, -s * 0.17, 0.12], 0.032), HOLD_RED]] }))
     ]
   }),
   palms: ({ skin, sleeve }) => ({
@@ -25300,7 +25304,7 @@ const pictureOfStep = (text, b) => pictureOfWords(STEP_WORDS, text) || pictureOf
 const QUEST_PICTURES = {
   ...{ mv_silent: "quiet", mv_glue: "toes", mv_ways: "pick", mv_repeat: "good", mv_hips: "hips", mv_flag: "flag" },
   ...{ mv_straight: "longArms", mv_hover: "hover", mv_slab: "palms", mv_hook: "hook", mv_down: "upDown" },
-  ...{ rd_exact: "read", rd_flash: "bolt", rd_onetry: "chalk", rd_crux: "crux", rd_beta: "binoculars", rd_film: "camera" },
+  ...{ rd_exact: "read", rd_flash: "bolt", rd_onetry: "chalk", rd_crux: "crux", rd_less: "holdLess", rd_film: "camera" },
   ...{ rd_memory: "memory", rd_planb: "fork", rd_setter: "setter", rd_commit: "project" },
   ...{ pw_dynos: "jump", pw_throws: "stop", pw_dead: "victory", pw_coord: "play", pw_limit: "crimp", pw_rest: "rest" },
   ...{ pw_board: "board", pw_cut: "feetOn", pw_squeeze: "hug", pw_fast: "bolt" },
