@@ -5315,6 +5315,99 @@ const nearestGrade = (grades, v) => grades.reduce((a, b) => (Math.abs(b.v - v) <
 const plainGrade = (v) => clamp(Math.ceil(v - 0.5), 0, HARDEST_GRADE);
 const boulderPoints = (v) => Math.round((v + 1) * 10) * 10;
 
+/* ---- where they're held ---- */
+/* The countries to compete in, each with a city, a gym there and `at`, its latitude and longitude. You climb at your own
+   gym, whatever the country: it decides who else is in the field. `boulder` and `lead` are how good they are at it, from
+   1 to 5: the best teams of the last seasons have a 5, and the rest is an estimate. `likes` is the style many of them
+   are good at. Those without a gym are only on the world tour. */
+const HOSTS = [
+  { code: "SAU", country: "SAUDI ARABIA", city: "JEDDAH", gym: "Jigsaw", at: [21.5, 39.2], zone: "Asia/Riyadh", boulder: 1, lead: 1, colors: ["#1f9a55", "#f2f0e6"], likes: "crimp", line: "A young scene with plenty of granite to learn on.", skins: "2345", covered: 0.6, men: "FAHAD SULTAN TURKI NAWAF BANDAR MAJED YAZEED RAKAN", women: "NOURA LAMA REEM HESSA JOUD GHADA RAGHAD" },
+  { code: "ARE", country: "UNITED ARAB EMIRATES", city: "DUBAI", gym: "Rock Republic", at: [25.2, 55.3], zone: "Asia/Dubai", boulder: 1, lead: 1, colors: ["#e0434a", "#f2f0e6", "#2c9a5c"], likes: "crimp", line: "Limestone wadis in winter, air conditioning in summer.", skins: "12345", covered: 0.3, men: "RASHID HAMDAN SAIF MANSOUR OBAID ZAYED KHALIFA", women: "SHAMMA MAITHA ALIA MARYAM LATIFA SALAMA HIND" },
+  { code: "JOR", country: "JORDAN", city: "AMMAN", gym: "Climbat", at: [31.95, 35.9], zone: "Asia/Amman", boulder: 1, lead: 1, colors: ["#d8444c", "#f2f0e6", "#2f8f5b"], likes: "slab", line: "Brought up on the sandstone of Wadi Rum.", skins: "1234", covered: 0.4, men: "ZAID LAITH OSAMA HAMZA YANAL AWS QAIS", women: "DANA RANIA FARAH TALA SALMA LINA HALA" },
+  { code: "EGY", country: "EGYPT", city: "CAIRO", gym: "Ascent", at: [30.0, 31.2], zone: "Africa/Cairo", boulder: 1, lead: 1, colors: ["#d8444c", "#f2f0e6", "#e3b04b"], likes: "power", line: "Weekends are for the boulders of Dahab.", skins: "2345", covered: 0.4, men: "AHMED KARIM TAREK HOSSAM SEIF MARWAN AMR", women: "MENNA HABIBA YASMIN NADA MARIAM DINA AYA" },
+  { code: "KEN", country: "KENYA", city: "NAIROBI", gym: "Climb BlueSky", at: [-1.3, 36.8], zone: "Africa/Nairobi", boulder: 1, lead: 1, colors: ["#cf3f45", "#3c9a58", "#f2f0e6"], likes: "slab", line: "Long days on the cliffs of Hell's Gate.", skins: "567", men: "KAMAU OTIENO KIPTOO MWANGI BARASA JUMA KIMANI", women: "WANJIRU AKINYI CHEBET NJERI AMINA ZAWADI WAMBUI" },
+  { code: "RSA", country: "SOUTH AFRICA", city: "CAPE TOWN", gym: "Bloc 11", at: [-33.9, 18.4], zone: "Africa/Johannesburg", boulder: 2, lead: 2, colors: ["#2f9a62", "#ffbf34", "#3d6fd0", "#d8444c"], likes: "power", line: "Rocklands is up the road, so steep is normal.", skins: "01234567", men: "THABO SIPHO PIETER JOHAN LWAZI RIAAN KAGISO", women: "NALEDI ZANELE ANIKA THANDI LERATO ELSIE AYANDA" },
+  { code: "TUR", country: "TURKEY", city: "ISTANBUL", gym: "Boulderhane", at: [41.0, 29.0], zone: "Europe/Istanbul", boulder: 2, lead: 2, colors: ["#df3f47", "#f2f0e6"], likes: "sloper", line: "Holidays at the limestone of Geyikbayiri.", skins: "0123", men: "EMRE KAAN BURAK MERT DENIZ ONUR CEM", women: "ZEYNEP DEFNE ECE SELIN IPEK MELIS AZRA" },
+  { code: "GRE", country: "GREECE", city: "ATHENS", gym: "Rockway", at: [38.0, 23.7], zone: "Europe/Athens", boulder: 2, lead: 3, colors: ["#3f86d8", "#f2f0e6"], likes: "sloper", line: "They learned to pinch on the tufas of Kalymnos.", skins: "0123", men: "NIKOS YANNIS KOSTAS STAVROS ARIS PETROS LUKAS", women: "ELENI SOFIA DANAE KATERINA IRIS ANNA THALIA" },
+  { code: "ITA", country: "ITALY", city: "MILAN", gym: "Urban Wall", at: [45.5, 9.2], zone: "Europe/Rome", boulder: 4, lead: 4, colors: ["#2f9a62", "#f2f0e6", "#df4a50"], likes: "crimp", line: "Arco is where they spend every free day.", skins: "0123", men: "MARCO LUCA MATTEO STEFANO ENRICO DAVIDE PIETRO", women: "GIULIA CHIARA LAURA CAMILLA SARA BEATRICE ELISA" },
+  { code: "ESP", country: "SPAIN", city: "BARCELONA", gym: "Sharma Climbing", at: [41.4, 2.2], zone: "Europe/Madrid", boulder: 3, lead: 4, colors: ["#e0434a", "#ffc53d"], likes: "crimp", line: "Siurana's tiny crimps are a day trip.", skins: "0123", men: "PABLO ALBERTO JORDI SERGI ALEX MARTI IKER", women: "LUCIA CARLA NURIA AITANA LAIA MARINA INES" },
+  { code: "FRA", country: "FRANCE", city: "PARIS", gym: "Arkose Nation", at: [48.85, 2.35], zone: "Europe/Paris", boulder: 5, lead: 5, colors: ["#3d6fd0", "#f2f0e6", "#e0434a"], likes: "sloper", line: "Fontainebleau is a train ride away. Nobody fears a sloper.", skins: "01234567", men: "THEO HUGO MATHIS JULES BASTIEN LEO SAMI", women: "CAMILLE MANON CHLOE ZELIE LEA FLORA NAILE" },
+  { code: "GBR", country: "GREAT BRITAIN", city: "SHEFFIELD", gym: "The Climbing Works", at: [53.4, -1.5], zone: "Europe/London", boulder: 5, lead: 4, colors: ["#3d5fc0", "#f2f0e6", "#e0434a"], likes: "slab", line: "Gritstone starts at the edge of town. Feet like glue.", skins: "01234567", men: "OLLIE JACK HAMISH RHYS CALLUM ALFIE TOBY", women: "ERIN HOLLY MOLLY IMOGEN FREYA NIAMH EMILY" },
+  { code: "GER", country: "GERMANY", city: "MUNICH", gym: "Boulderwelt", at: [48.1, 11.6], zone: "Europe/Berlin", boulder: 4, lead: 4, colors: ["#4b4860", "#df4a50", "#ffc53d"], likes: "power", line: "Raised on the finger pockets of the Frankenjura.", skins: "01234", men: "JONAS FELIX MORITZ LENNART TIM PHILIPP EMRE", women: "LEONIE HANNAH JULIA KLARA NELE ROMY LUCIA" },
+  { code: "AUT", country: "AUSTRIA", city: "INNSBRUCK", gym: "Kletterzentrum Innsbruck", at: [47.3, 11.4], zone: "Europe/Vienna", boulder: 4, lead: 5, colors: ["#e0434a", "#f2f0e6"], likes: "dynamic", line: "Half of the world's best come here to train.", skins: "0123", men: "JAKOB STEFAN FLORIAN NICOLAI SIMON ELIAS GEORG", women: "MAGDALENA EVA JOHANNA LAURA SOPHIE THERESA FRANZI" },
+  { code: "SUI", country: "SWITZERLAND", city: "ZURICH", gym: "Minimum", at: [47.4, 8.5], zone: "Europe/Zurich", boulder: 4, lead: 4, colors: ["#e0434a", "#f2f0e6"], likes: "crimp", line: "Magic Wood in summer, Ticino in winter.", skins: "01234", men: "URS RETO NILS SASCHA DIMITRI YANNICK BEAT", women: "ANDREA PETRA SVANA ZELIA MIRIAM ALINE SINA" },
+  { code: "SLO", country: "SLOVENIA", city: "LJUBLJANA", gym: "Plezalni center Ljubljana", at: [46.05, 14.5], zone: "Europe/Ljubljana", boulder: 4, lead: 5, colors: ["#3f86d8", "#f2f0e6", "#e0434a"], likes: "dynamic", line: "Small country, and Janja Garnbret's. Expect company at the top.", skins: "012", men: "LUKA ANZE ZAN JERNEJ DOMEN ROK MATIC", women: "JANA VITA LUCKA MIA KATJA TJASA ZIVA" },
+  { code: "NOR", country: "NORWAY", city: "OSLO", gym: "Klatreverket", at: [59.9, 10.75], zone: "Europe/Oslo", boulder: 3, lead: 3, colors: ["#e0434a", "#f2f0e6", "#3d5fc0"], likes: "power", line: "Long winters, and the big cave of Flatanger to train for.", skins: "0123", men: "MAGNUS SINDRE HENRIK ODIN LEIF EIVIND JONAS", women: "INGRID TIRIL SIGRID ASTRID TUVA HEDDA MARTE" },
+  { code: "CZE", country: "CZECHIA", city: "PRAGUE", at: [50.1, 14.4], zone: "Europe/Prague", boulder: 3, lead: 4, colors: ["#3d6fd0", "#f2f0e6", "#e0434a"], likes: "slab", line: "Adam Ondra's home crowd. They know what good looks like.", skins: "0123", men: "ADAM JAKUB ONDREJ VOJTA MAREK PAVEL STEPAN", women: "ELISKA TEREZA MARKETA IVA NELA JITKA HANA" },
+  { code: "USA", country: "UNITED STATES", city: "SALT LAKE CITY", gym: "The Front", at: [40.8, -111.9], zone: "America/Denver", boulder: 5, lead: 5, colors: ["#3d5fc0", "#f2f0e6", "#e0434a"], likes: "power", line: "The national team trains in this town.", skins: "01234567", men: "COLIN SEAN ROSS NOAH DARIUS ZACH JESSE", women: "BROOKE ANNIE KYRA CLOE JORDAN MADDIE ALYSE" },
+  { code: "CAN", country: "CANADA", city: "VANCOUVER", gym: "The Hive", at: [49.3, -123.1], zone: "America/Vancouver", boulder: 3, lead: 3, colors: ["#e0434a", "#f2f0e6"], likes: "slab", line: "An hour from the granite of Squamish.", skins: "01234567", men: "LIAM ETHAN VICTOR OSCAR GUY LOGAN BEAU", women: "ALANNAH MADISON BECCA PAIGE INDI TEGAN SOFIE" },
+  { code: "MEX", country: "MEXICO", city: "MEXICO CITY", gym: "Adamanta", at: [19.4, -99.1], zone: "America/Mexico_City", boulder: 2, lead: 2, colors: ["#2f9a62", "#f2f0e6", "#df4a50"], likes: "crimp", line: "Used to thin air, and to big limestone walls.", skins: "12345", men: "DIEGO EMILIO MATEO RODRIGO SANTI ANGEL RAMIRO", women: "XIMENA FERNANDA REGINA VALERIA SOFIA PAULA RENATA" },
+  { code: "BRA", country: "BRAZIL", city: "SÃO PAULO", gym: "Casa de Pedra", at: [-23.5, -46.6], zone: "America/Sao_Paulo", boulder: 2, lead: 2, colors: ["#2f9a55", "#ffc53d", "#3d6fd0"], likes: "slab", line: "Grew up on big granite domes, smearing.", skins: "01234567", men: "FELIPE CAIO RAUL THIAGO BRUNO RENAN VITOR", women: "BIANCA ANJA LARISSA THAIS JULIA RAFAELA DUDA" },
+  { code: "CHI", country: "CHILE", city: "SANTIAGO", at: [-33.4, -70.7], zone: "America/Santiago", boulder: 2, lead: 2, colors: ["#3d6fd0", "#f2f0e6", "#e0434a"], likes: "crimp", line: "The season ends here, under the Andes.", skins: "01234", men: "BENJA JOAQUIN MARTIN VICENTE TOMAS NICO GASPAR", women: "ALEJA CATALINA ISIDORA ANTONIA JAVI EMILIA ROCIO" },
+  { code: "AUS", country: "AUSTRALIA", city: "SYDNEY", gym: "9 Degrees", at: [-33.9, 151.2], zone: "Australia/Sydney", boulder: 4, lead: 4, colors: ["#2f9a62", "#ffc53d"], likes: "power", line: "The Blue Mountains are next door, and so is the beach.", skins: "01234567", men: "CAMPBELL DYLAN BEN LACHLAN ANGUS KAI TOM", women: "OCEANIA MAYA ROXY BRONTE MATILDA HOLLY PIPPA" },
+  { code: "JPN", country: "JAPAN", city: "TOKYO", gym: "B-PUMP Ogikubo", at: [35.7, 139.7], zone: "Asia/Tokyo", boulder: 5, lead: 5, colors: ["#f2f0e6", "#e0434a"], likes: "dynamic", line: "The best team in the world, and it shows in every gym.", skins: "012", men: "SORA REN HARUTO YUTO DAIKI TOMOA SHO", women: "MIHO NATSU AKANE HINA YUI MEI KOHARU" },
+  { code: "KOR", country: "SOUTH KOREA", city: "SEOUL", gym: "The Climb", at: [37.55, 127.0], zone: "Asia/Seoul", boulder: 5, lead: 5, colors: ["#f2f0e6", "#df4a50", "#3d5fc0"], likes: "crimp", line: "Asked for the secret, their champion said: strong fingers.", skins: "012", men: "DOHYUN JUNHO MINJAE JONGWON SIWOO TAEYANG HAJUN", women: "JAIN CHAEYOUNG SEOYEON YERIN HAEUN SOOMIN JIWOO" },
+  { code: "CHN", country: "CHINA", city: "SHANGHAI", gym: "Banana Climbing", at: [31.2, 121.5], zone: "Asia/Shanghai", boulder: 4, lead: 4, colors: ["#e0434a", "#ffc53d"], likes: "dynamic", line: "More climbers every month, and all of them keen.", skins: "012", men: "YUFEI PAN HAO JIANGUO LEI BOWEN ZIHAN", women: "YUETONG LINGLING XIN ZHILU MEILIN YITING RUI" },
+  { code: "IND", country: "INDIA", city: "BENGALURU", gym: "Equilibrium", at: [13.0, 77.6], zone: "Asia/Kolkata", boulder: 1, lead: 1, colors: ["#ff8f3c", "#f2f0e6", "#2f9a55"], likes: "crimp", line: "Hampi and its sharp granite are a night train away.", skins: "3456", men: "ARJUN ROHAN VIKRAM ADITYA KABIR DHRUV NIKHIL", women: "PRIYA ANANYA DIYA MEERA KAVYA ISHA SHIVANI" },
+  { code: "SGP", country: "SINGAPORE", city: "SINGAPORE", gym: "Boulder+", at: [1.35, 103.8], zone: "Asia/Singapore", boulder: 2, lead: 2, colors: ["#e0434a", "#f2f0e6"], likes: "dynamic", line: "No mountains, so the gyms had to be good.", skins: "01234", men: "WEI JUNWEI DARREN HARITH MARCUS DANISH ZHIHAO", women: "HUIMIN LITING RACHEL NURUL XINYI VANESSA PRIYA" },
+];
+/* Where the real series has been lately, which is where the international comps are. */
+const WORLD_TOUR = {
+  boulder: { JPN: ["TOKYO"], CHN: ["KEQIAO", 30.1, 120.5], SUI: ["BERN", 46.9, 7.4], ESP: ["MADRID", 40.5, -3.6], CZE: ["PRAGUE"], AUT: ["INNSBRUCK"], USA: ["SALT LAKE CITY"] },
+  lead: { CHN: ["WUJIANG", 31.2, 120.6], CZE: ["PRAGUE"], AUT: ["INNSBRUCK"], FRA: ["CHAMONIX", 45.9, 6.9], SLO: ["KOPER", 45.5, 13.7], CHI: ["SANTIAGO"] },
+};
+const WORLD_STAGE = 3;
+const placesFor = (stage, kind) =>
+  stage < WORLD_STAGE
+    ? HOSTS.filter((h) => h.gym)
+    : HOSTS.flatMap((h) => {
+        const stop = WORLD_TOUR[kind][h.code];
+        return stop ? [{ ...h, city: stop[0], at: stop.length > 1 ? stop.slice(1) : h.at, gym: null }] : [];
+      });
+/* The place of a comp, if it has one: those from before there were any don't. */
+const compKind = (comp) => (comp.circuits ? "lead" : "boulder");
+const hostOf = (comp) => (comp.host ? placesFor(comp.stage, compKind(comp)).find((h) => h.code === comp.host) || HOSTS.find((h) => h.code === comp.host) : null);
+/* How much better the locals are than they'd be elsewhere, in V-grades, and how much more points and coins it's worth, by
+   how good the country is. The world tour has the best from everywhere, so it's the same wherever it stops. */
+const HOST_SHIFT = [-0.35, -0.1, 0.15, 0.45, 0.75];
+const HOST_SHARE = [1, 0.7, 0.5]; // how much of it, by stage: the bigger ones have more locals
+const HOST_PAY = [0, 0.1, 0.2, 0.35, 0.5];
+const HOST_WORDS = ["Friendly", "Solid", "Strong", "Very strong", "World class"];
+const hostPay = (host, stage, kind) => (host && stage < WORLD_STAGE ? HOST_PAY[host[kind] - 1] : 0);
+const STAMP_COINS = 50; // for the first comp in a country
+/* The countries you've competed in: { times, best, key } of each by its code, `key` being the month of the first. */
+const stampsOf = (data) => {
+  const stamps = {};
+  for (const { past } of allComps(data))
+    for (const { host, place, key } of past) {
+      if (!host) continue;
+      const old = stamps[host];
+      stamps[host] = old ? { times: old.times + 1, best: Math.min(old.best, place), key: old.key < key ? old.key : key } : { times: 1, best: place, key };
+    }
+  return stamps;
+};
+/* Where the phone thinks it is: by the name of its time zone, or else by how far around the world that is. */
+const nearestHost = (places) => {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const lon = -new Date(2027, 0, 1).getTimezoneOffset() / 4;
+  return places.find((h) => h.zone === zone) || places.reduce((a, b) => (Math.abs(b.at[1] - lon) < Math.abs(a.at[1] - lon) ? b : a));
+};
+/* The place picked for the next comp. */
+const nextPlace = (comps, kind) => {
+  const places = placesFor(comps.stage, kind);
+  return places.find((h) => h.code === comps.host) || nearestHost(places);
+};
+/* `count` people from a country, or from all over for the world tour: { name, isWoman, from }. */
+const peopleFrom = (host, count, isWorld, random) => {
+  const all = (h) => shuffled([...h.men.split(" ").map((name) => ({ name, from: h })), ...h.women.split(" ").map((name) => ({ name, from: h, isWoman: true }))], random);
+  if (!isWorld) return all(host).slice(0, count);
+  const home = all(host).slice(0, 3);
+  const rest = shuffled(HOSTS.filter((h) => h !== host), random).flatMap((h) => all(h).slice(0, Math.max(1, h.boulder - 2))).sort((a, b) => b.from.boulder + b.from.lead - a.from.boulder - a.from.lead);
+  const people = [];
+  for (const one of [...home, ...rest]) if (people.length < count && !people.some((other) => other.name === one.name)) people.push(one);
+  return shuffled(people, random);
+};
+
 /* ---- the comp of a month ---- */
 const monthKey = (date = today()) => date.slice(0, 7);
 const monthNumber = (key) => Number(key.slice(0, 4)) * 12 + Number(key.slice(5)) - 1;
@@ -5334,7 +5427,22 @@ const shuffled = (list, random) => {
   return out;
 };
 const titleOf = (titles, key, stage) => titles[stage][monthNumber(key) % titles[stage].length];
-const compTitle = ({ key, stage, circuits }) => titleOf(circuits ? LEAD_TITLES : COMP_TITLES, key, stage);
+/* The small ones have a name of their own, and the bigger ones are named after where they are. */
+const compTitle = (comp) => {
+  const { key, stage, circuits } = comp;
+  const titles = circuits ? LEAD_TITLES : COMP_TITLES;
+  const place = hostOf(comp);
+  if (!place) return titleOf(titles, key, stage);
+  if (!stage) return titles[0][(monthNumber(key) + HOSTS.findIndex((h) => h.code === place.code) * 5) % titles[0].length];
+  const lead = circuits ? "LEAD " : "";
+  return stage === WORLD_STAGE ? `WORLD ${lead}TOUR ${place.city}` : stage === 1 ? `${place.city} ${lead}OPEN` : `${place.country} ${lead}CHAMPIONSHIP`;
+};
+const properCase = (text) => text.toLowerCase().replace(/(^|[ -])\S/g, (c) => c.toUpperCase());
+/* For the log: what it was called and where. */
+const compWords = (comp) => {
+  const place = hostOf(comp);
+  return compTitle(comp) + (place && !comp.stage ? ` in ${properCase(place.city)}` : "");
+};
 
 // How far each boulder is from the level, and how many there are of each style.
 const SHEET_STEPS = [2, 2, 1, 1, 1, 0, 0, 0, 0, -1, -1, -1, -1, -2, -2, -2, -2, -3, -3, -3];
@@ -5360,8 +5468,9 @@ const compSheet = (key, stage, level, gym) => {
 const chanceOf = (x) => 1 / (1 + Math.exp(-x));
 const topChance = (ease) => chanceOf(ease * 1.35);
 const flashChance = (ease, knack = 0) => chanceOf(ease * 1.1 - 0.5 + knack);
-/* Everyone but you: { id, name, look, strength, likes, flash }. */
-const compField = (key, stage, level) => {
+/* Everyone but you: { id, name, look, strength, likes, flash }. With a `host`, all but the six who travel with you are
+   from there, or from everywhere on the world tour, where it's in `from`. */
+const compField = (key, stage, level, host, kind = "boulder") => {
   const { field, behind, ahead } = COMP_STAGES[stage];
   const random = compRandom(key, stage, "field");
   const taken = (list, from) => list[Math.floor(from * list.length)];
@@ -5374,6 +5483,28 @@ const compField = (key, stage, level) => {
     look: { ...DEFAULT_LOOK, ...r.look, skin: SKINS[r.look.skin], hairColor: HAIR_COLORS[r.look.hairColor ?? 0], topColor: CLOTH_COLORS[r.look.topColor], coverColor: CLOTH_COLORS[r.look.coverColor ?? 5] },
   }));
   const count = field - 1 - rivals.length;
+  if (host) {
+    const isWorld = stage === WORLD_STAGE;
+    const place = HOSTS.find((h) => h.code === host);
+    const shift = isWorld ? 0 : HOST_SHIFT[place[kind] - 1] * HOST_SHARE[stage];
+    const pick = compRandom(key, stage, host);
+    const locals = peopleFrom(place, count, isWorld, pick).map(({ name, isWoman, from }, n) => {
+      const [good, bad] = shuffled(Object.keys(COMP_STYLES), pick);
+      const best = pick() < 0.55 ? from.likes : good;
+      const hair = isWoman ? (pick() < (from.covered || 0) ? "hijab" : taken(["long", "bun", "long", "curly", "beanie"], pick())) : taken(["short", "short", "curly", "buzz", "beanie", "bun"], pick());
+      return {
+        ...{ id: name, name, flash: pick() * 1.6 - 0.8, likes: { [best]: 0.3 + pick() * 0.5, [bad === best ? good : bad]: -0.3 - pick() * 0.5 } },
+        ...(isWorld && { from: from.code }),
+        strength: level - behind + (ahead + behind) * ((n + 0.5 + pick() * 0.5) / count) * 0.95 + shift,
+        look: {
+          ...{ ...DEFAULT_LOOK, hair, skin: SKINS[taken(from.skins, pick())], hairColor: taken(HAIR_COLORS.slice(0, from.skins.startsWith("0") && from.skins.length > 3 ? 6 : 2), pick()) },
+          ...{ coverColor: taken(CLOTH_COLORS, pick()), topColor: isWorld ? from.colors[0] : taken(CLOTH_COLORS, pick()) },
+          beard: !isWoman && hair !== "bun" && pick() > 0.6 ? "beard" : "none",
+        },
+      };
+    });
+    return [...rivals, ...locals];
+  }
   const guests = names.slice(0, count).map((name, n) => {
     const [good, bad] = shuffled(Object.keys(COMP_STYLES), random);
     const hair = taken(LOOK_CHOICES.hair, random());
@@ -5412,8 +5543,8 @@ const compScore = (sheet, tops) => {
 const yourTops = (comp) => Object.entries(comp.tops).map(([n, top]) => ({ n: Number(n), ...top }));
 /* Everyone at a moment of the qualifiers, best first. Equal scores go to more flashes, then to you. */
 const standings = (comp, minute = COMP_MINUTES) => {
-  const { key, stage, level, sheet } = comp;
-  const others = compField(key, stage, level).map((bot) => {
+  const { key, stage, level, sheet, host } = comp;
+  const others = compField(key, stage, level, host).map((bot) => {
     const tops = botTops(key, stage, sheet, bot);
     const done = tops.filter((t) => t.at <= minute);
     return { ...bot, ...compScore(sheet, done), last: done.at(-1) };
@@ -5519,10 +5650,10 @@ const leadCircuits = (key, level) => {
   const order = [...kinds.filter((_, n) => n !== last), kinds[last]];
   return order.map((kind) => ({ kind, moves: clamp(Math.round(level * LEAD_KINDS[kind].usual * LEAD_ROOM), 6, 110) }));
 };
-const leadField = (key, stage, level) => {
+const leadField = (key, stage, level, host) => {
   const { ahead, behind } = COMP_STAGES[stage];
   const [under, over] = LEAD_SPREAD[stage];
-  return compField(`${key}-lead`, stage, 0).map((c) => {
+  return compField(`${key}-lead`, stage, 0, host, "lead").map((c) => {
     const share = c.isRival ? 1 + c.lead.off * 0.7 : (c.strength + behind) / (ahead + behind);
     const likes = c.isRival ? c.lead.likes : Object.fromEntries(Object.values(c.likes).map((v, i) => [["easy", "hard"][(i + c.name.length) % 2], v]));
     return { ...c, likes, strength: level * (1 - under + (under + over) * share) };
@@ -5541,10 +5672,10 @@ const botLead = (key, stage, circuit, n, bot) => {
 const leadScore = (circuits, runs) => runs.reduce((sum, run, n) => sum + Math.min(1000, Math.round((1000 * leadReach(run)) / circuits[n].moves)), 0);
 /* Everyone after as many circuits of the qualifiers as you've done. */
 const leadQualifiers = (comp) => {
-  const { key, stage, level, circuits } = comp;
+  const { key, stage, level, circuits, host } = comp;
   const yours = comp.runs.slice(0, 2).filter((run) => run.endedAt);
   const of = (c, runs) => ({ ...c, runs, score: leadScore(circuits, runs) });
-  const others = leadField(key, stage, level).map((bot) => of(bot, yours.map((_, n) => botLead(key, stage, circuits[n], n, bot))));
+  const others = leadField(key, stage, level, host).map((bot) => of(bot, yours.map((_, n) => botLead(key, stage, circuits[n], n, bot))));
   return [of({ id: "you", isYou: true }, yours), ...others].sort((a, b) => b.score - a.score || (b.isYou ? 1 : 0) - (a.isYou ? 1 : 0));
 };
 /* And by the final: whoever gets the furthest, and if that's the same, whoever did better in the qualifiers. The last of
@@ -5583,7 +5714,7 @@ const compNews = (data) => {
   return all.some(({ past, seen }) => seen !== key && !past.some((r) => r.key === key)) ? "NEW" : null;
 };
 const newComp = (comps, gym, key = monthKey()) => ({
-  ...{ key, stage: comps.stage, level: comps.level, gym: { id: gym.id, name: gym.name }, sheet: compSheet(key, comps.stage, comps.level, gym) },
+  ...{ key, stage: comps.stage, level: comps.level, host: nextPlace(comps, "boulder").code, gym: { id: gym.id, name: gym.name }, sheet: compSheet(key, comps.stage, comps.level, gym) },
   ...{ startedAt: Date.now(), tops: {} },
 });
 /* A save with a part of a comp in the log, if anything was climbed in it. */
@@ -5605,7 +5736,7 @@ const withQualifiersDone = (data, endedAt = Date.now()) => {
   const isIn = rank <= COMP_STAGES[stage].finalists;
   const climbs = yourTops(comp).map(({ n, r, t }) => ({ g: plainGrade(sheet[n].v), r, t })).sort((a, b) => a.t - b.t);
   const logged = withCompLogged(data, comp, {
-    ...{ name: "COMP", startedAt, climbs, most: COMP_MINUTES, note: `${ordinal(rank)} of ${all.length} ${isIn ? "in the qualifiers of" : "at"} ${compTitle(comp)}` },
+    ...{ name: "COMP", startedAt, climbs, most: COMP_MINUTES, note: `${ordinal(rank)} of ${all.length} ${isIn ? "in the qualifiers of" : "at"} ${compWords(comp)}` },
     endedAt: Math.max(climbs.at(-1)?.t || 0, Math.min(endedAt, startedAt + COMP_MINUTES * 60000)),
   });
   const next = { ...logged, comps: { ...comps, now: { ...comp, final: { isIn, boulders: finalBoulders(comp), runs: [] } } } };
@@ -5616,13 +5747,15 @@ const withQualifiersDone = (data, endedAt = Date.now()) => {
 const withResult = (data, kind, comp, { place, of, score, form, easier }) => {
   const comps = compsOf(data, kind);
   const { stage } = comp;
-  const won = placePoints(place);
+  const pay = 1 + hostPay(hostOf(comp), stage, kind);
+  const won = Math.round(placePoints(place) * pay);
+  const stamp = comp.host && !stampsOf(data)[comp.host] ? STAMP_COINS : 0; // the first time there
   const points = comps.points + won;
   const { need } = COMP_STAGES[stage];
   const isUp = !!need && points >= need;
   // The next stage is built around how you climb now. Otherwise the field stays as it is, for you to outgrow.
   const level = isUp ? Math.max(comps.level, form) : (place > of * 0.7 && easier) || comps.level;
-  const result = { ...comp, place, of, score, points: won, form, isUp, coins: compCoins(stage, place) };
+  const result = { ...comp, place, of, score, points: won, form, isUp, stamp, coins: Math.round(compCoins(stage, place) * pay) + stamp };
   return {
     ...data,
     coins: (data.coins ?? 50) + result.coins,
@@ -5645,12 +5778,15 @@ const withCompDone = (data) => {
     const { top } = runResult(run);
     return { g: plainGrade(run.v), r: top === 1 ? "flash" : top ? "send" : "fall", t: run.endedAt };
   });
-  const logged = withCompLogged(data, comp, { name: "FINAL", startedAt: tried[0]?.startedAt, endedAt: tried.at(-1)?.endedAt, most: 90, climbs, note: `${ordinal(place)} of ${all.length} at ${compTitle(comp)}` });
+  const logged = withCompLogged(data, comp, { name: "FINAL", startedAt: tried[0]?.startedAt, endedAt: tried.at(-1)?.endedAt, most: 90, climbs, note: `${ordinal(place)} of ${all.length} at ${compWords(comp)}` });
   return withResult(logged, "boulder", ended, { place, of: all.length, score, form, easier: form < level - 0.7 && Math.max(0, level - 0.35) });
 };
 
 /* ---- the same for lead ---- */
-const newLead = ({ stage, level }, key = monthKey()) => ({ key, stage, level, circuits: leadCircuits(key, level), runs: [] });
+const newLead = (leads, key = monthKey()) => {
+  const { stage, level } = leads;
+  return { key, stage, level, host: nextPlace(leads, "lead").code, circuits: leadCircuits(key, level), runs: [] };
+};
 const withLeadLogged = (data, comp, name, runs, circuits, note) =>
   withCompLogged(data, comp, {
     ...{ name, note, most: 90, startedAt: runs[0]?.startedAt, endedAt: runs.at(-1)?.endedAt },
@@ -5663,7 +5799,7 @@ const withLeadQualified = (data) => {
   const all = leadQualifiers(comp);
   const rank = all.findIndex((c) => c.isYou) + 1;
   const isIn = rank <= COMP_STAGES[comp.stage].finalists;
-  const logged = withLeadLogged(data, comp, "LEAD COMP", comp.runs, comp.circuits, `${ordinal(rank)} of ${all.length} ${isIn ? "in the qualifiers of" : "at"} ${compTitle(comp)}`);
+  const logged = withLeadLogged(data, comp, "LEAD COMP", comp.runs, comp.circuits, `${ordinal(rank)} of ${all.length} ${isIn ? "in the qualifiers of" : "at"} ${compWords(comp)}`);
   const next = { ...logged, leads: { ...leads, now: { ...comp, final: { isIn, watched: 0 } } } };
   return isIn ? next : withLeadDone(next);
 };
@@ -5676,7 +5812,7 @@ const withLeadDone = (data) => {
   const all = leadRanking({ ...ended, place: 1 });
   const place = all.findIndex((c) => c.isYou) + 1;
   const form = Math.min(LEAD_LEVELS.at(-1), leadForm(circuits, runs.slice(0, 2)));
-  const logged = withLeadLogged(data, comp, "LEAD FINAL", ended.runs.slice(2), circuits.slice(2), `${ordinal(place)} of ${all.length} at ${compTitle(comp)}`);
+  const logged = withLeadLogged(data, comp, "LEAD FINAL", ended.runs.slice(2), circuits.slice(2), `${ordinal(place)} of ${all.length} at ${compWords(comp)}`);
   return withResult(logged, "lead", ended, { place, of: all.length, score: leadScore(circuits, runs.slice(0, 2)), form, easier: form < level * 0.8 && Math.max(LEAD_LEVELS[0], level * 0.92) });
 };
 const ordinal = (n) => `${n}${n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th"}`;
@@ -20141,6 +20277,14 @@ const createCompHall = (isLead) => (kit) => {
   const onStep = PODIUM.steps.map(([a, b, h]) => [(a + b) / 2, h, (PODIUM.z0 + PODIUM.z1) / 2 + 0.08]);
   const [homeX, homeY] = project(COMPS_PLACE);
   const CONFETTI = [C.magenta, C.cyan, C.gold, C.green, "#ffffff"].map(hexColor);
+  // two strings of pennants, from the truss down to the corners of the wall
+  const strings = [-1, 1].map((side) => {
+    const [a, b] = [[side * 0.78, 2.66, 0.05], [side * 2.05, 2.5, 0.05]].map((at) => project(at));
+    return Array.from({ length: 9 }, (_, n) => {
+      const u = (n + 0.5) / 9;
+      return [lerp(a[0], b[0], u), lerp(a[1], b[1], u) + 9 * 4 * u * (1 - u), n];
+    });
+  });
   let shown = false;
   const words = (f, text, [cx, cy], color, widest = 82) => {
     const t = textPixels(text, widest);
@@ -20167,6 +20311,19 @@ const createCompHall = (isLead) => (kit) => {
       const k = 0.1 * clamp(1.1 - Math.abs(y - 0.3) / 1.6) * (0.5 + 0.5 * nz);
       return tone.map((v) => v * k);
     });
+    if (show.flags) {
+      const colors = show.flags.map(hexColor);
+      for (const line of strings)
+        for (const [x, y, n] of line) {
+          const color = colors[n % colors.length];
+          const sway = wind ? Math.sin(t * 1.7 + n * 0.9) * 0.9 : 0;
+          for (let dx = -5; dx <= 5; dx++) f.pixel(Math.round(x + dx), Math.round(y), P.steel);
+          for (let dy = 1; dy < 10; dy++) {
+            const half = 3.6 * (1 - dy / 10);
+            for (let dx = Math.ceil(-half); dx <= half; dx++) f.pixel(Math.round(x + dx + (sway * dy) / 9), Math.round(y) + dy, mix3(color, P.black, (show.isFinal ? 0.3 : 0.08) + 0.03 * dy + (dx > 0 ? 0.1 : 0)));
+          }
+        }
+    }
     const { y0, y1, z } = SCOREBOARD;
     const mid = (y) => project([0, y, z + 0.01]).map(Math.round);
     words(f, show.board[0], mid(lerp(y0, y1, 0.73)), mix3(tone, [1, 1, 1], 0.25), 0);
@@ -27243,6 +27400,428 @@ const TextLink = ({ color = C.boneDim, onClick, children }) => (
   </button>
 );
 
+/* ---- the globe ---- */
+/* The world in squares of one degree, from the north pole and the date line on: a letter for what's there, and how many of
+   them in base 36 if it's more than one. A is the sea, B land, C ice, and from D on the countries of HOSTS. */
+const LAND_RUNS =
+  "A1rzC8A8jWkAfC2ACmA84WnAWA4C14ACA2C5A1xBA5qW7A9WbA2C1eA1rBAB2A9B2AvB5A4nWnA8C1aAuT2ATAT3AT6A1vB7A43W4A4W5A2W3A2W4A2WbA4C1fAwT3AT4AT2A26B5A3uWA3W3A4WA9W3A2WA2W2A2W2AW3A8CA3C19AzT4A3TATA27B3A3pW2AWA7WA4W2A2W3A2W5AWAWAW7AaC1bA2fB4AxBbA3nWaA6W6A2W5AW6AmC13A25B5ArBoAnB5AB2ABA2jWA7W2AeWA9WAvC11A23B3AsBoABA3fW9A8W2A3W4A2W5A3W2A2W7AlCvAC3A23B3AiB2A4BqA3B3AB5A4B3ABAcB3A2kW6AW9AW3A3W6AWA4W4AW4A3W3AkCuAC2A23B2AeB4A2BABA3B1cAcB5AyB2A1iW3A3W2AWbA5WA3W2A3WgAWAhCACqAC3A24B3AcB4AB2A2B6AB19A3BA2B4ABbA1dV8A2VA11W9A7W4A3WlAeC2ACmACA3CA1aT2AT5A10B6AB9AB24A11VmW2A6WAW5AWAW2A4WeA5WAWAW3A6W2A4WAW9AeC2ACrA15TAT7B3TB2AsB4A4B5AB2mA3B7A2B2AcVpWrAWA4W4A7WA2W3AW2A2W4A8W7AeCpA17TATBTBiA6B2A7BAB4AB8AB8AB2zAbVnWwAWcAW7AW6A4W2A3W8AaClA1dBpA3BA3BoA2B37A6VA4VjW1iA2W2A9WcA8CjA1cT2BiA2B6A3BqA2B31A3B4A4VrW1gAWAWAbW7A2W2AaCdAgBAB8AqT3B7A3BaA5B3wA6B2AbVkW1hA2W4A4W2A3W8AeCbAiB8ApT3B7A3BbA2B3wAbV2A9VkW1eA5W2AdW2AW3AeCaAlB2AqT2ATB8A2B4dAgVoW1cA9W2A4WA8W2A2WAeC8A1cT6B6A3B3yA2BcABAfVpW1bAgW6AnC7A1bT8B4A5B3rA3B2A2B9AmVdAV3A2V5W1aAhW8AoC2A16OA6T8B5A4B4ABAB3iA7B6AB2ArV8AeV2W2VW14AhW8A5WA1xT5ATB6A7B2AB3dABAB3A5B3A14V3AVAfV3W15AfWaAW4A1mO2A9T3A2B6A5BAB39AiB3A15VAV3AgV3W14AgWfA1jO5AeB5ABA3BAB38AhB6A11V2AoVAVW17AbWfA1lO2AbB3A2B4A4B39AiB7A1rVAV2W18A9WhA1jO3AaB4ABA7B37AkB6AxVAyW1cA2WmA1eO3AO3AaPA3PA2B3AB39AjB5A1uWA2W1cA3WnA1aB4A3O3A7PAP5B31%BhAfB4A1wWA3W1aA3WnA1aB4A2O6A3B2P8B2y%5BfABAdB2A22W1zAWA1fO5A3B2P9B2x%7BeABAdB2A22WA2W1tA3WA1fOA6NB3P7U3B2v%8BdA2B2A2hW2AW1lA3W2A4W2AWA1gNAN6P7U6B2p%dBbA2B2A2kWVuWoAW4A6W5A1cNdP5Q4B1x%2Bs%fB9A2BA2lVAV10WlA9WAWA1fN9R3Q7B1x%4Bt%gB4A3BA2lV13WfV2W3AWA2WA1mN8R4L4QSBfAB4A2BbA4Bu%8Bq%hB4A5BA2kV15WcV4W6A1oN8L6ABgA3B2A3BaA5Bt%9Bp%hB4A2rV16W6V8A2W2A1rN8L5A3BeA9B9A3Bu%eBh%kB5A6#A2lV16W3V9A1qM3A3N9A3L4A3BcAbB8A3Bu%fBg%jB4A6#4A2jV15W3V9A1qMaBNA6NAL3A4BaAeB6A5Br%mB8%kBAb#A2lV1hA1qB3M8AbL3A3B5KBKJA4J4A5JB7A5Bp%1dB2A2yV1eA1tB2M8A7L2A5L3AB2K3A5JfB6A3Bm%B%18A%3B4Ab#2A2mV1eA1tB2M7A2MA5L2A6LA3K3A4JhB5A4Bl%19A2%2A2B3Ac#2A2nV1cA1aBAjB2M7AgLA4K3A2JiB5A5Bl%17A7B3Ac#2A2oV1aA1vB2M6AeL2A7KA4JiB4A5Bl%18A%2A5$2Aa#2A2pV1aA1yMA6BaAiJ2AJ2A2JB13%19A6$2A7#5A2qV19A1yBA4BcApB15%17A6$3A5#6A2rV18A1yBhAqB12&5%15A6$A4#3A#2A2xV13A1zBjAoB13&5%16A5$A3#4A31X2VyA20BoA5B3AcB2F2B10&3%17Aa#A33X2AX2V4X2VpA1zBqA4B5G2A7BF2D4By&4%16A9#A35XA2X8VoA1zBtAB5GaF3D5Bv&6%15A3gX2AX8VX2V6A4VA7V2A1zBzG7AG2FD8B4A3Bm&7B3%13A3gXAXcV3AeV2A1yB10GaDdA3Bl&9B4%8&3%qA3fX3AXcV2AeV3A1vB12G9A2DdA4Bh&dB5&B3&5B2%mA3iX2A2XaV2AfV2A1uB13G9A2DeA7Bd&hB2&6B4%lA3kXA2XcAgVA1tB14GaA2DdA9B7AB4&iB&5B3%mA3kXA3XaA2bB14GaA2DeA4EBAaB4&hB4&2B4%kA3BA3kXA2X9A2aB15GbA3DdE3B4A9&lB2&2B6%iA3BA3pX8AeBAB4A1qB15GbA3DgB5Aa&jBa%3B5%7A6BA3qX7A9XA9B2A1oB1iA2DgB4Ab&2A&eA5B8%2B6A2%A3zX9A7X3AaB2A1nB1hA3DfB4Ae&eA6BeA3%A2lVA1eX9A5X4AeB3A1iB1hA4DcB5Af&cA9BcA3%2A41X9A2XAX3AeB6A1gB1iA3D8B8Ag&bAaBcA3%A45XaB3A20B1jA3DBD4B7Ai&aAcBcAdB2A3vX8B3A20B1jA4BaAk&9AcB2A2BaAcB2A41XB8A1vB1lA3B9Am&6AiBbAbBA43B9A1uB1mA2B6Ap&6AiBbAbB2A45B5A1vB1nAB4As&5AiB2AB8AbBAB2A45B3A1vB1oAaBAl&5AjBA2B7AfBA45B2AbBA2BA1iB1mA7BAp&4AjBA3B6AdBAB2A44B3A7B4AB5A2BA1cB1nAB6Ap&4AiBA5B3AcBA4cB2A2BA3B4ABaA1bB1tAp&3ABAhBA6BAcBA6BA46B4A2BiA1bB1rAr&A2BAhB2AnB3A49BA2BjA1bB1qAuB2AhBAoB3A4cBjA1bBeAB19AvB2AiB2AeB2A6B2A4dBnNA17BaA5B18A1aBA4B3AcB4A4kBgYB6N2A18BAdBA2BpH2BcA1cB2A3B2AbB5A4kBdY4B6N2YA1pBoH5BH2B5A1eB2A2B2AaB4A4lBeY4B6NY2A1pBpH6B5A1gB2A2B2A7B7AaBA48B9Y3B3Y5BY8A1oBpH6B3A1jB3ABA5B9AaBA47BaYjA1oBpH7B2A1kB4A6B9A3B3A4BA47BaYmA1lBpH7BA1mB3ABA4B9A9BA2BABA42BcYgAY3AY3A1iBqH6BA1nB3A6B7A2B3A5BA4B2A41BbYkAY4A1jBrH4A1oB6A3B7A2B3AeB5A3uBbYvA1eBrH2A1qB4A9BA3BABA4BA3BA2BbA3rB9YyA1eBrA1sB3AuB9A3qB8Y12A1bBrA1tB2AdBAeBA3B8A2BAB2A3kB7Y12A1bBrA1vB3ApBA4B9A7BA3gB6Y13A1cBqA1wB6AiBA6B9A3qB6Y12A1cBqA24B6AB2A2BAdB3A3B2A3qB6Y10A1dBrA27BA4BAmB2ABA3nB7Y3B3YtA1eBqA32BA3oBcYsA1fBqA2i!A!A9!AaBA3lBdYqA1fBsA8BA29!6A5!A18BA2oBeYnA1gBsA7B2A28!6A6!2A3wBgYlA1fBtA7B2A24!2A2!6A6!3A3wBfYlA1fBtA5B4A22!cA5!4A3yBfYjA1fBsA4B6A21!fA!A!4AmBAbBAuBA26BdYjA1fBqA6B5A21!iA!5A40ZBbYiA1gBpA7B5A21!oA40ZBbYiA1hBmA9B5A20!rA3yZBbYiA1hBmA9B5A8BA1o!vAfBA3hZ2BaYhA1jBlA8B5A1v!yAgBA3gZ2BcYeA1kBfI2B5A7B5A1u!10A3wZ3BbYbA1nBdI5B3A9B4A1u!11A3uZ3BeY7A1qBcI5B3A9B3A1u!13A3tZ2BeY6A1sB5IB2IB2I6BAcBA1w!13A3sZ2BfY5A1sB5IBI9B2A28!14A3sZ2BeY7A1rB5IdA29!14A3rZBeY7A1tB4IcA2b!13A3rZBdY7A1vIaB2I2A2c!12A3rZ2BeY6A1vIeA2c!12A3rZBgY3A1yIcA2e!11A3sZBhYA1yIbA2f!aA8!iA3sZ2BbAB4YA1zI9A2h!8Ab!2A!dA3tZ2BcAB3A21IA2o!3Ag!A!eA3sZ3BdA5f!cAnBA35Z2BeA5h!aAoBA33Z3BeA5h!aApBA32Z3BdA5l!A!2AsB3A31ZBaA6kB3A31Z2BaA6lB2A31Z2B7A5u!3AoB2ABA33ZB8A5t!3AnB3A35ZB7A5v!AnB3A36Z2B6A6hB3A36Z3B5A6iB4A36Z3B5A6jB2A38Z2B6A9qZAZB6A9sZB6A3tBA5zZ2B4A9vZ2B3A9B2A9kZ5A9vZAZA2BA9wZAZB3AtBA2heCA9tCA2CA9wC2A4iCA5dC2A36C7A17C7A4C4AaC2A3C8AoCA3kC3A34CA2CcAmC1pA45C2ACA2wCtA9C20A3sC3AC6A2oC2A5CtA7C2cA3lC2AC6A1xC3A2C7A2CA7C14A4C2gACA3gC5AC5A1eC3AC7AC1wA3C2sA2iC3AnC4A2C6A1dC27A2C2sA1sCAqCfA4C2ACA2CACcA19C53A1pCA3CA8C6AC2AaC13A17C51ACA1iC25A17CAC51A1fC25A15C5cA13C7A3C22A14C5iA2C3AzC20A2C5A9CAhC6A8C5nAuC4A8C23A4C2AkC7AdC5aA1eC22AaC6A6C7AeC5eA10C2A6C2iAnC5nA1aC2iA7C65AqC7ACAC96AgC9A1nk";
+const LAND_CODES = "SAU ARE JOR EGY KEN RSA TUR GRE ITA ESP FRA GBR GER AUT SUI SLO NOR CZE USA CAN MEX BRA CHI AUS JPN KOR CHN IND SGP".split(" ");
+const LAND_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ!#$%&(";
+/* What's in each square, and its color. */
+let worldMap = null;
+const readWorld = () => {
+  if (worldMap) return worldMap;
+  const ids = new Uint8Array(360 * 180);
+  let at = 0;
+  for (const [, letter, many] of LAND_RUNS.matchAll(/([A-Z!#$%&(])([a-z0-9]*)/g)) {
+    const end = at + (many ? parseInt(many, 36) : 1);
+    ids.fill(LAND_LETTERS.indexOf(letter), at, end);
+    at = end;
+  }
+  const T = hexColors({ sea: "#22408c", deep: "#182b68", shore: "#3f7fc0", grass: "#5f9a5a", wood: "#3f7a55", sand: "#d9b477", dry: "#a9a262", ice: "#e8f0f6", tundra: "#9db3a4" });
+  const colors = new Float32Array(360 * 180 * 3);
+  const isLand = (i, j) => ids[clamp(j, 0, 179) * 360 + ((i + 360) % 360)] > 0;
+  for (let j = 0; j < 180; j++)
+    for (let i = 0; i < 360; i++) {
+      const [lat, lon] = [89.5 - j, i - 179.5];
+      const n = noise(i * 0.16, j * 0.16) * 0.65 + noise(i * 0.5 + 40, j * 0.5) * 0.35;
+      const id = ids[j * 360 + i];
+      let c;
+      if (!id) {
+        let near = 0;
+        for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) near += isLand(i + a, j + b);
+        c = mix3(mix3(T.deep, T.sea, n), T.shore, Math.min(0.75, near / 11));
+      } else if (id === 2) c = mix3(T.ice, T.shore, n * 0.15);
+      else {
+        // deserts: around 24 degrees in Africa and Arabia, and over to the middle of Asia, in Australia and the west of the Americas
+        const spot = (y, x, high, wide) => clamp(1.5 - Math.hypot((lat - y) / high, (lon - x) / wide));
+        const sand = Math.max(spot(23, 12, 9, 28), spot(25, 48, 11, 14), spot(40, 75, 8, 28), spot(-25, 133, 8, 14), spot(33, -112, 8, 9) * 0.8, spot(-23, 18, 7, 6), spot(-24, -69, 9, 3));
+        c = mix3(mix3(T.wood, T.grass, n), T.dry, clamp((n - 0.5) * 1.6) * 0.6);
+        c = mix3(c, mix3(T.sand, T.dry, n * 0.5), sand);
+        c = mix3(c, T.tundra, clamp((Math.abs(lat) - 55) / 14) * 0.8);
+        c = mix3(c, T.ice, clamp((Math.abs(lat) - 66 + n * 6) / 8));
+      }
+      colors.set(c, (j * 360 + i) * 3);
+    }
+  worldMap = { ids, colors };
+  return worldMap;
+};
+const RAD = Math.PI / 180;
+const onSphere = ([lat, lon]) => [Math.cos(lat * RAD) * Math.sin(lon * RAD), Math.sin(lat * RAD), Math.cos(lat * RAD) * Math.cos(lon * RAD)];
+const offSphere = ([x, y, z]) => [Math.asin(clamp(y / Math.hypot(x, y, z), -1, 1)) / RAD, Math.atan2(x, z) / RAD];
+/* Where a spot is on a globe turned to `view`: across, up, and toward you, with the globe 1 big. */
+const turnTo = ([lat, lon], [x, y, z]) => {
+  const [c, s] = [Math.cos(lon * RAD), Math.sin(lon * RAD)];
+  const [across, far] = [x * c - z * s, x * s + z * c];
+  return [across, y * Math.cos(lat * RAD) - far * Math.sin(lat * RAD), y * Math.sin(lat * RAD) + far * Math.cos(lat * RAD)];
+};
+/* Along the shortest way from one spot to another. */
+const flyBetween = (from, to, t) => {
+  const [a, b] = [onSphere(from), onSphere(to)];
+  const angle = Math.acos(clamp(a[0] * b[0] + a[1] * b[1] + a[2] * b[2], -1, 1));
+  if (angle < 0.001) return a;
+  const [p, q] = [Math.sin((1 - t) * angle) / Math.sin(angle), Math.sin(t * angle) / Math.sin(angle)];
+  return a.map((v, i) => v * p + b[i] * q);
+};
+/* The globe into the pixels of an image, `r` big around [cx, cy]. `lit` is a color for each country by its code. */
+const paintGlobe = ({ data, width, height }, { view, center: [cx, cy], r, lit = {}, t = 0, space }) => {
+  const { ids, colors } = readWorld();
+  const tones = LAND_CODES.map((code) => lit[code]);
+  const [cosLat, sinLat] = [Math.cos(view[0] * RAD), Math.sin(view[0] * RAD)];
+  const AIR = [0.42, 0.68, 1];
+  for (let py = 0; py < height; py++)
+    for (let px = 0; px < width; px++) {
+      const at = (py * width + px) * 4;
+      const [x, y] = [(px + 0.5 - cx) / r, (cy - py - 0.5) / r];
+      const d = x * x + y * y;
+      let [red, green, blue, alpha] = [0, 0, 0, 0];
+      if (d < 1) {
+        const z = Math.sqrt(1 - d);
+        const lat = Math.asin(clamp(y * cosLat + z * sinLat, -1, 1)) / RAD;
+        const lon = view[1] + Math.atan2(x, z * cosLat - y * sinLat) / RAD;
+        const i = (((Math.floor(lon + 180) % 360) + 360) % 360);
+        const cell = clamp(Math.floor(90 - lat), 0, 179) * 360 + i;
+        const tone = ids[cell] > 2 && tones[ids[cell] - 3];
+        // soft light from the upper left, and air along the edge
+        const sun = clamp(x * -0.46 + y * 0.5 + z * 0.73);
+        const light = 0.34 + 0.82 * sun * (1.5 - 0.5 * sun);
+        const air = (1 - z) ** 3 * (0.25 + 0.55 * sun);
+        const cloud = space ? clamp((noise(lon * 0.055 + t * 0.012 + 50, lat * 0.1 + 20) * 0.7 + noise(lon * 0.17 + t * 0.02, lat * 0.24) * 0.3 - 0.62) * 2.6) * 0.5 : 0;
+        const c = [0, 1, 2].map((n) => {
+          let v = colors[cell * 3 + n];
+          if (tone) v = lerp(v, tone[n], tone[3] ?? 0.7);
+          return (lerp(v, 1, cloud) * light * (1 - air) + AIR[n] * air) * 255;
+        });
+        [red, green, blue, alpha] = [...c, 255];
+      } else if (space) {
+        const away = (Math.sqrt(d) - 1) * r;
+        const glow = Math.max(0, 1 - away / 11) ** 2 * (0.3 + 0.4 * clamp(0.5 + (y - x) * 0.45));
+        const star = hash(px, py) > 0.9955 && Math.sin(t * (0.6 + hash(px, 3)) + px) > -0.6 ? 0.35 + 0.5 * hash(py, px) : 0;
+        [red, green, blue] = [0.04, 0.035, 0.11].map((v, n) => (v + AIR[n] * glow + star * (1 - glow)) * 255);
+        alpha = 255;
+      }
+      data[at] = red;
+      data[at + 1] = green;
+      data[at + 2] = blue;
+      data[at + 3] = alpha;
+    }
+};
+/* A small one that stands still, turned to a place. */
+const GlobePicture = ({ host, size = 2 }) => {
+  const url = useMemo(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 28;
+    const g = canvas.getContext("2d");
+    const image = g.createImageData(28, 28);
+    paintGlobe(image, { view: [host.at[0] * 0.75, host.at[1]], center: [14, 14], r: 13.5, lit: { [host.code]: [...hexColor(C.cyan), 0.85] } });
+    g.putImageData(image, 0, 0);
+    const [x, y] = turnTo([host.at[0] * 0.75, host.at[1]], onSphere(host.at));
+    g.fillStyle = "#ffffff";
+    g.fillRect(Math.round(14 + x * 13.5) - 1, Math.round(14 - y * 13.5) - 1, 2, 2);
+    return canvas.toDataURL();
+  }, [host]);
+  return <img src={url} alt="" style={{ width: 28 * size, height: 28 * size, imageRendering: "pixelated", flexShrink: 0 }} />;
+};
+/* A plane from above, flying up: [across, up]. */
+const PLANE = [[0, 4], [0, 3], [0, 2], [0, 1], [0, 0], [0, -1], [0, -2], [0, -3], [-1, 1], [1, 1], [-2, 0], [2, 0], [-3, -1], [3, -1], [-4, -1], [4, -1], [-1, 0], [1, 0], [-1, -3], [1, -3]];
+const GLOBE_SIZE = [200, 168];
+/* One to turn with a finger. Taps on a place go to onPick(host). With `flight`, { from, to }, a plane goes there first, and
+   then onLanded() is called. */
+function Globe({ places, picked, stamps, flight, onPick, onLanded }) {
+  const canvas = useRef(null);
+  const live = useRef({ view: [picked.at[0] * 0.75, picked.at[1]] });
+  Object.assign(live.current, { places, picked, stamps, flight, onPick, onLanded });
+  // A new place turns the globe there, the short way around.
+  useEffect(() => {
+    live.current.target = [picked.at[0] * 0.75, picked.at[1]];
+  }, [picked]);
+  useEffect(() => {
+    live.current.took = flight ? performance.now() : 0;
+  }, [flight]);
+  useEffect(() => {
+    const [el, s] = [canvas.current, live.current];
+    const [W, H] = GLOBE_SIZE;
+    const g = el.getContext("2d");
+    const image = g.createImageData(W, H);
+    const [center, r] = [[W / 2, H / 2 + 1], 70];
+    const calm = isCalm();
+    let [frame, drawn, last, finger, moved] = [0, "", 0, null, 0];
+    const spot = (at, up = 1) => {
+      const [x, y, z] = turnTo(s.view, Array.isArray(at) && at.length === 2 ? onSphere(at) : at);
+      return [center[0] + x * r * up, center[1] - y * r * up, z > 0 || Math.hypot(x, y) * up > 1, z];
+    };
+    const dot = (x, y, w, h, color) => {
+      g.fillStyle = color;
+      g.fillRect(Math.round(x), Math.round(y), w, h);
+    };
+    const draw = (now) => {
+      frame = requestAnimationFrame(draw);
+      const t = calm ? 0 : now / 1000;
+      const step = Math.min(0.05, (now - last) / 1000 || 0);
+      let progress = null;
+      if (s.flight && s.took) {
+        const { from, to } = s.flight;
+        const a = onSphere(from.at);
+        const b = onSphere(to.at);
+        const long = 1300 + 1100 * Math.acos(clamp(a[0] * b[0] + a[1] * b[1] + a[2] * b[2], -1, 1));
+        progress = clamp((now - s.took) / (calm ? 500 : long));
+        const eased = progress * progress * (3 - 2 * progress);
+        const [lat, lon] = offSphere(flyBetween(from.at, to.at, calm ? 1 : eased));
+        s.view = [lat * 0.75, lon];
+        s.target = null;
+        s.eased = eased;
+        if (progress >= 1 && !s.landed) {
+          s.landed = true;
+          setTimeout(() => s.onLanded?.(), 350);
+        }
+      } else if (s.target && !finger) {
+        const around = ((((s.target[1] - s.view[1]) % 360) + 540) % 360) - 180;
+        const up = s.target[0] - s.view[0];
+        const k = calm || Math.abs(around) + Math.abs(up) < 0.15 ? 1 : 1 - Math.exp(-step * 6);
+        s.view = [s.view[0] + up * k, s.view[1] + around * k];
+        if (k === 1) s.target = null;
+      }
+      const isMoving = !!finger || !!s.target || progress !== null;
+      const state = `${s.view.map((v) => v.toFixed(2))}|${s.picked.code}|${s.places.length}|${Object.keys(s.stamps).length}|${Math.floor(calm ? 0 : t * 12)}`;
+      if (state === drawn || (!isMoving && now - last < 80)) return; // clouds and twinkles don't need more
+      last = now;
+      drawn = state;
+      const gold = [...hexColor(C.gold), 0.6];
+      const lit = Object.fromEntries(Object.keys(s.stamps).map((code) => [code, gold]));
+      lit[s.picked.code] = [...hexColor(C.cyan), 0.72 + (calm ? 0 : 0.14 * Math.sin(t * 4))];
+      paintGlobe(image, { view: s.view, center, r, lit, t, space: true });
+      g.putImageData(image, 0, 0);
+      if (progress === null) {
+        for (const h of s.places) {
+          const [x, y, isFront] = spot(h.at);
+          if (!isFront || h === s.picked) continue;
+          dot(x - 2, y - 2, 4, 4, "#15122c");
+          dot(x - 1, y - 1, 2, 2, s.stamps[h.code] ? C.gold : "#ffffff");
+        }
+        const [x, y, isFront] = spot(s.picked.at);
+        if (isFront) {
+          const up = calm ? 0 : Math.round(1 + Math.sin(t * 4));
+          dot(x - 1, y - 1, 2, 2, "#15122c");
+          for (const [grow, color] of [[1, "#15122c"], [0, C.magenta]]) {
+            dot(x - 3 - grow, y - 13 - up - grow, 6 + 2 * grow, 6 + 2 * grow, color);
+            dot(x - 2 - grow, y - 8 - up, 4 + 2 * grow, 3, color);
+            dot(x - 1 - grow, y - 5 - up, 2 + 2 * grow, 3 + grow, color);
+          }
+          dot(x - 1, y - 11 - up, 2, 2, "#ffffff");
+        }
+      } else {
+        const { from, to } = s.flight;
+        const height = (v) => 1 + 0.16 * Math.sin(v * Math.PI);
+        for (let n = 0; n <= 60; n++) {
+          const v = n / 60;
+          const [x, y, isFront] = spot(flyBetween(from.at, to.at, v), height(v));
+          if (isFront && n % 2 === 0) dot(x - 1, y - 1, 2, 2, v <= s.eased ? "#ffffff" : "rgba(255,255,255,0.3)");
+        }
+        const [x, y] = spot(flyBetween(from.at, to.at, s.eased), height(s.eased));
+        const next = clamp(s.eased + 0.02);
+        const before = clamp(s.eased - 0.02);
+        const [a, b] = [spot(flyBetween(from.at, to.at, before), height(before)), spot(flyBetween(from.at, to.at, next), height(next))];
+        const turn = Math.atan2(b[0] - a[0], a[1] - b[1]);
+        for (const [grow, color] of [[1, "#15122c"], [0, "#ffffff"]])
+          for (const [u, v] of PLANE) dot(x + u * 1.3 * Math.cos(turn) + v * 1.3 * Math.sin(turn) - 1 - grow, y + u * 1.3 * Math.sin(turn) - v * 1.3 * Math.cos(turn) - 1 - grow, 2 + 2 * grow, 2 + 2 * grow, color);
+      }
+    };
+    const where = (e) => {
+      const box = el.getBoundingClientRect();
+      return [((e.clientX - box.left) / box.width) * W, ((e.clientY - box.top) / box.height) * H];
+    };
+    const down = (e) => {
+      if (s.flight) return;
+      finger = where(e);
+      moved = 0;
+      s.target = null;
+      el.setPointerCapture?.(e.pointerId);
+    };
+    const move = (e) => {
+      if (!finger) return;
+      const at = where(e);
+      const [dx, dy] = [at[0] - finger[0], at[1] - finger[1]];
+      moved += Math.hypot(dx, dy);
+      finger = at;
+      if (moved > 3) s.view = [clamp(s.view[0] + dy * 0.8, -70, 70), s.view[1] - dx * 0.8];
+    };
+    const up = (e) => {
+      if (!finger) return;
+      const at = where(e);
+      finger = null;
+      if (moved > 5 || e.type === "pointercancel") return;
+      const near = s.places
+        .map((h) => [h, spot(h.at)])
+        .filter(([, [, , isFront]]) => isFront)
+        .map(([h, [x, y]]) => [h, Math.hypot(x - at[0], y - at[1])])
+        .sort((a, b) => a[1] - b[1])[0];
+      if (near && near[1] < 14) s.onPick(near[0]);
+    };
+    el.addEventListener("pointerdown", down);
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+    frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame); // its listeners go with the canvas
+  }, []);
+  return <canvas ref={canvas} width={GLOBE_SIZE[0]} height={GLOBE_SIZE[1]} role="img" aria-label="Globe" style={{ display: "block", width: "100%", imageRendering: "pixelated", touchAction: "none", cursor: "grab" }} />;
+}
+
+/* ---- picking where to go ---- */
+const HostLevel = ({ level }) => (
+  <span role="img" aria-label={`${level} of 5`} style={{ display: "inline-flex", gap: 3 }}>
+    {[1, 2, 3, 4, 5].map((n) => (
+      <span key={n} style={{ width: 9, height: 9, background: n <= level ? [C.green, C.green, C.gold, C.gold, C.magenta][level - 1] : C.panelHi }} />
+    ))}
+  </span>
+);
+/* A passport's stamp, in the color of how well it went there. */
+const Stamp = ({ host, stamp, big }) => {
+  const ink = PLACE_METALS[stamp.best - 1] || C.cyan;
+  return (
+    <span
+      role="img"
+      aria-label={`Stamp of ${properCase(host.country)}, best place ${ordinal(stamp.best)}`}
+      style={{
+        ...{ display: "inline-flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: big ? 6 : 4, boxSizing: "border-box" },
+        ...{ width: big ? 116 : "100%", height: big ? 74 : 54, border: `2px solid ${ink}`, outline: `1px solid ${ink}`, outlineOffset: 2, transform: `rotate(${Math.round(hash(host.at[0], host.at[1]) * 14 - 7)}deg)` },
+      }}
+    >
+      <span style={pixelFont(big ? 15 : 10, ink)}>{host.code}</span>
+      <span style={{ ...textFont(big ? 17 : 14, ink), lineHeight: 1, whiteSpace: "nowrap" }}>{big ? shortMonth(stamp.key) : ordinal(stamp.best)}</span>
+    </span>
+  );
+};
+function Passport({ data }) {
+  const stamps = stampsOf(data);
+  return (
+    <>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "14px 12px", padding: "6px 4px" }}>
+        {HOSTS.map((h) =>
+          stamps[h.code] ? (
+            <Stamp key={h.code} host={h} stamp={stamps[h.code]} />
+          ) : (
+            <span key={h.code} aria-label={`${properCase(h.country)}, not yet`} style={{ ...pixelFont(9, "#5f588c"), height: 54, boxSizing: "border-box", border: "2px dashed #3a3466", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              {h.code}
+            </span>
+          )
+        )}
+      </div>
+      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 14 }}>A stamp for every country you compete in, in gold, silver or bronze if you get on the podium there. The first one is worth {STAMP_COINS} coins.</div>
+    </>
+  );
+}
+function WorldMap({ data, kind, onPick, onClose }) {
+  const comps = compsOf(data, kind);
+  const { stage } = comps;
+  const isWorld = stage === WORLD_STAGE;
+  const places = useMemo(() => placesFor(stage, kind).sort((a, b) => a.at[1] - b.at[1]), [stage, kind]); // from west to east
+  const stamps = useMemo(() => stampsOf(data), [data]);
+  const [from] = useState(() => places.find((h) => h.code === nextPlace(comps, kind).code));
+  const [host, setHost] = useState(from);
+  const [flight, setFlight] = useState(null);
+  const list = useRef(null);
+  const showGlobe = () => list.current?.scrollTo({ top: 0, behavior: isCalm() ? "auto" : "smooth" });
+  const turn = (by) => setHost(places[(places.indexOf(host) + by + places.length) % places.length]);
+  const pay = Math.round(hostPay(host, stage, kind) * 100);
+  const been = stamps[host.code];
+  const arrow = (by, sign, label) => (
+    <button aria-label={label} className="cq-btn" disabled={!!flight} onClick={() => turn(by)} style={{ ...pixelFont(13, C.bone), width: 46, height: 46, flexShrink: 0, background: C.panelHi, border: "none", cursor: "pointer" }}>
+      {sign}
+    </button>
+  );
+  const levels = isWorld ? [0] : [1, 2, 3, 4, 5].filter((n) => places.some((h) => h[kind] === n));
+  return (
+    <FullScreen title="WHERE TO?" buttons={<CloseBtn onClick={onClose} />}>
+      <div ref={list} style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+        <div style={{ maxWidth: PAGE_WIDTH, margin: "0 auto" }}>
+          <Globe {...{ places, picked: host, stamps, flight, onPick: setHost, onLanded: () => onPick(host.code) }} />
+          <div style={{ padding: "0 14px 24px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "12px 0" }}>
+              {arrow(-1, "◀", "Further west")}
+              <div style={{ flex: 1, minWidth: 0, textAlign: "center" }}>
+                <div style={{ ...pixelFont(host.city.length > 11 ? 11 : 14, C.bone), lineHeight: 1.3 }}>{host.city}</div>
+                {host.city !== host.country && <div style={{ ...pixelFont(7, C.cyan), lineHeight: 1.5, marginTop: 5 }}>{host.country}</div>}
+              </div>
+              {arrow(1, "▶", "Further east")}
+            </div>
+            <Panel style={{ padding: 14, marginBottom: 12 }}>
+              <div style={{ ...pixelFont(9, C.gold), lineHeight: 1.5, marginBottom: 8 }}>{host.gym ? host.gym.toUpperCase() : "WORLD TOUR STOP"}</div>
+              <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, minHeight: 44 }}>{host.line}</div>
+              {isWorld ? (
+                <div style={{ ...textFont(18, C.boneDim), lineHeight: 1.15, marginTop: 10 }}>The best from everywhere come to these, so they're equally hard.</div>
+              ) : (
+                <div style={{ marginTop: 12, ...textFont(18, C.bone), lineHeight: 1 }}>
+                  <span style={{ display: "flex", gap: 12, alignItems: "center" }}>
+                    <HostLevel level={host[kind]} /> {HOST_WORDS[host[kind] - 1]} locals
+                  </span>
+                  {pay > 0 && <span style={{ color: C.gold, display: "block", marginTop: 9 }}>+{pay}% ranking points and coins</span>}
+                </div>
+              )}
+              <div style={{ ...textFont(18, been ? PLACE_METALS[been.best - 1] || C.cyan : C.boneDim), lineHeight: 1.1, marginTop: 10 }}>{been ? `You've been here${been.times > 1 ? ` ${been.times} times` : ""}. Best: ${ordinal(been.best)}.` : `A new stamp for your passport, +${STAMP_COINS} coins.`}</div>
+            </Panel>
+            <Btn
+              full
+              color={C.magenta}
+              disabled={!!flight}
+              onClick={() => {
+                if (host === from) return onPick(host.code);
+                playJingle([392, 523.25, 659.25, 783.99], { step: 110 });
+                setFlight({ from, to: host });
+                showGlobe();
+              }}
+            >
+              {flight ? "On the way..." : host === from ? "Stay here" : `Fly to ${host.city}`}
+            </Btn>
+            <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, margin: "10px 0 18px" }}>You climb at your own gym. Where you go decides who you're up against.</div>
+            {levels.map((n) => (
+              <Field key={n} label={n ? HOST_WORDS[n - 1].toUpperCase() : "THE STOPS"}>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {places
+                    .filter((h) => !n || h[kind] === n)
+                    .map((h) => (
+                      <Chip key={h.code} picked={h === host} onClick={() => {
+                          if (flight) return;
+                          setHost(h);
+                          showGlobe();
+                        }}>
+                        {h.city}
+                      </Chip>
+                    ))}
+                </div>
+              </Field>
+            ))}
+          </div>
+        </div>
+      </div>
+    </FullScreen>
+  );
+}
+/* The place on a poster, to tap for another one. */
+const HostCard = ({ host, stage, kind, onClick }) => {
+  const pay = Math.round(hostPay(host, stage, kind) * 100);
+  return (
+    <button onClick={onClick} className="cq-btn" aria-label={`In ${properCase(host.city)}, pick another place`} style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", padding: 10, marginBottom: 14, background: C.bgDeep, border: "none", cursor: "pointer", textAlign: "left" }}>
+      <GlobePicture host={host} />
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <span style={{ ...pixelFont(10, C.bone), display: "block", lineHeight: 1.4 }}>{host.city}</span>
+        <span style={{ ...textFont(17, C.boneDim), display: "block", lineHeight: 1.05, margin: "4px 0 7px" }}>{host.gym || properCase(host.country)}</span>
+        {stage < WORLD_STAGE && (
+          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <HostLevel level={host[kind]} />
+            {pay > 0 && <span style={{ ...textFont(16, C.gold), lineHeight: 1 }}>+{pay}%</span>}
+          </span>
+        )}
+      </span>
+      <span style={{ ...pixelFont(8, C.cyan), lineHeight: 1.6, textAlign: "center" }}>
+        FLY
+        <br />
+        AWAY
+      </span>
+    </button>
+  );
+};
+
 /* The boulders of a comp, by style. With `onLog` they can be ticked off. */
 function CompSheet({ sheet, tops = {}, counted, onLog }) {
   const [picked, setPicked] = useState(null);
@@ -27344,7 +27923,10 @@ function StandingsList({ list, look, name, short, cut }) {
               <HeadPicture look={c.isYou ? look : c.look} />
             </span>
             <span style={{ flex: 1, minWidth: 0 }}>
-              <span style={{ ...pixelFont(8, c.isYou ? C.bone : c.isRival ? C.gold : C.bone), display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1.3 }}>{c.isYou ? name : c.name}</span>
+              <span style={{ ...pixelFont(8, c.isYou ? C.bone : c.isRival ? C.gold : C.bone), display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1.3 }}>
+                {c.isYou ? name : c.name}
+                {c.from && <span style={{ color: C.boneDim }}> {c.from}</span>}
+              </span>
               {c.detail ? (
                 <span style={{ ...textFont(16, C.boneDim), display: "block", lineHeight: 1, marginTop: 3 }}>{c.detail}</span>
               ) : c.marks ? (
@@ -27629,12 +28211,13 @@ function CompFinal({ comp, now, data, persist, onEnd }) {
 function ResultHead({ result, facts, missed, onClose }) {
   const { stage, place, of, key } = result;
   const { color } = COMP_STAGES[stage];
+  const host = hostOf(result);
   const isPodium = place <= 3;
   const opened = useRef(Date.now()); // a double tap on the way here shouldn't close it again
   const prizes = [
     [`+${result.points} RANKING POINTS`, C.cyan],
     [`+${compXP(result)} XP`, C.magenta],
-    [`+${result.coins} COINS`, C.gold],
+    [`+${result.coins - (result.stamp || 0)} COINS`, C.gold],
     ...(isPodium ? [[`+1 GOLD CHEST`, C.gold]] : []),
   ];
   return (
@@ -27650,10 +28233,19 @@ function ResultHead({ result, facts, missed, onClose }) {
         )}
         <div style={{ ...pixelFont(20, isPodium ? PLACE_METALS[place - 1] : C.bone), margin: "6px 0 8px" }}>{ordinal(place).toUpperCase()} PLACE</div>
         <div style={{ ...textFont(18, C.boneDim), lineHeight: 1.15, marginBottom: 14 }}>
-          of {of} climbers, {result.gym ? `at ${result.gym.name}` : "in lead"}
+          of {of} climbers, {host ? `in ${properCase(host.city)}` : result.gym ? `at ${result.gym.name}` : "in lead"}
           {missed && <span style={{ display: "block", color: C.bone, marginTop: 4 }}>{missed}</span>}
         </div>
       </div>
+      {result.stamp > 0 && (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 20, background: C.bgDeep, padding: "16px 10px", marginBottom: 12 }}>
+          <Stamp big host={host} stamp={{ best: place, key }} />
+          <span>
+            <span style={{ ...pixelFont(8, C.bone), display: "block", lineHeight: 1.6 }}>NEW STAMP</span>
+            <span style={{ ...textFont(17, C.gold), display: "block", lineHeight: 1.1, marginTop: 4 }}>+{result.stamp} coins</span>
+          </span>
+        </div>
+      )}
       {result.isUp && (
         <div style={{ background: COMP_STAGES[stage + 1].color, padding: 12, marginBottom: 12, textAlign: "center" }}>
           <div style={{ ...pixelFont(10, C.bgDeep), lineHeight: 1.5 }}>YOU'RE THROUGH TO {COMP_STAGES[stage + 1].name}!</div>
@@ -27810,7 +28402,7 @@ const daysLeft = (key) => {
   const days = new Date(Number(key.slice(0, 4)), Number(key.slice(5)), 0).getDate() - Number(today().slice(8));
   return days ? `Open for ${days} more ${days === 1 ? "day" : "days"}.` : "Today is the last day.";
 };
-function CompPoster({ data, persist, onGym }) {
+function CompPoster({ data, persist, onGym, onTravel }) {
   const comps = compsOf(data);
   const gyms = gymsOf(data);
   const gym = gyms.find((g) => g.id === comps.gym) || gyms[0];
@@ -27819,6 +28411,7 @@ function CompPoster({ data, persist, onGym }) {
   const { name, color, field, finalists } = COMP_STAGES[stage];
   const change = (parts) => persist((prev) => ({ ...prev, comps: { ...compsOf(prev), ...parts } }));
   const isReady = gym && level !== null;
+  const host = nextPlace(comps, "boulder");
   // Grades that share a name or a middle are one choice.
   const choices = gym ? gymGrades(gym) : [];
   return (
@@ -27826,11 +28419,12 @@ function CompPoster({ data, persist, onGym }) {
       <div style={{ ...pixelFont(8, color), lineHeight: 1.5 }}>
         {name} COMP, {monthLabel(key)}
       </div>
-      <div style={{ ...pixelFont(14, C.bone), lineHeight: 1.45, margin: "8px 0 10px" }}>{compTitle({ key, stage })}</div>
+      <div style={{ ...pixelFont(14, C.bone), lineHeight: 1.45, margin: "8px 0 10px" }}>{compTitle({ key, stage, host: host.code })}</div>
+      <HostCard {...{ host, stage, kind: "boulder", onClick: onTravel }} />
       <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, marginBottom: 14 }}>
         Qualifiers: 20 boulders, 2 hours, and your best {COMP_COUNTED} count. The best {finalists} of {field} go on to the final: 4 boulders, {FINAL_MINUTES} minutes for each. {daysLeft(key)}
       </div>
-      <Field label="GYM">
+      <Field label="THE GYM YOU CLIMB AT">
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {gyms.map((g) => (
             <Chip key={g.id} picked={g === gym} onClick={() => change({ gym: g.id })}>
@@ -28124,19 +28718,21 @@ function LeadGoing({ comp, now, data, persist, onEnd }) {
   );
 }
 
-function LeadPoster({ data, persist }) {
+function LeadPoster({ data, persist, onTravel }) {
   const leads = compsOf(data, "lead");
   const key = monthKey();
   const { stage, level } = leads;
   const { name, color, field, finalists } = COMP_STAGES[stage];
   const change = (parts) => persist((prev) => ({ ...prev, leads: { ...compsOf(prev, "lead"), ...parts } }));
   const days = daysLeft(key);
+  const host = nextPlace(leads, "lead");
   return (
     <Panel style={{ padding: 14, marginBottom: 14 }} accent={color}>
       <div style={{ ...pixelFont(8, color), lineHeight: 1.5 }}>
         {name} LEAD COMP, {monthLabel(key)}
       </div>
-      <div style={{ ...pixelFont(14, C.bone), lineHeight: 1.45, margin: "8px 0 10px" }}>{compTitle({ key, stage, circuits: [] })}</div>
+      <div style={{ ...pixelFont(14, C.bone), lineHeight: 1.45, margin: "8px 0 10px" }}>{compTitle({ key, stage, circuits: [], host: host.code })}</div>
+      <HostCard {...{ host, stage, kind: "lead", onClick: onTravel }} />
       <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, marginBottom: 14 }}>
         Circuits on a spray wall, and the move you get to is your score. Two in the qualifiers, and one more for the best {finalists} of {field}. {days}
       </div>
@@ -28268,6 +28864,9 @@ const Bib = ({ result }) => (
   </span>
 );
 
+/* A city on the scoreboard, which only has plain letters. */
+const boardName = (city) => city.normalize("NFD").replace(/[^A-Z ]/g, "");
+
 function CompsTab({ data, persist }) {
   // whatever is going on comes first, and then what was looked at last
   const [kind, setKind] = useState(() => Object.keys(COMP_KINDS).find((k) => compsOf(data, k).now) || "boulder");
@@ -28280,6 +28879,7 @@ function CompsTab({ data, persist }) {
   const [fresh, setFresh] = useState(null); // the key of a comp that just ended, and when
   const [viewed, setViewed] = useState(null); // an older one being looked at
   const [gym, setGym] = useState(null); // being made or changed
+  const [isAway, setIsAway] = useState(false); // at the globe
   const [folds, setFolds] = useState({});
   const { show, act, tapClimber } = useClimber(data, { cups: NO_CUPS });
   const result = past.find((r) => r.key === (viewed || fresh?.key));
@@ -28294,6 +28894,7 @@ function CompsTab({ data, persist }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, kind]);
 
+  const host = result || going ? hostOf(result || going) : done ? null : nextPlace(comps, kind);
   const podiums = past.filter((r) => r.place <= 3);
   const last = result || past[0];
   const onWall = running && running.startedAt + (isLead ? LEAD_MINUTES : FINAL_MINUTES) * 60000 - (running.offAt || now);
@@ -28304,7 +28905,8 @@ function CompsTab({ data, persist }) {
     color,
     isLive: !!going && (isLead ? !!running && !running.offAt : !final || !!running),
     isFinal: !!final || !!result?.final?.isIn,
-    board: leadBoard || finalBoard || (going ? [now - going.startedAt > COMP_MINUTES * 60000 ? "TIME!" : clockWords(going.startedAt + COMP_MINUTES * 60000 - now), `${ordinal(place).toUpperCase()}`] : result ? [shortMonth(result.key), ordinal(result.place).toUpperCase()] : [shortMonth(key), COMP_STAGES[stage].key.toUpperCase()]),
+    board: leadBoard || finalBoard || (going ? [now - going.startedAt > COMP_MINUTES * 60000 ? "TIME!" : clockWords(going.startedAt + COMP_MINUTES * 60000 - now), `${ordinal(place).toUpperCase()}`] : result ? [host ? boardName(host.city) : shortMonth(result.key), ordinal(result.place).toUpperCase()] : [host ? boardName(host.city) : shortMonth(key), COMP_STAGES[stage].key.toUpperCase()]),
+    flags: host?.colors,
     trophies: podiums.slice(0, 3).map(compTrophy),
     step: !going && last?.place <= 3 && (result || done) ? last.place : 0,
     confetti: !!fresh && result?.place <= 3 && now - fresh.at < 15000,
@@ -28335,7 +28937,7 @@ function CompsTab({ data, persist }) {
   const [standX, standY] = show.step ? viewPixel(view, [(PODIUM.steps[show.step - 1][0] + PODIUM.steps[show.step - 1][1]) / 2, PODIUM.steps[show.step - 1][2], 0.65]) : viewPixel(view, COMPS_PLACE);
   const nextMonth = new Date(Number(key.slice(0, 4)), Number(key.slice(5)), 1);
   return (
-    <Page def={room} show={show} idle={!!gym} spots={<SceneSpot grid={grid} label="Your climber" box={[standX - 24, standY - 110, standX + 24, standY + 4]} onTap={tapClimber} />}>
+    <Page def={room} show={show} idle={!!gym || isAway} spots={<SceneSpot grid={grid} label="Your climber" box={[standX - 24, standY - 110, standX + 24, standY + 4]} onTap={tapClimber} />}>
       {!result && !running && (
         <div role="tablist" style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6, marginBottom: 14 }}>
           {Object.keys(COMP_KINDS).map((k) => {
@@ -28394,13 +28996,14 @@ function CompsTab({ data, persist }) {
           </Btn>
         </Panel>
       ) : isLead ? (
-        <LeadPoster data={data} persist={persist} />
+        <LeadPoster data={data} persist={persist} onTravel={() => setIsAway(true)} />
       ) : (
-        <CompPoster data={data} persist={persist} onGym={setGym} />
+        <CompPoster data={data} persist={persist} onGym={setGym} onTravel={() => setIsAway(true)} />
       )}
       {!going && !result && (
         <>
           <CompLadder comps={comps} kind={kind} />
+          {fold("passport", "PASSPORT", `${Object.keys(stampsOf(data)).length} of ${HOSTS.length} countries`, C.magenta, <Passport data={data} />)}
           {fold("rivals", "RIVALS", "six familiar faces", C.gold, <RivalList comps={comps} kind={kind} />)}
           {past.length > 0 &&
             fold(
@@ -28425,7 +29028,7 @@ function CompsTab({ data, persist }) {
                       {ordinal(r.place).toUpperCase()} OF {r.of}
                     </span>
                     <span style={{ ...textFont(17, C.boneDim), display: "block", lineHeight: 1.05, marginTop: 4 }}>
-                      {COMP_STAGES[r.stage].name[0] + COMP_STAGES[r.stage].name.slice(1).toLowerCase()}, {r.gym ? r.gym.name : r.circuits.flatMap((c, n) => (r.runs[n] ? leadWords(c, r.runs[n]) : [])).join(" · ")}
+                      {COMP_STAGES[r.stage].name[0] + COMP_STAGES[r.stage].name.slice(1).toLowerCase()}, {r.host ? properCase(hostOf(r).city) : r.gym ? r.gym.name : r.circuits.flatMap((c, n) => (r.runs[n] ? leadWords(c, r.runs[n]) : [])).join(" · ")}
                     </span>
                   </span>
                   {r.place <= 3 && <PixelPicture picture={compTrophy(r)} size={1} label="Trophy" />}
@@ -28433,6 +29036,17 @@ function CompsTab({ data, persist }) {
               ))
             )}
         </>
+      )}
+      {isAway && (
+        <WorldMap
+          data={data}
+          kind={kind}
+          onPick={(code) => {
+            persist((prev) => ({ ...prev, [COMP_KINDS[kind]]: { ...compsOf(prev, kind), host: code } }));
+            setIsAway(false);
+          }}
+          onClose={() => setIsAway(false)}
+        />
       )}
       {gym && (
         <GymForm
