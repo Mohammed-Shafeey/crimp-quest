@@ -4785,199 +4785,578 @@ const reachesGrade = (scale, entries, bw, gradeName) => {
   if (!best) return false;
   return tierIndex(scale, scale.metric(best, bw)) >= idx;
 };
+const topsEver = (d) => d.sessions.reduce((sum, s) => sum + topsOf(s), 0);
+const mostFalls = (d) => Math.max(0, ...[...triesByClimb({ sessions: d.sessions }).values()].map((tries) => tries.findIndex((c) => c.g != null && isTop(c))));
+const goalsReached = (d) => (d.goals || []).filter((g) => g.cheered).length;
+const resultsOf = (d) => allComps(d).flatMap(({ past: past2 }) => past2);
+const winsOf = (d) => resultsOf(d).filter((c) => c.place === 1).length;
+const onWallItems = (d) => {
+  const placed = new Set((d.wallHolds || []).map((w) => w.lootItemId));
+  return (d.loot || []).filter((i) => placed.has(i.id));
+};
+const TITLE_GROUPS = { wall: "Climbing", strength: "Strength", training: "Training", comps: "Comps", gear: "Gear" };
 const TITLES = [
   {
+    id: "first_top",
+    group: "wall",
+    name: "FIRST TOP",
+    desc: "Top a boulder.",
+    rarity: "common",
+    of: 1,
+    count: topsEver
+  },
+  {
+    id: "hundred_tops",
+    group: "wall",
+    name: "CENTURION",
+    desc: "Top 100 boulders.",
+    rarity: "rare",
+    of: 100,
+    count: topsEver
+  },
+  {
+    id: "thousand_tops",
+    group: "wall",
+    name: "THOUSAND UP",
+    desc: "Top 1,000 boulders.",
+    rarity: "epic",
+    of: 1e3,
+    count: topsEver
+  },
+  {
+    id: "local_legend",
+    group: "wall",
+    name: "LOCAL LEGEND",
+    desc: "Top 2,500 boulders.",
+    rarity: "legendary",
+    of: 2500,
+    count: topsEver
+  },
+  {
+    id: "no_beta",
+    group: "wall",
+    name: "NO BETA NEEDED",
+    desc: "Flash 50 boulders.",
+    rarity: "rare",
+    of: 50,
+    count: (d) => d.sessions.reduce((sum, s) => sum + (s.climbs || []).filter((c) => c.r === "flash").length, 0)
+  },
+  {
+    id: "high_five",
+    group: "wall",
+    name: "HIGH FIVE",
+    desc: "Send a V5.",
+    rarity: "rare",
+    check: (d, bw) => reachesGrade(SCALES.send, d.entries, bw, "V5")
+  },
+  {
+    id: "lucky_seven",
+    group: "wall",
+    name: "LUCKY SEVEN",
+    desc: "Send a V7.",
+    rarity: "epic",
+    check: (d, bw) => reachesGrade(SCALES.send, d.entries, bw, "V7")
+  },
+  {
+    id: "double_digits",
+    group: "wall",
+    name: "DOUBLE DIGITS",
+    desc: "Send a V10.",
+    rarity: "legendary",
+    check: (d, bw) => reachesGrade(SCALES.send, d.entries, bw, "V10")
+  },
+  {
+    id: "stubborn",
+    group: "wall",
+    name: "STUBBORN",
+    desc: "Top a boulder you fell off 10 times before. Your scanned walls and boulder cards keep count.",
+    rarity: "epic",
+    of: 10,
+    count: mostFalls
+  },
+  {
+    id: "home_wall",
+    group: "wall",
+    name: "HOME WALL",
+    desc: "Top a boulder on a spray wall you scanned.",
+    rarity: "rare",
+    check: (d) => d.sessions.some((s) => (s.climbs || []).some((c) => c.b && !c.card && isTop(c)))
+  },
+  {
+    id: "pumped",
+    group: "wall",
+    name: "PUMPED",
+    desc: "Climb 500 moves on circuits.",
+    rarity: "rare",
+    of: 500,
+    count: (d) => d.sessions.reduce((sum, s) => sum + movesIn(s.circuits || []), 0)
+  },
+  {
     id: "first_chalk",
+    group: "strength",
     name: "FIRST CHALK",
-    desc: "Log your first benchmark entry.",
+    desc: "Log your first benchmark.",
     rarity: "common",
     check: (d) => d.entries.length >= 1
   },
   {
     id: "all_rounder",
-    name: "ALL-ROUNDER",
-    desc: "Log at least one entry in all four finger benchmarks.",
+    group: "strength",
+    name: "FULL HAND",
+    desc: "Log all four finger benchmarks.",
     rarity: "rare",
-    check: (d) => FINGER_SCALES.every((k) => d.entries.some((e) => e.scale === k))
+    of: 4,
+    count: (d) => FINGER_SCALES.filter((k) => d.entries.some((e) => e.scale === k)).length
   },
   {
     id: "structural",
-    name: "STRUCTURAL",
-    desc: "Reach V8 or higher on two-arm max.",
+    group: "strength",
+    name: "STEEL FINGERS",
+    desc: "Reach V8 on the two-arm max.",
     rarity: "rare",
     check: (d, bw) => reachesGrade(SCALES.twoArm, d.entries, bw, "V8")
   },
   {
     id: "one_arm_operator",
-    name: "ONE-ARM OPERATOR",
-    desc: "Reach V8+ one-arm max on either hand.",
+    group: "strength",
+    name: "ONE-ARM BANDIT",
+    desc: "Reach V8 on the one-arm max, with either hand.",
     rarity: "rare",
     check: (d, bw) => reachesGrade(SCALES.oneArm, d.entries, bw, "V8")
   },
   {
     id: "vice_grip",
+    group: "strength",
     name: "VICE GRIP",
-    desc: "Reach V8+ pinch on either hand.",
+    desc: "Reach V8 on the pinch, with either hand.",
     rarity: "rare",
     check: (d, bw) => reachesGrade(SCALES.pinch, d.entries, bw, "V8")
   },
   {
     id: "engine",
-    name: "ENGINE",
-    desc: "Reach 7a+ on the repeater ladder.",
+    group: "strength",
+    name: "DIESEL ENGINE",
+    desc: "Reach 7a on the repeaters.",
     rarity: "rare",
     check: (d, bw) => reachesGrade(SCALES.repeaters, d.entries, bw, "7a")
   },
   {
+    id: "ambidextrous",
+    group: "strength",
+    name: "AMBIDEXTROUS",
+    desc: "Right and left within 5% of each other on the one-arm max or the pinch.",
+    rarity: "rare",
+    check: (d, bw) => ["oneArm", "pinch"].some((k) => {
+      const [r, l] = ["R", "L"].map((hand) => bestForHand(d.entries, SCALES[k], bw, hand)).map((e) => e && SCALES[k].metric(e, bw));
+      return !!r && !!l && Math.abs(r - l) / Math.max(r, l) <= 0.05;
+    })
+  },
+  {
     id: "eleven_eleven",
+    group: "strength",
     name: "ELEVEN ELEVEN",
-    desc: "Hit V11 in any strength benchmark.",
+    desc: "Reach V11 on the two-arm max, one-arm max or pinch.",
     rarity: "epic",
     check: (d, bw) => ["twoArm", "oneArm", "pinch"].some((k) => reachesGrade(SCALES[k], d.entries, bw, "V11"))
   },
   {
-    id: "ambidextrous",
-    name: "AMBIDEXTROUS",
-    desc: "Right and left within 5% of each other on a split benchmark.",
-    rarity: "rare",
-    check: (d, bw) => ["oneArm", "pinch"].some((k) => {
-      const sc = SCALES[k];
-      const r = bestForHand(d.entries, sc, bw, "R");
-      const l = bestForHand(d.entries, sc, bw, "L");
-      if (!r || !l) return false;
-      const mr = sc.metric(r, bw);
-      const ml = sc.metric(l, bw);
-      return Math.abs(mr - ml) / Math.max(mr, ml) <= 0.05;
+    id: "ceiling_breaker",
+    group: "strength",
+    name: "CEILING BREAKER",
+    desc: "Get to the top of any benchmark.",
+    rarity: "legendary",
+    check: (d, bw) => SCALE_ORDER.some((k) => {
+      const best = bestFor(d.entries, SCALES[k], bw);
+      return best && tierIndex(SCALES[k], SCALES[k].metric(best, bw)) === SCALES[k].tiers.length - 1;
     })
   },
   {
+    id: "apprentice",
+    group: "strength",
+    name: "APPRENTICE",
+    desc: "Reach rank 10.",
+    rarity: "common",
+    of: 10,
+    count: overallLevel
+  },
+  {
+    id: "journeyman",
+    group: "strength",
+    name: "JOURNEYMAN",
+    desc: "Reach rank 25.",
+    rarity: "rare",
+    of: 25,
+    count: overallLevel
+  },
+  {
+    id: "elite",
+    group: "strength",
+    name: "ELITE",
+    desc: "Reach rank 35.",
+    rarity: "epic",
+    of: 35,
+    count: overallLevel
+  },
+  {
+    id: "grinder",
+    group: "training",
+    name: "WARMED UP",
+    desc: "Log 5 sessions.",
+    rarity: "common",
+    of: 5,
+    count: (d) => d.sessions.length
+  },
+  {
+    id: "workhorse",
+    group: "training",
+    name: "REGULAR",
+    desc: "Log 15 sessions.",
+    rarity: "common",
+    of: 15,
+    count: (d) => d.sessions.length
+  },
+  {
+    id: "fifty_sessions",
+    group: "training",
+    name: "GRINDER",
+    desc: "Log 50 sessions.",
+    rarity: "rare",
+    of: 50,
+    count: (d) => d.sessions.length
+  },
+  {
+    id: "many_sessions",
+    group: "training",
+    name: "WORKHORSE",
+    desc: "Log 150 sessions.",
+    rarity: "epic",
+    of: 150,
+    count: (d) => d.sessions.length
+  },
+  {
+    id: "lifer",
+    group: "training",
+    name: "LIFER",
+    desc: "Log 300 sessions.",
+    rarity: "legendary",
+    of: 300,
+    count: (d) => d.sessions.length
+  },
+  {
+    id: "consistent",
+    group: "training",
+    name: "CONSISTENT",
+    desc: "Log a session in 4 different weeks.",
+    rarity: "rare",
+    of: 4,
+    count: (d) => weeksLogged(d.sessions)
+  },
+  {
+    id: "creature_of_habit",
+    group: "training",
+    name: "CREATURE OF HABIT",
+    desc: "Log a session in 26 different weeks.",
+    rarity: "epic",
+    of: 26,
+    count: (d) => weeksLogged(d.sessions)
+  },
+  {
+    id: "all_year_round",
+    group: "training",
+    name: "ALL YEAR ROUND",
+    desc: "Log a session in 52 different weeks.",
+    rarity: "legendary",
+    of: 52,
+    count: (d) => weeksLogged(d.sessions)
+  },
+  {
     id: "rest_respecter",
-    name: "RECOVERY MINDED",
-    desc: "Log a REST session.",
+    group: "training",
+    name: "REST DAY",
+    desc: "Log a rest day.",
     rarity: "common",
     check: (d) => d.sessions.some((s) => s.type === "REST")
   },
   {
-    id: "grinder",
-    name: "GRINDER",
-    desc: "Log 5 training sessions.",
-    rarity: "common",
-    check: (d) => d.sessions.length >= 5
-  },
-  {
-    id: "workhorse",
-    name: "WORKHORSE",
-    desc: "Log 15 training sessions.",
+    id: "bendy",
+    group: "training",
+    name: "BENDY",
+    desc: "Stretch 10 times.",
     rarity: "rare",
-    check: (d) => d.sessions.length >= 15
+    of: 10,
+    count: (d) => d.sessions.filter((s) => hasType(s, "STRETCH")).length
   },
   {
-    id: "consistent",
-    name: "CONSISTENT",
-    desc: "Log a session in 4 different calendar weeks.",
-    rarity: "epic",
-    check: (d) => weeksLogged(d.sessions) >= 4
-  },
-  {
-    id: "apprentice",
-    name: "APPRENTICE",
-    desc: "Reach Level 10.",
+    id: "base_camp",
+    group: "training",
+    name: "BASE CAMP",
+    desc: "Reach level 10.",
     rarity: "common",
-    check: (d, bw) => overallLevel(d, bw) >= 10
+    of: 10,
+    count: (d, bw) => levelOf(d, bw).level
   },
   {
-    id: "journeyman",
-    name: "JOURNEYMAN",
-    desc: "Reach Level 25.",
-    rarity: "rare",
-    check: (d, bw) => overallLevel(d, bw) >= 25
-  },
-  {
-    id: "elite",
-    name: "ELITE",
-    desc: "Reach Level 35.",
+    id: "high_camp",
+    group: "training",
+    name: "HIGH CAMP",
+    desc: "Reach level 30.",
     rarity: "epic",
-    check: (d, bw) => overallLevel(d, bw) >= 35
+    of: 30,
+    count: (d, bw) => levelOf(d, bw).level
   },
   {
-    id: "ceiling_breaker",
-    name: "CEILING BREAKER",
-    desc: "Max out any single benchmark ladder.",
+    id: "goal_getter",
+    group: "training",
+    name: "GOAL GETTER",
+    desc: "Reach one of your goals.",
+    rarity: "rare",
+    of: 1,
+    count: goalsReached
+  },
+  {
+    id: "hat_trick",
+    group: "training",
+    name: "HAT TRICK",
+    desc: "Reach three of your goals.",
+    rarity: "epic",
+    of: 3,
+    count: goalsReached
+  },
+  {
+    id: "clean_sweep",
+    group: "training",
+    name: "CLEAN SWEEP",
+    desc: "Finish all the quests of a week.",
+    rarity: "rare",
+    of: 1,
+    count: (d, bw) => fullyCompletedQuestWeeks(d, bw)
+  },
+  {
+    id: "boss_slayer",
+    group: "training",
+    name: "BOSS SLAYER",
+    desc: "Beat a weekly boss.",
+    rarity: "rare",
+    of: 1,
+    count: (d, bw) => bossesBeaten(d, bw)
+  },
+  {
+    id: "final_boss",
+    group: "training",
+    name: "FINAL BOSS",
+    desc: "Beat 10 weekly bosses.",
     rarity: "legendary",
-    check: (d, bw) => SCALE_ORDER.some((k) => {
-      const sc = SCALES[k];
-      const best = bestFor(d.entries, sc, bw);
-      return best && tierIndex(sc, sc.metric(best, bw)) === sc.tiers.length - 1;
-    })
+    of: 10,
+    count: (d, bw) => bossesBeaten(d, bw)
+  },
+  {
+    id: "bib_number",
+    group: "comps",
+    name: "BIB NUMBER",
+    desc: "Finish your first comp.",
+    rarity: "common",
+    of: 1,
+    count: (d) => resultsOf(d).length
+  },
+  {
+    id: "finalist",
+    group: "comps",
+    name: "FINALIST",
+    desc: "Get to a final.",
+    rarity: "rare",
+    check: (d) => resultsOf(d).some((c) => c.final?.isIn)
+  },
+  {
+    id: "on_the_podium",
+    group: "comps",
+    name: "ON THE PODIUM",
+    desc: "Finish a comp in the top three.",
+    rarity: "rare",
+    of: 1,
+    count: (d) => podiumsOf(d)
+  },
+  {
+    id: "top_step",
+    group: "comps",
+    name: "TOP STEP",
+    desc: "Win a comp.",
+    rarity: "epic",
+    of: 1,
+    count: winsOf
+  },
+  {
+    id: "serial_winner",
+    group: "comps",
+    name: "SERIAL WINNER",
+    desc: "Win 10 comps.",
+    rarity: "legendary",
+    of: 10,
+    count: winsOf
+  },
+  {
+    id: "both_ways",
+    group: "comps",
+    name: "ALL-ROUNDER",
+    desc: "Get on the podium in boulder and in lead.",
+    rarity: "epic",
+    of: 2,
+    count: (d) => allComps(d).filter(({ past: past2 }) => past2.some((c) => c.place <= 3)).length
+  },
+  {
+    id: "moving_up",
+    group: "comps",
+    name: "REGIONAL SQUAD",
+    desc: "Get to the regional comps.",
+    rarity: "rare",
+    check: (d) => jerseysOf(d) >= 1
+  },
+  {
+    id: "national_team",
+    group: "comps",
+    name: "NATIONAL TEAM",
+    desc: "Get to the national comps.",
+    rarity: "epic",
+    check: (d) => jerseysOf(d) >= 2
+  },
+  {
+    id: "world_class",
+    group: "comps",
+    name: "WORLD CLASS",
+    desc: "Get to the international comps.",
+    rarity: "epic",
+    check: (d) => jerseysOf(d) >= WORLD_STAGE
+  },
+  {
+    id: "world_champion",
+    group: "comps",
+    name: "WORLD CUP WINNER",
+    desc: "Win an international comp.",
+    rarity: "legendary",
+    check: (d) => resultsOf(d).some((c) => c.stage === WORLD_STAGE && c.place === 1)
+  },
+  {
+    id: "frequent_flyer",
+    group: "comps",
+    name: "FREQUENT FLYER",
+    desc: "Compete in 5 countries.",
+    rarity: "rare",
+    of: 5,
+    count: (d) => Object.keys(stampsOf(d)).length
+  },
+  {
+    id: "globetrotter",
+    group: "comps",
+    name: "GLOBETROTTER",
+    desc: "Compete in 15 countries.",
+    rarity: "epic",
+    of: 15,
+    count: (d) => Object.keys(stampsOf(d)).length
   },
   {
     id: "collector",
+    group: "gear",
     name: "COLLECTOR",
-    desc: "Own 10 unlocked items total.",
+    desc: "Own 10 items.",
     rarity: "common",
-    check: (d) => (d.loot || []).length >= 10
+    of: 10,
+    count: (d) => (d.loot || []).length
   },
   {
     id: "hoarder",
+    group: "gear",
     name: "HOARDER",
-    desc: "Own 25 unlocked items total.",
+    desc: "Own 25 items.",
     rarity: "rare",
-    check: (d) => (d.loot || []).length >= 25
+    of: 25,
+    count: (d) => (d.loot || []).length
+  },
+  {
+    id: "pack_rat",
+    group: "gear",
+    name: "PACK RAT",
+    desc: "Own 100 items.",
+    rarity: "epic",
+    of: 100,
+    count: (d) => (d.loot || []).length
   },
   {
     id: "full_loadout",
+    group: "gear",
     name: "FULL LOADOUT",
-    desc: "Own at least one real item in every gear slot.",
+    desc: "Own shoes, a chalk bag, a harness and a training tool.",
     rarity: "rare",
-    check: (d) => GEAR_SLOTS.every((s) => (d.loot || []).some((i) => i.slot === s.key && i.image))
+    of: 4,
+    count: (d) => GEAR_SLOTS.filter((s) => (d.loot || []).some((i) => i.slot === s.key && i.image)).length
   },
   {
     id: "legendary_owner",
-    name: "LEGENDARY OWNER",
-    desc: "Own at least one legendary item.",
+    group: "gear",
+    name: "GOLDEN TOUCH",
+    desc: "Own a legendary item.",
     rarity: "epic",
     check: (d) => (d.loot || []).some((i) => i.rarity === "legendary")
   },
   {
+    id: "complete_set",
+    group: "gear",
+    name: "COMPLETE SET",
+    desc: "Own every hold of a collection.",
+    rarity: "epic",
+    check: (d) => HOLD_SET_ORDER.some((id) => HOLD_SETS[id].holds.every((h) => (d.loot || []).some((i) => i.itemId === h.id)))
+  },
+  {
     id: "curator",
-    name: "CURATOR",
-    desc: "Add a custom item to the catalog yourself.",
+    group: "gear",
+    name: "ONE OF A KIND",
+    desc: "Add an item of your own.",
     rarity: "rare",
     check: (d) => (d.customItems || []).length >= 1
   },
   {
     id: "first_hold",
+    group: "gear",
     name: "FIRST HOLD",
-    desc: "Place your first hold on the spray wall.",
+    desc: "Put a hold on your wall.",
     rarity: "common",
     check: (d) => (d.wallHolds || []).length >= 1
   },
   {
     id: "wall_builder",
-    name: "WALL BUILDER",
-    desc: "Place 25 holds on the spray wall.",
+    group: "gear",
+    name: "ROUTE SETTER",
+    desc: "Put 25 holds on your walls.",
     rarity: "rare",
-    check: (d) => (d.wallHolds || []).length >= 25
+    of: 25,
+    count: (d) => (d.wallHolds || []).length
   },
   {
     id: "full_send_wall",
-    name: "FULL SEND WALL",
-    desc: "Place 40 holds on the spray wall.",
+    group: "gear",
+    name: "HEAD SETTER",
+    desc: "Put 40 holds on your walls.",
     rarity: "epic",
-    check: (d) => (d.wallHolds || []).length >= 40
+    of: 40,
+    count: (d) => (d.wallHolds || []).length
+  },
+  {
+    id: "third_dimension",
+    group: "gear",
+    name: "THIRD DIMENSION",
+    desc: "Put a volume on your wall.",
+    rarity: "rare",
+    check: (d) => onWallItems(d).some(isVolume)
   },
   {
     id: "boulder_problem",
-    name: "BOULDER PROBLEM",
-    desc: "Place a legendary hold on the wall.",
+    group: "gear",
+    name: "CENTERPIECE",
+    desc: "Put a legendary hold on your wall.",
     rarity: "epic",
-    check: (d) => {
-      const wallHolds = d.wallHolds || [];
-      const loot = d.loot || [];
-      return wallHolds.some((w) => loot.find((i) => i.id === w.lootItemId)?.rarity === "legendary");
-    }
+    check: (d) => onWallItems(d).some((i) => i.rarity === "legendary")
   }
 ];
+const isEarned = (t, data, bw) => t.check ? t.check(data, bw) : t.count(data, bw) >= t.of;
+const titlesOf = (data, bw) => TITLES.filter((t) => isEarned(t, data, bw));
 const ACTION_XP = 12;
 const DAILY_ACTIVITY_XP_CAP = 30;
 const RANK_UP_XP = 60;
@@ -24641,7 +25020,7 @@ function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) 
   const nextQuest = [...quests.all, quests.boss].find((q) => q && !q.done);
   const placed = new Set((data.wallHolds || []).map((w) => w.lootItemId));
   const holdsWaiting = (data.loot || []).filter((i) => i.slot === "wall" && i.image && !placed.has(i.id)).length;
-  const cups = TITLES.filter((t) => t.check(data, bw)).sort((a, b) => RARITY_ORDER.indexOf(b.rarity) - RARITY_ORDER.indexOf(a.rarity));
+  const cups = titlesOf(data, bw).sort((a, b) => RARITY_ORDER.indexOf(b.rarity) - RARITY_ORDER.indexOf(a.rarity));
   const { show, look, tapClimber } = useClimber(data, { cups: cups.map((t) => t.rarity), chest: chests.best, toolSize: [60, 38] });
   const title = data.profile.equippedTitleId && cups.find((t) => t.id === data.profile.equippedTitleId);
   const [ready, setReady] = useState(false);
@@ -30596,7 +30975,7 @@ const chestsWaiting = (data, bw) => {
   return { byTier, bestTier, best: bestTier ? { tier: CHEST_TIERS[bestTier], count } : null };
 };
 function ProfileTab({ data, bw, persist }) {
-  const earnedSet = new Set(TITLES.filter((t) => t.check(data, bw)).map((t) => t.id));
+  const earnedSet = new Set(titlesOf(data, bw).map((t) => t.id));
   const equipped = data.profile.equippedTitleId && earnedSet.has(data.profile.equippedTitleId) ? TITLES.find((t) => t.id === data.profile.equippedTitleId) : null;
   const xpBreakdown = trainingXPBreakdown(data, bw);
   const lootItems = data.loot || [];
@@ -30687,6 +31066,7 @@ function ProfileTab({ data, bw, persist }) {
   const chestKey = chestPick || bestTier || "daily";
   const chestTier = CHEST_TIERS[chestKey];
   const [titlesOpen, setTitlesOpen] = useState(false);
+  const [titleGroup, setTitleGroup] = useState(earnedSet.size ? "yours" : "wall");
   const [xpOpen, setXpOpen] = useState(false);
   const chestsRef = useRef(null);
   const titlesRef = useRef(null);
@@ -30701,6 +31081,11 @@ function ProfileTab({ data, bw, persist }) {
   const earnedTitles = TITLES.filter((t) => earnedSet.has(t.id)).sort(
     (a, b) => RARITY_ORDER.indexOf(b.rarity) - RARITY_ORDER.indexOf(a.rarity)
   );
+  const inGroup = (key) => TITLES.filter((t) => t.group === key).sort((a, b) => RARITY_ORDER.indexOf(a.rarity) - RARITY_ORDER.indexOf(b.rarity));
+  const titleChips = Object.entries(TITLE_GROUPS).map(([key, label2]) => [
+    key,
+    `${label2} ${inGroup(key).filter((t) => earnedSet.has(t.id)).length}/${inGroup(key).length}`
+  ]);
   return /* @__PURE__ */ React.createElement(
     ClimberPage,
     {
@@ -30831,8 +31216,16 @@ function ProfileTab({ data, bw, persist }) {
         open: titlesOpen,
         onToggle: () => setTitlesOpen(!titlesOpen)
       },
-      /* @__PURE__ */ React.createElement(XPBar, { pct: earnedSet.size / TITLES.length, color: C.gold, segments: TITLES.length }),
-      /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gap: 6, marginTop: 12 } }, [...earnedTitles, ...TITLES.filter((t) => !earnedSet.has(t.id))].map((t) => {
+      /* @__PURE__ */ React.createElement(XPBar, { pct: earnedSet.size / TITLES.length, color: C.gold, segments: TITLES.length / 2 }),
+      /* @__PURE__ */ React.createElement("div", { style: { marginTop: 12 } }, /* @__PURE__ */ React.createElement(
+        ChipRow,
+        {
+          options: [...earnedSet.size ? [["yours", `Yours ${earnedSet.size}`]] : [], ...titleChips],
+          value: titleGroup,
+          onPick: setTitleGroup
+        }
+      )),
+      /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gap: 6, marginTop: 12 } }, (titleGroup === "yours" ? earnedTitles : inGroup(titleGroup)).map((t) => {
         const earned = earnedSet.has(t.id);
         const rarity = RARITY[t.rarity];
         const isEquipped = data.profile.equippedTitleId === t.id;
@@ -30853,7 +31246,7 @@ function ProfileTab({ data, bw, persist }) {
             }
           },
           /* @__PURE__ */ React.createElement("span", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 } }, /* @__PURE__ */ React.createElement("span", { style: pixelFont(9, isEquipped ? C.bgDeep : earned ? C.bone : C.boneDim) }, earned ? "" : "\u{1F512} ", t.name), /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(7, isEquipped ? C.bgDeep : rarity.color), whiteSpace: "nowrap" } }, rarity.label)),
-          /* @__PURE__ */ React.createElement("span", { style: { ...textFont(16, isEquipped ? C.bgDeep : C.boneDim), display: "block", lineHeight: 1.1, marginTop: 4 } }, t.desc)
+          /* @__PURE__ */ React.createElement("span", { style: { ...textFont(16, isEquipped ? C.bgDeep : C.boneDim), display: "block", lineHeight: 1.1, marginTop: 4 } }, t.desc, !earned && t.of > 1 && /* @__PURE__ */ React.createElement("span", { style: { color: C.bone, whiteSpace: "nowrap" } }, " ", t.count(data, bw).toLocaleString("en"), " so far."))
         );
       }))
     )),
