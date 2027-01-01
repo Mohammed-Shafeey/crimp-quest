@@ -4983,15 +4983,15 @@ const DAILY_ACTIVITY_XP_CAP = 30;
 const RANK_UP_XP = 60;
 const CONSISTENCY_XP_PER_WEEK = 30;
 const TRAINING_LEVEL_MAX = 30;
-const trainingLevelThreshold = (n) => n <= 1 ? 0 : Math.round(22 * Math.pow(n, 1.35));
-const trainingLevelFromXP = (xp) => {
-  let lvl = 1;
-  for (let n = 2; n <= TRAINING_LEVEL_MAX; n++) {
-    if (xp >= trainingLevelThreshold(n)) lvl = n;
-    else break;
-  }
-  return lvl;
+const trainingLevelThreshold = (n) => n <= 1 ? 0 : Math.round(17 * Math.pow(n, 1.715));
+const levelProgress = (xp, threshold = trainingLevelThreshold) => {
+  let level = 1;
+  while (level < TRAINING_LEVEL_MAX && xp >= threshold(level + 1)) level++;
+  if (level === TRAINING_LEVEL_MAX) return { level, pct: 1, left: 0 };
+  const [from, to] = [threshold(level), threshold(level + 1)];
+  return { level, pct: (xp - from) / (to - from), left: to - xp };
 };
+const levelOf = (data, bw) => levelProgress(trainingXPBreakdown(data, bw).total + (data.levelHeadStart || 0));
 const rankUpEventsForSeries = (entries, scale, bw) => {
   const sorted = entries.slice().sort((a, b) => a.date < b.date ? -1 : 1);
   let bestTier = -1;
@@ -5470,6 +5470,8 @@ const seed = () => ({
   // calendar dates the app was opened — earn-rate for the Mystery Hold Box, independent of logging a session
   openedChests: { daily: 0, standard: 0, rankup: 0, holdbox: 0 },
   // lifetime chests opened per tier — never goes down
+  levelHeadStart: 0,
+  // XP towards levels for saves from when they took less (see levelOf)
   coins: 50,
   // shop currency — earned by selling inventory items, spent in the Shop tab
   shop: null
@@ -5532,8 +5534,17 @@ const migrateOpenWalls = (data) => {
   const oldest = data.wallHolds.some((w) => !w.wallId) ? ["basement"] : [];
   return { ...data, openWalls: [.../* @__PURE__ */ new Set([...open, ...oldest])] };
 };
+const oldLevelThreshold = (n) => n <= 1 ? 0 : Math.round(22 * Math.pow(n, 1.35));
+const migrateLevels = (data) => {
+  if (data.levelHeadStart !== void 0) return data;
+  const xp = trainingXPBreakdown(data, data.profile.bodyweight || 64).total;
+  const { level, pct } = levelProgress(xp, oldLevelThreshold);
+  const from = trainingLevelThreshold(level);
+  const into = level < TRAINING_LEVEL_MAX ? Math.floor(pct * (trainingLevelThreshold(level + 1) - from)) : 0;
+  return { ...data, levelHeadStart: Math.max(0, from + into - xp) };
+};
 const isValidSave = (d) => !!d && typeof d === "object" && !!d.profile && Array.isArray(d.entries);
-const migrateSave = (data) => [migrateStarterLootTier, migrateOpenedChests, migrateRetiredHolds, migrateSetPictures, migrateNames, migrateOpenWalls].reduce(
+const migrateSave = (data) => [migrateStarterLootTier, migrateOpenedChests, migrateRetiredHolds, migrateSetPictures, migrateNames, migrateOpenWalls, migrateLevels].reduce(
   // In this order: opened chests may be counted from holds that go next.
   (save, migrate) => migrate(save),
   { ...data, sessions: data.sessions || [] }
@@ -5843,33 +5854,26 @@ function CrimpQuest() {
     return () => clearTimeout(timer);
   }, [data && !!data.has3dGear]);
   const level = data ? overallLevel(data, bw) : 1;
-  const xpInfo = data ? trainingXPBreakdown(data, bw) : { total: 0 };
-  const trainingXP = xpInfo.total;
-  const trainingLevel = trainingLevelFromXP(trainingXP);
-  const thisThresh = trainingLevelThreshold(trainingLevel);
-  const nextThresh = trainingLevel < TRAINING_LEVEL_MAX ? trainingLevelThreshold(trainingLevel + 1) : thisThresh;
-  const trainingPct = trainingLevel >= TRAINING_LEVEL_MAX ? 1 : (trainingXP - thisThresh) / (nextThresh - thisThresh);
+  const trainingXP = data ? trainingXPBreakdown(data, bw).total : 0;
+  const { level: trainingLevel, pct: trainingPct, left: xpLeft } = data ? levelOf(data, bw) : levelProgress(0);
   const [xpToast, setXpToast] = useState(null);
   const [levelUp, setLevelUp] = useState(null);
   const xpTrackRef = useRef(null);
   useEffect(() => {
     if (!data) return;
     if (xpTrackRef.current === null) {
-      xpTrackRef.current = { xp: trainingXP, level: trainingLevel };
+      xpTrackRef.current = { xp: trainingXP, level: trainingLevel, pct: trainingPct };
       return;
     }
     const prev = xpTrackRef.current;
     if (trainingXP === prev.xp) return;
     const delta = trainingXP - prev.xp;
-    xpTrackRef.current = { xp: trainingXP, level: trainingLevel };
+    xpTrackRef.current = { xp: trainingXP, level: trainingLevel, pct: trainingPct };
     if (delta <= 0) return;
     if (trainingLevel > prev.level) {
       setLevelUp({ level: trainingLevel, chestsUnlocked: trainingLevel - prev.level });
     } else {
-      const prevThresh = trainingLevelThreshold(prev.level);
-      const prevNextThresh = prev.level < TRAINING_LEVEL_MAX ? trainingLevelThreshold(prev.level + 1) : prevThresh;
-      const prevPct = prev.level >= TRAINING_LEVEL_MAX ? 1 : (prev.xp - prevThresh) / (prevNextThresh - prevThresh);
-      setXpToast({ id: uid(), delta, prevPct, nextPct: trainingPct });
+      setXpToast({ id: uid(), delta, prevPct: prev.pct, nextPct: trainingPct });
     }
   }, [loading, trainingXP, trainingLevel]);
   const maxLevel = SCALE_ORDER.reduce((s, k) => s + SCALES[k].tiers.length - 1, 0) + 1;
@@ -5987,7 +5991,7 @@ function CrimpQuest() {
         marginTop: 8
       }
     },
-    trainingLevel >= TRAINING_LEVEL_MAX ? "Max training level reached." : `${nextThresh - trainingXP} XP to Training Lvl ${trainingLevel + 1}.`,
+    trainingLevel >= TRAINING_LEVEL_MAX ? "Max training level reached." : `${xpLeft} XP to Training Lvl ${trainingLevel + 1}.`,
     " ",
     "From logging sessions, hitting new ranks, and training consistency \u2014 separate from Rank Level."
   ))), page === "climbs" && /* @__PURE__ */ React.createElement(ClimbsTab, { data, persist }), page === "wall" && /* @__PURE__ */ React.createElement(WallTab, { data, persist, trainingLevel }), page === "shop" && /* @__PURE__ */ React.createElement(ShopTab, { data, persist }), page === "log" && /* @__PURE__ */ React.createElement(LogTab, { data, persist }), page === "gym" && /* @__PURE__ */ React.createElement(TrainTab, { data, bw, persist, onDone: back }), page === "quests" && /* @__PURE__ */ React.createElement(QuestsTab, { data, bw, persist, onChest: () => switchPage("profile") }), over);
@@ -28352,10 +28356,10 @@ const CHEST_NOTES = {
 const adminPerks = (data, name) => {
   const isAdmin = (n) => (n || "").trim().toLowerCase() === "admin";
   if (!isAdmin(name) || isAdmin(data.profile.name)) return {};
-  const xp = trainingXPBreakdown(data, data.profile.bodyweight || 64).total;
+  const xp = trainingXPBreakdown(data, data.profile.bodyweight || 64).total + (data.levelHeadStart || 0);
   return {
     coins: (data.coins ?? 50) + 1e6,
-    adminBonusXP: (data.adminBonusXP || 0) + Math.max(0, trainingLevelThreshold(30) - xp)
+    adminBonusXP: (data.adminBonusXP || 0) + Math.max(0, trainingLevelThreshold(TRAINING_LEVEL_MAX) - xp)
   };
 };
 const PanelHead = ({ title, note, color }) => /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 10 } }, /* @__PURE__ */ React.createElement("span", { style: pixelFont(10, color) }, title), /* @__PURE__ */ React.createElement("span", { style: textFont(17, C.boneDim) }, note));
@@ -28373,7 +28377,7 @@ const Fold = ({ title, note, color, open, onToggle, children }) => /* @__PURE__ 
 const chestsWaiting = (data, bw) => {
   const earned = {
     daily: new Set((data.sessions || []).map((s) => s.date)).size,
-    standard: trainingLevelFromXP(trainingXPBreakdown(data, bw).total) - 1 + fullyCompletedQuestWeeks(data, bw) + bossesBeaten(data, bw),
+    standard: levelOf(data, bw).level - 1 + fullyCompletedQuestWeeks(data, bw) + bossesBeaten(data, bw),
     rankup: totalRankUpEvents(data, bw),
     holdbox: (data.loginDates || []).length
   };
