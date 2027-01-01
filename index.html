@@ -5516,11 +5516,23 @@ const leadRanking = (comp) => {
 };
 const leadForm = (circuits, runs) => runs.reduce((sum, run, n) => sum + leadReach(run) / usualOf(circuits[n]), 0) / runs.length;
 const COMP_KINDS = { boulder: "comps", lead: "leads" };
-const compsOf = (data, kind = "boulder") => ({ stage: 0, points: 0, level: null, now: null, past: [], ...data[COMP_KINDS[kind]] });
+const yearOf = (key) => key.slice(0, 4);
+const inSeason = (comps, year) => {
+  const season = comps.season ?? (comps.now ? yearOf(comps.now.key) : year);
+  if (comps.now || season >= year) return { ...comps, season };
+  return { ...comps, season: year, before: season, stage: 0, points: 0, level: null, route: void 0, boulder: void 0 };
+};
+const compsOf = (data, kind = "boulder") => inSeason({ stage: 0, points: 0, level: null, now: null, past: [], ...data[COMP_KINDS[kind]] }, yearOf(monthKey()));
+const highestOf = (past2) => Math.max(0, ...past2.map((r) => r.stage + (r.isUp ? 1 : 0)));
+const levelByNow = (comps, on = "spray") => {
+  const forms = comps.past.filter((r) => (r.on || "spray") === on && r.form !== void 0).slice(0, 3).map((r) => r.form);
+  return forms.length ? forms.reduce((a, b) => a + b) / forms.length : null;
+};
+const isUnderway = ({ stage, points }) => stage > 0 || points > 0;
 const allComps = (data) => Object.keys(COMP_KINDS).map((kind) => compsOf(data, kind));
 const gymsOf = (data) => data.gyms || [];
 const podiumsOf = (data) => allComps(data).reduce((sum, { past: past2 }) => sum + past2.filter((r) => r.place <= 3).length, 0);
-const jerseysOf = (data) => Math.max(...allComps(data).map(({ stage }) => stage));
+const jerseysOf = (data) => Math.max(...allComps(data).map(({ stage, past: past2 }) => Math.max(stage, highestOf(past2))));
 const compNews = (data) => {
   const key = monthKey();
   const all = allComps(data);
@@ -5555,9 +5567,8 @@ const withQualifiersDone = (data, endedAt = Date.now()) => {
   const next = { ...logged, comps: { ...comps, now: { ...comp, final: { isIn: isIn2, boulders: finalBoulders(comp), runs: [] } } } };
   return isIn2 ? next : withCompDone(next);
 };
-const withResult = (data, kind, comp, { place, of, score, form, easier }) => {
+const withResult = (data, kind, comp, { place, of, score, form }) => {
   const comps = compsOf(data, kind);
-  const levelKey = comp.on || "level";
   const { stage } = comp;
   const pay = 1 + hostPay(hostOf(comp), stage, kind);
   const won = Math.round(placePoints(place) * pay);
@@ -5565,16 +5576,15 @@ const withResult = (data, kind, comp, { place, of, score, form, easier }) => {
   const points = comps.points + won;
   const { need } = COMP_STAGES[stage];
   const isUp = !!need && points >= need;
-  const level = isUp ? Math.max(comps[levelKey], form) : place > of * 0.7 && easier || comps[levelKey];
-  const result = { ...comp, place, of, score, points: won, form, isUp, stamp, coins: Math.round(compCoins(stage, place) * pay) + stamp };
+  const result = { ...comp, place, of, score, points: won, form, isUp, isNewJersey: isUp && stage + 1 > jerseysOf(data), stamp, coins: Math.round(compCoins(stage, place) * pay) + stamp };
   return {
     ...data,
     coins: (data.coins ?? 50) + result.coins,
-    [COMP_KINDS[kind]]: { ...comps, now: null, stage: isUp ? stage + 1 : stage, points: isUp ? 0 : points, [levelKey]: level, past: [result, ...comps.past] }
+    [COMP_KINDS[kind]]: { ...comps, now: null, stage: isUp ? stage + 1 : stage, points: isUp ? 0 : points, past: [result, ...comps.past] }
   };
 };
 const withCompDone = (data) => {
-  const { now: comp, level } = compsOf(data);
+  const { now: comp } = compsOf(data);
   if (!comp?.final) return data;
   const { sheet, final } = comp;
   const runs = final.runs.map((run) => ({ ...run, endedAt: run.endedAt || Date.now() }));
@@ -5589,7 +5599,7 @@ const withCompDone = (data) => {
     return { g: plainGrade(run.v), r: top === 1 ? "flash" : top ? "send" : "fall", t: run.endedAt };
   });
   const logged = withCompLogged(data, comp, { name: "FINAL", startedAt: tried[0]?.startedAt, endedAt: tried.at(-1)?.endedAt, most: 90, climbs, note: `${ordinal(place)} of ${all.length} at ${compWords(comp)}` });
-  return withResult(logged, "boulder", ended, { place, of: all.length, score, form, easier: form < level - 0.7 && Math.max(0, level - 0.35) });
+  return withResult(logged, "boulder", ended, { place, of: all.length, score, form });
 };
 const gradeChoices = (data) => [...gymsOf(data).map((g) => ({ id: g.id, name: g.name, grades: gymGrades(g) })), ...["v", "font"].map((system) => ({ id: system, name: GRADE_SYSTEMS[system].label, grades: gymGrades({ system }) }))];
 const pickedGrades = (data) => {
@@ -5639,13 +5649,12 @@ const withLeadDone = (data) => {
   const all = leadRanking({ ...ended, place: 1 });
   const place = all.findIndex((c) => c.isYou) + 1;
   const form = leadForm(circuits, runs.slice(0, 2));
-  const isTooHard = form < level * 0.8;
   const logged = withLeadLogged(data, comp, "LEAD FINAL", ended.runs.slice(2), circuits.slice(2), `${ordinal(place)} of ${all.length} at ${compWords(comp)}`);
   const result = { place, of: all.length, score: leadScore(circuits, runs.slice(0, 2)) };
-  if (!on) return withResult(logged, "lead", ended, { ...result, form: Math.min(LEAD_LEVELS.at(-1), form), easier: isTooHard && Math.max(LEAD_LEVELS[0], level * 0.92) });
+  if (!on) return withResult(logged, "lead", ended, { ...result, form: Math.min(LEAD_LEVELS.at(-1), form) });
   const { harder, top } = GRADED[on];
   const shift = Math.log(Math.max(form, 1) / level) / Math.log(harder);
-  return withResult(logged, "lead", ended, { ...result, form: clamp(from + shift, 0, top), easier: isTooHard && Math.max(0, from - 0.5) });
+  return withResult(logged, "lead", ended, { ...result, form: clamp(from + shift, 0, top) });
 };
 const ordinal = (n) => `${n}${n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th"}`;
 const SKILLS = {
@@ -22198,7 +22207,7 @@ function SetCircuit({ wall, look, lookButton, climb: circuit, number, usual, onS
     )), /* @__PURE__ */ React.createElement(Btn, { onClick: undo, color: C.gold, small: true, disabled: !past2.length }, "Undo")))
   );
 }
-const ChipRow = ({ options, value, onPick }) => /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 } }, options.map(([key, label2]) => /* @__PURE__ */ React.createElement(Chip, { key: label2, picked: value === key, onClick: () => onPick(key) }, label2)));
+const ChipRow = ({ options, value, onPick }) => /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 } }, options.map(([key, label2], n) => /* @__PURE__ */ React.createElement(Chip, { key: n, picked: value === key, onClick: () => onPick(key) }, label2)));
 const ClimbHead = ({ mark, state, stars, onRate }) => /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 12, marginBottom: 4, minHeight: 34 } }, /* @__PURE__ */ React.createElement("span", { style: pixelFont(18, C.bone) }, mark), /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(8, C.bgDeep), padding: "5px 6px 4px", background: state.color } }, state.label), /* @__PURE__ */ React.createElement("span", { style: { marginLeft: "auto", marginRight: onRate ? -5 : 0 } }, /* @__PURE__ */ React.createElement(Stars, { count: stars, size: 18, onRate })));
 const ClimbNotes = ({ climb, known, children }) => {
   const lost = lostHolds(climb, known);
@@ -25278,7 +25287,7 @@ function ResultHead({ result, facts, missed, onClose }) {
     [`+${result.coins - (result.stamp || 0)} COINS`, C.gold],
     ...isPodium ? [[`+1 GOLD CHEST`, C.gold]] : []
   ];
-  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: isPodium ? PLACE_METALS[place - 1] : color }, /* @__PURE__ */ React.createElement("div", { style: { textAlign: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(7, color), marginBottom: 8, lineHeight: 1.5 } }, compTitle(result), ", ", shortMonth(key)), isPodium && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "center", margin: "4px 0 8px" } }, /* @__PURE__ */ React.createElement(PixelPicture, { picture: compTrophy(result), size: 2.5, label: `${["Gold", "Silver", "Bronze"][place - 1]} trophy` })), /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(20, isPodium ? PLACE_METALS[place - 1] : C.bone), margin: "6px 0 8px" } }, ordinal(place).toUpperCase(), " PLACE"), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(18, C.boneDim), lineHeight: 1.15, marginBottom: 14 } }, "of ", of, " climbers, ", host ? `in ${properCase(host.city)}` : result.gym ? `at ${result.gym.name}` : "in lead", missed && /* @__PURE__ */ React.createElement("span", { style: { display: "block", color: C.bone, marginTop: 4 } }, missed))), result.stamp > 0 && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "center", gap: 20, background: C.bgDeep, padding: "16px 10px", marginBottom: 12 } }, /* @__PURE__ */ React.createElement(Stamp, { big: true, host, stamp: { best: place, key } }), /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(8, C.bone), display: "block", lineHeight: 1.6 } }, "NEW STAMP"), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(17, C.gold), display: "block", lineHeight: 1.1, marginTop: 4 } }, "+", result.stamp, " coins"))), result.isUp && /* @__PURE__ */ React.createElement("div", { style: { background: COMP_STAGES[stage + 1].color, padding: 12, marginBottom: 12, textAlign: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(10, C.bgDeep), lineHeight: 1.5 } }, "YOU'RE THROUGH TO ", COMP_STAGES[stage + 1].name, "!"), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(18, C.bgDeep), lineHeight: 1.1, marginTop: 6 } }, "You got the jersey too. Put it on in your profile, under LOOK, TOP.")), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8, marginBottom: 10 } }, facts.map(([label2, value]) => /* @__PURE__ */ React.createElement("div", { key: label2, style: { background: C.bgDeep, padding: "12px 4px", textAlign: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(13, C.bone), marginBottom: 8 } }, value), /* @__PURE__ */ React.createElement("div", { style: pixelFont(7, C.boneDim) }, label2)))), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "9px 8px", margin: "14px 0 16px" } }, prizes.map(([text, tone]) => /* @__PURE__ */ React.createElement("span", { key: text, style: { ...pixelFont(8, tone), lineHeight: 1.4 } }, text))), /* @__PURE__ */ React.createElement(Btn, { full: true, color, onClick: () => Date.now() - opened.current > 600 && onClose() }, "Done"));
+  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: isPodium ? PLACE_METALS[place - 1] : color }, /* @__PURE__ */ React.createElement("div", { style: { textAlign: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(7, color), marginBottom: 8, lineHeight: 1.5 } }, compTitle(result), ", ", shortMonth(key)), isPodium && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "center", margin: "4px 0 8px" } }, /* @__PURE__ */ React.createElement(PixelPicture, { picture: compTrophy(result), size: 2.5, label: `${["Gold", "Silver", "Bronze"][place - 1]} trophy` })), /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(20, isPodium ? PLACE_METALS[place - 1] : C.bone), margin: "6px 0 8px" } }, ordinal(place).toUpperCase(), " PLACE"), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(18, C.boneDim), lineHeight: 1.15, marginBottom: 14 } }, "of ", of, " climbers, ", host ? `in ${properCase(host.city)}` : result.gym ? `at ${result.gym.name}` : "in lead", missed && /* @__PURE__ */ React.createElement("span", { style: { display: "block", color: C.bone, marginTop: 4 } }, missed))), result.stamp > 0 && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "center", gap: 20, background: C.bgDeep, padding: "16px 10px", marginBottom: 12 } }, /* @__PURE__ */ React.createElement(Stamp, { big: true, host, stamp: { best: place, key } }), /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(8, C.bone), display: "block", lineHeight: 1.6 } }, "NEW STAMP"), /* @__PURE__ */ React.createElement("span", { style: { ...textFont(17, C.gold), display: "block", lineHeight: 1.1, marginTop: 4 } }, "+", result.stamp, " coins"))), result.isUp && /* @__PURE__ */ React.createElement("div", { style: { background: COMP_STAGES[stage + 1].color, padding: 12, marginBottom: 12, textAlign: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(10, C.bgDeep), lineHeight: 1.5 } }, "YOU'RE THROUGH TO ", COMP_STAGES[stage + 1].name, "!"), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(18, C.bgDeep), lineHeight: 1.1, marginTop: 6 } }, result.isNewJersey === false ? "The others are stronger there, and your level stays the same." : "You got the jersey too. Put it on in your profile, under LOOK, TOP.")), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8, marginBottom: 10 } }, facts.map(([label2, value]) => /* @__PURE__ */ React.createElement("div", { key: label2, style: { background: C.bgDeep, padding: "12px 4px", textAlign: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(13, C.bone), marginBottom: 8 } }, value), /* @__PURE__ */ React.createElement("div", { style: pixelFont(7, C.boneDim) }, label2)))), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "9px 8px", margin: "14px 0 16px" } }, prizes.map(([text, tone]) => /* @__PURE__ */ React.createElement("span", { key: text, style: { ...pixelFont(8, tone), lineHeight: 1.4 } }, text))), /* @__PURE__ */ React.createElement(Btn, { full: true, color, onClick: () => Date.now() - opened.current > 600 && onClose() }, "Done"));
 }
 function CompResult({ result, data, onClose }) {
   const { stage, place, key } = result;
@@ -25361,18 +25370,36 @@ const daysLeft = (key) => {
   const days = new Date(Number(key.slice(0, 4)), Number(key.slice(5)), 0).getDate() - Number(today().slice(8));
   return days ? `Open for ${days} more ${days === 1 ? "day" : "days"}.` : "Today is the last day.";
 };
+const LevelLock = ({ year, onKeep }) => /* @__PURE__ */ React.createElement("div", { style: { background: C.bgDeep, borderLeft: `4px solid ${C.gold}`, padding: "10px 12px 12px", marginBottom: 14 } }, /* @__PURE__ */ React.createElement("div", { style: { ...textFont(18, C.bone), lineHeight: 1.15, marginBottom: 10 } }, "Your level is set for ", year, ". Picking another one starts your season over, at the local comps with no points. Your results, trophies and jerseys stay."), /* @__PURE__ */ React.createElement(Btn, { small: true, color: C.gold, onClick: onKeep }, "Keep my level"));
+const closestLevel = (levels, level) => level === null || level === void 0 ? null : levels.reduce((a, b) => Math.abs(b[0] - level) < Math.abs(a[0] - level) ? b : a)[0];
+const LevelChips = ({ comps, on, levels, onPick }) => {
+  const by = closestLevel(levels, levelByNow(comps, on));
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(ChipRow, { options: levels, value: by, onPick }), by !== null && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.cyan), lineHeight: 1.15, marginTop: 8 } }, "By your last comps, you're closest to the marked one now."));
+};
 function CompPoster({ data, persist, onGym, onTravel }) {
   const comps = compsOf(data);
+  const [isAsking, setIsAsking] = useState(false);
   const gyms = gymsOf(data);
   const gym = gyms.find((g) => g.id === comps.gym) || gyms[0];
   const key = monthKey();
   const { stage, level } = comps;
   const { name, color, field, finalists } = COMP_STAGES[stage];
   const change = (parts) => persist((prev) => ({ ...prev, comps: { ...compsOf(prev), ...parts } }));
-  const isReady = gym && level !== null;
+  const isReady = gym && level !== null && !isAsking;
   const host = nextPlace(comps, "boulder");
-  const choices = gym ? gymGrades(gym) : [];
-  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: color }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, color), lineHeight: 1.5 } }, name, " COMP, ", monthLabel(key)), /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(14, C.bone), lineHeight: 1.45, margin: "8px 0 10px" } }, compTitle({ key, stage, host: host.code })), /* @__PURE__ */ React.createElement(HostCard, { ...{ host, stage, kind: "boulder", onClick: onTravel } }), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(19, C.bone), lineHeight: 1.15, marginBottom: 14 } }, "Qualifiers: 20 boulders, 2 hours, and your best ", COMP_COUNTED, " count. The best ", finalists, " of ", field, " go on to the final: 4 boulders, ", FINAL_MINUTES, " minutes for each. ", daysLeft(key)), /* @__PURE__ */ React.createElement(Field, { label: "THE GYM YOU CLIMB AT" }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 } }, gyms.map((g) => /* @__PURE__ */ React.createElement(Chip, { key: g.id, picked: g === gym, onClick: () => change({ gym: g.id }) }, g.name)), /* @__PURE__ */ React.createElement(Chip, { onClick: () => onGym({}) }, "+ New gym"), gym && /* @__PURE__ */ React.createElement(Chip, { onClick: () => onGym(gym) }, "Change"))), gym && level === null && /* @__PURE__ */ React.createElement(Field, { label: "YOUR LEVEL" }, /* @__PURE__ */ React.createElement("div", { style: { ...textFont(19, C.bone), lineHeight: 1.15, margin: "2px 0 10px" } }, "In a good session, which grade do you get up about half the time?"), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 } }, choices.map((g, n) => /* @__PURE__ */ React.createElement(Chip, { key: n, onClick: () => change({ level: g.v }) }, g.name))), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 } }, "The others will be around that level, and the best a bit above it.")), isReady && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(7, C.boneDim), margin: "16px 0 12px", lineHeight: 1.5 } }, "QUALIFIERS, AND THE POINTS (+", FLASH_POINTS, " FOR A FLASH)"), /* @__PURE__ */ React.createElement(CompSheet, { sheet: compSheet(key, stage, level, gym) }), /* @__PURE__ */ React.createElement(
+  const levels = gym ? gymGrades(gym).map((g) => [g.v, g.name]) : [];
+  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: color }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, color), lineHeight: 1.5 } }, name, " COMP, ", monthLabel(key)), /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(14, C.bone), lineHeight: 1.45, margin: "8px 0 10px" } }, compTitle({ key, stage, host: host.code })), /* @__PURE__ */ React.createElement(HostCard, { ...{ host, stage, kind: "boulder", onClick: onTravel } }), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(19, C.bone), lineHeight: 1.15, marginBottom: 14 } }, "Qualifiers: 20 boulders, 2 hours, and your best ", COMP_COUNTED, " count. The best ", finalists, " of ", field, " go on to the final: 4 boulders, ", FINAL_MINUTES, " minutes for each. ", daysLeft(key)), /* @__PURE__ */ React.createElement(Field, { label: "THE GYM YOU CLIMB AT" }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 } }, gyms.map((g) => /* @__PURE__ */ React.createElement(Chip, { key: g.id, picked: g === gym, onClick: () => change({ gym: g.id }) }, g.name)), /* @__PURE__ */ React.createElement(Chip, { onClick: () => onGym({}) }, "+ New gym"), gym && /* @__PURE__ */ React.createElement(Chip, { onClick: () => onGym(gym) }, "Change"))), gym && isAsking && isUnderway(comps) && /* @__PURE__ */ React.createElement(LevelLock, { year: comps.season, onKeep: () => setIsAsking(false) }), gym && !isReady && /* @__PURE__ */ React.createElement(Field, { label: `YOUR LEVEL FOR ${comps.season}` }, /* @__PURE__ */ React.createElement("div", { style: { ...textFont(19, C.bone), lineHeight: 1.15, margin: "2px 0 10px" } }, "In a good session, which grade do you get up about half the time?"), /* @__PURE__ */ React.createElement(
+    LevelChips,
+    {
+      comps,
+      levels,
+      onPick: (v) => {
+        setIsAsking(false);
+        if (!isUnderway(comps)) change({ level: v });
+        else if (v !== closestLevel(levels, level)) change({ level: v, stage: 0, points: 0 });
+      }
+    }
+  ), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 } }, "The others will be around that level, and the best a bit above it. It stays like that all season, for you to outgrow.")), isReady && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(7, C.boneDim), margin: "16px 0 12px", lineHeight: 1.5 } }, "QUALIFIERS, AND THE POINTS (+", FLASH_POINTS, " FOR A FLASH)"), /* @__PURE__ */ React.createElement(CompSheet, { sheet: compSheet(key, stage, level, gym) }), /* @__PURE__ */ React.createElement(
     Btn,
     {
       full: true,
@@ -25384,7 +25411,7 @@ function CompPoster({ data, persist, onGym, onTravel }) {
       }
     },
     "Start the clock"
-  ), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 10 } }, "Start when you're warm and at the gym. The final can wait for another day. You get one go a month."), /* @__PURE__ */ React.createElement(TextLink, { onClick: () => change({ level: null }) }, "TOO EASY OR TOO HARD FOR YOU?")));
+  ), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 10 } }, "Start when you're warm and at the gym. The final can wait for another day. You get one go a month."), /* @__PURE__ */ React.createElement(TextLink, { onClick: () => setIsAsking(true) }, isUnderway(comps) ? "START THE SEASON OVER" : "TOO EASY OR TOO HARD FOR YOU?")));
 }
 const circuitWords = ({ on = "spray", kind, moves, grade }) => ({
   spray: { big: moves, label: LEAD_KINDS[kind].label, title: `${moves} ${LEAD_KINDS[kind].label}`, all: `all ${moves} moves`, go: `${LEAD_KINDS[kind].what} Find or make a circuit like that on any spray wall, and go round again if it's shorter than ${moves} moves.`, rule: "Count your moves. One go, and shaking out on the wall is fine." },
@@ -25572,28 +25599,32 @@ function LeadPoster({ data, persist, onTravel }) {
         setIsAsking(false);
       }
     }
-  )), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(19, C.bone), lineHeight: 1.15, margin: "0 0 14px" } }, LEAD_ON[on].about, " Two in the qualifiers, and one more for the best ", finalists, " of ", field, ". ", days), level === null || isAsking ? /* @__PURE__ */ React.createElement(React.Fragment, null, on !== "spray" && /* @__PURE__ */ React.createElement(Field, { label: "GRADES" }, on === "route" ? /* @__PURE__ */ React.createElement(ChipRow, { options: Object.entries(ROUTE_GRADES).map(([id, { label: label2 }]) => [id, label2]), value: system, onPick: (id) => change({ system: id }) }) : /* @__PURE__ */ React.createElement(ChipRow, { options: gradeChoices(data).map((g) => [g.id, g.name]), value: grades.id, onPick: (id) => change({ grades: id }) })), /* @__PURE__ */ React.createElement(Field, { label: "YOUR LEVEL" }, /* @__PURE__ */ React.createElement("div", { style: { ...textFont(19, C.bone), lineHeight: 1.15, margin: "2px 0 10px" } }, LEVEL_QUESTIONS[on]), /* @__PURE__ */ React.createElement(
-    ChipRow,
+  )), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(19, C.bone), lineHeight: 1.15, margin: "0 0 14px" } }, LEAD_ON[on].about, " Two in the qualifiers, and one more for the best ", finalists, " of ", field, ". ", days), level === null || isAsking ? /* @__PURE__ */ React.createElement(React.Fragment, null, level !== null && isUnderway(leads) && /* @__PURE__ */ React.createElement(LevelLock, { year: leads.season, onKeep: () => setIsAsking(false) }), on !== "spray" && /* @__PURE__ */ React.createElement(Field, { label: "GRADES" }, on === "route" ? /* @__PURE__ */ React.createElement(ChipRow, { options: Object.entries(ROUTE_GRADES).map(([id, { label: label2 }]) => [id, label2]), value: system, onPick: (id) => change({ system: id }) }) : /* @__PURE__ */ React.createElement(ChipRow, { options: gradeChoices(data).map((g) => [g.id, g.name]), value: grades.id, onPick: (id) => change({ grades: id }) })), /* @__PURE__ */ React.createElement(Field, { label: `YOUR LEVEL FOR ${leads.season}` }, /* @__PURE__ */ React.createElement("div", { style: { ...textFont(19, C.bone), lineHeight: 1.15, margin: "2px 0 10px" } }, LEVEL_QUESTIONS[on]), /* @__PURE__ */ React.createElement(
+    LevelChips,
     {
-      options: levels,
+      comps: leads,
+      on,
+      levels,
       onPick: (n) => {
-        change({ [on === "spray" ? "level" : on]: n });
+        const parts = { [on === "spray" ? "level" : on]: n };
         setIsAsking(false);
+        if (level === null || !isUnderway(leads)) change(parts);
+        else if (n !== closestLevel(levels, level)) change({ ...parts, stage: 0, points: 0 });
       }
     }
-  ), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 } }, on === "spray" ? "A guess will do. It sets how long the circuits are, and how good the others." : "A guess will do. It sets the grades you get."))) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(7, C.boneDim), margin: "16px 0 10px", lineHeight: 1.5 } }, LEAD_ON[on].list), /* @__PURE__ */ React.createElement(CircuitCards, { comp: newLead(leads, key, data) }), /* @__PURE__ */ React.createElement("div", { style: { height: 8 } }), /* @__PURE__ */ React.createElement(
+  ), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 } }, "It sets ", on === "spray" ? "how long the circuits are, and how good the others" : "the grades you get", ", and stays like that all season, for you to outgrow."))) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(7, C.boneDim), margin: "16px 0 10px", lineHeight: 1.5 } }, LEAD_ON[on].list), /* @__PURE__ */ React.createElement(CircuitCards, { comp: newLead(leads, key, data) }), /* @__PURE__ */ React.createElement("div", { style: { height: 8 } }), /* @__PURE__ */ React.createElement(
     Btn,
     {
       full: true,
       color,
       onClick: () => {
         playJingle([523.25, 783.99]);
-        persist((prev) => ({ ...prev, leads: { ...compsOf(prev, "lead"), now: newLead(compsOf(prev, "lead"), key, prev) } }));
+        persist((prev) => ({ ...prev, leads: { ...compsOf(prev, "lead"), ...on === "boulder" && { boulder: leadLevel(prev) }, now: newLead(compsOf(prev, "lead"), key, prev) } }));
         toTop();
       }
     },
     "Enter"
-  ), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 10 } }, "Hardly anybody tops them all, so don't worry if they look hard. The clock only starts at the wall. You get one go a month."), /* @__PURE__ */ React.createElement(TextLink, { onClick: () => setIsAsking(true) }, on === "spray" ? "TOO EASY OR TOO HARD FOR YOU?" : "OTHER GRADES")));
+  ), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 10 } }, "Hardly anybody tops them all, so don't worry if they look hard. The clock only starts at the wall. You get one go a month."), /* @__PURE__ */ React.createElement(TextLink, { onClick: () => setIsAsking(true) }, on !== "spray" ? "OTHER GRADES" : isUnderway(leads) ? "START THE SEASON OVER" : "TOO EASY OR TOO HARD FOR YOU?")));
 }
 function LeadResult({ result, data, onClose }) {
   const { circuits, runs, final, stage, score, key } = result;
@@ -25609,10 +25640,38 @@ function LeadResult({ result, data, onClose }) {
     }
   ), /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 } }, /* @__PURE__ */ React.createElement(PanelHead, { title: "FINAL RESULT", note: monthWords(key), color: C.cyan }), /* @__PURE__ */ React.createElement(StandingsList, { list: leadRows(result), cut: finalists, look: climberLook(data.profile), name: data.profile.name || "YOU" })), /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 } }, /* @__PURE__ */ React.createElement(PanelHead, { title: `THE ${leadUnit(result)}S`, note: `${ordinal(list.findIndex((c) => c.isYou) + 1)} in the qualifiers`, color: C.gold }), /* @__PURE__ */ React.createElement(CircuitCards, { comp: result })));
 }
-function CompLadder({ comps, kind }) {
-  const { stage, points } = comps;
+const seasonLevel = (data, kind) => {
+  const comps = compsOf(data, kind);
+  const on = kind === "lead" ? leadOn(comps) : null;
+  const level = on ? leadLevel(data) : comps.level;
+  if (level === null) return null;
+  const gym = gymsOf(data).find((g) => g.id === comps.gym) || gymsOf(data)[0];
+  const words = on === "spray" ? `${Math.round(level)} moves` : on === "route" ? (ROUTE_GRADES[comps.system] || ROUTE_GRADES.french).names[Math.round(level)] : nearestGrade(on ? pickedGrades(data).grades : gymGrades(gym || { system: "v" }), level).name;
+  const last = comps.past.find((r) => yearOf(r.key) === comps.season && (r.on || "spray") === (on || "spray"));
+  if (!last) return { words };
+  const by = on === "spray" ? 100 * (last.form - level) / level : last.form - level;
+  const isSame = Math.abs(by) < (on === "spray" ? 4 : 0.15);
+  const size = Math.abs(by).toFixed(on === "spray" ? 0 : 1);
+  return { words, by: isSame ? 0 : by, than: isSame ? "right at it" : `${on === "spray" ? `${size}%` : `${size} ${on === "route" ? "" : "V-"}${size === "1.0" ? "grade" : "grades"}`} ${by > 0 ? "above" : "below"} it` };
+};
+function CompSeason({ data, kind }) {
+  const comps = compsOf(data, kind);
+  const { stage, points, season, past: past2 } = comps;
   const { need, color } = COMP_STAGES[stage];
-  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 } }, /* @__PURE__ */ React.createElement(PanelHead, { title: `YOUR ${kind.toUpperCase()} CAREER`, note: need ? `${points} of ${need} points` : `${points} points`, color }), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 4 } }, COMP_STAGES.map((s, n) => /* @__PURE__ */ React.createElement("div", { key: s.key, style: { minWidth: 0 } }, /* @__PURE__ */ React.createElement("div", { style: { height: 12, background: C.bgDeep } }, /* @__PURE__ */ React.createElement("div", { style: { height: "100%", width: `${n < stage ? 100 : n > stage ? 0 : need ? 100 * points / need : 100}%`, background: s.color, boxShadow: "inset 0 -3px 0 rgba(0,0,0,0.35)" } })), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(15, n === stage ? C.bone : C.boneDim), marginTop: 6, lineHeight: 1, overflow: "hidden", textOverflow: "ellipsis" } }, s.name[0] + s.name.slice(1).toLowerCase())))), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 12 } }, need ? `A win is worth 100, third place 65, the middle about 45. Fill the bar for the ${COMP_STAGES[stage + 1].name.toLowerCase()} comps and their jersey. You never drop back.` : "The top stage. There's nowhere left to go but first."));
+  const level = seasonLevel(data, kind);
+  const thisMonth = monthKey();
+  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 } }, /* @__PURE__ */ React.createElement(PanelHead, { title: `SEASON ${season}`, note: need ? `${points} of ${need} points` : `${points} points`, color }), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 4 } }, COMP_STAGES.map((s, n) => /* @__PURE__ */ React.createElement("div", { key: s.key, style: { minWidth: 0 } }, /* @__PURE__ */ React.createElement("div", { style: { height: 12, background: C.bgDeep } }, /* @__PURE__ */ React.createElement("div", { style: { height: "100%", width: `${n < stage ? 100 : n > stage ? 0 : need ? 100 * points / need : 100}%`, background: s.color, boxShadow: "inset 0 -3px 0 rgba(0,0,0,0.35)" } })), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(15, n === stage ? C.bone : C.boneDim), marginTop: 6, lineHeight: 1, overflow: "hidden", textOverflow: "ellipsis" } }, s.name[0] + s.name.slice(1).toLowerCase())))), /* @__PURE__ */ React.createElement("div", { role: "list", "aria-label": `The months of ${season}`, style: { display: "grid", gridTemplateColumns: "repeat(12, minmax(0, 1fr))", gap: 3, marginTop: 14 } }, MONTH_NAMES.map((name, n) => {
+    const key = `${season}-${String(n + 1).padStart(2, "0")}`;
+    const result = past2.find((r) => r.key === key);
+    const isNow = key === thisMonth;
+    return /* @__PURE__ */ React.createElement("div", { key, role: "listitem", "aria-label": `${properCase(name)}: ${result ? `${ordinal(result.place)}, ${COMP_STAGES[result.stage].name.toLowerCase()}` : key < thisMonth ? "no comp" : isNow ? "now" : "to come"}`, style: { minWidth: 0, textAlign: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { height: 30, boxSizing: "border-box", display: "flex", alignItems: "center", justifyContent: "center", background: C.bgDeep, borderTop: `4px solid ${result ? COMP_STAGES[result.stage].color : key < thisMonth ? C.bgDeep : C.panelHi}`, outline: isNow ? `2px solid ${C.bone}` : "none" } }, /* @__PURE__ */ React.createElement("span", { style: pixelFont(result?.place > 9 ? 7 : 9, result ? PLACE_METALS[result.place - 1] || C.bone : "#5f588c") }, result ? result.place : key < thisMonth ? "-" : "")), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(14, isNow ? C.bone : C.boneDim), lineHeight: 1, marginTop: 5 } }, name[0]));
+  })), level && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(18, C.bone), lineHeight: 1.15, marginTop: 14 } }, "Your level for ", season, " is ", /* @__PURE__ */ React.createElement("span", { style: { color: C.cyan } }, level.words), ".", level.than && /* @__PURE__ */ React.createElement(React.Fragment, null, " In your last comp you climbed ", /* @__PURE__ */ React.createElement("span", { style: { color: level.by > 0 ? C.green : C.bone } }, level.than), ".")), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: level ? 8 : 12 } }, need ? `A win is worth 100, third place 65, the middle about 45. Fill the bar for the ${COMP_STAGES[stage + 1].name.toLowerCase()} comps.` : "The top stage. There's nowhere left to go but first.", " In January it starts over at the local ones, with a new level."));
+}
+function SeasonNews({ comps, kind }) {
+  const { season, before, past: past2 } = comps;
+  const then = past2.filter((r) => yearOf(r.key) === before);
+  const wins = then.filter((r) => r.place === 1).length;
+  return /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: C.gold }, /* @__PURE__ */ React.createElement(PanelHead, { title: `SEASON ${season}`, note: "a new start", color: C.gold }), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(19, C.bone), lineHeight: 1.15 } }, then.length > 0 && `In ${before} you got to the ${COMP_STAGES[highestOf(then)].name.toLowerCase()} comps${kind === "lead" ? " in lead" : ""}: ${then.length} ${then.length === 1 ? "comp" : "comps"}, ${wins ? `${wins} won` : `${ordinal(Math.min(...then.map((r) => r.place)))} at best`}. `, "Everybody is back at the local ones now. Pick your level for the year, and see how far you get."));
 }
 function RivalList({ comps, kind }) {
   const meetings = useMemo(() => comps.past.map(compRanking), [comps.past]);
@@ -25648,8 +25707,8 @@ function CompsTab({ data, persist, isCovered }) {
   const running = runs.find((run) => !run.endedAt);
   const place = going && (isLead ? leadRanking(soFar(going)) : final ? finalStandings(going) : standings(going, Math.min(COMP_MINUTES, (now - going.startedAt) / 6e4))).findIndex((c) => c.isYou) + 1;
   useEffect(() => {
-    if (comps.seen !== key) persist((prev) => ({ ...prev, [COMP_KINDS[kind]]: { ...compsOf(prev, kind), seen: key } }));
-  }, [key, kind]);
+    if (comps.seen !== key || data[COMP_KINDS[kind]]?.season !== comps.season) persist((prev) => ({ ...prev, [COMP_KINDS[kind]]: { ...compsOf(prev, kind), seen: key } }));
+  }, [key, kind, comps.season]);
   const host = result || going || done ? hostOf(result || going || done) : nextPlace(comps, kind);
   const podiums = past2.filter((r) => r.place <= 3);
   const shown = going ? null : result || done;
@@ -25731,7 +25790,7 @@ function CompsTab({ data, persist, isCovered }) {
         toTop();
       }
     }
-  ) : going && isLead ? /* @__PURE__ */ React.createElement(LeadGoing, { comp: going, now, data, persist, onEnd: end }) : final ? /* @__PURE__ */ React.createElement(CompFinal, { comp: going, now, data, persist, onEnd: () => end() }) : going ? /* @__PURE__ */ React.createElement(CompGoing, { comp: going, now, data, persist, onEnd: () => end() }) : done ? /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: color }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, color), lineHeight: 1.5 } }, monthLabel(key), ": DONE"), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(20, C.bone), lineHeight: 1.15, margin: "8px 0 12px" } }, "You came ", ordinal(done.place), " of ", done.of, ". The next comp opens on 1 ", MONTH_NAMES[nextMonth.getMonth()].toLowerCase().replace(/^./, (c) => c.toUpperCase()), "."), /* @__PURE__ */ React.createElement(
+  ) : going && isLead ? /* @__PURE__ */ React.createElement(LeadGoing, { comp: going, now, data, persist, onEnd: end }) : final ? /* @__PURE__ */ React.createElement(CompFinal, { comp: going, now, data, persist, onEnd: () => end() }) : going ? /* @__PURE__ */ React.createElement(CompGoing, { comp: going, now, data, persist, onEnd: () => end() }) : done ? /* @__PURE__ */ React.createElement(Panel, { style: { padding: 14, marginBottom: 14 }, accent: color }, /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, color), lineHeight: 1.5 } }, monthLabel(key), ": DONE"), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(20, C.bone), lineHeight: 1.15, margin: "8px 0 12px" } }, "You came ", ordinal(done.place), " of ", done.of, ". The next comp opens on 1 ", MONTH_NAMES[nextMonth.getMonth()].toLowerCase().replace(/^./, (c) => c.toUpperCase()), nextMonth.getMonth() ? "" : ", and a new season with it", "."), /* @__PURE__ */ React.createElement(
     Btn,
     {
       color,
@@ -25742,7 +25801,7 @@ function CompsTab({ data, persist, isCovered }) {
       }
     },
     "See the result"
-  )) : isLead ? /* @__PURE__ */ React.createElement(LeadPoster, { data, persist, onTravel: () => setIsAway(true) }) : /* @__PURE__ */ React.createElement(CompPoster, { data, persist, onGym: setGym, onTravel: () => setIsAway(true) }), !going && !result && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(CompLadder, { comps, kind }), fold("passport", "PASSPORT", `${Object.keys(stampsOf(data)).length} of ${HOSTS.length} countries`, C.magenta, /* @__PURE__ */ React.createElement(Passport, { data })), fold("rivals", "RIVALS", "six familiar faces", C.gold, /* @__PURE__ */ React.createElement(RivalList, { comps, kind })), past2.length > 0 && fold(
+  )) : /* @__PURE__ */ React.createElement(React.Fragment, null, comps.before && !isUnderway(comps) && !past2.some((r) => yearOf(r.key) === comps.season) && /* @__PURE__ */ React.createElement(SeasonNews, { comps, kind }), isLead ? /* @__PURE__ */ React.createElement(LeadPoster, { data, persist, onTravel: () => setIsAway(true) }) : /* @__PURE__ */ React.createElement(CompPoster, { data, persist, onGym: setGym, onTravel: () => setIsAway(true) })), !going && !result && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(CompSeason, { data, kind }), fold("passport", "PASSPORT", `${Object.keys(stampsOf(data)).length} of ${HOSTS.length} countries`, C.magenta, /* @__PURE__ */ React.createElement(Passport, { data })), fold("rivals", "RIVALS", "six familiar faces", C.gold, /* @__PURE__ */ React.createElement(RivalList, { comps, kind })), past2.length > 0 && fold(
     "past",
     "PAST COMPS",
     `${past2.length}, ${podiums.length} on the podium`,

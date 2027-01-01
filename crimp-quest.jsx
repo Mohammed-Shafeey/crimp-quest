@@ -5233,8 +5233,9 @@ const dropWallClimb = (data, b, t) => {
 /* A boulder and a lead comp every month, climbed in any gym against made-up
    climbers. This is the boulder one. For the other, see LEAD below.
 
-   Saved in `data.comps`: the `stage` and the ranking `points` there, `level`
-   (the V-grade the field is built around), the comp going on `now` and those
+   Saved in `data.comps`: the `season` they are of, the
+   `stage` and the ranking `points` there, `level` (the V-grade the field is
+   built around, all season), the comp going on `now` and those
    in the `past`. Everything else, such as what the others climb, is worked
    out from the month, so it's the same every time.
 
@@ -5736,11 +5737,29 @@ const leadForm = (circuits, runs) => runs.reduce((sum, run, n) => sum + leadReac
 /* ---- entering, and handing in ---- */
 /* Where each kind is saved. */
 const COMP_KINDS = { boulder: "comps", lead: "leads" };
-const compsOf = (data, kind = "boulder") => ({ stage: 0, points: 0, level: null, now: null, past: [], ...data[COMP_KINDS[kind]] });
+/* A season is a year, `season` in what's saved. The level is picked at its start and stays, so getting better is what gets
+   you further. With a new one everybody starts over at the local comps, and picks a level again. What's been won stays,
+   and so does a comp that's still going on: it ends in its own season. */
+const yearOf = (key) => key.slice(0, 4);
+const inSeason = (comps, year) => {
+  const season = comps.season ?? (comps.now ? yearOf(comps.now.key) : year);
+  if (comps.now || season >= year) return { ...comps, season };
+  return { ...comps, season: year, before: season, stage: 0, points: 0, level: null, route: undefined, boulder: undefined };
+};
+const compsOf = (data, kind = "boulder") => inSeason({ stage: 0, points: 0, level: null, now: null, past: [], ...data[COMP_KINDS[kind]] }, yearOf(monthKey()));
+/* The best stage of some results. */
+const highestOf = (past) => Math.max(0, ...past.map((r) => r.stage + (r.isUp ? 1 : 0)));
+/* The level someone who climbs on that is at by now, going by their last few comps, or null without any. */
+const levelByNow = (comps, on = "spray") => {
+  const forms = comps.past.filter((r) => (r.on || "spray") === on && r.form !== undefined).slice(0, 3).map((r) => r.form);
+  return forms.length ? forms.reduce((a, b) => a + b) / forms.length : null;
+};
+/* If a season would be lost by starting over. */
+const isUnderway = ({ stage, points }) => stage > 0 || points > 0;
 const allComps = (data) => Object.keys(COMP_KINDS).map((kind) => compsOf(data, kind));
 const gymsOf = (data) => data.gyms || [];
 const podiumsOf = (data) => allComps(data).reduce((sum, { past }) => sum + past.filter((r) => r.place <= 3).length, 0); // each earns a gold chest
-const jerseysOf = (data) => Math.max(...allComps(data).map(({ stage }) => stage));
+const jerseysOf = (data) => Math.max(...allComps(data).map(({ stage, past }) => Math.max(stage, highestOf(past)))); // yours for good
 /* What the menu says about them: one that's going on, or a new month's that hasn't been looked at. */
 const compNews = (data) => {
   const key = monthKey();
@@ -5779,10 +5798,9 @@ const withQualifiersDone = (data, endedAt = Date.now()) => {
   return isIn ? next : withCompDone(next);
 };
 /* The save with a comp's result in the past, which pays and may take you up a stage. `form` is how you climbed, as a
-   level, and `easier` the level to go down to after a comp that was far too hard. */
-const withResult = (data, kind, comp, { place, of, score, form, easier }) => {
+   level. The one that comps are built around stays the same all season. */
+const withResult = (data, kind, comp, { place, of, score, form }) => {
   const comps = compsOf(data, kind);
-  const levelKey = comp.on || "level"; // where the level it was built around is
   const { stage } = comp;
   const pay = 1 + hostPay(hostOf(comp), stage, kind);
   const won = Math.round(placePoints(place) * pay);
@@ -5790,18 +5808,16 @@ const withResult = (data, kind, comp, { place, of, score, form, easier }) => {
   const points = comps.points + won;
   const { need } = COMP_STAGES[stage];
   const isUp = !!need && points >= need;
-  // The next stage is built around how you climb now. Otherwise the field stays as it is, for you to outgrow.
-  const level = isUp ? Math.max(comps[levelKey], form) : (place > of * 0.7 && easier) || comps[levelKey];
-  const result = { ...comp, place, of, score, points: won, form, isUp, stamp, coins: Math.round(compCoins(stage, place) * pay) + stamp };
+  const result = { ...comp, place, of, score, points: won, form, isUp, isNewJersey: isUp && stage + 1 > jerseysOf(data), stamp, coins: Math.round(compCoins(stage, place) * pay) + stamp };
   return {
     ...data,
     coins: (data.coins ?? 50) + result.coins,
-    [COMP_KINDS[kind]]: { ...comps, now: null, stage: isUp ? stage + 1 : stage, points: isUp ? 0 : points, [levelKey]: level, past: [result, ...comps.past] },
+    [COMP_KINDS[kind]]: { ...comps, now: null, stage: isUp ? stage + 1 : stage, points: isUp ? 0 : points, past: [result, ...comps.past] },
   };
 };
 /* The save after a boulder comp. Boulders of the final that weren't tried count as nothing. */
 const withCompDone = (data) => {
-  const { now: comp, level } = compsOf(data);
+  const { now: comp } = compsOf(data);
   if (!comp?.final) return data;
   const { sheet, final } = comp;
   const runs = final.runs.map((run) => ({ ...run, endedAt: run.endedAt || Date.now() }));
@@ -5816,7 +5832,7 @@ const withCompDone = (data) => {
     return { g: plainGrade(run.v), r: top === 1 ? "flash" : top ? "send" : "fall", t: run.endedAt };
   });
   const logged = withCompLogged(data, comp, { name: "FINAL", startedAt: tried[0]?.startedAt, endedAt: tried.at(-1)?.endedAt, most: 90, climbs, note: `${ordinal(place)} of ${all.length} at ${compWords(comp)}` });
-  return withResult(logged, "boulder", ended, { place, of: all.length, score, form, easier: form < level - 0.7 && Math.max(0, level - 0.35) });
+  return withResult(logged, "boulder", ended, { place, of: all.length, score, form });
 };
 
 /* ---- the same for lead ---- */
@@ -5871,13 +5887,12 @@ const withLeadDone = (data) => {
   const all = leadRanking({ ...ended, place: 1 });
   const place = all.findIndex((c) => c.isYou) + 1;
   const form = leadForm(circuits, runs.slice(0, 2));
-  const isTooHard = form < level * 0.8;
   const logged = withLeadLogged(data, comp, "LEAD FINAL", ended.runs.slice(2), circuits.slice(2), `${ordinal(place)} of ${all.length} at ${compWords(comp)}`);
   const result = { place, of: all.length, score: leadScore(circuits, runs.slice(0, 2)) };
-  if (!on) return withResult(logged, "lead", ended, { ...result, form: Math.min(LEAD_LEVELS.at(-1), form), easier: isTooHard && Math.max(LEAD_LEVELS[0], level * 0.92) });
+  if (!on) return withResult(logged, "lead", ended, { ...result, form: Math.min(LEAD_LEVELS.at(-1), form) });
   const { harder, top } = GRADED[on];
   const shift = Math.log(Math.max(form, 1) / level) / Math.log(harder);
-  return withResult(logged, "lead", ended, { ...result, form: clamp(from + shift, 0, top), easier: isTooHard && Math.max(0, from - 0.5) });
+  return withResult(logged, "lead", ended, { ...result, form: clamp(from + shift, 0, top) });
 };
 const ordinal = (n) => `${n}${n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th"}`;
 
@@ -24232,8 +24247,8 @@ function SetCircuit({ wall, look, lookButton, climb: circuit, number, usual, onS
 }
 const ChipRow = ({ options, value, onPick }) => (
   <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-    {options.map(([key, label]) => (
-      <Chip key={label} picked={value === key} onClick={() => onPick(key)}>
+    {options.map(([key, label], n) => (
+      <Chip key={n} picked={value === key} onClick={() => onPick(key)}>
         {label}
       </Chip>
     ))}
@@ -28673,7 +28688,7 @@ function ResultHead({ result, facts, missed, onClose }) {
       {result.isUp && (
         <div style={{ background: COMP_STAGES[stage + 1].color, padding: 12, marginBottom: 12, textAlign: "center" }}>
           <div style={{ ...pixelFont(10, C.bgDeep), lineHeight: 1.5 }}>YOU'RE THROUGH TO {COMP_STAGES[stage + 1].name}!</div>
-          <div style={{ ...textFont(18, C.bgDeep), lineHeight: 1.1, marginTop: 6 }}>You got the jersey too. Put it on in your profile, under LOOK, TOP.</div>
+          <div style={{ ...textFont(18, C.bgDeep), lineHeight: 1.1, marginTop: 6 }}>{result.isNewJersey === false ? "The others are stronger there, and your level stays the same." : "You got the jersey too. Put it on in your profile, under LOOK, TOP."}</div>
         </div>
       )}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8, marginBottom: 10 }}>
@@ -28826,18 +28841,38 @@ const daysLeft = (key) => {
   const days = new Date(Number(key.slice(0, 4)), Number(key.slice(5)), 0).getDate() - Number(today().slice(8));
   return days ? `Open for ${days} more ${days === 1 ? "day" : "days"}.` : "Today is the last day.";
 };
+/* Whether to pick another level, which starts a season that's underway over. */
+const LevelLock = ({ year, onKeep }) => (
+  <div style={{ background: C.bgDeep, borderLeft: `4px solid ${C.gold}`, padding: "10px 12px 12px", marginBottom: 14 }}>
+    <div style={{ ...textFont(18, C.bone), lineHeight: 1.15, marginBottom: 10 }}>Your level is set for {year}. Picking another one starts your season over, at the local comps with no points. Your results, trophies and jerseys stay.</div>
+    <Btn small color={C.gold} onClick={onKeep}>
+      Keep my level
+    </Btn>
+  </div>
+);
+/* Of some levels, as [value, label], the one closest to a level. */
+const closestLevel = (levels, level) => (level === null || level === undefined ? null : levels.reduce((a, b) => (Math.abs(b[0] - level) < Math.abs(a[0] - level) ? b : a))[0]);
+const LevelChips = ({ comps, on, levels, onPick }) => {
+  const by = closestLevel(levels, levelByNow(comps, on));
+  return (
+    <>
+      <ChipRow options={levels} value={by} onPick={onPick} />
+      {by !== null && <div style={{ ...textFont(17, C.cyan), lineHeight: 1.15, marginTop: 8 }}>By your last comps, you're closest to the marked one now.</div>}
+    </>
+  );
+};
 function CompPoster({ data, persist, onGym, onTravel }) {
   const comps = compsOf(data);
+  const [isAsking, setIsAsking] = useState(false); // for another level
   const gyms = gymsOf(data);
   const gym = gyms.find((g) => g.id === comps.gym) || gyms[0];
   const key = monthKey();
   const { stage, level } = comps;
   const { name, color, field, finalists } = COMP_STAGES[stage];
   const change = (parts) => persist((prev) => ({ ...prev, comps: { ...compsOf(prev), ...parts } }));
-  const isReady = gym && level !== null;
+  const isReady = gym && level !== null && !isAsking;
   const host = nextPlace(comps, "boulder");
-  // Grades that share a name or a middle are one choice.
-  const choices = gym ? gymGrades(gym) : [];
+  const levels = gym ? gymGrades(gym).map((g) => [g.v, g.name]) : [];
   return (
     <Panel style={{ padding: 14, marginBottom: 14 }} accent={color}>
       <div style={{ ...pixelFont(8, color), lineHeight: 1.5 }}>
@@ -28859,17 +28894,20 @@ function CompPoster({ data, persist, onGym, onTravel }) {
           {gym && <Chip onClick={() => onGym(gym)}>Change</Chip>}
         </div>
       </Field>
-      {gym && level === null && (
-        <Field label="YOUR LEVEL">
+      {gym && isAsking && isUnderway(comps) && <LevelLock year={comps.season} onKeep={() => setIsAsking(false)} />}
+      {gym && !isReady && (
+        <Field label={`YOUR LEVEL FOR ${comps.season}`}>
           <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, margin: "2px 0 10px" }}>In a good session, which grade do you get up about half the time?</div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {choices.map((g, n) => (
-              <Chip key={n} onClick={() => change({ level: g.v })}>
-                {g.name}
-              </Chip>
-            ))}
-          </div>
-          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>The others will be around that level, and the best a bit above it.</div>
+          <LevelChips
+            comps={comps}
+            levels={levels}
+            onPick={(v) => {
+              setIsAsking(false);
+              if (!isUnderway(comps)) change({ level: v });
+              else if (v !== closestLevel(levels, level)) change({ level: v, stage: 0, points: 0 });
+            }}
+          />
+          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>The others will be around that level, and the best a bit above it. It stays like that all season, for you to outgrow.</div>
         </Field>
       )}
       {isReady && (
@@ -28888,7 +28926,7 @@ function CompPoster({ data, persist, onGym, onTravel }) {
             Start the clock
           </Btn>
           <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 10 }}>Start when you're warm and at the gym. The final can wait for another day. You get one go a month.</div>
-          <TextLink onClick={() => change({ level: null })}>TOO EASY OR TOO HARD FOR YOU?</TextLink>
+          <TextLink onClick={() => setIsAsking(true)}>{isUnderway(comps) ? "START THE SEASON OVER" : "TOO EASY OR TOO HARD FOR YOU?"}</TextLink>
         </>
       )}
     </Panel>
@@ -29258,6 +29296,7 @@ function LeadPoster({ data, persist, onTravel }) {
       </div>
       {level === null || isAsking ? (
         <>
+          {level !== null && isUnderway(leads) && <LevelLock year={leads.season} onKeep={() => setIsAsking(false)} />}
           {on !== "spray" && (
             <Field label="GRADES">
               {on === "route" ? (
@@ -29267,16 +29306,20 @@ function LeadPoster({ data, persist, onTravel }) {
               )}
             </Field>
           )}
-          <Field label="YOUR LEVEL">
+          <Field label={`YOUR LEVEL FOR ${leads.season}`}>
             <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, margin: "2px 0 10px" }}>{LEVEL_QUESTIONS[on]}</div>
-            <ChipRow
-              options={levels}
+            <LevelChips
+              comps={leads}
+              on={on}
+              levels={levels}
               onPick={(n) => {
-                change({ [on === "spray" ? "level" : on]: n });
+                const parts = { [on === "spray" ? "level" : on]: n };
                 setIsAsking(false);
+                if (level === null || !isUnderway(leads)) change(parts);
+                else if (n !== closestLevel(levels, level)) change({ ...parts, stage: 0, points: 0 });
               }}
             />
-            <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>{on === "spray" ? "A guess will do. It sets how long the circuits are, and how good the others." : "A guess will do. It sets the grades you get."}</div>
+            <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>It sets {on === "spray" ? "how long the circuits are, and how good the others" : "the grades you get"}, and stays like that all season, for you to outgrow.</div>
           </Field>
         </>
       ) : (
@@ -29289,14 +29332,14 @@ function LeadPoster({ data, persist, onTravel }) {
             color={color}
             onClick={() => {
               playJingle([523.25, 783.99]);
-              persist((prev) => ({ ...prev, leads: { ...compsOf(prev, "lead"), now: newLead(compsOf(prev, "lead"), key, prev) } }));
+              persist((prev) => ({ ...prev, leads: { ...compsOf(prev, "lead"), ...(on === "boulder" && { boulder: leadLevel(prev) }), now: newLead(compsOf(prev, "lead"), key, prev) } }));
               toTop();
             }}
           >
             Enter
           </Btn>
           <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 10 }}>Hardly anybody tops them all, so don't worry if they look hard. The clock only starts at the wall. You get one go a month.</div>
-          <TextLink onClick={() => setIsAsking(true)}>{on === "spray" ? "TOO EASY OR TOO HARD FOR YOU?" : "OTHER GRADES"}</TextLink>
+          <TextLink onClick={() => setIsAsking(true)}>{on !== "spray" ? "OTHER GRADES" : isUnderway(leads) ? "START THE SEASON OVER" : "TOO EASY OR TOO HARD FOR YOU?"}</TextLink>
         </>
       )}
     </Panel>
@@ -29327,13 +29370,32 @@ function LeadResult({ result, data, onClose }) {
   );
 }
 
-/* The four stages, and how far it is to the next. */
-function CompLadder({ comps, kind }) {
-  const { stage, points } = comps;
+/* ---- the season ---- */
+/* The level of the season in words, and how your last comp in it compares. */
+const seasonLevel = (data, kind) => {
+  const comps = compsOf(data, kind);
+  const on = kind === "lead" ? leadOn(comps) : null;
+  const level = on ? leadLevel(data) : comps.level;
+  if (level === null) return null;
+  const gym = gymsOf(data).find((g) => g.id === comps.gym) || gymsOf(data)[0];
+  const words = on === "spray" ? `${Math.round(level)} moves` : on === "route" ? (ROUTE_GRADES[comps.system] || ROUTE_GRADES.french).names[Math.round(level)] : nearestGrade(on ? pickedGrades(data).grades : gymGrades(gym || { system: "v" }), level).name;
+  const last = comps.past.find((r) => yearOf(r.key) === comps.season && (r.on || "spray") === (on || "spray"));
+  if (!last) return { words };
+  const by = on === "spray" ? (100 * (last.form - level)) / level : last.form - level;
+  const isSame = Math.abs(by) < (on === "spray" ? 4 : 0.15);
+  const size = Math.abs(by).toFixed(on === "spray" ? 0 : 1);
+  return { words, by: isSame ? 0 : by, than: isSame ? "right at it" : `${on === "spray" ? `${size}%` : `${size} ${on === "route" ? "" : "V-"}${size === "1.0" ? "grade" : "grades"}`} ${by > 0 ? "above" : "below"} it` };
+};
+/* How far up the stages you are, and the year month by month. */
+function CompSeason({ data, kind }) {
+  const comps = compsOf(data, kind);
+  const { stage, points, season, past } = comps;
   const { need, color } = COMP_STAGES[stage];
+  const level = seasonLevel(data, kind);
+  const thisMonth = monthKey();
   return (
     <Panel style={{ padding: 14, marginBottom: 14 }}>
-      <PanelHead title={`YOUR ${kind.toUpperCase()} CAREER`} note={need ? `${points} of ${need} points` : `${points} points`} color={color} />
+      <PanelHead title={`SEASON ${season}`} note={need ? `${points} of ${need} points` : `${points} points`} color={color} />
       <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 4 }}>
         {COMP_STAGES.map((s, n) => (
           <div key={s.key} style={{ minWidth: 0 }}>
@@ -29344,10 +29406,43 @@ function CompLadder({ comps, kind }) {
           </div>
         ))}
       </div>
-      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 12 }}>
-        {need
-          ? `A win is worth 100, third place 65, the middle about 45. Fill the bar for the ${COMP_STAGES[stage + 1].name.toLowerCase()} comps and their jersey. You never drop back.`
-          : "The top stage. There's nowhere left to go but first."}
+      <div role="list" aria-label={`The months of ${season}`} style={{ display: "grid", gridTemplateColumns: "repeat(12, minmax(0, 1fr))", gap: 3, marginTop: 14 }}>
+        {MONTH_NAMES.map((name, n) => {
+          const key = `${season}-${String(n + 1).padStart(2, "0")}`;
+          const result = past.find((r) => r.key === key);
+          const isNow = key === thisMonth;
+          return (
+            <div key={key} role="listitem" aria-label={`${properCase(name)}: ${result ? `${ordinal(result.place)}, ${COMP_STAGES[result.stage].name.toLowerCase()}` : key < thisMonth ? "no comp" : isNow ? "now" : "to come"}`} style={{ minWidth: 0, textAlign: "center" }}>
+              <div style={{ height: 30, boxSizing: "border-box", display: "flex", alignItems: "center", justifyContent: "center", background: C.bgDeep, borderTop: `4px solid ${result ? COMP_STAGES[result.stage].color : key < thisMonth ? C.bgDeep : C.panelHi}`, outline: isNow ? `2px solid ${C.bone}` : "none" }}>
+                <span style={pixelFont(result?.place > 9 ? 7 : 9, result ? PLACE_METALS[result.place - 1] || C.bone : "#5f588c")}>{result ? result.place : key < thisMonth ? "-" : ""}</span>
+              </div>
+              <div style={{ ...textFont(14, isNow ? C.bone : C.boneDim), lineHeight: 1, marginTop: 5 }}>{name[0]}</div>
+            </div>
+          );
+        })}
+      </div>
+      {level && (
+        <div style={{ ...textFont(18, C.bone), lineHeight: 1.15, marginTop: 14 }}>
+          Your level for {season} is <span style={{ color: C.cyan }}>{level.words}</span>.{level.than && <> In your last comp you climbed <span style={{ color: level.by > 0 ? C.green : C.bone }}>{level.than}</span>.</>}
+        </div>
+      )}
+      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: level ? 8 : 12 }}>
+        {need ? `A win is worth 100, third place 65, the middle about 45. Fill the bar for the ${COMP_STAGES[stage + 1].name.toLowerCase()} comps.` : "The top stage. There's nowhere left to go but first."} In January it starts over at the local ones, with a new level.
+      </div>
+    </Panel>
+  );
+}
+/* At the start of a new season: how the one before went. */
+function SeasonNews({ comps, kind }) {
+  const { season, before, past } = comps;
+  const then = past.filter((r) => yearOf(r.key) === before);
+  const wins = then.filter((r) => r.place === 1).length;
+  return (
+    <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.gold}>
+      <PanelHead title={`SEASON ${season}`} note="a new start" color={C.gold} />
+      <div style={{ ...textFont(19, C.bone), lineHeight: 1.15 }}>
+        {then.length > 0 && `In ${before} you got to the ${COMP_STAGES[highestOf(then)].name.toLowerCase()} comps${kind === "lead" ? " in lead" : ""}: ${then.length} ${then.length === 1 ? "comp" : "comps"}, ${wins ? `${wins} won` : `${ordinal(Math.min(...then.map((r) => r.place)))} at best`}. `}
+        Everybody is back at the local ones now. Pick your level for the year, and see how far you get.
       </div>
     </Panel>
   );
@@ -29418,11 +29513,11 @@ function CompsTab({ data, persist, isCovered }) {
   const runs = (isLead ? going?.runs : final?.runs) || [];
   const running = runs.find((run) => !run.endedAt);
   const place = going && (isLead ? leadRanking(soFar(going)) : final ? finalStandings(going) : standings(going, Math.min(COMP_MINUTES, (now - going.startedAt) / 60000))).findIndex((c) => c.isYou) + 1;
-  // Seen once, the menu stops pointing at it.
+  // Seen once, the menu stops pointing at it. This is also where a new season begins.
   useEffect(() => {
-    if (comps.seen !== key) persist((prev) => ({ ...prev, [COMP_KINDS[kind]]: { ...compsOf(prev, kind), seen: key } }));
+    if (comps.seen !== key || data[COMP_KINDS[kind]]?.season !== comps.season) persist((prev) => ({ ...prev, [COMP_KINDS[kind]]: { ...compsOf(prev, kind), seen: key } }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, kind]);
+  }, [key, kind, comps.season]);
 
   const host = result || going || done ? hostOf(result || going || done) : nextPlace(comps, kind);
   const podiums = past.filter((r) => r.place <= 3);
@@ -29526,7 +29621,7 @@ function CompsTab({ data, persist, isCovered }) {
         <Panel style={{ padding: 14, marginBottom: 14 }} accent={color}>
           <div style={{ ...pixelFont(8, color), lineHeight: 1.5 }}>{monthLabel(key)}: DONE</div>
           <div style={{ ...textFont(20, C.bone), lineHeight: 1.15, margin: "8px 0 12px" }}>
-            You came {ordinal(done.place)} of {done.of}. The next comp opens on 1 {MONTH_NAMES[nextMonth.getMonth()].toLowerCase().replace(/^./, (c) => c.toUpperCase())}.
+            You came {ordinal(done.place)} of {done.of}. The next comp opens on 1 {MONTH_NAMES[nextMonth.getMonth()].toLowerCase().replace(/^./, (c) => c.toUpperCase())}{nextMonth.getMonth() ? "" : ", and a new season with it"}.
           </div>
           <Btn
             color={color}
@@ -29539,14 +29634,19 @@ function CompsTab({ data, persist, isCovered }) {
             See the result
           </Btn>
         </Panel>
-      ) : isLead ? (
-        <LeadPoster data={data} persist={persist} onTravel={() => setIsAway(true)} />
       ) : (
-        <CompPoster data={data} persist={persist} onGym={setGym} onTravel={() => setIsAway(true)} />
+        <>
+          {comps.before && !isUnderway(comps) && !past.some((r) => yearOf(r.key) === comps.season) && <SeasonNews comps={comps} kind={kind} />}
+          {isLead ? (
+            <LeadPoster data={data} persist={persist} onTravel={() => setIsAway(true)} />
+          ) : (
+            <CompPoster data={data} persist={persist} onGym={setGym} onTravel={() => setIsAway(true)} />
+          )}
+        </>
       )}
       {!going && !result && (
         <>
-          <CompLadder comps={comps} kind={kind} />
+          <CompSeason data={data} kind={kind} />
           {fold("passport", "PASSPORT", `${Object.keys(stampsOf(data)).length} of ${HOSTS.length} countries`, C.magenta, <Passport data={data} />)}
           {fold("rivals", "RIVALS", "six familiar faces", C.gold, <RivalList comps={comps} kind={kind} />)}
           {past.length > 0 &&
