@@ -5046,19 +5046,19 @@ const ACTION_XP = 12; // per session or benchmark entry logged
 const DAILY_ACTIVITY_XP_CAP = 30; // per calendar day, across sessions+entries combined
 const RANK_UP_XP = 60; // per new best tier reached on any ladder
 const CONSISTENCY_XP_PER_WEEK = 30; // per distinct calendar week with >=1 session
-const TRAINING_LEVEL_MAX = 30;
+const TRAINING_LEVEL_MAX = 75;
 
 /* XP each level takes. At three days a week with a few quests, about 220 XP,
-   the first levels go by in days and the last in a week and a half each, half
-   a year in all. */
+   the first levels go by in days. Level 30 takes half a year and the top one
+   nearly two and a half. */
 const trainingLevelThreshold = (n) => (n <= 1 ? 0 : Math.round(17 * Math.pow(n, 1.715)));
 
 /* The level an amount of XP gives, how much of the next one is done (0 to 1),
    and the XP still missing for it. */
-const levelProgress = (xp, threshold = trainingLevelThreshold) => {
+const levelProgress = (xp, threshold = trainingLevelThreshold, max = TRAINING_LEVEL_MAX) => {
   let level = 1;
-  while (level < TRAINING_LEVEL_MAX && xp >= threshold(level + 1)) level++;
-  if (level === TRAINING_LEVEL_MAX) return { level, pct: 1, left: 0 };
+  while (level < max && xp >= threshold(level + 1)) level++;
+  if (level === max) return { level, pct: 1, left: 0 };
   const [from, to] = [threshold(level), threshold(level + 1)];
   return { level, pct: (xp - from) / (to - from), left: to - xp };
 };
@@ -5664,13 +5664,14 @@ const migrateOpenWalls = (data) => {
 
 /* Levels used to take less XP. Older saves get the head start that puts them
    at the same level, as far into it, as they were. */
+const OLD_LEVEL_MAX = 30;
 const oldLevelThreshold = (n) => (n <= 1 ? 0 : Math.round(22 * Math.pow(n, 1.35)));
 const migrateLevels = (data) => {
   if (data.levelHeadStart !== undefined) return data;
   const xp = trainingXPBreakdown(data, data.profile.bodyweight || 64).total;
-  const { level, pct } = levelProgress(xp, oldLevelThreshold);
+  const { level, pct } = levelProgress(xp, oldLevelThreshold, OLD_LEVEL_MAX);
   const from = trainingLevelThreshold(level);
-  const into = level < TRAINING_LEVEL_MAX ? Math.floor(pct * (trainingLevelThreshold(level + 1) - from)) : 0;
+  const into = level < OLD_LEVEL_MAX ? Math.floor(pct * (trainingLevelThreshold(level + 1) - from)) : 0;
   return { ...data, levelHeadStart: Math.max(0, from + into - xp) };
 };
 

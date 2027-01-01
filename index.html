@@ -4982,12 +4982,12 @@ const ACTION_XP = 12;
 const DAILY_ACTIVITY_XP_CAP = 30;
 const RANK_UP_XP = 60;
 const CONSISTENCY_XP_PER_WEEK = 30;
-const TRAINING_LEVEL_MAX = 30;
+const TRAINING_LEVEL_MAX = 75;
 const trainingLevelThreshold = (n) => n <= 1 ? 0 : Math.round(17 * Math.pow(n, 1.715));
-const levelProgress = (xp, threshold = trainingLevelThreshold) => {
+const levelProgress = (xp, threshold = trainingLevelThreshold, max = TRAINING_LEVEL_MAX) => {
   let level = 1;
-  while (level < TRAINING_LEVEL_MAX && xp >= threshold(level + 1)) level++;
-  if (level === TRAINING_LEVEL_MAX) return { level, pct: 1, left: 0 };
+  while (level < max && xp >= threshold(level + 1)) level++;
+  if (level === max) return { level, pct: 1, left: 0 };
   const [from, to] = [threshold(level), threshold(level + 1)];
   return { level, pct: (xp - from) / (to - from), left: to - xp };
 };
@@ -5534,13 +5534,14 @@ const migrateOpenWalls = (data) => {
   const oldest = data.wallHolds.some((w) => !w.wallId) ? ["basement"] : [];
   return { ...data, openWalls: [.../* @__PURE__ */ new Set([...open, ...oldest])] };
 };
+const OLD_LEVEL_MAX = 30;
 const oldLevelThreshold = (n) => n <= 1 ? 0 : Math.round(22 * Math.pow(n, 1.35));
 const migrateLevels = (data) => {
   if (data.levelHeadStart !== void 0) return data;
   const xp = trainingXPBreakdown(data, data.profile.bodyweight || 64).total;
-  const { level, pct } = levelProgress(xp, oldLevelThreshold);
+  const { level, pct } = levelProgress(xp, oldLevelThreshold, OLD_LEVEL_MAX);
   const from = trainingLevelThreshold(level);
-  const into = level < TRAINING_LEVEL_MAX ? Math.floor(pct * (trainingLevelThreshold(level + 1) - from)) : 0;
+  const into = level < OLD_LEVEL_MAX ? Math.floor(pct * (trainingLevelThreshold(level + 1) - from)) : 0;
   return { ...data, levelHeadStart: Math.max(0, from + into - xp) };
 };
 const isValidSave = (d) => !!d && typeof d === "object" && !!d.profile && Array.isArray(d.entries);
