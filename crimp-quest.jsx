@@ -5621,17 +5621,42 @@ const finalStandings = (comp) => {
 const compRanking = (comp) => (comp.circuits ? leadRanking(comp) : comp.final ? finalStandings(comp) : standings(comp));
 
 /* ---- lead ---- */
-/* Climbed on a spray wall, as circuits of so many moves: two of them in the qualifiers and one in the final, with one go
-   at each, and the move you get to is what counts.
+/* Two climbs in the qualifiers and one in the final, with one go at each, and how far you get is what counts. What they
+   are depends on what there is to climb `on`:
+   - "spray": circuits on a spray wall, of so many moves
+   - "route": the gym's routes, picked by grade. All count as 40 moves, and the quickdraws clipped say how far it went.
+   - "boulder": boulders of a grade, so many of them back to back
 
-   Saved in `data.leads` like the boulder comps, only that `level` is how many medium moves you can link. A comp has
-   `circuits`, { kind, moves }, and your `runs` at them: { startedAt, offAt, endedAt, moves, plus }, with `plus` for going
-   for the next one. `final` is there once the qualifiers are over, and `watched` is how many of those after you have been. */
+   Saved in `data.leads` like the boulder comps, with a level for each of them: `level` is how many medium moves you can
+   link, `route` a place in ROUTE_GRADES and `boulder` a V-grade. Routes are in the `system` and boulders in the `grades`
+   of a gym or of GRADE_SYSTEMS. A comp has `circuits`, { kind, moves }, with the `grade` if they're picked by one, and
+   your `runs` at them: { startedAt, offAt, endedAt, moves, plus }, with `plus` for going for the next one. `final` is there once the qualifiers are over, and `watched` is how many of those after you have been. */
 const LEAD_KINDS = {
   easy: { label: "EASY MOVES", color: C.green, what: "Good holds, about 5 grades under your best.", usual: 1.6 },
   medium: { label: "MEDIUM MOVES", color: C.gold, what: "About 3 grades under your best.", usual: 1 },
   hard: { label: "HARD MOVES", color: C.magenta, what: "Just a grade or two under your best.", usual: 0.55 },
 };
+const ROUTE_MOVES = 40;
+const ROUTE_GRADES = {
+  french: { label: "French", names: "5a 5b 5c 6a 6a+ 6b 6b+ 6c 6c+ 7a 7a+ 7b 7b+ 7c 7c+ 8a 8a+ 8b 8b+ 8c 8c+ 9a".split(" ") },
+  yds: { label: "YDS", names: "5.7 5.8 5.9 5.10a 5.10b 5.10c 5.11a 5.11b 5.11c 5.11d 5.12a 5.12b 5.12c 5.12d 5.13a 5.13b 5.13c 5.13d 5.14a 5.14b 5.14c 5.14d".split(" ") },
+};
+/* The climbs picked by grade, the final last: how far from your level, how many moves, and how many of those someone of
+   your level usually gets. The circuits are built around a level, but here it's the grade that changes, so the others
+   are always as good as someone with a level of GRADED_LEVEL. `harder` is how much further you'd have to get for the
+   next grade, as a share. */
+const GRADED_LEVEL = 30;
+const GRADED = {
+  route: { steps: [["easy", 1, ROUTE_MOVES, 32], ["medium", 2, ROUTE_MOVES, 28], ["hard", 3, ROUTE_MOVES, 24]], harder: 1.13, top: 21 },
+  boulder: { steps: [["easy", -4, 10, 7.6], ["medium", -3, 8, 5.8], ["hard", -2.5, 7, 4.7]], harder: 1.4, top: FONT_GRADES.length - 1 },
+};
+const LEAD_ON = {
+  spray: { label: "SPRAY WALL", unit: "CIRCUIT", list: "MOVES TO GO FOR", about: "Circuits on a spray wall, and the move you get to is your score." },
+  route: { label: "ROUTES", unit: "ROUTE", list: "ROUTES TO CLIMB", about: "The gym's own routes, picked by grade. How far up you get is your score, as moves out of 40." },
+  boulder: { label: "BOULDERS", unit: "SET", list: "BOULDERS IN A ROW", about: "For a gym without either: boulders back to back, picked by grade. How many you top is your score." },
+};
+const leadOn = (comp) => (LEAD_ON[comp.on] ? comp.on : "spray");
+const leadUnit = (comp) => LEAD_ON[leadOn(comp)].unit;
 const LEAD_MINUTES = 6;
 const LEAD_LEVELS = [12, 15, 20, 25, 30, 35, 40, 50];
 const LEAD_ROOM = 1.35; // how many more moves a circuit has than you'd usually get to
@@ -5650,6 +5675,17 @@ const leadCircuits = (key, level) => {
   const order = [...kinds.filter((_, n) => n !== last), kinds[last]];
   return order.map((kind) => ({ kind, moves: clamp(Math.round(level * LEAD_KINDS[kind].usual * LEAD_ROOM), 6, 110) }));
 };
+const gradedCircuits = (on, level, grades) =>
+  GRADED[on].steps.map(([kind, step, moves, usual]) => {
+    const at = clamp(level + step, 0, GRADED[on].top);
+    if (on === "route") return { on, kind, moves, usual: usual / GRADED_LEVEL, grade: grades[Math.round(at)] };
+    // A gym may not have just that grade, so there are more of an easier one, and fewer of a harder one.
+    const { name, v } = nearestGrade(grades, at);
+    const count = clamp(Math.round(moves * GRADED.boulder.harder ** (at - v)), 4, 14);
+    return { on, kind, moves: count, usual: (usual * count) / moves / GRADED_LEVEL, grade: name, v };
+  });
+/* How many moves someone usually gets, as a share of their level. */
+const usualOf = (circuit) => circuit.usual ?? LEAD_KINDS[circuit.kind].usual;
 const leadField = (key, stage, level, host) => {
   const { ahead, behind } = COMP_STAGES[stage];
   const [under, over] = LEAD_SPREAD[stage];
@@ -5664,7 +5700,7 @@ const leadReach = (run) => run.moves + (run.plus ? 0.5 : 0);
 const leadWords = (circuit, run) => (isLeadTop(circuit, run) ? "TOP" : `${run.moves}${run.plus ? "+" : ""}`);
 const botLead = (key, stage, circuit, n, bot) => {
   const random = compRandom(key, stage, bot.id, "lead", n);
-  const reach = bot.strength * LEAD_KINDS[circuit.kind].usual * (1 + 0.15 * (bot.likes[circuit.kind] || 0)) * Math.exp((random() + random() - 1) * 0.35);
+  const reach = bot.strength * usualOf(circuit) * (1 + 0.15 * (bot.likes[circuit.kind] || 0)) * Math.exp((random() + random() - 1) * 0.35);
   const moves = clamp(Math.floor(reach), 1, circuit.moves);
   return { moves, plus: moves < circuit.moves && reach % 1 >= 0.5 };
 };
@@ -5695,7 +5731,7 @@ const leadRanking = (comp) => {
   return [...ranked.sort((a, b) => (b.last ? leadReach(b.last) : -1) - (a.last ? leadReach(a.last) : -1) || a.rank - b.rank), ...list.slice(finalists.length)];
 };
 /* The level that would usually get as far as these goes. */
-const leadForm = (circuits, runs) => runs.reduce((sum, run, n) => sum + leadReach(run) / LEAD_KINDS[circuits[n].kind].usual, 0) / runs.length;
+const leadForm = (circuits, runs) => runs.reduce((sum, run, n) => sum + leadReach(run) / usualOf(circuits[n]), 0) / runs.length;
 
 /* ---- entering, and handing in ---- */
 /* Where each kind is saved. */
@@ -5718,8 +5754,8 @@ const newComp = (comps, gym, key = monthKey()) => ({
   ...{ startedAt: Date.now(), tops: {} },
 });
 /* A save with a part of a comp in the log, if anything was climbed in it. */
-const withCompLogged = (data, { key, stage }, { name, startedAt, endedAt, most, climbs = [], circuits, note }) => {
-  if (!climbs.length && !circuits?.length) return data;
+const withCompLogged = (data, { key, stage }, { name, startedAt, endedAt, most, climbs = [], circuits, note, isLogged }) => {
+  if (!climbs.length && !circuits?.length && !isLogged) return data;
   const date = localDateStr(new Date(startedAt));
   const minutes = clamp(Math.round((endedAt - startedAt) / 60000), 1, most);
   const session = { id: uid(), date, type: circuits ? "BOARD / SPRAY" : "CLIMBING", name: `${COMP_STAGES[stage].name} ${name}`, color: COMP_STAGES[stage].color, comp: key, minutes, climbs, ...(circuits && { circuits }), note };
@@ -5746,6 +5782,7 @@ const withQualifiersDone = (data, endedAt = Date.now()) => {
    level, and `easier` the level to go down to after a comp that was far too hard. */
 const withResult = (data, kind, comp, { place, of, score, form, easier }) => {
   const comps = compsOf(data, kind);
+  const levelKey = comp.on || "level"; // where the level it was built around is
   const { stage } = comp;
   const pay = 1 + hostPay(hostOf(comp), stage, kind);
   const won = Math.round(placePoints(place) * pay);
@@ -5754,12 +5791,12 @@ const withResult = (data, kind, comp, { place, of, score, form, easier }) => {
   const { need } = COMP_STAGES[stage];
   const isUp = !!need && points >= need;
   // The next stage is built around how you climb now. Otherwise the field stays as it is, for you to outgrow.
-  const level = isUp ? Math.max(comps.level, form) : (place > of * 0.7 && easier) || comps.level;
+  const level = isUp ? Math.max(comps[levelKey], form) : (place > of * 0.7 && easier) || comps[levelKey];
   const result = { ...comp, place, of, score, points: won, form, isUp, stamp, coins: Math.round(compCoins(stage, place) * pay) + stamp };
   return {
     ...data,
     coins: (data.coins ?? 50) + result.coins,
-    [COMP_KINDS[kind]]: { ...comps, now: null, stage: isUp ? stage + 1 : stage, points: isUp ? 0 : points, level, past: [result, ...comps.past] },
+    [COMP_KINDS[kind]]: { ...comps, now: null, stage: isUp ? stage + 1 : stage, points: isUp ? 0 : points, [levelKey]: level, past: [result, ...comps.past] },
   };
 };
 /* The save after a boulder comp. Boulders of the final that weren't tried count as nothing. */
@@ -5783,15 +5820,37 @@ const withCompDone = (data) => {
 };
 
 /* ---- the same for lead ---- */
-const newLead = (leads, key = monthKey()) => {
-  const { stage, level } = leads;
-  return { key, stage, level, host: nextPlace(leads, "lead").code, circuits: leadCircuits(key, level), runs: [] };
+/* The gyms and systems to have boulder grades from, as { id, name, grades }. */
+const gradeChoices = (data) => [...gymsOf(data).map((g) => ({ id: g.id, name: g.name, grades: gymGrades(g) })), ...["v", "font"].map((system) => ({ id: system, name: GRADE_SYSTEMS[system].label, grades: gymGrades({ system }) }))];
+const pickedGrades = (data) => {
+  const all = gradeChoices(data);
+  const { grades } = compsOf(data, "lead");
+  return all.find((g) => g.id === grades) || all.find((g) => g.id === compsOf(data).gym) || all[0];
 };
-const withLeadLogged = (data, comp, name, runs, circuits, note) =>
-  withCompLogged(data, comp, {
-    ...{ name, note, most: 90, startedAt: runs[0]?.startedAt, endedAt: runs.at(-1)?.endedAt },
+/* The level for what's climbed on, or null if it's still to be asked. Boulder comps know how good you are at boulders. */
+const leadLevel = (data) => {
+  const leads = compsOf(data, "lead");
+  const on = leadOn(leads);
+  return on === "spray" ? leads.level : leads[on] ?? (on === "boulder" ? compsOf(data).level : null);
+};
+const newLead = (leads, key = monthKey(), data = {}) => {
+  const { stage, level } = leads;
+  const on = leadOn(leads);
+  const comp = { key, stage, level, host: nextPlace(leads, "lead").code, circuits: [], runs: [] };
+  if (on === "spray") return { ...comp, circuits: leadCircuits(key, level) };
+  const grades = on === "route" ? (ROUTE_GRADES[leads.system] || ROUTE_GRADES.french).names : pickedGrades(data).grades;
+  return { ...comp, on, level: GRADED_LEVEL, from: leadLevel(data), circuits: gradedCircuits(on, leadLevel(data), grades) };
+};
+const withLeadLogged = (data, comp, name, runs, circuits, note) => {
+  const about = { name, note, most: 90, startedAt: runs[0]?.startedAt, endedAt: runs.at(-1)?.endedAt };
+  if (comp.on && !runs.some((run) => run.moves)) return data;
+  if (comp.on === "route") return withCompLogged(data, comp, { ...about, isLogged: true, note: `${note}. Routes: ${runs.map((run, n) => `${circuits[n].grade} (${leadWords(circuits[n], run) === "TOP" ? "top" : `move ${leadWords(circuits[n], run)} of ${ROUTE_MOVES}`})`).join(", ")}` });
+  if (comp.on === "boulder") return withCompLogged(data, comp, { ...about, climbs: runs.flatMap((run, n) => Array.from({ length: run.moves }, () => ({ g: plainGrade(circuits[n].v), r: "send", t: run.endedAt }))) });
+  return withCompLogged(data, comp, {
+    ...about,
     circuits: runs.map((run, n) => ({ r: isLeadTop(circuits[n], run) ? "send" : "fall", moves: run.moves, laps: 0, t: run.endedAt })).filter((c) => c.moves),
   });
+};
 const withLeadQualified = (data) => {
   const leads = compsOf(data, "lead");
   const { now: comp } = leads;
@@ -5805,15 +5864,20 @@ const withLeadQualified = (data) => {
 };
 /* Without a go in the final you're the last of the finalists. */
 const withLeadDone = (data) => {
-  const { now: comp, level } = compsOf(data, "lead");
+  const { now: comp } = compsOf(data, "lead");
   if (!comp?.final) return data;
-  const { circuits, runs } = comp;
+  const { circuits, runs, on, level, from } = comp;
   const ended = { ...comp, runs: runs[2]?.endedAt || !comp.final.isIn ? runs : [...runs.slice(0, 2), { startedAt: Date.now(), endedAt: Date.now(), moves: 0 }] };
   const all = leadRanking({ ...ended, place: 1 });
   const place = all.findIndex((c) => c.isYou) + 1;
-  const form = Math.min(LEAD_LEVELS.at(-1), leadForm(circuits, runs.slice(0, 2)));
+  const form = leadForm(circuits, runs.slice(0, 2));
+  const isTooHard = form < level * 0.8;
   const logged = withLeadLogged(data, comp, "LEAD FINAL", ended.runs.slice(2), circuits.slice(2), `${ordinal(place)} of ${all.length} at ${compWords(comp)}`);
-  return withResult(logged, "lead", ended, { place, of: all.length, score: leadScore(circuits, runs.slice(0, 2)), form, easier: form < level * 0.8 && Math.max(LEAD_LEVELS[0], level * 0.92) });
+  const result = { place, of: all.length, score: leadScore(circuits, runs.slice(0, 2)) };
+  if (!on) return withResult(logged, "lead", ended, { ...result, form: Math.min(LEAD_LEVELS.at(-1), form), easier: isTooHard && Math.max(LEAD_LEVELS[0], level * 0.92) });
+  const { harder, top } = GRADED[on];
+  const shift = Math.log(Math.max(form, 1) / level) / Math.log(harder);
+  return withResult(logged, "lead", ended, { ...result, form: clamp(from + shift, 0, top), easier: isTooHard && Math.max(0, from - 0.5) });
 };
 const ordinal = (n) => `${n}${n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th"}`;
 
@@ -6879,7 +6943,7 @@ export default function CrimpQuest() {
       {page === "shop" && <ShopTab data={data} persist={persist} />}
       {page === "log" && <LogTab data={data} persist={persist} />}
       {page === "gym" && <TrainTab data={data} bw={bw} persist={persist} onDone={back} />}
-      {page === "comps" && <CompsTab data={data} persist={persist} />}
+      {page === "comps" && <CompsTab data={data} persist={persist} isCovered={!!levelUp} />}
       {page === "quests" && <QuestsTab data={data} bw={bw} persist={persist} onChest={() => switchPage("profile")} />}
       {over}
     </Shell>
@@ -14791,6 +14855,11 @@ const CLIMBER_ARMS = {
     [-0.7, 0.75, 0.1, -0.25, 1, 0.1],
     [0.7, 0.75, 0.1, 0.25, 1, 0.1],
   ],
+  // a trophy in the right hand
+  hoist: [
+    [-1, 0.1, 0.1, -0.35, 1, 0.1],
+    [0.7, 0.75, 0.1, 0.25, 1, 0.1],
+  ],
 };
 const goAlong = (p, v, len) => {
   const n = normalize(v);
@@ -15807,6 +15876,7 @@ const TINY = {
   G: "011100101101011",
   H: "101101111101101",
   I: "111010010010111",
+  J: "001001001101111",
   K: "101101110101101",
   M: "101111111101101",
   Q: "010101101110011",
@@ -16161,6 +16231,7 @@ const drawChest = (f, { picture, count, color }, at, t, wind) => {
   tinyText(text, (x, y) => f.pixel(bx + 2 + x, by + 2 + y, SHADE));
 };
 
+const MEDAL_RIBBON = hexColor("#e8447c");
 // What the climber does for a moment when something happens.
 const CLIMBER_MOODS = {
   wave: { pose: "wave", look: "front", joy: true, seconds: 1.8 },
@@ -16170,13 +16241,14 @@ const CLIMBER_MOODS = {
 };
 /* The climber standing at pixel `at`, `scale` pixels per metre. Returns what
    draws them: `tint` is the light on them, white if left out. They can stand
-   `shift` pixels from their place, and on something `rise` pixels high. */
+   `shift` pixels from their place, and on something `rise` pixels high. On a
+   podium they hold a happy `pose` and wear a `medal` of a color. */
 const stageClimber = ({ at, scale }) => {
   const [homeX, homeY] = at.map(Math.round);
   const u = scale / 95;
   const size = { w: 2 * Math.round(62 * u), h: Math.round(170 * u) };
   const climber = createClimber({ ...size, scale, feet: size.h - 8, light: [-0.45, 0.8, 0.62] });
-  return (f, { look, gear, mood, since, tired, shift = [0, 0], rise = 0 }, t, wind, tint) => {
+  return (f, { look, gear, mood, since, tired, pose, medal, shift = [0, 0], rise = 0 }, t, wind, tint) => {
     climber.dress(look, gear);
     const [standX, ground] = [homeX + shift[0], homeY - rise];
     const standY = ground + shift[1];
@@ -16184,9 +16256,10 @@ const stageClimber = ({ at, scale }) => {
       for (let x = Math.floor(-30 * u); x <= 34 * u; x++)
         if (Math.hypot((x / u - 2) / 31, y / u / 4.6) < 1) f.pixel(standX + x, ground + y, SHADE, 0.38);
     const busy = mood && since < CLIMBER_MOODS[mood].seconds;
-    const doing = busy ? CLIMBER_MOODS[mood] : {};
+    const doing = busy ? CLIMBER_MOODS[mood] : pose ? { pose, joy: true } : {};
     const glance = t % 17;
     const idle = !wind || glance < 9 ? "ahead" : glance < 13 ? "front" : glance < 15 ? "right" : "ahead";
+    let isDrawn = false; // the first time takes a few frames
     const hop = wind && doing.hop ? Math.round(4 * u * Math.abs(Math.sin(since * 8))) : 0;
     climber.draw(
       {
@@ -16197,9 +16270,25 @@ const stageClimber = ({ at, scale }) => {
         lift: wind && Math.sin(t * 1.8) > 0.2 ? 1 : 0,
         blink: wind > 0 && !doing.joy && (t % 4.1 < 0.15 || (t + 2) % 12.3 < 0.15),
       },
-      (x, y, c, a) =>
-        f.pixel(standX - (size.w >> 1) + x, standY - size.h + 8 + y - hop, tint ? [c[0] * tint[0], c[1] * tint[1], c[2] * tint[2]] : c, a)
+      (x, y, c, a) => {
+        isDrawn = true;
+        f.pixel(standX - (size.w >> 1) + x, standY - size.h + 8 + y - hop, tint ? [c[0] * tint[0], c[1] * tint[1], c[2] * tint[2]] : c, a);
+      }
     );
+    if (medal && isDrawn) {
+      const onChest = (x, y, z) => [standX + Math.round((x * Math.cos(CLIMBER_TURN) + z * Math.sin(CLIMBER_TURN)) * scale), Math.round(standY - hop - (y * 0.98 - z * 0.2) * scale)];
+      const [mx, my] = onChest(0, 0.74, 0.2);
+      for (const side of [-1, 1]) {
+        const [x0, y0] = onChest(side * 0.085, 0.95, 0.12);
+        for (let y = y0; y < my; y++) for (const wide of [0, 1]) f.pixel(Math.round(lerp(x0, mx, (y - y0) / (my - y0))) + wide, y, mix3(MEDAL_RIBBON, SHADE, side > 0 ? 0.25 : 0));
+      }
+      const r = Math.max(2, Math.round(0.05 * scale));
+      for (let y = -r; y <= r; y++)
+        for (let x = -r; x <= r; x++) {
+          const far = Math.hypot(x, y) / (r + 0.3);
+          if (far <= 1) f.pixel(mx + x, my + 1 + y, far > 0.72 ? mix3(medal, SHADE, 0.35) : mix3(medal, [1, 1, 1], x + y < -1 ? 0.55 : 0.08));
+        }
+    }
     // a puff of chalk
     if (doing.chalk && wind)
       for (let i = 0; i < 26; i++) {
@@ -16209,6 +16298,7 @@ const stageClimber = ({ at, scale }) => {
         const [hx, hy] = [standX + (i % 2 ? 40 : -44) * u, standY - 138 * u];
         f.pixel(Math.round(hx + Math.cos(angle) * r), Math.round(hy + Math.sin(angle) * r + a * 9), [1, 1, 1], 0.75 * (1 - a));
       }
+    return isDrawn;
   };
 };
 
@@ -18111,7 +18201,25 @@ const SOLO_LOOKS = [
   { topColor: "#35c98a", hair: "long", hairColor: 3, skin: 1, top: "tank", bottomColor: "#3a2a66" },
 ];
 const SOLO_SCALE = 27; // pixels per unit of the figures
-/* Each as { pose: a flat list like pixelList's }, by who they are. */
+/* One of soloPoses as a flat list like pixelList's. */
+const tinyClimber = (look, { view: [turn, nod], pose, face: mood, from = 0 }, scale) => {
+  const [w, h, feet] = [2.15, 2, 1.815].map((v) => 2 * Math.round((v * scale) / 2));
+  const { groups, face } = bentClimber(look, pose, { shoes: from ? null : WALL_SHOES });
+  const { pixels, spot } = drawFigure(groups, { w, h, scale, origin: [w / 2, feet], turn, nod, light: [-0.45, 0.8, 0.5] });
+  const bottom = from ? feet - Math.round(from * scale) : h;
+  const list = [];
+  pixels.forEach((c, o) => c && o < bottom * w && list.push((o % w) - (w >> 1), Math.floor(o / w) - Math.min(bottom, feet), ...c));
+  if (mood) {
+    const dot = (x, y, color) => {
+      const at = spot(outOf(face, [x * HEAD, y * HEAD, 0.74 * HEAD]), 0.05);
+      if (at) list.push(at[0] - (w >> 1), at[1] - Math.min(bottom, feet), ...hexColor(color));
+    };
+    for (const s of [-1, 1]) dot(s * 0.4, 0.05, EYE);
+    if (mood === "shout") dot(0, -0.5, "#5c1f33");
+  }
+  return Float32Array.from(list);
+};
+/* Each as { pose: the picture }, by who they are. */
 const castSolo = function* () {
   if (CAST.solo) return;
   const poses = soloPoses();
@@ -18120,23 +18228,9 @@ const castSolo = function* () {
     const never = [["stand", "cheer"], ["stand", "cheer", "roof", "hang"], ["stand", "cheer", "roof", "hang"], ["reach", "shake", "roof", "hang"]][n];
     const look = { ...DEFAULT_LOOK, ...clothes, skin: SKINS[skin], hairColor: HAIR_COLORS[hairColor], bottom: "shorts" };
     const drawn = {};
-    for (const [name, { view: [turn, nod], pose, face: mood, from = 0 }] of Object.entries(poses)) {
+    for (const name of Object.keys(poses)) {
       if (never.includes(name)) continue;
-      const [w, h, feet, scale] = [58, 54, 49, SOLO_SCALE];
-      const { groups, face } = bentClimber(look, pose, { shoes: from ? null : WALL_SHOES });
-      const { pixels, spot } = drawFigure(groups, { w, h, scale, origin: [w / 2, feet], turn, nod, light: [-0.45, 0.8, 0.5] });
-      const bottom = from ? feet - Math.round(from * scale) : h;
-      const list = [];
-      pixels.forEach((c, o) => c && o < bottom * w && list.push((o % w) - (w >> 1), Math.floor(o / w) - Math.min(bottom, feet), ...c));
-      if (mood) {
-        const dot = (x, y, color) => {
-          const at = spot(outOf(face, [x * HEAD, y * HEAD, 0.74 * HEAD]), 0.05);
-          if (at) list.push(at[0] - (w >> 1), at[1] - Math.min(bottom, feet), ...hexColor(color));
-        };
-        for (const s of [-1, 1]) dot(s * 0.4, 0.05, EYE);
-        if (mood === "shout") dot(0, -0.5, "#5c1f33");
-      }
-      drawn[name] = Float32Array.from(list);
+      drawn[name] = tinyClimber(look, poses[name], SOLO_SCALE);
       yield;
     }
     people.push(drawn);
@@ -20161,23 +20255,130 @@ const COMPS_PLACE = [-0.3, 0, 0.5]; // where the climber stands
 /* The podium's steps, first place first: left edge, right edge and height. */
 const PODIUM = { z0: 0.1, z1: 0.5, steps: [[0.56, 0.94, 0.4], [0.18, 0.56, 0.28], [0.94, 1.32, 0.19]] };
 const COMPS_TABLE = { x0: -1.5, x1: -0.86, y: 0.42, z0: 0.15, z1: 0.48 };
-const SCOREBOARD = { x: 0.73, y0: 2.08, y1: 2.56, z: -0.3 };
-/* With `isLead` it has one big, steep spray wall instead, with a circuit marked on it. */
-const createCompHall = (isLead) => (kit) => {
-  const { part, tri, quad, box, beam, project, CAM } = kit;
+const SCOREBOARD = { x0: -0.73, x1: 0.73, y0: 2.08, y1: 2.56, z: -0.3 };
+const HALL_COLORS = {
+  steel: "#4b5068", black: "#171428", white: "#f4eee2", gold: "#ffbf34", silver: "#c3cbe0", bronze: "#cf8346", lampOn: "#fff3d4", step: "#efe7d8", stepB: "#d9cfbd", mat: "#37407e", matB: "#313972", seam: "#222857",
+  curtain: "#272344", curtainB: "#2e294f", cloth: "#463a78", clothB: "#3d3269", deep: "#4a4f86", sun: "#ffc53d", kick: "#2a2540",
+};
+/* What the halls of the comps share: what things are made of, the podium and the table for the prizes, the scoreboard,
+   and the pennants, the audience and the confetti. */
+const hallKit = ({ box, beam, project }) => {
+  const P = hexColors(HALL_COLORS);
+  const materials = {
+    mat: (x, y, z) => (((x + 9.4) / 0.95) % 1 < 0.016 || ((z + 9.1) / 1.05) % 1 < 0.018 ? P.seam : noise(x * 1.7, z * 2.3) > 0.55 ? P.matB : P.mat),
+    curtain: (x) => (((x + 9) / 0.19) % 1 < 0.45 ? P.curtain : P.curtainB),
+    cloth: (x) => (((x + 9) / 0.07) % 1 < 0.5 ? P.cloth : P.clothB),
+    ...Object.fromEntries("steel black white kick gold silver bronze sun lampOn step stepB deep".split(" ").map((name) => [name, () => P[name]])),
+  };
+  const podium = ({ z0, z1, steps }) =>
+    steps.forEach(([a, b, h], n) => {
+      box(a + 0.005, b - 0.005, 0, h, z0, z1, "step");
+      box(a + 0.005, b - 0.005, h - 0.03, h + 0.004, z0, z1 + 0.012, ["gold", "silver", "bronze"][n]);
+    });
+  const table = () => {
+    const { x0, x1, y, z0, z1 } = COMPS_TABLE;
+    box(x0, x1, 0.02, y, z0, z1, "cloth");
+    box(x0 - 0.02, x1 + 0.02, y, y + 0.02, z0 - 0.01, z1 + 0.02, "white");
+  };
+  const scoreboard = ({ x0, x1, y0, y1, z }, [ty, tz]) => {
+    box(x0, x1, y0, y1, z - 0.08, z, "black");
+    for (const x of [x0 - 0.03, x1]) box(x, x + 0.03, y0 - 0.03, y1 + 0.03, z - 0.09, z + 0.01, "steel");
+    for (const x of [x0 + 0.1, x1 - 0.1]) beam([x, y1, z - 0.04], [x, ty, tz], 0.006, "black");
+    for (const y of [y0 - 0.03, y1]) box(x0, x1, y, y + 0.03, z - 0.09, z + 0.01, "steel");
+  };
+  const words = (f, text, [cx, cy], color, widest = 82) => {
+    const t = textPixels(text, widest);
+    for (let y = 0; y < t.h; y++) for (let x = 0; x < t.w; x++) if (t.lit(x, y)) f.pixel(cx - (t.w >> 1) + x, cy - (t.h >> 1) + y, color);
+  };
+  const board = (f, { x0, x1, y0, y1, z }, [top, big], tone, isDim) => {
+    const mid = (k) => project([(x0 + x1) / 2, lerp(y0, y1, k), z + 0.01]).map(Math.round);
+    const [cx, cy] = mid(0.73);
+    const color = mix3(tone, [1, 1, 1], 0.25);
+    if (textPixels(top, 0).w > project([x1, 0, z])[0] - project([x0, 0, z])[0] - 4) drawTiny(f, tinyName(top), cx, cy - 2, color);
+    else words(f, top, [cx, cy], color, 0);
+    words(f, big, mid(0.3), isDim ? mix3(P.sun, P.black, 0.4) : P.sun);
+  };
+  const numbers = (f, { z1, steps }, isBig) =>
+    steps.forEach(([a, b, h], n) => {
+      const [x, y] = project([(a + b) / 2, isBig ? h : h * 0.45, z1]).map(Math.round);
+      words(f, String(n + 1), [x, isBig ? y + 11 : y], mix3(P.black, P.deep, 0.4), isBig ? 30 : 8);
+    });
+  // the newest trophies on the table
+  const prizes = (f, trophies) => {
+    const { x0, x1, y: high, z0, z1 } = COMPS_TABLE;
+    const count = trophies.length;
+    trophies.forEach((picture, n) => {
+      const [x, y] = project([lerp(x0, x1, count === 1 ? 0.5 : 0.18 + (0.64 * n) / (count - 1)), high + 0.02, lerp(z0, z1, 0.6)]).map(Math.round);
+      drawPatch(f, x - (picture.w >> 1) + 1, y - 1, picture.w, 2, SHADE, 0.35);
+      drawPicture(f, picture, x - (picture.w >> 1), y - picture.h + 1);
+    });
+  };
+  /* A string of pennants between two points, as [x, y, n]. */
+  const string = (from, to, count = 9, sag = 9) => {
+    const [a, b] = [from, to].map((at) => project(at));
+    return Array.from({ length: count }, (_, n) => {
+      const u = (n + 0.5) / count;
+      return [lerp(a[0], b[0], u), lerp(a[1], b[1], u) + sag * 4 * u * (1 - u), n];
+    });
+  };
+  const pennants = (f, line, flags, t, wind, dark) => {
+    const colors = flags.map(hexColor);
+    for (const [x, y, n] of line) {
+      const color = colors[n % colors.length];
+      const sway = wind ? Math.sin(t * 1.7 + n * 0.9) * 0.9 : 0;
+      for (let dx = -5; dx <= 5; dx++) f.pixel(Math.round(x + dx), Math.round(y), P.steel);
+      for (let dy = 1; dy < 10; dy++) {
+        const half = 3.6 * (1 - dy / 10);
+        for (let dx = Math.ceil(-half); dx <= half; dx++) f.pixel(Math.round(x + dx + (sway * dy) / 9), Math.round(y) + dy, mix3(color, P.black, dark + 0.03 * dy + (dx > 0 ? 0.1 : 0)));
+      }
+    }
+  };
+  /* The backs of heads along the bottom, in the dark, but not in front of someone standing at `clear`. */
+  const audience = (f, t, wind, tone, clear, low = 0) => {
+    for (let i = 0; i < 13; i++) {
+      const x0 = Math.round((i + 0.2 + 0.6 * hash(i, 5)) * (f.W / 13));
+      const r = 5 + Math.round(hash(i, 6));
+      if (Math.abs(x0 - clear) < 24) continue;
+      const y0 = f.H - 15 + low + Math.round(6 * hash(i, 7)) - (wind && Math.sin(t * (1.6 + hash(i, 8)) + i * 2) > 0.6 ? 1 : 0);
+      for (let y = -r; y < 16; y++) {
+        const neck = y - r;
+        const half = neck < 0 ? Math.max(r * 0.45, Math.sqrt(r * r - y * y) * 0.9) : Math.min(r * 1.7, r * 0.7 + Math.sqrt(neck) * 3);
+        for (let x = -Math.round(half); x <= half; x++) {
+          const rim = Math.abs(x) > half - 1.2 || y === -r || neck === 0 ? 0.22 : 0;
+          f.pixel(x0 + x, y0 + y, mix3(mix3(P.curtain, P.black, 0.15 + 0.4 * hash(i, 9)), tone, rim));
+        }
+      }
+    }
+  };
+  const confetti = (f, t, colors) => {
+    for (let i = 0; i < 70; i++) {
+      const fall = (hash(i, 1) * 260 + t * (34 + 26 * hash(i, 2))) % 260;
+      const x = hash(i, 3) * f.W + 7 * Math.sin(t * 2 + i);
+      const color = colors[i % colors.length];
+      f.pixel(Math.round(x), Math.round(fall) - 8, color);
+      if (Math.sin(t * 6 + i * 2) > 0) f.pixel(Math.round(x) + 1, Math.round(fall) - 8, color);
+    }
+  };
+  return { P, materials, podium, table, scoreboard, words, board, numbers, prizes, string, pennants, audience, confetti };
+};
+// Even light from the front, so shadows stay short and soft.
+const hallLamps = () => [-1.1, 0, 1.1].map((x) => ({ p: [x, 3.1, 5.4], aim: [x * 0.3, 1, -0.6], power: 0.42, inner: 0.6, outer: 1.6, falloff: 0.02, color: [1, 0.96, 0.89] }));
+const HALL_LIGHT = {
+  timeOfDay: (h) => ({ ...roomTime(h), amb: [0.5, 0.48, 0.56] }),
+  glow: () => [1, 0.95, 0.82, 0.95],
+  ...{ skyFill: 0.2, bounce: 0, shades: 90, lightSteps: 26 },
+  lampSkips: ["steel", "black", "lampOn"],
+};
+const createCompHall = (kit) => {
+  const { part, tri, quad, beam, project, CAM } = kit;
+  const hall = hallKit(kit);
   const back = -1.5;
-  const P = hexColors({
-    panel: "#e6e0d6", panelB: "#dcd5ca", dusk: "#8f93b8", duskB: "#868aae", deep: "#4a4f86", mat: "#37407e", matB: "#313972", seam: "#222857", curtain: "#272344", curtainB: "#2e294f",
-    steel: "#4b5068", black: "#171428", white: "#f4eee2", kick: "#2a2540", gold: "#ffbf34", silver: "#c3cbe0", bronze: "#cf8346", pink: "#ff4d8d", sun: "#ffc53d", mint: "#35c9a5", sky: "#4aa0ea", plum: "#8d5fd6",
-    cloth: "#463a78", clothB: "#3d3269", lampOn: "#fff3d4", step: "#efe7d8", stepB: "#d9cfbd",
-    ply: "#c99a6b", plyB: "#c09061", slate: "#5d6285", ash: "#8b86a3", clay: "#9c6a5c", moss: "#6f8f7c",
-  });
-  const PLAIN = "slate ash clay moss steel black white kick gold silver bronze pink sun mint sky plum lampOn step stepB deep".split(" ");
+  const P = { ...hall.P, ...hexColors({ panel: "#e6e0d6", panelB: "#dcd5ca", dusk: "#8f93b8", duskB: "#868aae", pink: "#ff4d8d", mint: "#35c9a5", sky: "#4aa0ea", plum: "#8d5fd6" }) };
   // Three big panels: one leaning out, one steep in the middle, one slab.
   const low = 0.2;
   const top = 2.62;
-  const FOOT = isLead ? [[-1.75, -1.3], [1.75, -1.3]] : [[-1.75, -0.75], [-0.72, -1.2], [0.5, -1.25], [1.75, -0.85]];
-  const HEAD = isLead ? [[-1.75, -0.45], [1.75, -0.45]] : [[-1.75, -0.55], [-0.78, -0.72], [0.56, -0.62], [1.75, -1.15]];
+  const FOOT = [[-1.75, -0.75], [-0.72, -1.2], [0.5, -1.25], [1.75, -0.85]];
+  const HEAD = [[-1.75, -0.55], [-0.78, -0.72], [0.56, -0.62], [1.75, -1.15]];
   const facets = FOOT.slice(1).map((_, i) =>
     wallFacet([[FOOT[i][0], low, FOOT[i][1]], [FOOT[i + 1][0], low, FOOT[i + 1][1]], [HEAD[i + 1][0], top, HEAD[i + 1][1]], [HEAD[i][0], top, HEAD[i][1]]])
   );
@@ -20188,12 +20389,11 @@ const createCompHall = (isLead) => (kit) => {
     return noise(u * 2, v * 4) > 0.55 ? toneB : tone;
   };
   const materials = {
-    mat: (x, y, z) => (((x + 9.4) / 0.95) % 1 < 0.016 || ((z + 9.1) / 1.05) % 1 < 0.018 ? P.seam : noise(x * 1.7, z * 2.3) > 0.55 ? P.matB : P.mat),
-    curtain: (x) => (((x + 9) / 0.19) % 1 < 0.45 ? P.curtain : P.curtainB),
-    cloth: (x) => (((x + 9) / 0.07) % 1 < 0.5 ? P.cloth : P.clothB),
-    wall0: isLead ? panelled(facets[0], P.ply, P.plyB) : panelled(facets[0], P.panel, P.panelB),
-    ...(!isLead && { wall1: panelled(facets[1], P.dusk, P.duskB), wall2: panelled(facets[2], P.panel, P.panelB) }),
-    ...Object.fromEntries(PLAIN.map((name) => [name, () => P[name]])),
+    ...hall.materials,
+    wall0: panelled(facets[0], P.panel, P.panelB),
+    wall1: panelled(facets[1], P.dusk, P.duskB),
+    wall2: panelled(facets[2], P.panel, P.panelB),
+    ...Object.fromEntries(["pink", "mint", "sky", "plum"].map((name) => [name, () => P[name]])),
   };
   // A volume: a pyramid with its tip off to one side. [across, up, size, depth, corners, turn, tip]
   const volume = (facet, [u, v, r, deep, sides, turn, [tipU, tipV] = [0, 0]], mat) => {
@@ -20218,17 +20418,6 @@ const createCompHall = (isLead) => (kit) => {
     [["wedge", 0.22, 0.38, 32, "mint"], ["pinch", 0.3, 0.98, 26, "mint", 0.3], ["jug", 0.78, 1.45, 28, "mint"], ["sloper", 0.86, 2.15, 34, "mint"], ["crimp", 0.62, 0.42, 20, "plum"], ["twin", 1.08, 1.62, 28, "plum"], ["pocket", 0.24, 2.0, 24, "plum"], ["crescent", 0.62, 1.12, 28, "plum", 0.5], ["bucket", 0.2, 1.5, 24, "mint"], ["jug", 1.0, 1.1, 24, "sun"], ["crimp", 1.1, 2.1, 20, "sun"]],
     [["chip", 0.3, 0.42, 16, "sky"], ["chip", 0.62, 0.6, 16, "sky"], ["crimp", 0.82, 1.15, 22, "sky", 0.2], ["jug", 0.58, 1.7, 24, "sky"], ["sloper", 0.22, 1.72, 30, "sun"], ["crescent", 1.06, 0.6, 28, "pink"], ["bucket", 1.08, 1.45, 24, "pink"]],
   ];
-  // The spray wall: holds everywhere in quiet colors, and the circuit in a bright one, in the order it's climbed.
-  const CIRCUIT = [[0.35, 0.5], [0.62, 0.85], [0.38, 1.2], [0.72, 1.5], [0.5, 1.9], [0.95, 2.1], [1.35, 1.95], [1.7, 2.2], [2.1, 1.95], [2.5, 2.15], [2.9, 1.9], [3.05, 1.5], [2.75, 1.2], [3.0, 0.85], [2.6, 0.6], [2.2, 0.85], [1.8, 1.1], [1.4, 0.8]];
-  const SPRAY = ["jug", "crimp", "sloper", "pinch", "chip", "crescent", "pocket", "sloper", "twin", "crimp"];
-  const sprayed = [];
-  for (let i = 0; i < 12; i++)
-    for (let j = 0; j < 8; j++) {
-      const at = [0.2 + i * 0.28 + 0.13 * (hash(i, j) - 0.5), 0.22 + j * 0.3 + (i % 2) * 0.13 + 0.12 * (hash(j, i + 9) - 0.5)];
-      if (Math.hypot(at[0] - 1.38, at[1] - 1.25) < 0.45) continue; // behind the climber's head
-      if (at[1] > 2.45 || CIRCUIT.some(([u, v]) => Math.hypot(u - at[0], v - at[1]) < 0.2)) continue;
-      sprayed.push([SPRAY[Math.floor(hash(i + 3, j) * SPRAY.length)], ...at, 12 + 11 * hash(i, j + 5), ["slate", "ash", "clay", "moss", "ash", "plum", "deep"][Math.floor(hash(j, i) * 7)], (hash(i, j + 2) - 0.5) * 1.2]);
-    }
   const TRUSS = [2.72, 0.1];
   const SPOTS = [-1.3, -0.5, 0.25, 1.35];
   const build = () => {
@@ -20243,8 +20432,8 @@ const createCompHall = (isLead) => (kit) => {
       const [a, b] = facet.corners;
       quad([a[0], 0, a[2]], [b[0], 0, b[2]], b, a, "kick");
       beam(facet.corners[3], facet.corners[2], 0.03, "steel");
-      if (!isLead) VOLUMES[i].forEach(([shape, mat]) => volume(facet, shape, mat));
-      (isLead ? [...sprayed, ...CIRCUIT.map(([u, v], n) => [n % 3 ? "jug" : "sloper", u, v, 21, "sun", 0])] : BOULDERS[i]).forEach((hold) => boltOn(kit, facet, hold));
+      VOLUMES[i].forEach(([shape, mat]) => volume(facet, shape, mat));
+      BOULDERS[i].forEach((hold) => boltOn(kit, facet, hold));
     });
     // the truss with its spotlights, and the scoreboard hanging from it
     const [ty, tz] = TRUSS;
@@ -20254,53 +20443,22 @@ const createCompHall = (isLead) => (kit) => {
       beam([x, ty, tz], [x, ty - 0.1, tz - 0.05], 0.045, "black", 0.07);
       beam([x, ty - 0.1, tz - 0.05], [x, ty - 0.115, tz - 0.055], 0.058, "lampOn", 0.058, { glow: "lamp" });
     }
-    const { x, y0, y1, z } = SCOREBOARD;
-    box(-x, x, y0, y1, z - 0.08, z, "black");
-    for (const s of [-1, 1]) {
-      box(s > 0 ? x : -x - 0.03, s > 0 ? x + 0.03 : -x, y0 - 0.03, y1 + 0.03, z - 0.09, z + 0.01, "steel");
-      beam([s * (x - 0.1), y1, z - 0.04], [s * (x - 0.1), ty, tz], 0.006, "black");
-    }
-    box(-x, x, y1, y1 + 0.03, z - 0.09, z + 0.01, "steel");
-    box(-x, x, y0 - 0.03, y0, z - 0.09, z + 0.01, "steel");
-    // the podium, and a table with a cloth for the prizes
-    PODIUM.steps.forEach(([a, b, h], n) => {
-      box(a + 0.005, b - 0.005, 0, h, PODIUM.z0, PODIUM.z1, "step");
-      box(a + 0.005, b - 0.005, h - 0.03, h + 0.004, PODIUM.z0, PODIUM.z1 + 0.012, ["gold", "silver", "bronze"][n]);
-    });
-    const { x0, x1, y, z0, z1 } = COMPS_TABLE;
-    box(x0, x1, 0.02, y, z0, z1, "cloth");
-    box(x0 - 0.02, x1 + 0.02, y, y + 0.02, z0 - 0.01, z1 + 0.02, "white");
+    hall.scoreboard(SCOREBOARD, TRUSS);
+    hall.podium(PODIUM);
+    hall.table();
   };
-  // Lights from the front, so the volumes' shadows stay short and soft instead of streaking over the wall.
-  const lamps = [-1.1, 0, 1.1].map((x) => ({ p: [x, 3.1, 5.4], aim: [x * 0.3, 1, -0.6], power: 0.42, inner: 0.6, outer: 1.6, falloff: 0.02, color: [1, 0.96, 0.89] }));
   const climber = stageClimber({ at: project(COMPS_PLACE), scale: CAM.f / (CAM.z - COMPS_PLACE[2]) });
-  const onStep = PODIUM.steps.map(([a, b, h]) => [(a + b) / 2, h, (PODIUM.z0 + PODIUM.z1) / 2 + 0.08]);
-  const [homeX, homeY] = project(COMPS_PLACE);
-  const CONFETTI = [C.magenta, C.cyan, C.gold, C.green, "#ffffff"].map(hexColor);
-  // two strings of pennants, from the truss down to the corners of the wall
-  const strings = [-1, 1].map((side) => {
-    const [a, b] = [[side * 0.78, 2.66, 0.05], [side * 2.05, 2.5, 0.05]].map((at) => project(at));
-    return Array.from({ length: 9 }, (_, n) => {
-      const u = (n + 0.5) / 9;
-      return [lerp(a[0], b[0], u), lerp(a[1], b[1], u) + 9 * 4 * u * (1 - u), n];
-    });
-  });
+  const [homeX] = project(COMPS_PLACE);
+  // from the truss down to the corners of the wall
+  const strings = [-1, 1].map((side) => hall.string([side * 0.78, 2.66, 0.05], [side * 2.05, 2.5, 0.05]));
   let shown = false;
-  const words = (f, text, [cx, cy], color, widest = 82) => {
-    const t = textPixels(text, widest);
-    for (let y = 0; y < t.h; y++) for (let x = 0; x < t.w; x++) if (t.lit(x, y)) f.pixel(cx - (t.w >> 1) + x, cy - (t.h >> 1) + y, color);
-  };
   const animate = (f, T, t, wind, show) => {
     for (const x of SPOTS) f.halo([x, TRUSS[0] - 0.11, TRUSS[1]], 20, [1, 0.93, 0.78], 0.24);
     if (!show) return;
     const tone = hexColor(show.color);
     // the walls glow a little in the color of the stage
-    // a light runs along the circuit, faster when someone's on it
-    const [hx, hy, hz] = isLead && wind ? facets[0].at(...CIRCUIT[Math.floor(t * (show.isLive ? 1.6 : 0.8)) % CIRCUIT.length], 0.05) : [9, 9, 9];
     // a final is in the dark, but for the wide, soft light on the wall
     f.addLight((x, y, z, nx, ny, nz) => {
-      const near = Math.abs(x - hx) < 0.2 && Math.hypot(x - hx, y - hy, z - hz);
-      if (near !== false && near < 0.2) return [1, 0.9, 0.6].map((v) => v * 0.8 * (1 - near / 0.2));
       if (show.isFinal) {
         const far = clamp(Math.hypot((x - 0.1) / 1.7, (y - 1.3) / 1.35) - 0.35);
         const dark = z > 0 && y > 0.05 ? 0.1 : 0.12 + 0.42 * far * far * (3 - 2 * far);
@@ -20311,76 +20469,341 @@ const createCompHall = (isLead) => (kit) => {
       const k = 0.1 * clamp(1.1 - Math.abs(y - 0.3) / 1.6) * (0.5 + 0.5 * nz);
       return tone.map((v) => v * k);
     });
-    if (show.flags) {
-      const colors = show.flags.map(hexColor);
-      for (const line of strings)
-        for (const [x, y, n] of line) {
-          const color = colors[n % colors.length];
-          const sway = wind ? Math.sin(t * 1.7 + n * 0.9) * 0.9 : 0;
-          for (let dx = -5; dx <= 5; dx++) f.pixel(Math.round(x + dx), Math.round(y), P.steel);
-          for (let dy = 1; dy < 10; dy++) {
-            const half = 3.6 * (1 - dy / 10);
-            for (let dx = Math.ceil(-half); dx <= half; dx++) f.pixel(Math.round(x + dx + (sway * dy) / 9), Math.round(y) + dy, mix3(color, P.black, (show.isFinal ? 0.3 : 0.08) + 0.03 * dy + (dx > 0 ? 0.1 : 0)));
-          }
-        }
-    }
-    const { y0, y1, z } = SCOREBOARD;
-    const mid = (y) => project([0, y, z + 0.01]).map(Math.round);
-    words(f, show.board[0], mid(lerp(y0, y1, 0.73)), mix3(tone, [1, 1, 1], 0.25), 0);
-    words(f, show.board[1], mid(lerp(y0, y1, 0.3)), wind && show.isLive && t % 2 < 0.14 ? mix3(P.sun, P.black, 0.4) : P.sun);
-    PODIUM.steps.forEach(([a, b, h], n) => {
-      const [x, y] = project([(a + b) / 2, h * 0.45, PODIUM.z1]).map(Math.round);
-      words(f, String(n + 1), [x, y], mix3(P.black, P.deep, 0.4), 8);
-    });
-    // the newest trophies on the table, or a sign that it's waiting
-    const { x0, x1, y: high, z0, z1 } = COMPS_TABLE;
-    const count = show.trophies.length;
-    show.trophies.forEach((picture, n) => {
-      const [x, y] = project([lerp(x0, x1, count === 1 ? 0.5 : 0.18 + (0.64 * n) / (count - 1)), high + 0.02, lerp(z0, z1, 0.6)]).map(Math.round);
-      drawPatch(f, x - (picture.w >> 1) + 1, y - 1, picture.w, 2, SHADE, 0.35);
-      drawPicture(f, picture, x - (picture.w >> 1), y - picture.h + 1);
-    });
-    if (shown) {
-      const at = show.step ? project(onStep[show.step - 1]) : [homeX, homeY];
-      climber(f, { ...show, shift: [Math.round(at[0] - homeX), 0], rise: Math.round(homeY - at[1]) }, t, wind);
-    }
+    if (show.flags) for (const line of strings) hall.pennants(f, line, show.flags, t, wind, show.isFinal ? 0.3 : 0.08);
+    hall.board(f, SCOREBOARD, show.board, tone, wind && show.isLive && t % 2 < 0.14);
+    hall.numbers(f, PODIUM);
+    hall.prizes(f, show.trophies);
+    if (shown) climber(f, show, t, wind);
     shown = true;
-    // a final has an audience: the backs of heads along the bottom, in the dark
-    if (show.isFinal)
-      for (let i = 0; i < 13; i++) {
-        const x0 = Math.round((i + 0.2 + 0.6 * hash(i, 5)) * (f.W / 13));
-        const r = 5 + Math.round(hash(i, 6));
-        if (!show.step && Math.abs(x0 - homeX) < 24) continue; // not in front of the climber
-        const y0 = f.H - 15 + Math.round(6 * hash(i, 7)) - (wind && Math.sin(t * (1.6 + hash(i, 8)) + i * 2) > 0.6 ? 1 : 0);
-        for (let y = -r; y < 16; y++) {
-          const neck = y - r;
-          const half = neck < 0 ? Math.max(r * 0.45, Math.sqrt(r * r - y * y) * 0.9) : Math.min(r * 1.7, r * 0.7 + Math.sqrt(neck) * 3);
-          for (let x = -Math.round(half); x <= half; x++) {
-            const rim = Math.abs(x) > half - 1.2 || y === -r || neck === 0 ? 0.22 : 0;
-            f.pixel(x0 + x, y0 + y, mix3(mix3(P.curtain, P.black, 0.15 + 0.4 * hash(i, 9)), tone, rim));
-          }
-        }
-      }
-    if (show.confetti && wind)
-      for (let i = 0; i < 70; i++) {
-        const fall = (hash(i, 1) * 260 + t * (34 + 26 * hash(i, 2))) % 260;
-        const x = hash(i, 3) * f.W + 7 * Math.sin(t * 2 + i);
-        const color = CONFETTI[i % CONFETTI.length];
-        f.pixel(Math.round(x), Math.round(fall) - 8, color);
-        if (Math.sin(t * 6 + i * 2) > 0) f.pixel(Math.round(x) + 1, Math.round(fall) - 8, color);
-      }
+    if (show.isFinal) hall.audience(f, t, wind, tone, homeX);
   };
-  return {
-    ...{ materials, build, animate, lamps },
-    timeOfDay: (h) => ({ ...roomTime(h), amb: [0.5, 0.48, 0.56] }),
-    glow: () => [1, 0.95, 0.82, 0.95],
-    skyFill: 0.2,
-    bounce: 0,
-    shades: 90,
-    lightSteps: 26,
-    lampSkips: ["steel", "black", "lampOn"],
-  };
+  return { ...HALL_LIGHT, materials, build, animate, lamps: hallLamps() };
 };
+
+/* ---- the lead hall ---- */
+/* Seen from low down, with a wall at the far end that's as high as a real one. */
+const LEAD_VIEW = { y: 0.66, z: 6.5, f: 420, horizon: 197 };
+const LEAD_WALL = {
+  cols: [-0.9, 2, 4.9, 7.5],
+  out: [0, 0.75, 0.75, 0], // how far each edge comes forward
+  rows: [[0.3, -23], [2.3, -22.5], [6.6, -19.4], [10.5, -18.2]], // height, and how far back
+};
+const LEAD_BOARD = { x0: -1.66, x1: -0.14, y0: 2.1, y1: 2.56, z: -0.3 };
+// The route: holds from the ground to the top, as [across, up].
+const LEAD_ROUTE = [[3.3, 0.85], [3.9, 1.4], [3.4, 1.95], [4.1, 2.45], [4.5, 3.0], [4.0, 3.5], [3.3, 3.95], [2.6, 4.4], [2.9, 4.95], [3.6, 5.35], [4.3, 5.8], [3.9, 6.3], [3.2, 6.75], [3.6, 7.3], [4.2, 7.75]];
+const TINY_POSES = ["reach", "shake", "fall", "cheer", "stand"];
+const ROPE = hexColor("#59e0c8");
+const createLeadHall = (kit) => {
+  const { part, tri, quad, box, beam, project, CAM } = kit;
+  const hall = hallKit(kit);
+  const P = { ...hall.P, ...hexColors({ face: "#d9d6dc", faceB: "#cfccd4", side: "#6a70b4", sideB: "#6268ab", base: "#8a8ec2", baseB: "#8286ba", volume: "#4a4f92", pink: "#e8709c", mint: "#57b8a4", shadow: "#2a2a5c", stand: "#332e57", hall: "#1f1b38", hallB: "#242041" }) };
+  const { cols, out, rows } = LEAD_WALL;
+  const corner = (c, n) => [cols[c], rows[n][0], rows[n][1] + out[c]];
+  const facets = rows.slice(1).flatMap((_, n) => cols.slice(1).map((_, c) => ({ c, n, facet: wallFacet([corner(c, n), corner(c + 1, n), corner(c + 1, n + 1), corner(c, n + 1)]) })));
+  /* The facet at a place on the wall, and where on it that is. */
+  const placeOn = (x, y) => {
+    const c = Math.max(0, cols.slice(1, -1).filter((v) => x >= v).length);
+    const n = rows.slice(1, -1).filter(([v]) => y >= v).length;
+    const u = (x - cols[c]) / (cols[c + 1] - cols[c]);
+    const v = (y - rows[n][0]) / (rows[n + 1][0] - rows[n][0]);
+    const p = [x, y, lerp(rows[n][1], rows[n + 1][1], v) + lerp(out[c], out[c + 1], u)];
+    const { facet } = facets[n * 3 + c];
+    return { facet, at: facet.uv(...p), p };
+  };
+  // two more routes, which are quieter
+  const OTHERS = [
+    ["pink", [[0.3, 1], [0.9, 1.7], [0.4, 2.6], [1.1, 3.3], [0.6, 4.1], [1.3, 4.8], [0.9, 5.7], [1.5, 6.4], [1.0, 7.3], [1.5, 8.2]]],
+    ["mint", [[6.4, 0.9], [5.7, 1.6], [6.3, 2.5], [5.8, 3.3], [6.6, 4.0], [6.0, 4.9], [5.6, 5.8], [6.3, 6.6], [5.8, 7.5], [6.3, 8.3]]],
+  ];
+  const VOLUMES = [[3.3, 3.0, 1.05, 0.55, 3, 0.3, "volume"], [4.1, 4.7, 0.95, 0.5, 4, 0.4, "volume"], [2.7, 6.1, 0.9, 0.5, 3, 1.3, "volume"], [4.2, 7.1, 0.75, 0.4, 3, 0, "volume"], [0.6, 5, 0.8, 0.4, 4, 0.2, "face"], [6.5, 5.6, 0.85, 0.4, 3, 0.8, "face"]];
+  /* From this far off, shadows would only be a few blocks. So the wall just gets darker below things, softly. */
+  const shaders = [...VOLUMES.map(([x, y, r]) => [x + 0.15, y - r * 0.35, r * 1.35, 0.34]), ...[LEAD_ROUTE, ...OTHERS.map(([, route]) => route)].flat().map(([x, y]) => [x + 0.06, y - 0.16, 0.5, 0.3])];
+  const shadeAt = (x, y) => shaders.reduce((most, [a, b, r, k]) => Math.max(most, k * smoothstep(r, r * 0.25, Math.hypot(x - a, y - b))), 0);
+  const shaded = (fn) => (x, y, z) => mix3(fn(x, y, z), P.shadow, shadeAt(x, y));
+  const plates = (facet, tone, toneB) => shaded((x, y, z) => {
+    const [u, v] = facet.uv(x, y, z);
+    if ((u + 9) % 1.45 < 0.06 || (v + 9) % 1.45 < 0.06) return mix3(tone, P.black, 0.16);
+    return noise(u * 1.1, v * 1.6) > 0.55 ? toneB : tone;
+  });
+  const materials = {
+    ...hall.materials,
+    // the far end of the hall gets lost in the dark
+    far: (x, y) => mix3(((x + 40) / 1.1) % 1 < 0.5 ? P.hall : P.hallB, P.black, clamp((y - 3) / 12)),
+    ...Object.fromEntries(facets.map(({ c, n, facet }) => [`face${c}${n}`, c === 1 ? plates(facet, n ? P.face : P.base, n ? P.faceB : P.baseB) : plates(facet, P.side, P.sideB)])),
+    ...Object.fromEntries(["volume", "pink", "mint", "stand", "face"].map((name) => [name, () => P[name]])),
+  };
+  const volume = (x, y, r, deep, sides, turn, mat) => {
+    const { facet, at: [u, v] } = placeOn(x, y);
+    const edge = Array.from({ length: sides }, (_, i) => facet.at(u + Math.cos(turn + (i / sides) * 2 * Math.PI) * r, v + Math.sin(turn + (i / sides) * 2 * Math.PI) * r, 0.01));
+    edge.forEach((p, i) => {
+      part();
+      tri(p, edge[(i + 1) % sides], facet.at(u + r * 0.15, v + r * 0.1, deep), mat);
+    });
+  };
+  const bolt = (shape, x, y, cm, mat, turn = 0) => {
+    const { facet, at } = placeOn(x, y);
+    boltOn(kit, facet, [shape, ...at, cm, mat, turn]);
+  };
+  const SHAPES = ["jug", "sloper", "pinch", "crescent", "jug", "twin"];
+  const STAND = Array.from({ length: 6 }, (_, n) => ({ y: 0.5 + n * 0.55, z: -13.5 - n * 1.1 }));
+  const TRUSS = [2.72, 0.1];
+  const SPOTS = [-1.5, -0.95, 0.35, 1.4];
+  const build = () => {
+    part();
+    quad([-16, 0, 3.6], [16, 0, 3.6], [16, 0, -24], [-16, 0, -24], "mat");
+    part();
+    quad([-16, 0, -24], [16, 0, -24], [16, 16, -24], [-16, 16, -24], "far");
+    facets.forEach(({ c, n, facet }) => {
+      part();
+      quad(...facet.corners, `face${c}${n}`);
+    });
+    cols.slice(1).forEach((_, c) => {
+      part();
+      const [a, b] = [corner(c, 0), corner(c + 1, 0)];
+      quad([a[0], 0, a[2]], [b[0], 0, b[2]], b, a, "kick");
+    });
+    VOLUMES.forEach((v) => volume(...v));
+    LEAD_ROUTE.forEach(([x, y], n) => bolt(SHAPES[n % SHAPES.length], x, y, n === LEAD_ROUTE.length - 1 ? 72 : 58, "sun", (hash(n, 4) - 0.5) * 0.8));
+    for (const [mat, route] of OTHERS) route.forEach(([x, y], n) => bolt(SHAPES[(n + 2) % SHAPES.length], x, y, 46, mat, (hash(n, 9) - 0.5) * 0.9));
+    // a stand for the audience, going up to the back
+    STAND.forEach(({ y, z }) => box(-14, -1.6, 0, y, z - 1.1, z, "stand"));
+    const [ty, tz] = TRUSS;
+    for (const dy of [0, 0.13]) beam([-2.6, ty + dy, tz], [2.6, ty + dy, tz], 0.016, "steel");
+    for (let i = 0; i < 20; i++) beam([-2.6 + i * 0.26, ty + (i % 2) * 0.13, tz], [-2.34 + i * 0.26, ty + ((i + 1) % 2) * 0.13, tz], 0.008, "steel");
+    hall.scoreboard(LEAD_BOARD, TRUSS);
+    hall.podium(PODIUM);
+    hall.table();
+  };
+  const lamps = [
+    { p: [0, 3.1, 5.4], aim: [0, 1, 0], power: 0.95, inner: 0.5, outer: 1.5, falloff: 0.03, color: [1, 0.96, 0.89] },
+    { p: [0.5, 9.5, -2], aim: [3.5, 4.8, -21], power: 0.66, inner: 0.16, outer: 0.62, falloff: 0.0008, color: [1, 0.96, 0.88] },
+    { p: [8, 7, -3], aim: [3.5, 4.5, -21], power: 0.3, inner: 0.16, outer: 0.7, falloff: 0.0008, color: [0.86, 0.9, 1] },
+  ];
+  const climber = stageClimber({ at: project(COMPS_PLACE), scale: CAM.f / (CAM.z - COMPS_PLACE[2]) });
+  const [homeX] = project(COMPS_PLACE);
+  const line = hall.string([-0.05, 2.7, 0.05], [1.86, 2.7, 0.05], 12, 4);
+
+  /* The way up, in pixels, and the quickdraws next to it. */
+  const way = LEAD_ROUTE.map(([x, y]) => project(placeOn(x, y).p));
+  const clips = way.flatMap(([x, y], n) => (n % 2 && n < way.length - 1 ? [{ n, x: x + 6, y: y + 2 }] : []));
+  const ground = project([0, 0, -21.6])[1];
+  const belay = [Math.round(project([5.3, 0, -21.6])[0]), Math.round(ground)];
+  const people = new Map(); // small pictures, by who it is
+  const SMALL = 18;
+  const poses = soloPoses();
+  let isBusy = false; // one picture a frame
+  const small = (look, pose) => {
+    const key = JSON.stringify(look);
+    if (!people.has(key)) {
+      if (people.size > 4) people.delete(people.keys().next().value);
+      people.set(key, {});
+    }
+    const drawn = people.get(key);
+    if (!drawn[pose] && !isBusy) {
+      isBusy = true;
+      drawn[pose] = tinyClimber({ ...look, bottom: "shorts" }, pose === "belay" ? { view: [Math.PI - 0.4, -0.1], pose: poses.cheer.pose } : poses[pose], SMALL);
+    }
+    return drawn[pose] || drawn.reach;
+  };
+  const person = (f, list, x0, y0, flip = 1, light = 1) => {
+    if (list) for (let i = 0; i < list.length; i += 5) f.pixel(x0 + list[i] * flip, y0 + list[i + 1], [list[i + 2] * light, list[i + 3] * light, list[i + 4] * light]);
+  };
+  const rope = (f, a, b, sag = 0) => {
+    const steps = Math.ceil(Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]), 1));
+    for (let i = 0; i <= steps; i++) f.pixel(Math.round(lerp(a[0], b[0], i / steps) + sag * 4 * (i / steps) * (1 - i / steps)), Math.round(lerp(a[1], b[1], i / steps)), ROPE, 0.85);
+  };
+  /* Where someone is who climbs: { pose, x, y, flip, n } with the last hold reached. They go from hold to hold, and when
+     it's over they hang on the rope for a bit and are let down. */
+  const climbing = ({ start, secs, to, isTop, isLoop }, t, wind) => {
+    let e = isLoop ? t : Math.max(0, Date.now() / 1000 - start / 1000);
+    if (!wind) e = Math.min(e, secs * 0.62);
+    if (isLoop) e %= secs + 12;
+    const last = clamp(to * (way.length - 1), 0, way.length - 1);
+    const at = Math.min(last, (e / secs) * last);
+    const i = Math.floor(at);
+    const go = smoothstep(0.55, 1, at - i);
+    const next = way[Math.min(way.length - 1, i + 1)];
+    const [x, y] = [lerp(way[i][0], next[0], go), lerp(way[i][1], next[1], go) + 24];
+    const flip = (i + (go > 0.5 ? 1 : 0)) % 2 ? -1 : 1;
+    if (e < secs) return { pose: !isLoop && secs > 60 ? (Math.floor(e / 3) % 3 === 2 ? "shake" : "reach") : i % 4 === 3 && at - i < 0.4 ? "shake" : "reach", x, y: Math.min(y, ground), flip, n: i };
+    const since = e - secs;
+    const drop = isTop ? 0 : 9 * smoothstep(0, 0.5, since);
+    const down = Math.max(0, since - 3.2) * 26;
+    const now = y + drop + down;
+    if (now >= ground) return { pose: "stand", x: x + 2, y: ground, flip: 1, n: -1 };
+    return { pose: since < (isTop ? 3.2 : 0.5) ? (isTop ? "cheer" : "fall") : "stand", x: x + Math.sin(since * 2.2) * 3 * Math.exp(-since * 0.5), y: now, flip: 1, n: i };
+  };
+  // the audience on the stand, as spots of head and shoulders in nearly one color
+  const crowd = STAND.flatMap(({ y, z }, row) => {
+    const seats = [];
+    for (let x = -13.5 + 0.3 * (row % 2); x < -1.9; x += 0.62) {
+      const [px, py] = project([x + 0.2 * hash(Math.round(x * 9), row), y, z - 0.5]);
+      const k = hash(Math.round(x * 7), row + 3);
+      if (px > -4 && k > 0.12) seats.push({ x: Math.round(px), y: Math.round(py), skin: mix3(hexColor(SKINS[Math.floor(k * 7) % SKINS.length]), P.stand, 0.62), top: mix3(hexColor(CLOTH_COLORS[Math.floor(k * 97) % CLOTH_COLORS.length]), P.stand, 0.74), k });
+    }
+    return seats;
+  }).reverse();
+  let shown = false;
+  const animate = (f, T, t, wind, show) => {
+    if (!show) return;
+    isBusy = false;
+    const tone = hexColor(show.color);
+    f.addLight((x, y, z, nx, ny, nz) => {
+      if (show.isFinal) {
+        // only the wall is lit, and softer toward its edges
+        const far = clamp(Math.hypot((x - 3.5) / 7, (y - 5) / 6.5) - 0.35);
+        const dark = z < -17 && y > 0.3 && x > -1 ? 0.06 + 0.5 * far * far * (3 - 2 * far) : 0.22;
+        return [dark, dark * 0.97, dark * 0.82].map((v, i) => tone[i] * 0.05 - v);
+      }
+      if (z > -12) return null;
+      const k = 0.12 * clamp(1.1 - y / 7) * (0.5 + 0.5 * nz);
+      return tone.map((v) => v * k);
+    });
+    const loud = show.isLive || show.isFinal;
+    for (const { x, y, skin, top, k } of crowd) {
+      const up = wind && Math.sin(t * (loud ? 3.4 : 1.2) + k * 40) > (loud ? 0.5 : 0.9) ? 1 : 0;
+      const dim = show.isFinal ? 0.6 : 1;
+      for (let a = -2; a <= 2; a++) for (let b = 0; b < 5; b++) if (b || Math.abs(a) < 2) f.pixel(x + a, y - 6 + b - up, top.map((v) => v * dim));
+      for (let a = -1; a <= 1; a++) for (let b = 0; b < 3; b++) f.pixel(x + a, y - 9 + b - up, skin.map((v) => v * dim));
+    }
+    // light falls in from the top, wide and soft
+    for (let n = 0; n < 2; n++) f.halo([2.2 + n * 3, 9.3, -17], 46, [1, 0.94, 0.82], 0.07);
+    for (const { x, y } of clips) {
+      f.pixel(x, y, P.steel);
+      f.pixel(x, y + 1, P.black);
+      f.pixel(x, y + 2, P.steel);
+    }
+    if (show.onWall) {
+      const { pose, x, y, flip, n } = climbing(show.onWall, t, wind);
+      const [cx, cy] = [Math.round(x), Math.round(y)];
+      const hands = [belay[0] - 3, belay[1] - 13];
+      if (n >= 0) {
+        let from = hands;
+        clips.filter((c) => c.n <= n).forEach((c, i) => {
+          rope(f, from, [c.x, c.y + 2], i ? 0 : 2);
+          from = [c.x, c.y + 2];
+        });
+        rope(f, from, [cx, cy - 11], 1);
+      }
+      person(f, small({ ...DEFAULT_LOOK, hair: "beanie", coverColor: "#ffc53d", topColor: "#35506e", bottomColor: "#2b2747" }, "reach"), ...belay, -1, 0.85);
+      person(f, small(show.onWall.look, pose), cx, cy, flip, show.isFinal ? 0.95 : 1);
+      if (TINY_POSES.includes(pose)) for (const other of TINY_POSES) small(show.onWall.look, other); // ready for when it's needed
+    }
+    if (show.flags) hall.pennants(f, line, show.flags, t, wind, show.isFinal ? 0.3 : 0.08);
+    hall.board(f, LEAD_BOARD, show.board, tone, wind && show.isLive && t % 2 < 0.14);
+    hall.numbers(f, PODIUM);
+    hall.prizes(f, show.trophies);
+    if (shown && !show.isHidden) climber(f, show, t, wind);
+    shown = true;
+    if (show.isFinal || show.isHidden) hall.audience(f, t, wind, tone, show.isHidden ? -99 : homeX);
+  };
+  const far = [...facets.map(({ c, n }) => `face${c}${n}`), "volume", "face", "pink", "mint", "sun"];
+  return { ...HALL_LIGHT, materials, build, animate, lamps, lampSkips: [...HALL_LIGHT.lampSkips, ...far] };
+};
+
+/* ---- the podium ---- */
+/* Where a comp ends: the three best on their steps, in front of a screen in the colors of the country. Whoever isn't
+   one of them stands next to it. */
+const WINNERS = { z0: -0.1, z1: 0.52, steps: [[-0.13, 0.61, 0.66], [-0.87, -0.13, 0.5], [0.61, 1.35, 0.4]] };
+const BESIDE = [-1.31, 0, 0.78];
+const PODIUM_SCREEN = { x0: -1.62, x1: 2.1, y0: 0.12, y1: 3.4, z: -1.1 };
+/* When each gets on, in seconds: the third first. */
+const PODIUM_TIMES = [3.4, 2.1, 0.9];
+const podiumPlace = (place) => (place > 3 ? BESIDE : [(WINNERS.steps[place - 1][0] + WINNERS.steps[place - 1][1]) / 2, WINNERS.steps[place - 1][2], 0.25]);
+const createPodium = (kit) => {
+  const { part, quad, box, beam, project, CAM } = kit;
+  const hall = hallKit(kit);
+  const { P } = hall;
+  const { x0, x1, y0, y1, z } = PODIUM_SCREEN;
+  const materials = { ...hall.materials, screen: () => [0.62, 0.62, 0.66], carpet: (x, y, z) => (noise(x * 3, z * 5) > 0.5 ? P.deep : mix3(P.deep, P.black, 0.08)) };
+  const build = () => {
+    part();
+    quad([-3, 0, 3.6], [3, 0, 3.6], [3, 0, -1.6], [-3, 0, -1.6], "mat");
+    part();
+    quad([-3, 0, -1.6], [3, 0, -1.6], [3, 5, -1.6], [-3, 5, -1.6], "curtain");
+    part();
+    quad([x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z], "screen");
+    for (const x of [x0 - 0.05, x1]) box(x, x + 0.05, 0, y1, z - 0.06, z + 0.03, "steel");
+    box(-1.0, 1.48, 0, 0.05, -0.3, 0.95, "carpet");
+    hall.podium(WINNERS);
+    // a soft light on a stand at either side
+    for (const x of [-1.72, 1.72]) {
+      beam([x, 0, -0.6], [x, 1.5, -0.6], 0.016, "black");
+      beam([x, 1.5, -0.6], [x * 0.985, 1.62, -0.52], 0.07, "lampOn", 0.07, { glow: "lamp" });
+    }
+  };
+  const spots = [1, 2, 3, 4].map((place) => {
+    const at = podiumPlace(place);
+    return { at: project(at), floor: project([at[0], 0, at[2]]), climber: stageClimber({ at: project(at), scale: CAM.f / (CAM.z - at[2]) }) };
+  });
+  const shoes = { shoes: WALL_SHOES, ids: "wall" };
+  const metals = [P.gold, P.silver, P.bronze];
+  const scale = CAM.f / (CAM.z - 0.25);
+  let shown = 0;
+  const animate = (f, T, t, wind, show) => {
+    if (!show?.podium) return;
+    const { winners, place, trophy, since } = show.podium;
+    const colors = (show.flags || [show.color, "#f2f0e6"]).map(hexColor);
+    const tone = hexColor(show.color);
+    // the screen: wide bands of the country's colors that go by slowly, and a pool of light around the podium
+    f.addLight((x, y, pz, nx, ny, nz) => {
+      if (pz < z + 0.01 && x > x0 && x < x1 && y > y0 && y < y1) {
+        const at = (((x * 0.62 + y * 0.5 - (wind ? t * 0.05 : 0)) / 1.15) % colors.length + colors.length) % colors.length;
+        const i = Math.floor(at);
+        const c = mix3(colors[i], colors[(i + 1) % colors.length], smoothstep(0.72, 1, at - i));
+        const far = clamp(Math.hypot((x - 0.24) / 2.1, (y - 1.3) / 2));
+        const k = 1.25 * (1 - 0.62 * far * far);
+        return c.map((v) => v * v * k - 0.8 + 0.12 * (1 - far));
+      }
+      const far = clamp(Math.hypot((x - 0.24) / 2, (pz - 0.3) / 1.5));
+      // the front of the steps gets darker toward the floor
+      if (nz > 0.9 && pz > 0.4 && y < 0.7) return [0.3, 0.3, 0.24].map((v) => -v * (1 - y / 0.9));
+      return pz < -1 ? [-0.25, -0.24, -0.2] : [1, 0.94, 0.82].map((v) => v * (0.16 - 0.3 * far * far));
+    });
+    for (const x of [-1.72, 1.72]) f.halo([x, 1.56, -0.5], 58, [1, 0.9, 0.72], 0.1);
+    const title = (y) => project([0.24, y, z]).map(Math.round);
+    const [top, second] = show.screen.map(tinyName);
+    const [cx] = title(0);
+    const isSmall = textPixels(top, 0).w > 176;
+    for (const [dx, dy, color] of [[1, 1, SHADE], [0, 0, [1, 1, 1]]]) {
+      if (isSmall) drawTiny(f, top, cx + dx, 64 + dy, color);
+      else hall.words(f, top, [cx + dx, 66 + dy], color, 0);
+      drawTiny(f, second, cx + dx, 73 + dy, color);
+    }
+    const age = since && wind ? (Date.now() - since) / 1000 : 99;
+    hall.numbers(f, WINNERS, true);
+    const order = [2, 1, 0];
+    order.forEach((n) => {
+      const c = winners[n];
+      if (!c) return;
+      const { at, floor, climber } = spots[n];
+      const [name, width] = [c.isYou ? show.name : c.name, 11];
+      const label = tinyName(name).slice(0, width) || "YOU";
+      const [lx, ly] = project([(WINNERS.steps[n][0] + WINNERS.steps[n][1]) / 2, 0.02, WINNERS.z1]).map(Math.round);
+      const late = age - PODIUM_TIMES[n];
+      if (late >= 0) drawTiny(f, c.from ? `${label} ${c.from}`.slice(0, 12) : label, lx, ly - 8, mix3(P.black, P.deep, 0.3));
+      // drawn a piece at a time, before they're needed
+      if (late < 0) {
+        climber({ pixel: () => {} }, { look: c.isYou ? show.look : c.look, gear: c.isYou ? show.gear : shoes, pose: PODIUM_POSES[n] }, t, 0);
+        return;
+      }
+      const jump = clamp(late / 0.45);
+      const rise = Math.round((floor[1] - at[1]) * (jump - 1) + 12 * 4 * jump * (1 - jump));
+      const who = c.isYou ? { ...show } : { look: c.look, gear: shoes };
+      const isThere = shown > n && climber(f, { ...who, pose: PODIUM_POSES[n], medal: metals[n], rise }, t + n * 5.3, wind);
+      if (!n && trophy && isThere && jump === 1 && !(c.isYou && show.mood && show.since < (CLIMBER_MOODS[show.mood]?.seconds || 0))) drawPicture(f, trophy, Math.round(at[0] - 0.45 * scale - trophy.w / 2), Math.max(79, Math.round(at[1] - 1.14 * scale - trophy.h)));
+    });
+    if (place > 3 && shown) spots[3].climber(f, { ...show, pose: undefined }, t, wind);
+    shown = Math.min(9, shown + 1);
+    hall.audience(f, t, wind, tone, place > 3 ? spots[3].at[0] : -99, 7);
+    if (since && wind && age > PODIUM_TIMES[0] && age < 18) hall.confetti(f, t, CONFETTI_COLORS.map(hexColor));
+  };
+  return { ...HALL_LIGHT, materials, build, animate, lamps: hallLamps() };
+};
+const PODIUM_POSES = ["hoist", "wave", "cheer"];
+const CONFETTI_COLORS = [C.magenta, C.cyan, C.gold, C.green, "#ffffff"];
+/* A name in the tiny letters, which are only plain ones. */
+const tinyName = (name) => [...name.normalize("NFD").toUpperCase()].filter((ch) => TINY[ch]).join("").trim();
 
 const ROOMS = {
   climbs: pageRoom("climbs", "#8a5a48", 248, { y: 1.25, z: 5.2, f: 430, horizon: 110 }, createPhotoCorner),
@@ -20390,8 +20813,9 @@ const ROOMS = {
   stretch: pageRoom("stretch", "#b27d4e", 252, { y: 1.3, z: 5.2, f: 430, horizon: 104 }, createStudio),
   log: pageRoom("log", "#56703f", 226, { y: 1.2, z: 5.2, f: 440, horizon: 112 }, createCamp),
   charts: pageRoom("charts", "#2c2450", 236, { y: 1.2, z: 5, f: 430, horizon: 124 }, createObservatory),
-  comps: pageRoom("comps", "#37407e", 252, { y: 1.3, z: 6.5, f: 420, horizon: 147 }, createCompHall(false)),
-  leads: pageRoom("leads", "#37407e", 252, { y: 1.3, z: 6.5, f: 420, horizon: 147 }, createCompHall(true)),
+  comps: pageRoom("comps", "#37407e", 252, { y: 1.3, z: 6.5, f: 420, horizon: 147 }, createCompHall),
+  leads: pageRoom("leads", "#37407e", 252, LEAD_VIEW, createLeadHall),
+  podium: pageRoom("podium", "#37407e", 252, { y: 1.3, z: 6.5, f: 420, horizon: 147 }, createPodium),
   gym: pageRoom("gym", "#334689", 252, { y: 1.3, z: 6.2, f: 420, horizon: 144 }, createGymHall),
   items: pageRoom("items", "#604b66", 206, { y: 1.2, z: 5, f: 430, horizon: 112 }, createGearRoom),
 };
@@ -28472,14 +28896,24 @@ function CompPoster({ data, persist, onGym, onTravel }) {
 }
 
 /* ---- a lead comp ---- */
+/* What a climb is called, and what there is to say about it. */
+const circuitWords = ({ on = "spray", kind, moves, grade }) =>
+  ({
+    spray: { big: moves, label: LEAD_KINDS[kind].label, title: `${moves} ${LEAD_KINDS[kind].label}`, all: `all ${moves} moves`, go: `${LEAD_KINDS[kind].what} Find or make a circuit like that on any spray wall, and go round again if it's shorter than ${moves} moves.`, rule: "Count your moves. One go, and shaking out on the wall is fine." },
+    route: { big: grade, label: null, title: `A ${grade} ROUTE`, all: "all the way up", go: `Any ${grade} in the gym, on lead or top rope, and best one you haven't done yet.`, rule: "One go. It ends when you fall or sit on the rope." },
+    boulder: { big: grade, label: `${moves} IN A ROW`, title: `${moves} IN A ROW, ${grade}`, all: `all ${moves} of them`, go: `${moves} boulders of ${grade}, back to back without a rest. Two or three you know well are enough, going round and round.`, rule: "Off one and straight onto the next. It ends when you fall." },
+  })[on];
 const CircuitCard = ({ circuit, n, run, isNext, isFinal }) => {
-  const { label, color } = LEAD_KINDS[circuit.kind];
+  const { color } = LEAD_KINDS[circuit.kind];
+  const { big, label } = circuitWords(circuit);
+  const part = isFinal ? "the final" : `qualifier ${n + 1}`;
+  const over = circuit.on === "route" && GRADED.route.steps.find(([kind]) => kind === circuit.kind)[1];
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 12, background: isNext ? C.panelHi : C.bgDeep, borderLeft: `5px solid ${color}`, padding: "10px 12px", marginBottom: 6 }}>
-      <span style={{ ...pixelFont(18, C.bone), minWidth: 52, textAlign: "center" }}>{circuit.moves}</span>
+      <span style={{ ...pixelFont(String(big).length > 7 ? 8 : String(big).length > 4 ? 11 : String(big).length > 3 ? 14 : 18, C.bone), minWidth: 56, maxWidth: 96, textAlign: "center", lineHeight: 1.3, overflowWrap: "anywhere" }}>{big}</span>
       <span style={{ flex: 1, minWidth: 0 }}>
-        <span style={{ ...pixelFont(8, color), display: "block", lineHeight: 1.4 }}>{label}</span>
-        <span style={{ ...textFont(16, C.boneDim), display: "block", lineHeight: 1, marginTop: 4 }}>{isFinal ? "the final" : `qualifier ${n + 1}`}</span>
+        <span style={{ ...pixelFont(8, color), display: "block", lineHeight: 1.4 }}>{label || part.toUpperCase()}</span>
+        <span style={{ ...textFont(16, C.boneDim), display: "block", lineHeight: 1, marginTop: 4 }}>{label ? part : `${over} ${over === 1 ? "grade" : "grades"} above your level`}</span>
       </span>
       {run && <span style={pixelFont(13, isLeadTop(circuit, run) ? C.green : C.gold)}>{leadWords(circuit, run)}</span>}
     </div>
@@ -28500,12 +28934,28 @@ const leadRows = (comp) =>
     shown: c.isFinalist ? (c.last ? leadWords(comp.circuits[2], c.last) : "-") : finalPoints(c.score),
   }));
 
+const StepBtn = ({ by, what, onClick }) => (
+  <button
+    className="cq-btn"
+    aria-label={`${by > 0 ? "Plus" : "Minus"} ${Math.abs(by)}${what ? ` ${what}` : ""}`}
+    onClick={onClick}
+    style={{ ...pixelFont(Math.abs(by) > 1 ? 10 : 14, C.bone), flex: 1, minWidth: 0, height: 54, padding: 0, background: C.panelHi, border: "none", cursor: "pointer" }}
+  >
+    {by > 0 ? "+" : "−"}
+    {Math.abs(by) > 1 && Math.abs(by)}
+  </button>
+);
 /* On the wall, and then how far it went. */
 function LeadRun({ comp, run, now, color, onChange }) {
   const n = comp.runs.length - 1;
   const circuit = comp.circuits[n];
-  const { label, color: tone, usual } = LEAD_KINDS[circuit.kind];
-  const [moves, setMoves] = useState(run.moves ?? Math.min(circuit.moves - 1, Math.round(comp.level * usual)));
+  const { color: tone } = LEAD_KINDS[circuit.kind];
+  const on = leadOn(comp);
+  const { title, all, rule } = circuitWords(circuit);
+  const [moves, setMoves] = useState(run.moves ?? Math.min(circuit.moves - 1, Math.round(comp.level * usualOf(circuit))));
+  // on a route, by the quickdraws: how many there are, which is probably the same as last time, and how many were clipped
+  const [draws, setDraws] = useState(run.draws || comp.runs.at(-2)?.draws || 12);
+  const [clipped, setClipped] = useState(Math.min(run.clipped ?? 7, draws - 1));
   const [plus, setPlus] = useState(!!run.plus);
   const opened = useRef(Date.now()); // a second tap right after the one that led here is a slip
   useWakeLock(!run.offAt);
@@ -28523,65 +28973,96 @@ function LeadRun({ comp, run, now, color, onChange }) {
     else playTone(523.25, 0.14);
     onChange({ offAt: run.offAt || Date.now(), endedAt: Date.now(), plus: false, ...result });
   };
-  const step = (by) => (
-    <button
-      key={by}
-      className="cq-btn"
-      aria-label={`${by > 0 ? "Plus" : "Minus"} ${Math.abs(by)}`}
-      onClick={() => setMoves((m) => clamp(m + by, 0, circuit.moves - 1))}
-      style={{ ...pixelFont(Math.abs(by) > 1 ? 10 : 14, C.bone), flex: 1, minWidth: 0, height: 54, padding: 0, background: C.panelHi, border: "none", cursor: "pointer" }}
-    >
-      {by > 0 ? "+" : "−"}
-      {Math.abs(by) > 1 && Math.abs(by)}
-    </button>
+  const step = (by) => <StepBtn key={by} by={by} onClick={() => setMoves((m) => clamp(m + by, 0, circuit.moves - 1))} />;
+  const counter = (label, value, what, [min, max], set) => (
+    <div style={{ marginBottom: 12 }}>
+      <div style={{ ...pixelFont(8, C.boneDim), textAlign: "center", marginBottom: 8, lineHeight: 1.5 }}>{label}</div>
+      <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+        <StepBtn by={-1} what={what} onClick={() => set(Math.max(min, value - 1))} />
+        <span style={{ ...pixelFont(24, C.gold), flex: 1, textAlign: "center" }}>{value}</span>
+        <StepBtn by={1} what={what} onClick={() => set(Math.min(max, value + 1))} />
+      </div>
+    </div>
   );
   return (
     <Panel style={{ padding: 14, marginBottom: 14 }} accent={color}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "baseline" }}>
         <span style={{ ...pixelFont(9, tone), lineHeight: 1.5 }}>
-          {circuit.moves} {label}
+          {title}
         </span>
         <span style={pixelFont(8, C.boneDim)}>{n === 2 ? "FINAL" : `${n + 1} OF 2`}</span>
       </div>
       {run.offAt ? (
         <>
-          <div style={{ ...textFont(20, C.bone), lineHeight: 1.15, textAlign: "center", margin: "18px 0 14px" }}>Which move was the last one you held?</div>
+          <div style={{ ...textFont(20, C.bone), lineHeight: 1.15, textAlign: "center", margin: "18px 0 14px" }}>{{ spray: "Which move was the last one you held?", route: "How far up did you get?", boulder: "How many did you get up?" }[on]}</div>
+          {on === "route" ? (
+            <>
+              {counter("QUICKDRAWS YOU CLIPPED", clipped, "clipped", [0, draws - 1], setClipped)}
+              {counter("QUICKDRAWS ON THE ROUTE", draws, "on the route", [4, 30], (n) => {
+                setDraws(n);
+                setClipped(Math.min(clipped, n - 1));
+              })}
+            </>
+          ) : (
           <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-            {step(-5)}
+            {on === "spray" && step(-5)}
             {step(-1)}
             <span aria-label="Moves" style={{ ...pixelFont(26, C.gold), flex: 2, textAlign: "center", letterSpacing: "-0.06em" }}>
               {moves}
               {plus && "+"}
             </span>
             {step(1)}
-            {step(5)}
+            {on === "spray" && step(5)}
           </div>
+          )}
           <div style={{ display: "flex", justifyContent: "center", margin: "16px 0" }}>
             <Chip picked={plus} onClick={() => setPlus(!plus)}>
-              + Fell going for the next one
+              + {{ spray: "Fell going for the next one", route: "Nearly at the next one", boulder: "Nearly got the next one too" }[on]}
             </Chip>
           </div>
-          <Btn full color={color} onClick={() => save({ moves, plus })}>
+          <Btn full color={color} onClick={() => save(on === "route" ? { moves: Math.floor((clipped / draws) * circuit.moves), plus, clipped, draws } : { moves, plus })}>
             That's it
           </Btn>
           <div style={{ textAlign: "center" }}>
             <TextLink color={C.green} onClick={() => save({ moves: circuit.moves })}>
-              I DID ALL {circuit.moves}
+              {on === "route" ? "I GOT TO THE TOP" : `I DID ALL ${circuit.moves}`}
             </TextLink>
           </div>
         </>
       ) : (
         <>
           <div style={{ ...pixelFont(left > 0 ? 46 : 30, left < 11000 ? C.red : left < 61000 ? C.gold : C.bone), textAlign: "center", margin: "20px 0 16px" }}>{left > 0 ? minuteWords(left) : "TIME!"}</div>
-          <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, textAlign: "center", marginBottom: 14 }}>{left > 0 ? "Count your moves. One go, and shaking out on the wall is fine." : "The move you were on when it rang is the one that counts."}</div>
+          <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, textAlign: "center", marginBottom: 14 }}>{left > 0 ? rule : on === "spray" ? "The move you were on when it rang is the one that counts." : "Where you were when it rang is what counts."}</div>
           <BigTap color={C.gold} title="I'M OFF" note="then say how far you got" onClick={off} />
-          <BigTap color={C.green} title="TOP" note={`all ${circuit.moves} moves`} onClick={() => save({ moves: circuit.moves })} />
+          <BigTap color={C.green} title="TOP" note={all} onClick={() => save({ moves: circuit.moves })} />
         </>
       )}
     </Panel>
   );
 }
 
+/* Whoever is still on the wall isn't in the ranking yet. */
+const soFar = (comp) => (comp.final?.watchedAt && Date.now() - comp.final.watchedAt < WATCH_MS ? { ...comp, final: { ...comp.final, watched: comp.final.watched - 1 } } : comp);
+const WATCH_MS = 6500; // how long it takes to watch someone in the final
+/* Who is on the lead wall at the moment: { look, isYou, start, secs, to, isTop }, climbing from `start` for `secs` seconds to
+   `to`, where 1 is the top. In a live run that's you, and otherwise one of the rivals, warming up again and again. */
+const onTheWall = (comp, look, now) => {
+  const last = comp?.runs.at(-1);
+  const circuit = comp?.circuits[comp.runs.length - 1];
+  const goal = (run, of) => ({ to: run.moves / of.moves, isTop: isLeadTop(of, run) });
+  if (last && !last.endedAt) {
+    const secs = LEAD_MINUTES * 60;
+    return last.offAt ? { look, isYou: true, start: last.startedAt, secs: (last.offAt - last.startedAt) / 1000, to: Math.min(0.95, (0.95 * (last.offAt - last.startedAt)) / 1000 / secs) } : { look, isYou: true, start: last.startedAt, secs, to: 0.95 };
+  }
+  if (comp?.final?.watchedAt && now - comp.final.watchedAt < 20000) {
+    const all = leadRanking(comp);
+    const seen = all.find((c) => c.isFinalist && c.rank === all.find((c) => c.isYou).rank - comp.final.watched);
+    if (seen) return { look: seen.look, start: comp.final.watchedAt, secs: WATCH_MS / 1000 - 1.2, ...goal(seen.last, comp.circuits[2]) };
+  }
+  if (last && now - last.endedAt < 12000) return { look, isYou: true, start: last.endedAt - 10, secs: 0.01, ...goal(last, circuit) };
+  const rival = compField("2027-01", 0, 0)[monthNumber(comp?.key || monthKey()) % RIVALS.length];
+  return { look: rival.look, start: 0, secs: 34, to: 1, isTop: true, isLoop: true };
+};
 function LeadGoing({ comp, now, data, persist, onEnd }) {
   const [asking, setAsking] = useState(false);
   const { stage, circuits, runs, final, key } = comp;
@@ -28595,11 +29076,20 @@ function LeadGoing({ comp, now, data, persist, onEnd }) {
     if (!isSoon) tapped.current = Date.now();
     return isSoon;
   };
+  // someone who's being watched is on the wall for a few seconds first
+  const isClimbing = !!final?.watchedAt && Date.now() - final.watchedAt < WATCH_MS;
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    if (!isClimbing) return undefined;
+    const timer = setTimeout(() => redraw((n) => n + 1), final.watchedAt + WATCH_MS - Date.now() + 20);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [final?.watchedAt, isClimbing]);
   if (last && !last.endedAt) return <LeadRun key={`${runs.length}${!!last.offAt}`} {...{ comp, now, color }} run={last} onChange={changeLast} />;
   const n = runs.length;
   const look = climberLook(data.profile);
   const name = data.profile.name || "YOU";
-  const list = leadRows(comp);
+  const list = leadRows(soFar(comp));
   const you = list.findIndex((c) => c.isYou);
   const fix = last && !final?.watched && !(final && n === 2) && (
     <TextLink
@@ -28608,7 +29098,7 @@ function LeadGoing({ comp, now, data, persist, onEnd }) {
         changeLast({ endedAt: undefined });
       }}
     >
-      CHANGE MY MOVES
+      {leadOn(comp) === "spray" ? "CHANGE MY MOVES" : "CHANGE HOW FAR I GOT"}
     </TextLink>
   );
   const start = () => {
@@ -28631,7 +29121,7 @@ function LeadGoing({ comp, now, data, persist, onEnd }) {
     return (
       <>
         <Panel style={{ padding: 14, marginBottom: 14 }} accent={color}>
-          <div style={{ ...pixelFont(8, color), lineHeight: 1.5 }}>{final ? "THE FINAL" : `QUALIFIERS, CIRCUIT ${n + 1} OF 2`}</div>
+          <div style={{ ...pixelFont(8, color), lineHeight: 1.5 }}>{final ? "THE FINAL" : `QUALIFIERS, ${leadUnit(comp)} ${n + 1} OF 2`}</div>
           {final && (
             <>
               <div style={{ ...pixelFont(14, C.bone), lineHeight: 1.45, margin: "8px 0 10px" }}>YOU'RE IN THE FINAL!</div>
@@ -28643,7 +29133,7 @@ function LeadGoing({ comp, now, data, persist, onEnd }) {
           <div style={{ height: 10 }} />
           <CircuitCards comp={comp} next={n} />
           <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, margin: "12px 0 14px" }}>
-            {LEAD_KINDS[circuit.kind].what} Find or make a circuit like that on any spray wall, and go round again if it's shorter than {circuit.moves} moves. You have {LEAD_MINUTES} minutes and one go.
+            {circuitWords(circuit).go} You have {LEAD_MINUTES} minutes and one go.
           </div>
           {(final || last) && (
             <div style={{ ...textFont(19, C.gold), lineHeight: 1.15, marginBottom: 14 }}>
@@ -28656,10 +29146,10 @@ function LeadGoing({ comp, now, data, persist, onEnd }) {
           </Btn>
           {fix}
         </Panel>
-        {final ? ranked("THE FINAL", "last in the qualifiers goes first", list.slice(0, finalists)) : last && ranked("AFTER ONE CIRCUIT", `top ${finalists} make the final`, list, finalists)}
+        {final ? ranked("THE FINAL", "last in the qualifiers goes first", list.slice(0, finalists)) : last && ranked(`AFTER ONE ${leadUnit(comp)}`, `top ${finalists} make the final`, list, finalists)}
         <div style={{ textAlign: "center" }}>
           <TextLink color={asking ? C.red : C.boneDim} onClick={() => (!asking ? setAsking(true) : final ? onEnd(withLeadDone) : persist((prev) => ({ ...prev, leads: { ...prev.leads, now: null } })))}>
-            {final ? (asking ? "REALLY? IT COUNTS AS NO MOVES" : "SKIP THE FINAL") : asking ? "REALLY? IT WON'T COUNT" : `LEAVE WITHOUT A RESULT${key === monthKey() ? "" : " (LAST MONTH'S COMP)"}`}
+            {final ? (asking ? "REALLY? YOU'LL BE LAST OF THEM" : "SKIP THE FINAL") : asking ? "REALLY? IT WON'T COUNT" : `LEAVE WITHOUT A RESULT${key === monthKey() ? "" : " (LAST MONTH'S COMP)"}`}
           </TextLink>
         </div>
       </>
@@ -28682,7 +29172,7 @@ function LeadGoing({ comp, now, data, persist, onEnd }) {
   // You've been, and the better qualifiers still have to beat it.
   const yours = list[you];
   const waiting = list.filter((c) => c.isFinalist && !c.last).sort((a, b) => b.rank - a.rank);
-  const seen = final.watched && list.find((c) => c.isFinalist && c.rank === yours.rank - final.watched);
+  const seen = final.watched && !isClimbing && list.find((c) => c.isFinalist && c.rank === yours.rank - final.watched);
   return (
     <>
       <Panel style={{ padding: 14, marginBottom: 14 }} accent={color}>
@@ -28690,18 +29180,23 @@ function LeadGoing({ comp, now, data, persist, onEnd }) {
           <div style={pixelFont(8, color)}>YOU GOT TO</div>
           <div style={{ ...pixelFont(38, yours.shown === "TOP" ? C.green : C.gold), margin: "14px 0 12px", letterSpacing: "-0.05em" }}>{yours.shown}</div>
           <div role="status" style={{ ...textFont(20, C.bone), lineHeight: 1.15, minHeight: 46, marginBottom: 10 }}>
-            {seen ? `${seen.name} ${seen.shown === "TOP" ? "tops it!" : `comes off at ${seen.shown}.`} ` : ""}
+            {isClimbing ? `${waiting[0].name} is on the wall. ` : seen ? `${seen.name} ${seen.shown === "TOP" ? "tops it!" : `comes off at ${seen.shown}.`} ` : ""}
             You're {ordinal(you + 1)}{waiting.length ? `, with ${waiting.length} still to climb.` : "."}
           </div>
         </div>
-        {waiting.length ? (
+        {isClimbing ? (
+          <Btn full color={C.panelHi} onClick={() => !isSlip() && change((c) => ({ ...c, final: { ...c.final, watchedAt: 0 } }))}>
+            Skip ahead
+          </Btn>
+        ) : waiting.length ? (
           <Btn
             full
             color={color}
             onClick={() => {
               if (isSlip()) return;
               playTone(440, 0.12);
-              change((c) => ({ ...c, final: { ...c.final, watched: c.final.watched + 1 } }));
+              change((c) => ({ ...c, final: { ...c.final, watched: c.final.watched + 1, watchedAt: isCalm() ? 0 : Date.now() } }));
+              toTop();
             }}
           >
             Watch {waiting[0].name} climb
@@ -28713,19 +29208,34 @@ function LeadGoing({ comp, now, data, persist, onEnd }) {
         )}
         {fix}
       </Panel>
-      {ranked("THE FINAL", `${circuits[2].moves} ${LEAD_KINDS[circuits[2].kind].label.toLowerCase()}`, list.slice(0, finalists))}
+      {ranked("THE FINAL", leadOn(comp) === "spray" ? circuitWords(circuits[2]).title.toLowerCase() : circuits[2].grade, list.slice(0, finalists))}
     </>
   );
 }
 
+const LEVEL_QUESTIONS = {
+  spray: "On moves about 3 grades under your best, how many can you link before you're too pumped to go on?",
+  route: "What's the hardest route you'd usually get up on your first go?",
+  boulder: "In a good session, which grade do you get up about half the time?",
+};
 function LeadPoster({ data, persist, onTravel }) {
   const leads = compsOf(data, "lead");
   const key = monthKey();
-  const { stage, level } = leads;
+  const { stage } = leads;
   const { name, color, field, finalists } = COMP_STAGES[stage];
+  const [isAsking, setIsAsking] = useState(false); // for another level
   const change = (parts) => persist((prev) => ({ ...prev, leads: { ...compsOf(prev, "lead"), ...parts } }));
   const days = daysLeft(key);
   const host = nextPlace(leads, "lead");
+  const on = leadOn(leads);
+  const level = leadLevel(data);
+  const system = ROUTE_GRADES[leads.system] ? leads.system : "french";
+  const grades = pickedGrades(data);
+  const levels = {
+    spray: LEAD_LEVELS.map((n) => [n, n === LEAD_LEVELS.at(-1) ? `${n} or more` : n]),
+    route: ROUTE_GRADES[system].names.slice(0, 18).map((grade, n) => [n, <span key={grade} style={{ textTransform: "none" }}>{grade}</span>]),
+    boulder: grades.grades.map((g) => [g.v, g.name]),
+  }[on];
   return (
     <Panel style={{ padding: 14, marginBottom: 14 }} accent={color}>
       <div style={{ ...pixelFont(8, color), lineHeight: 1.5 }}>
@@ -28733,40 +29243,60 @@ function LeadPoster({ data, persist, onTravel }) {
       </div>
       <div style={{ ...pixelFont(14, C.bone), lineHeight: 1.45, margin: "8px 0 10px" }}>{compTitle({ key, stage, circuits: [], host: host.code })}</div>
       <HostCard {...{ host, stage, kind: "lead", onClick: onTravel }} />
-      <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, marginBottom: 14 }}>
-        Circuits on a spray wall, and the move you get to is your score. Two in the qualifiers, and one more for the best {finalists} of {field}. {days}
+      <Field label="WHAT YOUR GYM HAS">
+        <ChipRow
+          options={Object.entries(LEAD_ON).map(([id, { label }]) => [id, properCase(label)])}
+          value={on}
+          onPick={(id) => {
+            change({ on: id });
+            setIsAsking(false);
+          }}
+        />
+      </Field>
+      <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, margin: "0 0 14px" }}>
+        {LEAD_ON[on].about} Two in the qualifiers, and one more for the best {finalists} of {field}. {days}
       </div>
-      {level === null ? (
-        <Field label="YOUR LEVEL">
-          <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, margin: "2px 0 10px" }}>On moves about 3 grades under your best, how many can you link before you're too pumped to go on?</div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {LEAD_LEVELS.map((n) => (
-              <Chip key={n} onClick={() => change({ level: n })}>
-                {n}
-                {n === LEAD_LEVELS.at(-1) && " or more"}
-              </Chip>
-            ))}
-          </div>
-          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>A guess will do. It sets how long the circuits are, and how good the others.</div>
-        </Field>
+      {level === null || isAsking ? (
+        <>
+          {on !== "spray" && (
+            <Field label="GRADES">
+              {on === "route" ? (
+                <ChipRow options={Object.entries(ROUTE_GRADES).map(([id, { label }]) => [id, label])} value={system} onPick={(id) => change({ system: id })} />
+              ) : (
+                <ChipRow options={gradeChoices(data).map((g) => [g.id, g.name])} value={grades.id} onPick={(id) => change({ grades: id })} />
+              )}
+            </Field>
+          )}
+          <Field label="YOUR LEVEL">
+            <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, margin: "2px 0 10px" }}>{LEVEL_QUESTIONS[on]}</div>
+            <ChipRow
+              options={levels}
+              onPick={(n) => {
+                change({ [on === "spray" ? "level" : on]: n });
+                setIsAsking(false);
+              }}
+            />
+            <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>{on === "spray" ? "A guess will do. It sets how long the circuits are, and how good the others." : "A guess will do. It sets the grades you get."}</div>
+          </Field>
+        </>
       ) : (
         <>
-          <div style={{ ...pixelFont(7, C.boneDim), margin: "16px 0 10px", lineHeight: 1.5 }}>MOVES TO GO FOR</div>
-          <CircuitCards comp={newLead(leads, key)} />
+          <div style={{ ...pixelFont(7, C.boneDim), margin: "16px 0 10px", lineHeight: 1.5 }}>{LEAD_ON[on].list}</div>
+          <CircuitCards comp={newLead(leads, key, data)} />
           <div style={{ height: 8 }} />
           <Btn
             full
             color={color}
             onClick={() => {
               playJingle([523.25, 783.99]);
-              change({ now: newLead(leads, key) });
+              persist((prev) => ({ ...prev, leads: { ...compsOf(prev, "lead"), now: newLead(compsOf(prev, "lead"), key, prev) } }));
               toTop();
             }}
           >
             Enter
           </Btn>
-          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 10 }}>Nobody tops them all, so don't worry if they look long. The clock only starts at the wall. You get one go a month.</div>
-          <TextLink onClick={() => change({ level: null })}>TOO EASY OR TOO HARD FOR YOU?</TextLink>
+          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 10 }}>Hardly anybody tops them all, so don't worry if they look hard. The clock only starts at the wall. You get one go a month.</div>
+          <TextLink onClick={() => setIsAsking(true)}>{on === "spray" ? "TOO EASY OR TOO HARD FOR YOU?" : "OTHER GRADES"}</TextLink>
         </>
       )}
     </Panel>
@@ -28782,7 +29312,7 @@ function LeadResult({ result, data, onClose }) {
     <>
       <ResultHead
         {...{ result, onClose }}
-        facts={circuits.map((c, n) => [n === 2 ? "FINAL" : `CIRCUIT ${n + 1}`, runs[n] ? leadWords(c, runs[n]) : "-"])}
+        facts={circuits.map((c, n) => [n === 2 ? "FINAL" : `${leadUnit(result)} ${n + 1}`, runs[n] ? leadWords(c, runs[n]) : "-"])}
         missed={!final.isIn && `${finalPoints(short)} points short of the final.`}
       />
       <Panel style={{ padding: 14, marginBottom: 14 }}>
@@ -28790,7 +29320,7 @@ function LeadResult({ result, data, onClose }) {
         <StandingsList list={leadRows(result)} cut={finalists} look={climberLook(data.profile)} name={data.profile.name || "YOU"} />
       </Panel>
       <Panel style={{ padding: 14, marginBottom: 14 }}>
-        <PanelHead title="THE CIRCUITS" note={`${ordinal(list.findIndex((c) => c.isYou) + 1)} in the qualifiers`} color={C.gold} />
+        <PanelHead title={`THE ${leadUnit(result)}S`} note={`${ordinal(list.findIndex((c) => c.isYou) + 1)} in the qualifiers`} color={C.gold} />
         <CircuitCards comp={result} />
       </Panel>
     </>
@@ -28867,7 +29397,7 @@ const Bib = ({ result }) => (
 /* A city on the scoreboard, which only has plain letters. */
 const boardName = (city) => city.normalize("NFD").replace(/[^A-Z ]/g, "");
 
-function CompsTab({ data, persist }) {
+function CompsTab({ data, persist, isCovered }) {
   // whatever is going on comes first, and then what was looked at last
   const [kind, setKind] = useState(() => Object.keys(COMP_KINDS).find((k) => compsOf(data, k).now) || "boulder");
   const isLead = kind === "lead";
@@ -28887,20 +29417,23 @@ function CompsTab({ data, persist }) {
   const final = going?.final;
   const runs = (isLead ? going?.runs : final?.runs) || [];
   const running = runs.find((run) => !run.endedAt);
-  const place = going && (isLead ? leadRanking(going) : final ? finalStandings(going) : standings(going, Math.min(COMP_MINUTES, (now - going.startedAt) / 60000))).findIndex((c) => c.isYou) + 1;
+  const place = going && (isLead ? leadRanking(soFar(going)) : final ? finalStandings(going) : standings(going, Math.min(COMP_MINUTES, (now - going.startedAt) / 60000))).findIndex((c) => c.isYou) + 1;
   // Seen once, the menu stops pointing at it.
   useEffect(() => {
     if (comps.seen !== key) persist((prev) => ({ ...prev, [COMP_KINDS[kind]]: { ...compsOf(prev, kind), seen: key } }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, kind]);
 
-  const host = result || going ? hostOf(result || going) : done ? null : nextPlace(comps, kind);
+  const host = result || going || done ? hostOf(result || going || done) : nextPlace(comps, kind);
   const podiums = past.filter((r) => r.place <= 3);
-  const last = result || past[0];
+  // After a comp the page is at its podium.
+  const shown = going ? null : result || done;
+  const winners = useMemo(() => (shown ? compRanking(shown).slice(0, 3) : []), [shown]);
   const onWall = running && running.startedAt + (isLead ? LEAD_MINUTES : FINAL_MINUTES) * 60000 - (running.offAt || now);
   const wallClock = running && (onWall > 0 ? minuteWords(onWall) : "TIME!");
-  const leadBoard = isLead && going && [final ? "FINAL" : `CIRCUIT ${Math.min(2, running ? runs.length : runs.length + 1)}`, wallClock || (runs.length && !(final && runs.length < 3) ? ordinal(place).toUpperCase() : final ? `TOP ${COMP_STAGES[going.stage].finalists}` : "READY")];
+  const leadBoard = isLead && going && [final ? "FINAL" : `${leadUnit(going)} ${Math.min(2, running ? runs.length : runs.length + 1)}`, wallClock || (runs.length && !(final && runs.length < 3) ? ordinal(place).toUpperCase() : final ? `TOP ${COMP_STAGES[going.stage].finalists}` : "READY")];
   const finalBoard = final && !isLead && [running ? `BOULDER ${final.runs.length}` : "FINAL", running ? wallClock : !final.runs?.length ? `TOP ${COMP_STAGES[going.stage].finalists}` : final.runs.length < final.boulders.length ? ordinal(place).toUpperCase() : "..."];
+  const wall = isLead ? onTheWall(going, show.look, now) : null;
   Object.assign(show, {
     color,
     isLive: !!going && (isLead ? !!running && !running.offAt : !final || !!running),
@@ -28908,14 +29441,16 @@ function CompsTab({ data, persist }) {
     board: leadBoard || finalBoard || (going ? [now - going.startedAt > COMP_MINUTES * 60000 ? "TIME!" : clockWords(going.startedAt + COMP_MINUTES * 60000 - now), `${ordinal(place).toUpperCase()}`] : result ? [host ? boardName(host.city) : shortMonth(result.key), ordinal(result.place).toUpperCase()] : [host ? boardName(host.city) : shortMonth(key), COMP_STAGES[stage].key.toUpperCase()]),
     flags: host?.colors,
     trophies: podiums.slice(0, 3).map(compTrophy),
-    step: !going && last?.place <= 3 && (result || done) ? last.place : 0,
-    confetti: !!fresh && result?.place <= 3 && now - fresh.at < 15000,
+    screen: shown && [host ? boardName(host.city) : isLead ? "LEAD COMP" : "BOULDER COMP", `${isLead ? "LEAD" : "BOULDER"} ${shortMonth(shown.key).toUpperCase()}`],
+    onWall: wall,
+    isHidden: !!wall?.isYou, // can't be in two places
+    podium: shown && { winners, place: shown.place, trophy: compTrophy({ ...shown, place: 1 }), since: fresh?.key !== shown.key ? 0 : isCovered ? now + 60000 : fresh.at },
   });
   const end = (edit) => {
     const at = Date.now();
     persist((prev) => (edit ? edit(prev) : final ? withCompDone(prev) : withQualifiersDone(prev, at)));
     setFresh({ key: going.key, at }); // shown once it's in the past
-    playJingle(COMP_JINGLE);
+    if (isCalm() || !final) playJingle(COMP_JINGLE);
     act("cheer");
     toTop();
   };
@@ -28931,10 +29466,19 @@ function CompsTab({ data, persist }) {
       {children}
     </Fold>
   );
+  const isFresh = !!fresh && shown?.key === fresh.key;
+  // The winners go up one by one, each with a sound.
+  useEffect(() => {
+    if (!isFresh || isCovered || isCalm()) return undefined;
+    setFresh((prev) => prev && { ...prev, at: Date.now() }); // it starts over if there was a level-up in front of it
+    const timers = [392, 523.25].map((tone, n) => setTimeout(() => playTone(tone, 0.2), PODIUM_TIMES[2 - n] * 1000));
+    timers.push(setTimeout(() => playJingle(COMP_JINGLE), PODIUM_TIMES[0] * 1000));
+    return () => timers.forEach(clearTimeout);
+  }, [isFresh, isCovered]);
   const Result = isLead ? LeadResult : CompResult;
-  const room = isLead ? ROOMS.leads : ROOMS.comps;
+  const room = shown ? ROOMS.podium : isLead ? ROOMS.leads : ROOMS.comps;
   const { view, grid } = room;
-  const [standX, standY] = show.step ? viewPixel(view, [(PODIUM.steps[show.step - 1][0] + PODIUM.steps[show.step - 1][1]) / 2, PODIUM.steps[show.step - 1][2], 0.65]) : viewPixel(view, COMPS_PLACE);
+  const [standX, standY] = viewPixel(view, shown ? podiumPlace(shown.place) : COMPS_PLACE);
   const nextMonth = new Date(Number(key.slice(0, 4)), Number(key.slice(5)), 1);
   return (
     <Page def={room} show={show} idle={!!gym || isAway} spots={<SceneSpot grid={grid} label="Your climber" box={[standX - 24, standY - 110, standX + 24, standY + 4]} onTap={tapClimber} />}>
