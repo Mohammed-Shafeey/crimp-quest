@@ -5134,12 +5134,14 @@ const trainingXPBreakdown = (data, bw) => {
 
   const quests = questXPEarned(data, bw);
 
+  const comps = compsOf(data).past.reduce((xp, result) => xp + compXP(result), 0);
+
   // Flat top-up granted by the "admin" name cheat — never earned through
   // real activity, so it's tracked separately rather than faked into one
   // of the real buckets above.
   const bonus = data.adminBonusXP || 0;
 
-  return { activity, rankUps, consistency, quests, bonus, total: activity + rankUps + consistency + quests + bonus };
+  return { activity, rankUps, consistency, quests, comps, bonus, total: activity + rankUps + consistency + quests + comps + bonus };
 };
 
 /* ------------------------------ GYM CLIMBS ---------------------------- */
@@ -5226,6 +5228,253 @@ const dropWallClimb = (data, b, t) => {
   const session = data.sessions.find((s) => s.onWall && isIn(s));
   return session ? withWallSession(data, without(session)) : data;
 };
+
+/* ------------------------------ COMPETITIONS ---------------------------- */
+/* A boulder comp every month, climbed in any gym against made-up climbers.
+
+   Saved in `data.comps`: the `stage` and the ranking `points` there, `level`
+   (the V-grade the field is built around), the comp going on `now` and those
+   in the `past`. Everything else, such as what the others climb, is worked
+   out from the month, so it's the same every time.
+
+   Gyms are in `data.gyms`: { id, name, system: "v" | "font" | "own", grades,
+   styles }. `grades` are the gym's own, each with the V-grade it starts at. */
+const COMP_STYLES = {
+  slab: { label: "SLAB", color: C.cyan, what: "less than vertical: balance and feet" },
+  crimp: { label: "CRIMPS", color: C.gold, what: "small edges" },
+  sloper: { label: "SLOPERS", color: C.violet, what: "round holds, pinches and volumes" },
+  power: { label: "POWER", color: C.magenta, what: "steep and strong" },
+  dynamic: { label: "DYNAMIC", color: C.green, what: "jumps, swings and coordination" },
+};
+const COMP_MINUTES = 120;
+const COMP_COUNTED = 8; // the best ones make the score
+const FLASH_POINTS = 50;
+/* `need` is the ranking points for the next stage, `ahead` how much stronger than `level` the best of the field are, and
+   `behind` how much weaker the last. `pay` is what coins are multiplied by. */
+const COMP_STAGES = [
+  { key: "local", name: "LOCAL", field: 12, need: 200, behind: 1.7, ahead: 0.5, pay: 1, color: C.cyan },
+  { key: "regional", name: "REGIONAL", field: 16, need: 250, behind: 1.5, ahead: 0.6, pay: 1.5, color: C.green },
+  { key: "national", name: "NATIONAL", field: 20, need: 300, behind: 1.4, ahead: 0.7, pay: 2, color: C.gold },
+  { key: "world", name: "INTERNATIONAL", field: 24, behind: 1.3, ahead: 0.8, pay: 3, color: C.magenta },
+];
+const PLACE_POINTS = [100, 80, 65, 55, 50, 45, 40, 35, 30, 25, 20, 15];
+const placePoints = (place) => PLACE_POINTS[place - 1] ?? 10;
+const COMP_COINS = [150, 100, 75];
+const compCoins = (stage, place) => Math.round(COMP_STAGES[stage].pay * (COMP_COINS[place - 1] ?? 40));
+const COMP_XP = 60;
+const PODIUM_XP = [60, 40, 20];
+const compXP = ({ place }) => COMP_XP + (PODIUM_XP[place - 1] || 0);
+
+/* Six who turn up every month, and always will. `off` is how far they are from the strongest of the field. */
+const RIVALS = [
+  { name: "JUNO", off: 0, flash: 0.9, likes: {}, line: "Good at everything, flashes most of it.", look: { skin: 5, hair: "curly", hairColor: 0, topColor: 3, top: "tank" } },
+  { name: "TANK", off: -0.15, flash: 0, likes: { power: 0.9, slab: -0.8 }, line: "Pulls through anything steep. Hates slabs.", look: { skin: 1, hair: "buzz", hairColor: 3, beard: "beard", topColor: 1, top: "tank" } },
+  { name: "PICA", off: -0.3, flash: -0.5, likes: { dynamic: 1, slab: -0.5, crimp: -0.3 }, line: "Jumps first, looks later.", look: { skin: 2, hair: "bun", hairColor: 7, topColor: 8, top: "tee" } },
+  { name: "NEEDLE", off: -0.45, flash: 0.3, likes: { crimp: 1, sloper: -0.9 }, line: "The smaller the hold, the happier.", look: { skin: 0, hair: "long", hairColor: 5, topColor: 11, top: "long" } },
+  { name: "MOSS", off: -0.65, flash: 0.6, likes: { slab: 1.1, dynamic: -1 }, line: "Never jumps. Never falls off a slab.", look: { skin: 3, hair: "beanie", coverColor: 4, beard: "stache", hairColor: 1, topColor: 10, top: "hoodie" } },
+  { name: "SABA", off: -0.9, flash: -1.2, likes: { sloper: 0.9, power: -0.4 }, line: "Needs five tries. Always gets it in the end.", look: { skin: 4, hair: "hijab", coverColor: 5, topColor: 13, top: "long" } },
+];
+const COMP_NAMES = "ADA ARLO BEA BRAM CLEO COLE DARA DEV EINAR ELIF ENZO FAYE FINN GIA HUGO IDRIS INES IVO JADE KAI KENJI LARS LENA LUZ MAYA MILO NADIA NIKO NOOR OMAR OTTO PAOLA PIA QUIN REMI RHEA RUBEN SANA SOL TARIQ TESS UMA VERA WILL YARA YUKI ZANE ZOE".split(" ");
+const COMP_TITLES = [
+  ["CHALK THE HALLS", "FRIDAY NIGHT SENDS", "THE BRUSH OFF", "TOP OUT TUESDAY", "SKIN & BONES", "THE BETA BALL", "FALL GUYS", "GLUE FINGERS", "MAT SHARKS", "THE LAST HOLD", "TAPE UP", "BUCKETS & CRUMBS"],
+  ["THE BIG SQUEEZE", "RIVER VALLEY OPEN", "STEEL CITY BASH", "HARBOR BLOCK CUP", "NORTH WALL OPEN", "THE COAST CUP"],
+  ["NATIONAL BLOCK SERIES", "THE CHAMPIONSHIP", "GRAND BLOCK OPEN", "THE SUMMIT SERIES"],
+  ["WORLD BLOCK TOUR", "THE GOLDEN HOLD", "CONTINENTAL CUP", "THE WORLD MASTERS"],
+];
+
+/* ---- grades ---- */
+const FONT_GRADES = ["4", "5", "5+", "6A", "6B", "6C", "7A", "7A+", "7B", "7C", "7C+", "8A", "8A+", "8B", "8B+", "8C", "8C+", "9A"];
+const GRADE_SYSTEMS = {
+  v: { label: "V grades", grades: FONT_GRADES.map((_, g) => ({ name: `V${g}`, from: g })) },
+  font: { label: "Font", grades: FONT_GRADES.map((name, from) => ({ name, from })) },
+  own: { label: "Its own" },
+};
+/* A gym's grades, easiest first, each with its middle as a V-grade with decimals: one that covers V3 and V4 is 3.5. Some
+   start at the same V-grade, and share it. */
+const gymGrades = (gym) => {
+  const rows = (gym.system === "own" ? gym.grades : GRADE_SYSTEMS[gym.system].grades).map((r, n) => ({ ...r, n })).sort((a, b) => a.from - b.from || a.n - b.n);
+  const starts = [...new Set(rows.map((r) => r.from))];
+  return rows.map((r) => {
+    const s = starts.indexOf(r.from);
+    // The last one goes on for as long as the one before it.
+    const wide = s + 1 < starts.length ? starts[s + 1] - r.from : s ? r.from - starts[s - 1] : 1;
+    const same = rows.filter((o) => o.from === r.from);
+    return { name: r.name, v: r.from - 0.5 + (wide * (same.indexOf(r) + 0.5)) / same.length };
+  });
+};
+const nearestGrade = (grades, v) => grades.reduce((a, b) => (Math.abs(b.v - v) < Math.abs(a.v - v) - 1e-9 ? b : a));
+/* The V-grade to write down for one. */
+const plainGrade = (v) => clamp(Math.ceil(v - 0.5), 0, HARDEST_GRADE);
+const boulderPoints = (v) => Math.round((v + 1) * 10) * 10;
+
+/* ---- the comp of a month ---- */
+const monthKey = (date = today()) => date.slice(0, 7);
+const monthNumber = (key) => Number(key.slice(0, 4)) * 12 + Number(key.slice(5)) - 1;
+const compRandom = (...parts) => {
+  let seed = 7;
+  for (const ch of parts.join("|")) seed = (seed * 31 + ch.charCodeAt(0)) % 2147483646;
+  const random = seededRandom(seed + 1);
+  for (let i = 0; i < 4; i++) random(); // neighbors start out alike
+  return random;
+};
+const shuffled = (list, random) => {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+};
+const compTitle = (key, stage) => COMP_TITLES[stage][monthNumber(key) % COMP_TITLES[stage].length];
+
+// How far each boulder is from the level, and how many there are of each style.
+const SHEET_STEPS = [2, 2, 1, 1, 1, 0, 0, 0, 0, -1, -1, -1, -1, -2, -2, -2, -2, -3, -3, -3];
+const STYLE_COUNTS = { 5: [5, 5, 4, 3, 3], 4: [6, 5, 5, 4], 3: [7, 7, 6] };
+/* The 20 boulders: { style, v, name }, sorted by style and then grade. Every style gets some hard and some easy ones. */
+const compSheet = (key, stage, level, gym) => {
+  const random = compRandom(key, stage, "sheet");
+  const styles = shuffled(gym.styles, random);
+  const left = Object.fromEntries(styles.map((s, i) => [s, STYLE_COUNTS[styles.length][i]]));
+  const total = { ...left };
+  const grades = gymGrades(gym);
+  const boulders = SHEET_STEPS.map((step) => {
+    const need = (s) => left[s] / total[s];
+    const style = styles.filter((s) => left[s]).map((s) => [need(s) + random() * 0.3, s]).sort((a, b) => b[0] - a[0])[0][1];
+    left[style]--;
+    return { style, ...nearestGrade(grades, Math.max(0, level + step)) };
+  });
+  const order = Object.keys(COMP_STYLES);
+  return boulders.sort((a, b) => order.indexOf(a.style) - order.indexOf(b.style) || a.v - b.v);
+};
+
+/* ---- the others ---- */
+const chanceOf = (x) => 1 / (1 + Math.exp(-x));
+const topChance = (ease) => chanceOf(ease * 1.35);
+const flashChance = (ease, knack = 0) => chanceOf(ease * 1.1 - 0.5 + knack);
+/* Everyone but you: { id, name, look, strength, likes, flash }. */
+const compField = (key, stage, level) => {
+  const { field, behind, ahead } = COMP_STAGES[stage];
+  const random = compRandom(key, stage, "field");
+  const taken = (list, from) => list[Math.floor(from * list.length)];
+  const names = shuffled(COMP_NAMES, random);
+  const rivals = RIVALS.map((r) => ({
+    ...r,
+    id: r.name,
+    isRival: true,
+    strength: level + ahead + r.off * (ahead + behind) * 0.7,
+    look: { ...DEFAULT_LOOK, ...r.look, skin: SKINS[r.look.skin], hairColor: HAIR_COLORS[r.look.hairColor ?? 0], topColor: CLOTH_COLORS[r.look.topColor], coverColor: CLOTH_COLORS[r.look.coverColor ?? 5] },
+  }));
+  const count = field - 1 - rivals.length;
+  const guests = names.slice(0, count).map((name, n) => {
+    const [good, bad] = shuffled(Object.keys(COMP_STYLES), random);
+    const hair = taken(LOOK_CHOICES.hair, random());
+    return {
+      ...{ id: name, name, flash: random() * 1.6 - 0.8, likes: { [good]: 0.3 + random() * 0.5, [bad]: -0.3 - random() * 0.5 } },
+      strength: level - behind + (ahead + behind) * ((n + 0.5 + random() * 0.5) / count) * 0.95,
+      look: {
+        ...{ ...DEFAULT_LOOK, hair, skin: taken(SKINS, random()), hairColor: taken(HAIR_COLORS.slice(0, 7), random()), coverColor: taken(CLOTH_COLORS, random()), topColor: taken(CLOTH_COLORS, random()) },
+        beard: hair !== "hijab" && hair !== "long" && hair !== "bun" && random() > 0.65 ? "beard" : "none",
+      },
+    };
+  });
+  return [...rivals, ...guests];
+};
+/* What one of them gets up: [{ n, r, at }], `n` the boulder and `at` the minute. They warm up, then go for the hard ones,
+   and have time for about fifteen. */
+const botTops = (key, stage, sheet, bot) => {
+  const random = compRandom(key, stage, bot.id);
+  const form = (random() + random() - 1) * 0.5;
+  const ease = ({ v, style }) => bot.strength + form + (bot.likes[style] || 0) - v;
+  const plan = sheet.map((b, n) => ({ n, ease: ease(b) })).filter((b) => b.ease > -2.2).sort((a, b) => b.ease - a.ease);
+  const todo = plan.slice(Math.max(0, plan.length - 15));
+  let at = 2 + random() * 6;
+  return todo.flatMap(({ n, ease }) => {
+    at += (0.5 + random()) * ((COMP_MINUTES - 10) / todo.length);
+    if (random() > topChance(ease)) return [];
+    return [{ n, r: random() < flashChance(ease, bot.flash) ? "flash" : "send", at: Math.min(at, COMP_MINUTES - random() * 3) }];
+  });
+};
+/* The score of some tops, and which of them count for it. */
+const compScore = (sheet, tops) => {
+  const worth = tops.map(({ n, r }) => ({ n, points: boulderPoints(sheet[n].v) + (r === "flash" ? FLASH_POINTS : 0) })).sort((a, b) => b.points - a.points);
+  const counted = worth.slice(0, COMP_COUNTED);
+  return { score: counted.reduce((sum, t) => sum + t.points, 0), counted: new Set(counted.map((t) => t.n)), tops: tops.length, flashes: tops.filter((t) => t.r === "flash").length };
+};
+const yourTops = (comp) => Object.entries(comp.tops).map(([n, top]) => ({ n: Number(n), ...top }));
+/* Everyone at a moment of a comp, best first. Equal scores go to more flashes, then to you. */
+const standings = (comp, minute = COMP_MINUTES) => {
+  const { key, stage, level, sheet } = comp;
+  const others = compField(key, stage, level).map((bot) => {
+    const tops = botTops(key, stage, sheet, bot);
+    const done = tops.filter((t) => t.at <= minute);
+    return { ...bot, ...compScore(sheet, done), last: done.at(-1) };
+  });
+  return [{ id: "you", isYou: true, ...compScore(sheet, yourTops(comp)) }, ...others].sort((a, b) => b.score - a.score || b.flashes - a.flashes || (b.isYou ? 1 : 0) - (a.isYou ? 1 : 0));
+};
+/* The level someone without favorite styles would need to get this score on average. */
+const formOf = (sheet, score) => {
+  const usual = (level) => {
+    const worth = sheet.map(({ v }) => ({ p: topChance(level - v), points: boulderPoints(v) + FLASH_POINTS * flashChance(level - v) })).sort((a, b) => b.points - a.points);
+    let room = COMP_COUNTED;
+    return worth.reduce((sum, { p, points }) => {
+      const share = Math.min(p, room);
+      room -= share;
+      return sum + share * points;
+    }, 0);
+  };
+  let [low, high] = [-4, HARDEST_GRADE + 3];
+  for (let i = 0; i < 30; i++) {
+    const mid = (low + high) / 2;
+    if (usual(mid) < score) low = mid;
+    else high = mid;
+  }
+  return (low + high) / 2;
+};
+
+/* ---- entering, and handing in ---- */
+const compsOf = (data) => ({ stage: 0, points: 0, level: null, now: null, past: [], ...data.comps });
+const gymsOf = (data) => data.gyms || [];
+const podiumsOf = (data) => compsOf(data).past.filter((r) => r.place <= 3).length; // each earns a gold chest
+/* What the menu says about them: one that's going on, or a new month's that hasn't been looked at. */
+const compNews = (data) => {
+  const { now, past, seen } = compsOf(data);
+  const key = monthKey();
+  return now ? "LIVE" : seen !== key && !past.some((r) => r.key === key) ? "NEW" : null;
+};
+const newComp = (comps, gym, key = monthKey()) => ({
+  ...{ key, stage: comps.stage, level: comps.level, gym: { id: gym.id, name: gym.name }, sheet: compSheet(key, comps.stage, comps.level, gym) },
+  ...{ startedAt: Date.now(), tops: {} },
+});
+/* The save after a comp: the result goes to the past and to the log, and may take you up a stage. */
+const withCompDone = (data, endedAt = Date.now()) => {
+  const comps = compsOf(data);
+  const { now: comp } = comps;
+  if (!comp) return data;
+  const { key, stage, sheet, gym, startedAt } = comp;
+  const all = standings(comp);
+  const place = all.findIndex((c) => c.isYou) + 1;
+  const { score } = all[place - 1];
+  const climbs = yourTops(comp).map(({ n, r, t }) => ({ g: plainGrade(sheet[n].v), r, t })).sort((a, b) => a.t - b.t);
+  const date = localDateStr(new Date(startedAt));
+  const minutes = clamp(Math.round((Math.max(climbs.at(-1)?.t || 0, Math.min(endedAt, startedAt + COMP_MINUTES * 60000)) - startedAt) / 60000), 1, COMP_MINUTES);
+  const won = placePoints(place);
+  const points = comps.points + won;
+  const { need } = COMP_STAGES[stage];
+  const isUp = !!need && points >= need;
+  const form = formOf(sheet, score);
+  // The next stage is built around how you climb now. Otherwise the field stays as it is, for you to outgrow. It only
+  // comes down after a comp that was far too hard.
+  const level = isUp ? Math.max(comps.level, form) : place > all.length * 0.7 && form < comps.level - 0.7 ? comps.level - 0.35 : comps.level;
+  const result = { ...comp, place, of: all.length, score, points: won, form, isUp, coins: compCoins(stage, place) };
+  const session = { id: uid(), date, type: "CLIMBING", name: `${COMP_STAGES[stage].name} COMP`, color: COMP_STAGES[stage].color, comp: key, minutes, climbs, note: `${ordinal(place)} of ${all.length} at ${compTitle(key, stage)}` };
+  return {
+    ...data,
+    coins: (data.coins ?? 50) + result.coins,
+    comps: { ...comps, now: null, stage: isUp ? stage + 1 : stage, points: isUp ? 0 : points, level: Math.max(0, level), past: [result, ...comps.past] },
+    ...(climbs.length && { sessions: [session, ...data.sessions], entries: [...data.entries, ...newGymBests(climbs, data.entries, date).map((e) => ({ ...e, note: "From a comp" }))] }),
+  };
+};
+const ordinal = (n) => `${n}${n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th"}`;
 
 /* --------------------------- WEEKLY QUESTS -------------------------- */
 /* Every calendar week brings five quests, one per skill, so no side of
@@ -5564,6 +5813,8 @@ const seed = () => ({
   hiddenWorkouts: [], // ids of starters that were thrown out
   program: null, // the long plan (see THE PROGRAM)
   goals: [], // what the climber is working towards (see GOALS)
+  gyms: [], // places to compete in, with their grades (see COMPETITIONS)
+  comps: null, // the monthly competitions
   loot: defaultLoot(), // opened chest items: [{ id, rarity, slot, date, itemId?, name?, image?, color? }]
   wallHolds: [], // placed holds: [{ id, lootItemId, x, y }] — x/y are 0-1 fractions of the wall image
   customItems: [], // user-added catalog items: [{ id, slot, rarity, name, image, w, h }]
@@ -5945,6 +6196,7 @@ const PAGE_NAMES = {
   log: "LOG",
   gym: "TRAIN",
   quests: "QUESTS",
+  comps: "COMPS",
   items: "SETTINGS",
 };
 
@@ -6285,6 +6537,7 @@ export default function CrimpQuest() {
       {page === "shop" && <ShopTab data={data} persist={persist} />}
       {page === "log" && <LogTab data={data} persist={persist} />}
       {page === "gym" && <TrainTab data={data} bw={bw} persist={persist} onDone={back} />}
+      {page === "comps" && <CompsTab data={data} persist={persist} />}
       {page === "quests" && <QuestsTab data={data} bw={bw} persist={persist} onChest={() => switchPage("profile")} />}
       {over}
     </Shell>
@@ -14134,14 +14387,39 @@ const DEFAULT_LOOK = {
   bottom: "pants",
   bottomColor: "#4d5f8f",
 };
+/* Jerseys from the bigger competitions: a T-shirt in the top's color with something painted on it. `look.kit` is the
+   stage it's from, or 0. */
+const KIT_NAMES = [null, "Regional jersey", "National jersey", "World jersey"];
+const KIT_LIGHT = "#fbf4e6";
+const KIT_DARK = "#2a2340";
+const KIT_SLEEVES = [null, KIT_LIGHT, KIT_DARK, "#ffbf34"];
+/* The color of the top at a spot on the body, which is upright and stands at 0. */
+const shirtColor = ({ kit, topColor }, x, y) => {
+  if (kit === 1) {
+    const d = Math.abs(y - 0.785);
+    return d < 0.032 ? KIT_LIGHT : d < 0.05 ? KIT_DARK : topColor;
+  }
+  if (kit === 2) {
+    const d = y - 0.79 - x * 0.85;
+    return d > 0.05 ? KIT_DARK : d > 0.005 ? KIT_LIGHT : topColor;
+  }
+  if (kit === 3) {
+    const d = y - 0.84 + Math.abs(x) * 0.75;
+    return Math.abs(x) > 0.125 ? KIT_DARK : Math.abs(d) < 0.022 ? "#ffbf34" : d > 0 ? KIT_DARK : Math.abs(d + 0.06) < 0.014 ? "#ffbf34" : topColor;
+  }
+  return topColor;
+};
 /* A saved look, with anything missing or unknown filled in. */
-const climberLook = (profile) =>
-  Object.fromEntries(
+const climberLook = (profile) => {
+  const look = Object.fromEntries(
     Object.entries(LOOK_CHOICES).map(([key, choices]) => {
       const v = profile?.look?.[key];
       return [key, choices.includes(v) ? v : DEFAULT_LOOK[key]];
     })
   );
+  const { kit } = profile?.look || {};
+  return KIT_NAMES[kit] ? { ...look, kit, top: "tee" } : look;
+};
 
 const HIP = 0.55;
 const SHOULDER = 0.97;
@@ -14256,14 +14534,14 @@ const climberBody = (look, gear, pose) => {
   // Shirts hang loose, unless there's a harness over them.
   const hem = gear.harness ? HIP + 0.02 : HIP - 0.03;
   const strapAt = strapsOf(gear);
-  const belly = (x, y, z) => strapAt(x, y, z) || (y < hem ? bottomColor : topColor);
+  const belly = (x, y, z) => strapAt(x, y, z) || (y < hem ? bottomColor : shirtColor(look, x, y));
   const chest = (x, y, z) => {
     const over = strapAt(x, y, z);
     if (over) return over;
     if (top === "tank" && (y > 0.945 || (y > 0.84 && Math.abs(x) > 0.105 + (0.945 - y) * 0.6))) return Math.abs(Math.abs(x) - 0.08) < 0.026 ? topColor : skin;
     if (top === "tank" && z > 0 && y > 0.9 && Math.abs(x) < 0.05) return skin;
     if (top === "hoodie" && z > 0.05 && y > 0.8 && Math.abs(Math.abs(x) - 0.035) < 0.011) return "#fffaf0";
-    return topColor;
+    return shirtColor(look, x, y);
   };
   groups.push({
     blend: 0.09,
@@ -14292,7 +14570,7 @@ const climberBody = (look, gear, pose) => {
       [bone(shoulder, elbow, 0.076, 0.061), long ? topColor : skin],
       [bone(elbow, wrist, 0.062, 0.053), long ? topColor : skin],
     ];
-    if (top !== "tank") parts.push([bone(shoulder, mix3(shoulder, elbow, long ? 0.7 : 0.5), 0.083, long ? 0.076 : 0.088), topColor]);
+    if (top !== "tank") parts.push([bone(shoulder, mix3(shoulder, elbow, long ? 0.7 : 0.5), 0.083, long ? 0.076 : 0.088), KIT_SLEEVES[look.kit] || topColor]);
     groups.push({ blend: 0.02, parts });
     const thumb = goAlong(hand, [-s * 0.75, 0, 0.45], 0.07);
     groups.push({ blend: 0.018, parts: [[egg(hand, [0.064, 0.08, 0.06]), skin], [bone(hand, thumb, 0.029), skin]] });
@@ -14638,14 +14916,14 @@ const bentClimber = (look, { hips, lean, bend, head, legs, arms, reach = 1, side
 
   const hem = gear.harness ? 0.02 : 0;
   const strapAt = strapsOf(gear);
-  const bellyColor = (x, y, z) => strapAt(x, y + HIP, z) || (y < hem ? bottomColor : topColor);
+  const bellyColor = (x, y, z) => strapAt(x, y + HIP, z) || (y < hem ? bottomColor : shirtColor(look, x, y + HIP));
   const chestColor = (x, y0, z) => {
     const y = y0 + HIP + 0.11;
     const over = strapAt(x, y, z);
     if (over) return over;
     if (top === "tank" && (y > 0.945 || (y > 0.84 && Math.abs(x) > 0.105 + (0.945 - y) * 0.6))) return Math.abs(Math.abs(x) - 0.08) < 0.026 ? topColor : skin;
     if (top === "hoodie" && z > 0.05 && y > 0.8 && Math.abs(Math.abs(x) - 0.035) < 0.011) return "#fffaf0";
-    return topColor;
+    return shirtColor(look, x, y);
   };
   groups.push({
     blend: 0.09,
@@ -14673,7 +14951,7 @@ const bentClimber = (look, { hips, lean, bend, head, legs, arms, reach = 1, side
       [bone(shoulder, elbow, 0.076, 0.061), long ? topColor : skin],
       [bone(elbow, wrist, 0.062, 0.053), long ? topColor : skin],
     ];
-    if (top !== "tank") parts.push([bone(shoulder, mix3(shoulder, elbow, long ? 0.7 : 0.5), 0.083, long ? 0.076 : 0.088), topColor]);
+    if (top !== "tank") parts.push([bone(shoulder, mix3(shoulder, elbow, long ? 0.7 : 0.5), 0.083, long ? 0.076 : 0.088), KIT_SLEEVES[look.kit] || topColor]);
     groups.push({ blend: 0.02, parts }, { parts: [[egg(hand, [0.066, 0.066, 0.066]), skin]] });
   });
 
@@ -15550,16 +15828,16 @@ const CLIMBER_MOODS = {
 };
 /* The climber standing at pixel `at`, `scale` pixels per metre. Returns what
    draws them: `tint` is the light on them, white if left out. They can stand
-   `shift` pixels from their place. */
+   `shift` pixels from their place, and on something `rise` pixels high. */
 const stageClimber = ({ at, scale }) => {
   const [homeX, homeY] = at.map(Math.round);
   const u = scale / 95;
   const size = { w: 2 * Math.round(62 * u), h: Math.round(170 * u) };
   const climber = createClimber({ ...size, scale, feet: size.h - 8, light: [-0.45, 0.8, 0.62] });
-  return (f, { look, gear, mood, since, tired, shift = [0, 0] }, t, wind, tint) => {
+  return (f, { look, gear, mood, since, tired, shift = [0, 0], rise = 0 }, t, wind, tint) => {
     climber.dress(look, gear);
-    const [standX, ground] = [homeX + shift[0], homeY];
-    const standY = homeY + shift[1];
+    const [standX, ground] = [homeX + shift[0], homeY - rise];
+    const standY = ground + shift[1];
     for (let y = Math.floor(-4 * u); y <= 5 * u; y++)
       for (let x = Math.floor(-30 * u); x <= 34 * u; x++)
         if (Math.hypot((x / u - 2) / 31, y / u / 4.6) < 1) f.pixel(standX + x, ground + y, SHADE, 0.38);
@@ -18368,8 +18646,7 @@ const drawFrameCorners = (f, x0, y0, x1, y1, long, color = hexColor(C.gold)) => 
 /* Better ranks earn a bigger trophy in a better metal: a medal, a cup, a cup
    with handles, and one with a star on top. All carry the benchmark's color. */
 const TROPHY_METALS = ["#d07f3e", "#b9c4dc", "#ffbe32", "#5fdfe8"];
-const trophyShape = (level, own) => {
-  const metal = TROPHY_METALS[level];
+const trophyShape = (level, own, metal = TROPHY_METALS[level]) => {
   const [WOOD, DARK] = ["#7c4a34", "#4e2c26"];
   // Turned on a lathe: rows of [height, radius].
   const turned = (rows, color, hollow) => {
@@ -18420,10 +18697,10 @@ const trophyShape = (level, own) => {
   return groups;
 };
 const trophyPictures = {};
-const trophyPicture = (level, own) =>
-  (trophyPictures[`${level}${own}`] = trophyPictures[`${level}${own}`] || (() => {
+const trophyPicture = (level, own, metal) =>
+  (trophyPictures[`${level}${own}${metal}`] = trophyPictures[`${level}${own}${metal}`] || (() => {
     const [w, h] = [44, 48];
-    const { pixels } = drawFigure(trophyShape(level, own), { w, h, scale: 38, origin: [w / 2, h - 4], turn: -0.35, nod: -0.16, vivid: true, ledge: 0.03, light: ITEM_LIGHT });
+    const { pixels } = drawFigure(trophyShape(level, own, metal), { w, h, scale: 38, origin: [w / 2, h - 4], turn: -0.35, nod: -0.16, vivid: true, ledge: 0.03, light: ITEM_LIGHT });
     const data = new Uint8ClampedArray(w * h * 4);
     pixels.forEach((c, o) => c && data.set([...c.map((v) => v * 255), 255], o * 4));
     return trimRender({ left: 0, top: 0, w, h, data });
@@ -19537,6 +19814,172 @@ const createPhotoCorner = (kit) => {
   return { ...{ materials, build, animate, lamps }, timeOfDay: roomTime, skyFill: 0.2, bounce: 0, shades: 90, lightSteps: 26 };
 };
 
+/* ---- comps: the competition hall ---- */
+const COMPS_PLACE = [-0.3, 0, 0.5]; // where the climber stands
+/* The podium's steps, first place first: left edge, right edge and height. */
+const PODIUM = { z0: 0.1, z1: 0.5, steps: [[0.56, 0.94, 0.4], [0.18, 0.56, 0.28], [0.94, 1.32, 0.19]] };
+const COMPS_TABLE = { x0: -1.5, x1: -0.86, y: 0.42, z0: 0.15, z1: 0.48 };
+const SCOREBOARD = { x: 0.73, y0: 2.08, y1: 2.56, z: -0.3 };
+const createCompHall = (kit) => {
+  const { part, tri, quad, box, beam, project, CAM } = kit;
+  const back = -1.5;
+  const P = hexColors({
+    panel: "#e6e0d6", panelB: "#dcd5ca", dusk: "#8f93b8", duskB: "#868aae", deep: "#4a4f86", mat: "#37407e", matB: "#313972", seam: "#222857", curtain: "#272344", curtainB: "#2e294f",
+    steel: "#4b5068", black: "#171428", white: "#f4eee2", kick: "#2a2540", gold: "#ffbf34", silver: "#c3cbe0", bronze: "#cf8346", pink: "#ff4d8d", sun: "#ffc53d", mint: "#35c9a5", sky: "#4aa0ea", plum: "#8d5fd6",
+    cloth: "#463a78", clothB: "#3d3269", lampOn: "#fff3d4", step: "#efe7d8", stepB: "#d9cfbd",
+  });
+  const PLAIN = "steel black white kick gold silver bronze pink sun mint sky plum lampOn step stepB deep".split(" ");
+  // Three big panels: one leaning out, one steep in the middle, one slab.
+  const low = 0.2;
+  const top = 2.62;
+  const FOOT = [[-1.75, -0.75], [-0.72, -1.2], [0.5, -1.25], [1.75, -0.85]];
+  const HEAD = [[-1.75, -0.55], [-0.78, -0.72], [0.56, -0.62], [1.75, -1.15]];
+  const facets = [0, 1, 2].map((i) =>
+    wallFacet([[FOOT[i][0], low, FOOT[i][1]], [FOOT[i + 1][0], low, FOOT[i + 1][1]], [HEAD[i + 1][0], top, HEAD[i + 1][1]], [HEAD[i][0], top, HEAD[i][1]]])
+  );
+  const panelled = (facet, tone, toneB) => (x, y, z) => {
+    const [u, v] = facet.uv(x, y, z);
+    if ((u + 9) % 1.1 < 0.012 || (v + 9.3) % 1.1 < 0.012) return mix3(tone, P.black, 0.25);
+    if (Math.hypot(((u + 9) % 0.2) - 0.1, ((v + 9) % 0.2) - 0.1) < 0.012) return mix3(tone, P.black, 0.3);
+    return noise(u * 2, v * 4) > 0.55 ? toneB : tone;
+  };
+  const materials = {
+    mat: (x, y, z) => (((x + 9.4) / 0.95) % 1 < 0.016 || ((z + 9.1) / 1.05) % 1 < 0.018 ? P.seam : noise(x * 1.7, z * 2.3) > 0.55 ? P.matB : P.mat),
+    curtain: (x) => (((x + 9) / 0.19) % 1 < 0.45 ? P.curtain : P.curtainB),
+    cloth: (x) => (((x + 9) / 0.07) % 1 < 0.5 ? P.cloth : P.clothB),
+    wall0: panelled(facets[0], P.panel, P.panelB),
+    wall1: panelled(facets[1], P.dusk, P.duskB),
+    wall2: panelled(facets[2], P.panel, P.panelB),
+    ...Object.fromEntries(PLAIN.map((name) => [name, () => P[name]])),
+  };
+  // A volume: a pyramid with its tip off to one side. [across, up, size, depth, corners, turn, tip]
+  const volume = (facet, [u, v, r, deep, sides, turn, [tipU, tipV] = [0, 0]], mat) => {
+    const edge = Array.from({ length: sides }, (_, i) => {
+      const a = turn + (i / sides) * 2 * Math.PI;
+      return facet.at(u + Math.cos(a) * r, v + Math.sin(a) * r, 0.003);
+    });
+    const tip = facet.at(u + tipU * r, v + tipV * r, deep);
+    edge.forEach((p, i) => {
+      part();
+      tri(p, edge[(i + 1) % sides], tip, mat);
+    });
+  };
+  const VOLUMES = [
+    [[[0.66, 1.72, 0.34, 0.2, 3, 0.4, [0.1, 0.1]], "deep"], [[0.32, 0.55, 0.24, 0.14, 4, 0.3], "deep"]],
+    [[[0.36, 1.82, 0.36, 0.24, 4, 0.5, [0.15, -0.1]], "white"], [[0.9, 0.82, 0.36, 0.22, 3, 1.2, [-0.1, 0.1]], "white"]],
+    [[[0.42, 1.0, 0.36, 0.14, 3, 0.1], "deep"], [[0.95, 1.95, 0.3, 0.14, 4, 0.7], "deep"]],
+  ];
+  // Two boulders on each panel, every one in a single color.
+  const BOULDERS = [
+    [["sloper", 0.3, 0.95, 30, "pink"], ["crescent", 0.62, 1.28, 30, "pink", 0.4], ["jug", 0.34, 2.12, 24, "pink"], ["crimp", 0.84, 0.42, 20, "sun"], ["pinch", 0.9, 0.92, 24, "sun", 0.3], ["bucket", 0.95, 2.2, 24, "sun"], ["jug", 0.2, 1.62, 24, "sky"], ["sloper", 0.55, 2.35, 28, "sky"], ["chip", 0.15, 0.5, 15, "mint"]],
+    [["wedge", 0.22, 0.38, 32, "mint"], ["pinch", 0.3, 0.98, 26, "mint", 0.3], ["jug", 0.78, 1.45, 28, "mint"], ["sloper", 0.86, 2.15, 34, "mint"], ["crimp", 0.62, 0.42, 20, "plum"], ["twin", 1.08, 1.62, 28, "plum"], ["pocket", 0.24, 2.0, 24, "plum"], ["crescent", 0.62, 1.12, 28, "plum", 0.5], ["bucket", 0.2, 1.5, 24, "mint"], ["jug", 1.0, 1.1, 24, "sun"], ["crimp", 1.1, 2.1, 20, "sun"]],
+    [["chip", 0.3, 0.42, 16, "sky"], ["chip", 0.62, 0.6, 16, "sky"], ["crimp", 0.82, 1.15, 22, "sky", 0.2], ["jug", 0.58, 1.7, 24, "sky"], ["sloper", 0.22, 1.72, 30, "sun"], ["crescent", 1.06, 0.6, 28, "pink"], ["bucket", 1.08, 1.45, 24, "pink"]],
+  ];
+  const TRUSS = [2.72, 0.1];
+  const SPOTS = [-1.3, -0.5, 0.25, 1.35];
+  const build = () => {
+    part();
+    quad([-3, 0, 3.6], [3, 0, 3.6], [3, 0, back], [-3, 0, back], "mat");
+    part();
+    quad([-3, 0, back], [3, 0, back], [3, 5, back], [-3, 5, back], "curtain");
+    facets.forEach((facet, i) => {
+      part();
+      quad(...facet.corners, `wall${i}`);
+      part();
+      const [a, b] = facet.corners;
+      quad([a[0], 0, a[2]], [b[0], 0, b[2]], b, a, "kick");
+      beam(facet.corners[3], facet.corners[2], 0.03, "steel");
+      VOLUMES[i].forEach(([shape, mat]) => volume(facet, shape, mat));
+      BOULDERS[i].forEach((hold) => boltOn(kit, facet, hold));
+    });
+    // the truss with its spotlights, and the scoreboard hanging from it
+    const [ty, tz] = TRUSS;
+    for (const dy of [0, 0.13]) beam([-2.6, ty + dy, tz], [2.6, ty + dy, tz], 0.016, "steel");
+    for (let i = 0; i < 20; i++) beam([-2.6 + i * 0.26, ty + (i % 2) * 0.13, tz], [-2.34 + i * 0.26, ty + ((i + 1) % 2) * 0.13, tz], 0.008, "steel");
+    for (const x of SPOTS) {
+      beam([x, ty, tz], [x, ty - 0.1, tz - 0.05], 0.045, "black", 0.07);
+      beam([x, ty - 0.1, tz - 0.05], [x, ty - 0.115, tz - 0.055], 0.058, "lampOn", 0.058, { glow: "lamp" });
+    }
+    const { x, y0, y1, z } = SCOREBOARD;
+    box(-x, x, y0, y1, z - 0.08, z, "black");
+    for (const s of [-1, 1]) {
+      box(s > 0 ? x : -x - 0.03, s > 0 ? x + 0.03 : -x, y0 - 0.03, y1 + 0.03, z - 0.09, z + 0.01, "steel");
+      beam([s * (x - 0.1), y1, z - 0.04], [s * (x - 0.1), ty, tz], 0.006, "black");
+    }
+    box(-x, x, y1, y1 + 0.03, z - 0.09, z + 0.01, "steel");
+    box(-x, x, y0 - 0.03, y0, z - 0.09, z + 0.01, "steel");
+    // the podium, and a table with a cloth for the prizes
+    PODIUM.steps.forEach(([a, b, h], n) => {
+      box(a + 0.005, b - 0.005, 0, h, PODIUM.z0, PODIUM.z1, "step");
+      box(a + 0.005, b - 0.005, h - 0.03, h + 0.004, PODIUM.z0, PODIUM.z1 + 0.012, ["gold", "silver", "bronze"][n]);
+    });
+    const { x0, x1, y, z0, z1 } = COMPS_TABLE;
+    box(x0, x1, 0.02, y, z0, z1, "cloth");
+    box(x0 - 0.02, x1 + 0.02, y, y + 0.02, z0 - 0.01, z1 + 0.02, "white");
+  };
+  // Lights from the front, so the volumes' shadows stay short and soft instead of streaking over the wall.
+  const lamps = [-1.1, 0, 1.1].map((x) => ({ p: [x, 3.1, 5.4], aim: [x * 0.3, 1, -0.6], power: 0.42, inner: 0.6, outer: 1.6, falloff: 0.02, color: [1, 0.96, 0.89] }));
+  const climber = stageClimber({ at: project(COMPS_PLACE), scale: CAM.f / (CAM.z - COMPS_PLACE[2]) });
+  const onStep = PODIUM.steps.map(([a, b, h]) => [(a + b) / 2, h, (PODIUM.z0 + PODIUM.z1) / 2 + 0.08]);
+  const [homeX, homeY] = project(COMPS_PLACE);
+  const CONFETTI = [C.magenta, C.cyan, C.gold, C.green, "#ffffff"].map(hexColor);
+  let shown = false;
+  const words = (f, text, [cx, cy], color, widest = 82) => {
+    const t = textPixels(text, widest);
+    for (let y = 0; y < t.h; y++) for (let x = 0; x < t.w; x++) if (t.lit(x, y)) f.pixel(cx - (t.w >> 1) + x, cy - (t.h >> 1) + y, color);
+  };
+  const animate = (f, T, t, wind, show) => {
+    for (const x of SPOTS) f.halo([x, TRUSS[0] - 0.11, TRUSS[1]], 20, [1, 0.93, 0.78], 0.24);
+    if (!show) return;
+    const tone = hexColor(show.color);
+    // the walls glow a little in the color of the stage
+    f.addLight((x, y, z, nx, ny, nz) => {
+      if (z > 0.2) return null;
+      const k = 0.1 * clamp(1.1 - Math.abs(y - 0.3) / 1.6) * (0.5 + 0.5 * nz);
+      return tone.map((v) => v * k);
+    });
+    const { y0, y1, z } = SCOREBOARD;
+    const mid = (y) => project([0, y, z + 0.01]).map(Math.round);
+    words(f, show.board[0], mid(lerp(y0, y1, 0.73)), mix3(tone, [1, 1, 1], 0.25), 0);
+    words(f, show.board[1], mid(lerp(y0, y1, 0.3)), wind && show.isLive && t % 2 < 0.14 ? mix3(P.sun, P.black, 0.4) : P.sun);
+    PODIUM.steps.forEach(([a, b, h], n) => {
+      const [x, y] = project([(a + b) / 2, h * 0.45, PODIUM.z1]).map(Math.round);
+      words(f, String(n + 1), [x, y], mix3(P.black, P.deep, 0.4), 8);
+    });
+    // the newest trophies on the table, or a sign that it's waiting
+    const { x0, x1, y: high, z0, z1 } = COMPS_TABLE;
+    const count = show.trophies.length;
+    show.trophies.forEach((picture, n) => {
+      const [x, y] = project([lerp(x0, x1, count === 1 ? 0.5 : 0.18 + (0.64 * n) / (count - 1)), high + 0.02, lerp(z0, z1, 0.6)]).map(Math.round);
+      drawPatch(f, x - (picture.w >> 1) + 1, y - 1, picture.w, 2, SHADE, 0.35);
+      drawPicture(f, picture, x - (picture.w >> 1), y - picture.h + 1);
+    });
+    if (shown) {
+      const at = show.step ? project(onStep[show.step - 1]) : [homeX, homeY];
+      climber(f, { ...show, shift: [Math.round(at[0] - homeX), 0], rise: Math.round(homeY - at[1]) }, t, wind);
+    }
+    shown = true;
+    if (show.confetti && wind)
+      for (let i = 0; i < 70; i++) {
+        const fall = (hash(i, 1) * 260 + t * (34 + 26 * hash(i, 2))) % 260;
+        const x = hash(i, 3) * f.W + 7 * Math.sin(t * 2 + i);
+        const color = CONFETTI[i % CONFETTI.length];
+        f.pixel(Math.round(x), Math.round(fall) - 8, color);
+        if (Math.sin(t * 6 + i * 2) > 0) f.pixel(Math.round(x) + 1, Math.round(fall) - 8, color);
+      }
+  };
+  return {
+    ...{ materials, build, animate, lamps },
+    timeOfDay: (h) => ({ ...roomTime(h), amb: [0.5, 0.48, 0.56] }),
+    glow: () => [1, 0.95, 0.82, 0.95],
+    skyFill: 0.2,
+    bounce: 0,
+    shades: 90,
+    lightSteps: 26,
+    lampSkips: ["steel", "black", "lampOn"],
+  };
+};
+
 const ROOMS = {
   climbs: pageRoom("climbs", "#8a5a48", 248, { y: 1.25, z: 5.2, f: 430, horizon: 110 }, createPhotoCorner),
   quests: pageRoom("quests", "#4a2c2a", 226, { y: 1.25, z: 5, f: 460, horizon: 143 }, createQuestHall),
@@ -19545,6 +19988,7 @@ const ROOMS = {
   stretch: pageRoom("stretch", "#b27d4e", 252, { y: 1.3, z: 5.2, f: 430, horizon: 104 }, createStudio),
   log: pageRoom("log", "#56703f", 226, { y: 1.2, z: 5.2, f: 440, horizon: 112 }, createCamp),
   charts: pageRoom("charts", "#2c2450", 236, { y: 1.2, z: 5, f: 430, horizon: 124 }, createObservatory),
+  comps: pageRoom("comps", "#37407e", 252, { y: 1.3, z: 6.5, f: 420, horizon: 147 }, createCompHall),
   gym: pageRoom("gym", "#334689", 252, { y: 1.3, z: 6.2, f: 420, horizon: 144 }, createGymHall),
   items: pageRoom("items", "#604b66", 206, { y: 1.2, z: 5, f: 430, horizon: 112 }, createGearRoom),
 };
@@ -25804,22 +26248,28 @@ const BOTTOM_NAMES = { pants: "Pants", shorts: "Shorts" };
 const WARDROBE_TABS = ["skin", "hair", "beard", "top", "bottom"];
 
 /* Changes how the climber looks. `change` gets the parts that change. */
-function Wardrobe({ look, change }) {
+function Wardrobe({ look, kits, change }) {
   const [tab, setTab] = useState("hair");
   const chips = (key, names) => (
     <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
       {LOOK_CHOICES[key].map((v) => (
-        <Chip key={v} picked={look[key] === v} onClick={() => change({ [key]: v })}>
+        <Chip key={v} picked={look[key] === v && !(key === "top" && look.kit)} onClick={() => change({ [key]: v, ...(key === "top" && { kit: 0 }) })}>
           {names[v]}
         </Chip>
       ))}
+      {key === "top" &&
+        KIT_NAMES.slice(1, kits + 1).map((name, n) => (
+          <Chip key={name} picked={look.kit === n + 1} onClick={() => change({ kit: n + 1 })}>
+            {name}
+          </Chip>
+        ))}
     </div>
   );
   const swatches = (key, label) => (
     <Swatches colors={LOOK_CHOICES[key]} picked={look[key]} label={label} onPick={(color) => change({ [key]: color })} />
   );
   const covered = look.hair === "beanie" || look.hair === "hijab";
-  const surprise = () => change(Object.fromEntries(Object.entries(LOOK_CHOICES).map(([key, choices]) => [key, pickLine(choices)])));
+  const surprise = () => change({ kit: 0, ...Object.fromEntries(Object.entries(LOOK_CHOICES).map(([key, choices]) => [key, pickLine(choices)])) });
   return (
     <div>
       <div style={{ display: "flex", gap: 4, marginBottom: 12 }}>
@@ -26140,7 +26590,7 @@ function ClimberPage({ data, persist, cups, title, onTitle, chest, onChest, chil
 
         {(slot || open === "look") && (
           <div style={{ marginTop: 12, padding: 12, background: C.bgDeep, border: `2px solid ${C.panelHi}` }}>
-            {slot ? <SlotPicker data={data} slot={slot} onPick={(item) => wear(slot.key, item)} /> : <Wardrobe look={look} change={changeLook} />}
+            {slot ? <SlotPicker data={data} slot={slot} onPick={(item) => wear(slot.key, item)} /> : <Wardrobe kits={compsOf(data).stage} look={look} change={changeLook} />}
           </div>
         )}
       </Panel>
@@ -26164,6 +26614,7 @@ const MENU_ICONS = {
   body: ["............", "............", "..ww....ww..", ".waw....waw.", ".waw....waw.", ".wawwwwwwaw.", ".wawwwwwwaw.", ".waw....waw.", ".waw....waw.", "..ww....ww..", "............", "............"],
   boss: ["............", "..wwwwwwww..", ".wwwwwwwwww.", ".waawwwwaaw.", ".waaawwaaaw.", ".waawwwwaaw.", ".wwwwaawwww.", "..wwwwwwww..", "...ww..ww...", "...wwwwww...", "...w.ww.w...", "............"],
   send: ["............", "..w.........", "..waaaaaaa..", "..waaaaaaaa.", "..waaaaaaa..", "..waaaaaa...", "..w.........", "..w.........", "..w.........", "..w.........", ".www........", "............"],
+  comps: ["....aaaa....", "..a.aaaa.a..", "..a.aaaa.a..", "...aaaaaa...", ".....aa.....", "....wwww....", "....w..w....", "wwwww..w....", "w......wwwww", "w..........w", "w..........w", "wwwwwwwwwwww"],
   climbs: ["............", "......aaa...", "......aaaa..", "......w.....", ".....www....", ".....wwww...", "...w.www.w..", "..www.w.www.", "..wwwwwwwww.", ".wwwwwwwwwww", "wwwwwwwwwwww", "............"],
   wall: ["............", ".wwwwwwwwww.", ".w..a.....w.", ".w.aa..aa.w.", ".w.....aa.w.", ".w..a.....w.", ".w.aaa..a.w.", ".w..a...a.w.", ".w.....aa.w.", ".wwwwwwwwww.", "..w......w..", "..w......w.."],
   shop: ["............", ".aaaaaaaaaa.", ".awaawaawaa.", ".awaawaawaa.", "..w......w..", "..w.aa...w..", "..w.aa.wwww.", "..w....waaw.", "..w....waaw.", "..w....wwww.", ".wwwwwwwwww.", "............"],
@@ -26348,7 +26799,8 @@ function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) 
               </button>
             ))}
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 5 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 5 }}>
+            <MenuButton name="comps" label="COMPS" color={C.magenta} badge={compNews(data)} onClick={() => onGo("comps")} />
             <MenuButton name="wall" label="WALL" color={C.cyan} badge={holdsWaiting} onClick={() => onGo("wall")} />
             <MenuButton name="shop" label="SHOP" color={C.gold} onClick={() => onGo("shop")} />
             <MenuButton name="charts" label="PROGRESS" color={C.green} onClick={() => onGo("progress")} />
@@ -26517,6 +26969,640 @@ function QuestsTab({ data, bw, persist, onChest }) {
             );
           })}
         </div>
+      )}
+    </Page>
+  );
+}
+
+/* --------------------------- COMPETITIONS PAGE ------------------------- */
+const COMP_JINGLE = [523.25, 659.25, 783.99, 1046.5, [783.99, 1046.5, 1318.51]];
+const PLACE_METALS = ["#ffbe32", "#b9c4dc", "#d07f3e"];
+const compTrophy = ({ stage, place }) => trophyPicture(stage, COMP_STAGES[stage].color, PLACE_METALS[place - 1]);
+const monthLabel = (key) => `${MONTH_NAMES[Number(key.slice(5)) - 1]} ${key.slice(0, 4)}`;
+const shortMonth = (key) => `${MONTH_ABBR[Number(key.slice(5)) - 1]} ${key.slice(0, 4)}`;
+/* Many gyms name their grades after colors, so those get theirs. */
+const GRADE_COLORS = { white: "#f2ede2", yellow: "#ffc53d", orange: "#ff8330", red: "#ef4b50", pink: "#ff6fa5", purple: "#a478f0", violet: "#a478f0", blue: "#4a9cf0", teal: "#2fb5a8", green: "#4ccf78", brown: "#b07a4c", grey: "#9a97ad", gray: "#9a97ad", black: "#55506e" };
+const gradeColor = (name) => GRADE_COLORS[name.trim().toLowerCase().split(/[\s/-]/)[0]];
+
+/* A drawn picture as an image, `size` times as big. */
+const pictureUrls = new WeakMap();
+const PixelPicture = ({ picture, size, label }) => {
+  if (!pictureUrls.has(picture)) pictureUrls.set(picture, renderToUrl(picture));
+  return <img src={pictureUrls.get(picture)} alt={label} style={{ width: picture.w * size, height: picture.h * size, imageRendering: "pixelated", flexShrink: 0 }} />;
+};
+const TextLink = ({ color = C.boneDim, onClick, children }) => (
+  <button onClick={onClick} style={{ ...pixelFont(8, color), padding: "12px 4px", background: "transparent", border: "none", cursor: "pointer", lineHeight: 1.4 }}>
+    {children}
+  </button>
+);
+
+/* The boulders of a comp, by style. With `onLog` they can be ticked off. */
+function CompSheet({ sheet, tops = {}, counted, onLog }) {
+  const [picked, setPicked] = useState(null);
+  const styles = Object.keys(COMP_STYLES).filter((s) => sheet.some((b) => b.style === s));
+  const longest = Math.max(...sheet.map((b) => b.name.length));
+  const nameSize = longest > 6 ? 7 : longest > 4 ? 8 : 11;
+  const log = (r) => {
+    playTone(r ? (r === "flash" ? 783.99 : 659.25) : 220);
+    onLog(picked, r);
+    setPicked(null);
+  };
+  return styles.map((key) => {
+    const { label, color, what } = COMP_STYLES[key];
+    const own = sheet.map((b, n) => ({ ...b, n })).filter((b) => b.style === key);
+    const open = own.find((b) => b.n === picked);
+    return (
+      <div key={key} style={{ marginBottom: 14 }}>
+        <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 6 }}>
+          <span style={pixelFont(9, color)}>{label}</span>
+          <span style={{ ...textFont(16, C.boneDim), lineHeight: 1, flex: 1, minWidth: 0 }}>{what}</span>
+          <span style={pixelFont(8, C.boneDim)}>{onLog ? `${own.filter((b) => tops[b.n]).length}/${own.length}` : own.length}</span>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 5 }}>
+          {own.map((b) => {
+            const top = tops[b.n];
+            const spare = top && counted && !counted.has(b.n);
+            const back = top ? CLIMB_RESULTS[top.r].color : C.panelHi;
+            const ink = top ? C.bgDeep : C.bone;
+            const Tag = onLog ? "button" : "div";
+            return (
+              <Tag
+                key={b.n}
+                {...(onLog && { className: "cq-btn", "aria-pressed": picked === b.n, "aria-label": `${label} ${b.name}, ${top ? CLIMB_RESULTS[top.r].label.toLowerCase() : "not done"}`, onClick: () => setPicked(picked === b.n ? null : b.n) })}
+                style={{
+                  ...{ minWidth: 0, boxSizing: "border-box", padding: onLog ? "11px 2px 7px" : "9px 2px 6px", textAlign: "center", border: "none", cursor: onLog ? "pointer" : "default" },
+                  background: back,
+                  borderTop: `4px solid ${(!top && gradeColor(b.name)) || (top ? "rgba(255,255,255,0.45)" : color)}`,
+                  boxShadow: picked === b.n ? `0 0 0 2px ${C.bone}` : "none",
+                  opacity: spare ? 0.55 : 1,
+                }}
+              >
+                <span style={{ ...pixelFont(nameSize, ink), display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1.3 }}>{b.name}</span>
+                <span style={{ ...textFont(16, top ? C.bgDeep : C.boneDim), display: "block", lineHeight: 1, marginTop: 4 }}>{spare ? "spare" : top ? CLIMB_RESULTS[top.r].label.toLowerCase() : boulderPoints(b.v)}</span>
+              </Tag>
+            );
+          })}
+        </div>
+        {open && (
+          <div style={{ background: C.bgDeep, padding: 12, marginTop: 6 }}>
+            <div style={{ ...textFont(19, C.bone), lineHeight: 1.1, marginBottom: 10 }}>
+              Any {label === "CRIMPS" || label === "SLOPERS" ? label.toLowerCase().slice(0, -1) : label.toLowerCase()} boulder you haven't used yet, {open.name} or harder.
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+              <Btn color={CLIMB_RESULTS.flash.color} onClick={() => log("flash")}>
+                Flash
+              </Btn>
+              <Btn color={CLIMB_RESULTS.send.color} onClick={() => log("send")}>
+                Sent
+              </Btn>
+              {tops[open.n] && <TextLink onClick={() => log(null)}>TAKE IT OFF</TextLink>}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  });
+}
+
+/* ---- who's where ---- */
+function StandingsList({ list, look, name, short }) {
+  const [isAll, setIsAll] = useState(!short);
+  const you = list.findIndex((c) => c.isYou);
+  const isShown = (n) => isAll || n < 3 || Math.abs(n - you) < 2;
+  return (
+    <div>
+      {list.map((c, n) =>
+        isShown(n) ? (
+          <div
+            key={c.id}
+            style={{
+              ...{ display: "flex", alignItems: "center", gap: 9, padding: "5px 8px", marginBottom: 3 },
+              background: c.isYou ? C.panelHi : "transparent",
+              boxShadow: c.isYou ? `inset 4px 0 0 ${C.magenta}` : "none",
+            }}
+          >
+            <span style={{ ...pixelFont(9, PLACE_METALS[n] || C.boneDim), width: 22, textAlign: "right" }}>{n + 1}</span>
+            <span style={{ width: 28, flexShrink: 0, background: "#4a4480" }}>
+              <HeadPicture look={c.isYou ? look : c.look} />
+            </span>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span style={{ ...pixelFont(8, c.isYou ? C.bone : c.isRival ? C.gold : C.bone), display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1.3 }}>{c.isYou ? name : c.name}</span>
+              <span style={{ ...textFont(16, C.boneDim), display: "block", lineHeight: 1, marginTop: 3 }}>
+                {c.tops} {c.tops === 1 ? "top" : "tops"}, {c.flashes} flashed
+              </span>
+            </span>
+            <span style={pixelFont(10, C.bone)}>{c.score}</span>
+          </div>
+        ) : (
+          isShown(n - 1) && (
+            <div key={`gap${n}`} style={{ ...pixelFont(8, C.boneDim), padding: "3px 0 6px 42px" }}>
+              ...
+            </div>
+          )
+        )
+      )}
+      {short && <TextLink color={C.cyan} onClick={() => setIsAll(!isAll)}>{isAll ? "SHOW LESS" : `ALL ${list.length} CLIMBERS`}</TextLink>}
+    </div>
+  );
+}
+const clockWords = (ms) => {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((v, i) => (i ? String(v).padStart(2, "0") : v)).join(":");
+};
+
+/* ---- a comp going on ---- */
+function CompGoing({ comp, now, data, persist, onEnd }) {
+  const [asking, setAsking] = useState(null); // "end" or "drop"
+  const look = climberLook(data.profile);
+  const { sheet, startedAt, stage, key } = comp;
+  const minute = Math.min(COMP_MINUTES, (now - startedAt) / 60000);
+  const isOver = minute >= COMP_MINUTES;
+  // The others only change when one of them tops something.
+  const list = standings(comp, minute);
+  const you = list.findIndex((c) => c.isYou);
+  const mine = compScore(sheet, yourTops(comp));
+  const news = list.filter((c) => c.last && minute - c.last.at < 12).sort((a, b) => b.last.at - a.last.at)[0];
+  const above = list[you - 1];
+  const change = (edit) => persist((prev) => (prev.comps?.now ? { ...prev, comps: { ...prev.comps, now: edit(prev.comps.now) } } : prev));
+  const log = (n, r) =>
+    change((c) => {
+      const { [n]: _, ...rest } = c.tops;
+      return { ...c, tops: r ? { ...rest, [n]: { r, t: Date.now() } } : rest };
+    });
+  return (
+    <>
+      <Panel style={{ padding: 14, marginBottom: 14 }} accent={COMP_STAGES[stage].color}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+          <span>
+            <span style={{ ...pixelFont(7, C.boneDim), display: "block", marginBottom: 7 }}>{isOver ? "TIME'S UP" : "TIME LEFT"}</span>
+            <span style={pixelFont(16, isOver ? C.red : C.bone)}>{clockWords(startedAt + COMP_MINUTES * 60000 - now)}</span>
+          </span>
+          <span style={{ textAlign: "center" }}>
+            <span style={{ ...pixelFont(7, C.boneDim), display: "block", marginBottom: 7 }}>SCORE</span>
+            <span style={pixelFont(16, C.gold)}>{mine.score}</span>
+          </span>
+          <span style={{ textAlign: "right" }}>
+            <span style={{ ...pixelFont(7, C.boneDim), display: "block", marginBottom: 7 }}>PLACE</span>
+            <span style={pixelFont(16, COMP_STAGES[stage].color)}>{ordinal(you + 1).toUpperCase()}</span>
+          </span>
+        </div>
+        <div style={{ ...textFont(18, C.bone), lineHeight: 1.15, marginTop: 12, minHeight: 42 }}>
+          {isOver
+            ? "Add anything you still topped in time, then hand in your card."
+            : [above ? `${above.score - list[you].score || "A flash"} to pass ${above.name}.` : "You're in the lead!", news && `${news.name} just ${news.last.r === "flash" ? "flashed" : "topped"} a ${sheet[news.last.n].name}.`].filter(Boolean).join(" ")}
+        </div>
+      </Panel>
+      <Panel style={{ padding: 14, marginBottom: 14 }}>
+        <PanelHead title="YOUR CARD" note={`best ${COMP_COUNTED} count, ${Math.min(mine.tops, COMP_COUNTED)} so far`} color={C.gold} />
+        <CompSheet sheet={sheet} tops={comp.tops} counted={mine.counted} onLog={log} />
+        <Btn full color={COMP_STAGES[stage].color} onClick={() => (isOver || asking === "end" ? onEnd() : setAsking("end"))}>
+          {asking === "end" && !isOver ? "Yes, I'm done" : "Hand in your card"}
+        </Btn>
+        {asking === "end" && !isOver && <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>There's still time. The others keep climbing until the end, and this can't be undone.</div>}
+      </Panel>
+      <Panel style={{ padding: 14, marginBottom: 14 }}>
+        <PanelHead title="RIGHT NOW" note={`${list.length} climbers`} color={C.cyan} />
+        <StandingsList list={list} look={look} name={data.profile.name || "YOU"} short />
+      </Panel>
+      <div style={{ textAlign: "center" }}>
+        <TextLink color={asking === "drop" ? C.red : C.boneDim} onClick={() => (asking === "drop" ? persist((prev) => ({ ...prev, comps: { ...prev.comps, now: null } })) : setAsking("drop"))}>
+          {asking === "drop" ? "REALLY? YOUR CARD WILL BE GONE" : `LEAVE WITHOUT A RESULT${key === monthKey() ? "" : " (LAST MONTH'S COMP)"}`}
+        </TextLink>
+      </div>
+    </>
+  );
+}
+
+/* ---- how it went ---- */
+function CompResult({ result, data, onClose }) {
+  const { stage, place, of, key } = result;
+  const { color } = COMP_STAGES[stage];
+  const { score, tops, flashes, counted } = compScore(result.sheet, yourTops(result));
+  const isPodium = place <= 3;
+  const facts = [
+    ["SCORE", score],
+    ["TOPS", tops],
+    ["FLASHED", flashes],
+  ];
+  const prizes = [
+    [`+${result.points} RANKING POINTS`, C.cyan],
+    [`+${compXP(result)} XP`, C.magenta],
+    [`+${result.coins} COINS`, C.gold],
+    ...(isPodium ? [[`+1 GOLD CHEST`, C.gold]] : []),
+  ];
+  return (
+    <>
+      <Panel style={{ padding: 14, marginBottom: 14 }} accent={isPodium ? PLACE_METALS[place - 1] : color}>
+        <div style={{ textAlign: "center" }}>
+          <div style={{ ...pixelFont(7, color), marginBottom: 8, lineHeight: 1.5 }}>
+            {compTitle(key, stage)}, {shortMonth(key)}
+          </div>
+          {isPodium && (
+            <div style={{ display: "flex", justifyContent: "center", margin: "4px 0 8px" }}>
+              <PixelPicture picture={compTrophy(result)} size={2.5} label={`${["Gold", "Silver", "Bronze"][place - 1]} trophy`} />
+            </div>
+          )}
+          <div style={{ ...pixelFont(20, isPodium ? PLACE_METALS[place - 1] : C.bone), margin: "6px 0 8px" }}>{ordinal(place).toUpperCase()} PLACE</div>
+          <div style={{ ...textFont(18, C.boneDim), marginBottom: 14 }}>of {of} climbers, at {result.gym.name}</div>
+        </div>
+        {result.isUp && (
+          <div style={{ background: COMP_STAGES[stage + 1].color, padding: 12, marginBottom: 12, textAlign: "center" }}>
+            <div style={{ ...pixelFont(10, C.bgDeep), lineHeight: 1.5 }}>YOU'RE THROUGH TO {COMP_STAGES[stage + 1].name}!</div>
+            <div style={{ ...textFont(18, C.bgDeep), lineHeight: 1.1, marginTop: 6 }}>You got the jersey too. Put it on in your profile, under LOOK, TOP.</div>
+          </div>
+        )}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8, marginBottom: 10 }}>
+          {facts.map(([label, value]) => (
+            <div key={label} style={{ background: C.bgDeep, padding: "12px 4px", textAlign: "center" }}>
+              <div style={{ ...pixelFont(13, C.bone), marginBottom: 8 }}>{value}</div>
+              <div style={pixelFont(7, C.boneDim)}>{label}</div>
+            </div>
+          ))}
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "9px 8px", margin: "14px 0 16px" }}>
+          {prizes.map(([text, tone]) => (
+            <span key={text} style={{ ...pixelFont(8, tone), lineHeight: 1.4 }}>
+              {text}
+            </span>
+          ))}
+        </div>
+        <Btn full color={color} onClick={onClose}>
+          Done
+        </Btn>
+      </Panel>
+      <Panel style={{ padding: 14, marginBottom: 14 }}>
+        <PanelHead title="FINAL RESULT" note={monthLabel(key).toLowerCase().replace(/^./, (c) => c.toUpperCase())} color={C.cyan} />
+        <StandingsList list={standings(result)} look={climberLook(data.profile)} name={data.profile.name || "YOU"} />
+      </Panel>
+      <Panel style={{ padding: 14, marginBottom: 14 }}>
+        <PanelHead title="YOUR CARD" note={`best ${COMP_COUNTED} counted`} color={C.gold} />
+        <CompSheet sheet={result.sheet} tops={result.tops} counted={counted} />
+      </Panel>
+    </>
+  );
+}
+
+/* ---- gyms and their grades ---- */
+const OWN_GRADES = [0, 1, 3, 5, 7, 9].map((from) => ({ name: "", from }));
+const GRADE_HINTS = ["Green", "Blue", "Red", "Purple", "Black", "White"];
+function GymForm({ gym, onSave, onDelete, onClose }) {
+  const [name, setName] = useState(gym?.name || "");
+  const [system, setSystem] = useState(gym?.system || "own");
+  const [grades, setGrades] = useState(gym?.grades || OWN_GRADES);
+  const [styles, setStyles] = useState(gym?.styles || Object.keys(COMP_STYLES));
+  const [msg, setMsg] = useState("");
+  const [asking, setAsking] = useState(false);
+  const change = (n, parts) => setGrades(grades.map((g, i) => (i === n ? { ...g, ...parts } : g)));
+  const named = grades.map((g) => ({ ...g, name: g.name.trim() })).filter((g) => g.name);
+  const save = () => {
+    if (!name.trim()) return setMsg("Give the gym a name.");
+    if (system === "own" && named.length < 3) return setMsg("Name at least 3 of its grades.");
+    onSave({ id: gym?.id || uid(), name: name.trim(), system, ...(system === "own" && { grades: named.sort((a, b) => a.from - b.from) }), styles });
+  };
+  const step = (n, by) => (
+    <button
+      className="cq-btn"
+      aria-label={`Grade ${n + 1} starts ${by < 0 ? "easier" : "harder"}`}
+      onClick={() => change(n, { from: clamp(grades[n].from + by, 0, HARDEST_GRADE) })}
+      style={{ ...pixelFont(12, C.bone), width: 34, height: 42, flexShrink: 0, padding: 0, background: C.panelHi, border: "none", cursor: "pointer" }}
+    >
+      {by < 0 ? "−" : "+"}
+    </button>
+  );
+  return (
+    <FullScreen title={gym ? "CHANGE GYM" : "NEW GYM"} buttons={<CloseBtn onClick={onClose} />}>
+      <Sheet>
+        <Field label="NAME">
+          <input aria-label="Gym name" style={inputStyle} value={name} maxLength={28} onChange={(e) => setName(e.target.value)} placeholder="where you climb" />
+        </Field>
+        <Chips label="HOW IT GRADES BOULDERS" options={Object.entries(GRADE_SYSTEMS).map(([key, { label }]) => [key, label])} value={system} onPick={setSystem} />
+        {system === "own" && (
+          <div style={{ margin: "6px 0 14px" }}>
+            <Note>Its grades from easy to hard, each with the V grade it starts at. Roughly is fine.</Note>
+            {grades.map((g, n) => (
+              <div key={n} style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 5 }}>
+                <span style={{ width: 8, height: 42, flexShrink: 0, background: gradeColor(g.name) || C.panelHi }} />
+                <input
+                  aria-label={`Grade ${n + 1}`}
+                  style={{ ...inputStyle, flex: 1, minWidth: 0, height: 42, padding: "0 8px" }}
+                  value={g.name}
+                  maxLength={12}
+                  placeholder={GRADE_HINTS[n] ? `like ${GRADE_HINTS[n]}` : "the next one"}
+                  onChange={(e) => change(n, { name: e.target.value })}
+                />
+                {step(n, -1)}
+                <span style={{ ...pixelFont(10, C.bone), width: 36, textAlign: "center", flexShrink: 0 }}>V{g.from}</span>
+                {step(n, 1)}
+                <button
+                  aria-label={`Remove grade ${n + 1}`}
+                  onClick={() => setGrades(grades.filter((_, i) => i !== n))}
+                  style={{ ...pixelFont(10, C.boneDim), width: 26, height: 42, padding: 0, background: "transparent", border: "none", cursor: "pointer" }}
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+            {grades.length < 20 && (
+              <TextLink color={C.cyan} onClick={() => setGrades([...grades, { name: "", from: Math.min(HARDEST_GRADE, (grades.at(-1)?.from ?? -1) + 1) }])}>
+                + ANOTHER GRADE
+              </TextLink>
+            )}
+          </div>
+        )}
+        <Chips
+          label="STYLES IT HAS (AT LEAST 3)"
+          options={Object.entries(COMP_STYLES).map(([key, { label }]) => [key, label])}
+          value={styles}
+          onPick={(key) => {
+            const next = Object.keys(COMP_STYLES).filter((s) => (s === key ? !styles.includes(s) : styles.includes(s)));
+            if (next.length >= 3) setStyles(next);
+          }}
+        />
+        <Note>Turn off what you can't find there, like slab on a board. Comps will use the others.</Note>
+        {msg && <Note color={C.red}>{msg}</Note>}
+        <Btn full color={C.cyan} onClick={save}>
+          Save gym
+        </Btn>
+        {onDelete && (
+          <div style={{ textAlign: "center", marginTop: 8 }}>
+            <TextLink color={C.red} onClick={() => (asking ? onDelete() : setAsking(true))}>{asking ? "REALLY DELETE IT?" : "DELETE GYM"}</TextLink>
+          </div>
+        )}
+      </Sheet>
+    </FullScreen>
+  );
+}
+
+/* ---- before one ---- */
+function CompPoster({ data, persist, onGym }) {
+  const comps = compsOf(data);
+  const gyms = gymsOf(data);
+  const gym = gyms.find((g) => g.id === comps.gym) || gyms[0];
+  const key = monthKey();
+  const { stage, level } = comps;
+  const { name, color, field } = COMP_STAGES[stage];
+  const change = (parts) => persist((prev) => ({ ...prev, comps: { ...compsOf(prev), ...parts } }));
+  const isReady = gym && level !== null;
+  const days = new Date(Number(key.slice(0, 4)), Number(key.slice(5)), 0).getDate() - Number(today().slice(8));
+  // Grades that share a name or a middle are one choice.
+  const choices = gym ? gymGrades(gym) : [];
+  return (
+    <Panel style={{ padding: 14, marginBottom: 14 }} accent={color}>
+      <div style={{ ...pixelFont(8, color), lineHeight: 1.5 }}>
+        {name} COMP, {monthLabel(key)}
+      </div>
+      <div style={{ ...pixelFont(14, C.bone), lineHeight: 1.45, margin: "8px 0 10px" }}>{compTitle(key, stage)}</div>
+      <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, marginBottom: 14 }}>
+        Boulder bash: 20 boulders, 2 hours, and your best {COMP_COUNTED} count. {field - 1} others are climbing too. {days ? `Open for ${days} more ${days === 1 ? "day" : "days"}.` : "Today is the last day."}
+      </div>
+      <Field label="GYM">
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          {gyms.map((g) => (
+            <Chip key={g.id} picked={g === gym} onClick={() => change({ gym: g.id })}>
+              {g.name}
+            </Chip>
+          ))}
+          <Chip onClick={() => onGym({})}>+ New gym</Chip>
+          {gym && <Chip onClick={() => onGym(gym)}>Change</Chip>}
+        </div>
+      </Field>
+      {gym && level === null && (
+        <Field label="YOUR LEVEL">
+          <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, margin: "2px 0 10px" }}>In a good session, which grade do you get up about half the time?</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {choices.map((g, n) => (
+              <Chip key={n} onClick={() => change({ level: g.v })}>
+                {g.name}
+              </Chip>
+            ))}
+          </div>
+          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>The others will be around that level, and the best a bit above it.</div>
+        </Field>
+      )}
+      {isReady && (
+        <>
+          <div style={{ ...pixelFont(7, C.boneDim), margin: "16px 0 12px", lineHeight: 1.5 }}>WHAT TO CLIMB, AND THE POINTS (+{FLASH_POINTS} FOR A FLASH)</div>
+          <CompSheet sheet={compSheet(key, stage, level, gym)} />
+          <Btn
+            full
+            color={color}
+            onClick={() => {
+              playJingle([523.25, 783.99]);
+              persist((prev) => ({ ...prev, comps: { ...compsOf(prev), gym: gym.id, now: newComp(compsOf(prev), gym, key) } }));
+              toTop();
+            }}
+          >
+            Start the clock
+          </Btn>
+          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 10 }}>Start when you're warm and at the gym. You get one go a month.</div>
+          <TextLink onClick={() => change({ level: null })}>TOO EASY OR TOO HARD FOR YOU?</TextLink>
+        </>
+      )}
+    </Panel>
+  );
+}
+
+/* The four stages, and how far it is to the next. */
+function CompLadder({ comps }) {
+  const { stage, points } = comps;
+  const { need, color } = COMP_STAGES[stage];
+  return (
+    <Panel style={{ padding: 14, marginBottom: 14 }}>
+      <PanelHead title="YOUR CAREER" note={need ? `${points} of ${need} points` : `${points} points`} color={color} />
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 4 }}>
+        {COMP_STAGES.map((s, n) => (
+          <div key={s.key} style={{ minWidth: 0 }}>
+            <div style={{ height: 12, background: C.bgDeep }}>
+              <div style={{ height: "100%", width: `${n < stage ? 100 : n > stage ? 0 : need ? (100 * points) / need : 100}%`, background: s.color, boxShadow: "inset 0 -3px 0 rgba(0,0,0,0.35)" }} />
+            </div>
+            <div style={{ ...textFont(15, n === stage ? C.bone : C.boneDim), marginTop: 6, lineHeight: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{s.name[0] + s.name.slice(1).toLowerCase()}</div>
+          </div>
+        ))}
+      </div>
+      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 12 }}>
+        {need
+          ? `A win is worth 100, third place 65, the middle about 45. Fill the bar for the ${COMP_STAGES[stage + 1].name.toLowerCase()} comps and their jersey. You never drop back.`
+          : "The top stage. There's nowhere left to go but first."}
+      </div>
+    </Panel>
+  );
+}
+function RivalList({ comps }) {
+  const meetings = useMemo(() => comps.past.map((r) => standings(r)), [comps.past]);
+  const tally = (id) => {
+    const wins = meetings.filter((list) => list.findIndex((c) => c.isYou) < list.findIndex((c) => c.id === id)).length;
+    return [wins, meetings.length - wins];
+  };
+  return compField("2027-01", 0, 0)
+    .filter((c) => c.isRival)
+    .map((c) => {
+      const [you, them] = tally(c.id);
+      return (
+        <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+          <span style={{ width: 40, flexShrink: 0, background: "#4a4480" }}>
+            <HeadPicture look={c.look} />
+          </span>
+          <span style={{ flex: 1, minWidth: 0 }}>
+            <span style={{ ...pixelFont(9, C.gold), display: "block" }}>{c.name}</span>
+            <span style={{ ...textFont(17, C.bone), display: "block", lineHeight: 1.05, marginTop: 5 }}>{c.line}</span>
+          </span>
+          {meetings.length > 0 && (
+            <span style={{ textAlign: "center" }}>
+              <span style={{ ...pixelFont(10, you > them ? C.green : you < them ? C.red : C.bone), display: "block" }}>
+                {you}-{them}
+              </span>
+              <span style={{ ...textFont(14, C.boneDim), display: "block", marginTop: 3, lineHeight: 1 }}>won-lost</span>
+            </span>
+          )}
+        </div>
+      );
+    });
+}
+/* The number you wore. */
+const Bib = ({ result }) => (
+  <span style={{ position: "relative", width: 58, flexShrink: 0, background: "#f4eee2", padding: "7px 0 6px", textAlign: "center", boxSizing: "border-box", borderTop: `5px solid ${COMP_STAGES[result.stage].color}` }}>
+    {["left", "right"].map((side) => (
+      <span key={side} style={{ position: "absolute", top: -1, [side]: 3, width: 3, height: 3, background: "#4b5068" }} />
+    ))}
+    <span style={{ ...pixelFont(12, "#241d36"), display: "block" }}>{100 + Math.floor(compRandom(result.key, "bib")() * 900)}</span>
+    <span style={{ ...textFont(13, "#5c5470"), display: "block", lineHeight: 1, marginTop: 4 }}>{shortMonth(result.key)}</span>
+  </span>
+);
+
+function CompsTab({ data, persist }) {
+  const comps = compsOf(data);
+  const { now: going, past, stage } = comps;
+  const key = monthKey();
+  const done = past.find((r) => r.key === key);
+  const now = useNow();
+  const [fresh, setFresh] = useState(null); // the key of a comp that just ended, and when
+  const [viewed, setViewed] = useState(null); // an older one being looked at
+  const [gym, setGym] = useState(null); // being made or changed
+  const [folds, setFolds] = useState({});
+  const { show, act, tapClimber } = useClimber(data, { cups: NO_CUPS });
+  const result = past.find((r) => r.key === (viewed || fresh?.key));
+  const { color } = COMP_STAGES[result ? result.stage : going ? going.stage : stage];
+  const place = going && standings(going, Math.min(COMP_MINUTES, (now - going.startedAt) / 60000)).findIndex((c) => c.isYou) + 1;
+  // Seen once, the menu stops pointing at it.
+  useEffect(() => {
+    if (comps.seen !== key) persist((prev) => ({ ...prev, comps: { ...compsOf(prev), seen: key } }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
+  const podiums = past.filter((r) => r.place <= 3);
+  const last = result || past[0];
+  Object.assign(show, {
+    color,
+    isLive: !!going,
+    board: going ? [now - going.startedAt > COMP_MINUTES * 60000 ? "TIME!" : clockWords(going.startedAt + COMP_MINUTES * 60000 - now), `${ordinal(place).toUpperCase()}`] : result ? [shortMonth(result.key), ordinal(result.place).toUpperCase()] : [shortMonth(key), COMP_STAGES[stage].key.toUpperCase()],
+    trophies: podiums.slice(0, 3).map(compTrophy),
+    step: !going && last?.place <= 3 && (result || done) ? last.place : 0,
+    confetti: !!fresh && result?.place <= 3 && now - fresh.at < 15000,
+  });
+  const end = () => {
+    const at = Date.now();
+    persist((prev) => withCompDone(prev, at));
+    setFresh({ key: going.key, at });
+    playJingle(COMP_JINGLE);
+    act("cheer");
+    toTop();
+  };
+  const saveGym = (next) => {
+    persist((prev) => {
+      const gyms = gymsOf(prev);
+      return { ...prev, gyms: gyms.some((g) => g.id === next.id) ? gyms.map((g) => (g.id === next.id ? next : g)) : [...gyms, next], comps: { ...compsOf(prev), gym: next.id } };
+    });
+    setGym(null);
+  };
+  const fold = (id, title, note, tone, children) => (
+    <Fold title={title} note={note} color={tone} open={!!folds[id]} onToggle={() => setFolds({ ...folds, [id]: !folds[id] })}>
+      {children}
+    </Fold>
+  );
+  const { view, grid } = ROOMS.comps;
+  const [standX, standY] = show.step ? viewPixel(view, [(PODIUM.steps[show.step - 1][0] + PODIUM.steps[show.step - 1][1]) / 2, PODIUM.steps[show.step - 1][2], 0.65]) : viewPixel(view, COMPS_PLACE);
+  const nextMonth = new Date(Number(key.slice(0, 4)), Number(key.slice(5)), 1);
+  return (
+    <Page def={ROOMS.comps} show={show} idle={!!gym} spots={<SceneSpot grid={grid} label="Your climber" box={[standX - 24, standY - 110, standX + 24, standY + 4]} onTap={tapClimber} />}>
+      {result ? (
+        <CompResult
+          key={result.key}
+          result={result}
+          data={data}
+          onClose={() => {
+            setFresh(null);
+            setViewed(null);
+            toTop();
+          }}
+        />
+      ) : going ? (
+        <CompGoing comp={going} now={now} data={data} persist={persist} onEnd={end} />
+      ) : done ? (
+        <Panel style={{ padding: 14, marginBottom: 14 }} accent={color}>
+          <div style={{ ...pixelFont(8, color), lineHeight: 1.5 }}>{monthLabel(key)}: DONE</div>
+          <div style={{ ...textFont(20, C.bone), lineHeight: 1.15, margin: "8px 0 12px" }}>
+            You came {ordinal(done.place)} of {done.of}. The next comp opens on 1 {MONTH_NAMES[nextMonth.getMonth()].toLowerCase().replace(/^./, (c) => c.toUpperCase())}.
+          </div>
+          <Btn
+            color={color}
+            small
+            onClick={() => {
+              setViewed(done.key);
+              toTop();
+            }}
+          >
+            See the result
+          </Btn>
+        </Panel>
+      ) : (
+        <CompPoster data={data} persist={persist} onGym={setGym} />
+      )}
+      {!going && !result && (
+        <>
+          <CompLadder comps={comps} />
+          {fold("rivals", "RIVALS", "six familiar faces", C.gold, <RivalList comps={comps} />)}
+          {past.length > 0 &&
+            fold(
+              "past",
+              "PAST COMPS",
+              `${past.length}, ${podiums.length} on the podium`,
+              C.cyan,
+              past.map((r) => (
+                <button
+                  key={r.key}
+                  className="cq-btn"
+                  aria-label={`${monthLabel(r.key)}, ${ordinal(r.place)} place`}
+                  onClick={() => {
+                    setViewed(r.key);
+                    toTop();
+                  }}
+                  style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", marginBottom: 6, padding: 8, background: C.bgDeep, border: "none", cursor: "pointer", textAlign: "left" }}
+                >
+                  <Bib result={r} />
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <span style={{ ...pixelFont(9, PLACE_METALS[r.place - 1] || C.bone), display: "block", lineHeight: 1.4 }}>
+                      {ordinal(r.place).toUpperCase()} OF {r.of}
+                    </span>
+                    <span style={{ ...textFont(17, C.boneDim), display: "block", lineHeight: 1.05, marginTop: 4 }}>
+                      {COMP_STAGES[r.stage].name[0] + COMP_STAGES[r.stage].name.slice(1).toLowerCase()}, {r.gym.name}
+                    </span>
+                  </span>
+                  {r.place <= 3 && <PixelPicture picture={compTrophy(r)} size={1} label="Trophy" />}
+                </button>
+              ))
+            )}
+        </>
+      )}
+      {gym && (
+        <GymForm
+          gym={gym.id ? gym : null}
+          onSave={saveGym}
+          onDelete={gym.id ? () => {
+            persist((prev) => ({ ...prev, gyms: gymsOf(prev).filter((g) => g.id !== gym.id) }));
+            setGym(null);
+          } : null}
+          onClose={() => setGym(null)}
+        />
       )}
     </Page>
   );
@@ -28537,8 +29623,8 @@ const exercisePictures = new Map();
 /* `badge` is the little sign on it: what an exercise trains, unless it's told otherwise. */
 function ExercisePicture({ ex, look, color, aim = "strength", badge = EXERCISE_AIMS[aim], small }) {
   const canvasRef = useRef(null);
-  const { skin, hair, hairColor, coverColor, beard, top, topColor, bottom, bottomColor } = look;
-  const key = JSON.stringify([ex, skin, hair, hairColor, coverColor, beard, top, topColor, bottom, bottomColor]);
+  const { skin, hair, hairColor, coverColor, beard, top, topColor, bottom, bottomColor, kit } = look;
+  const key = JSON.stringify([ex, skin, hair, hairColor, coverColor, beard, top, topColor, bottom, bottomColor, kit]);
   useEffect(() => {
     let live = true;
     const show = () => {
@@ -32253,7 +33339,7 @@ const WorkList = ({ work = [] }) =>
 /* --------------------------- PROFILE ------------------------------- */
 const CHEST_NOTES = {
   daily: "First session of the day. Never legendary.",
-  standard: "One per Training Level, full quest week and beaten boss.",
+  standard: "One per Training Level, full quest week, beaten boss and podium at a comp.",
   rankup: "One per new rank. Mostly epic and legendary.",
   holdbox: "One per day you open the app. Holds only.",
 };
@@ -32294,7 +33380,7 @@ const Fold = ({ title, note, color, open, onToggle, children }) => (
 const chestsWaiting = (data, bw) => {
   const earned = {
     daily: new Set((data.sessions || []).map((s) => s.date)).size,
-    standard: levelOf(data, bw).level - 1 + fullyCompletedQuestWeeks(data, bw) + bossesBeaten(data, bw),
+    standard: levelOf(data, bw).level - 1 + fullyCompletedQuestWeeks(data, bw) + bossesBeaten(data, bw) + podiumsOf(data),
     rankup: totalRankUpEvents(data, bw),
     holdbox: (data.loginDates || []).length,
   };
@@ -32709,6 +33795,7 @@ function ProfileTab({ data, bw, persist }) {
           ["New ranks reached", xpBreakdown.rankUps, `${RANK_UP_XP} XP each, once per new best`],
           ["Weeks trained", xpBreakdown.consistency, `${CONSISTENCY_XP_PER_WEEK} XP per distinct week active`],
           ["Weekly quests completed", xpBreakdown.quests, "varies per quest — see WEEKLY QUESTS above"],
+          ["Competitions", xpBreakdown.comps, `${COMP_XP} XP each, more for the podium`],
         ].map(([label, val, note]) => (
           <div
             key={label}
