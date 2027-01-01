@@ -13016,8 +13016,9 @@ const FIGURE_LINE = [0.07, 0.05, 0.13];
    `vivid` see figureRamp.
    Without a `light`, shading is skipped, for when only the outline matters.
    `casters` are shapes that only throw shadow. Returns colors (0-1, one
-   [r, g, b] or null per pixel) and `spot(point)`: the pixel a point on the
-   surface lands on, or null if something is in front of it. */
+   [r, g, b] or null per pixel), how near each pixel is as `depth`, the `tag`
+   of the group that's there as `tags`, and `spot(point)`: the pixel a point on
+   the surface lands on, or null if something is in front of it. */
 const FIGURE_REACH = 2; // everything is within this many metres of the origin
 const drawFigure = (groups, { w, h, scale, origin, turn = 0, nod = 0.13, roll = 0, ledge = 0.045, soft = 0.004, vivid, light, casters = [] }) => {
   const [ct, st, cn, sn, cr, sr] = [turn, nod, roll].flatMap((a) => [Math.cos(a), Math.sin(a)]);
@@ -13034,11 +13035,11 @@ const drawFigure = (groups, { w, h, scale, origin, turn = 0, nod = 0.13, roll = 
   const [ax, ay, az] = toModel([0, 0, -1]);
   const [lx, ly, lz] = toModel(light ? normalize(light) : [0, 0, 1]);
   // Shapes that don't melt together are quicker to skip one by one.
-  const apart = groups.flatMap((g) => (g.blend ? [g] : g.parts.map((part) => ({ parts: [part] }))));
-  const bounded = apart.map(({ blend = 0, parts }) => {
+  const apart = groups.flatMap((g) => (g.blend ? [g] : g.parts.map((part) => ({ parts: [part], tag: g.tag }))));
+  const bounded = apart.map(({ blend = 0, parts, tag }) => {
     const c = [0, 1, 2].map((i) => parts.reduce((sum, [s]) => sum + s.c[i], 0) / parts.length);
     const r = Math.max(...parts.map(([s]) => Math.hypot(...sub(s.c, c)) + s.r)) + blend / 4;
-    return { c, r, blend, shapes: parts.map(([s]) => s), parts };
+    return { c, r, blend, shapes: parts.map(([s]) => s), parts, tag };
   });
   const shading = [...bounded, ...casters.map((s) => ({ c: s.c, r: s.r, blend: 0, shapes: [s] }))];
   // The surface nearest to a point: how far, and which shape of which group.
@@ -13091,6 +13092,7 @@ const drawFigure = (groups, { w, h, scale, origin, turn = 0, nod = 0.13, roll = 
   const depth = new Float32Array(w * h).fill(-1e9);
   const paint = new Array(w * h).fill(null);
   const shade = new Uint8Array(w * h);
+  const tags = {};
   for (let o = 0; o < w * h; o++) {
     const [x0, y0, z0] = toModel([
       ((o % w) + 0.5 - origin[0]) / scale,
@@ -13112,6 +13114,7 @@ const drawFigure = (groups, { w, h, scale, origin, turn = 0, nod = 0.13, roll = 
     const color = g.parts[hitShape][1];
     paint[o] = typeof color === "function" ? color(x, y, z) : color;
     depth[o] = FIGURE_REACH - t;
+    if (g.tag) tags[o] = g.tag;
     if (!light) continue;
     const here = [g];
     const e = soft;
@@ -13156,7 +13159,7 @@ const drawFigure = (groups, { w, h, scale, origin, turn = 0, nod = 0.13, roll = 
     const y = Math.floor(origin[1] - v[1] * scale);
     return depth[y * w + x] > v[2] + slack || !paint[y * w + x] ? null : [x, y];
   };
-  return { w, h, pixels, spot, depth, shade };
+  return { w, h, pixels, spot, depth, shade, tags };
 };
 
 /* ------------------------------ BILLY ------------------------------- */
@@ -15571,6 +15574,7 @@ const climberMarks = (look) => {
 // Where the head can point, as [turn, nod].
 const CLIMBER_LOOKS = { ahead: [-0.34, 0], front: [0.05, 0], right: [0.5, 0], down: [-0.2, -0.42] };
 const CLIMBER_TURN = -0.42;
+const CLIMBER_NOD = -0.2;
 
 /* The climber at `scale` pixels per metre, standing with their feet at pixel
    `feet` of a w x h canvas, turned `around` by some angle. Pieces are drawn when first needed, then kept,
@@ -15581,6 +15585,15 @@ const createClimber = ({ w, h, scale, feet, light, around = 0 }) => {
     Math.round(origin[0] + CLIMBER_HEAD[2] * Math.sin(CLIMBER_TURN + around) * scale),
     Math.round(origin[1] - CLIMBER_HEAD[1] * scale),
   ];
+  // Seen from behind, packs and the spikes on a hoodie are in front of the head. `headDepth` is where its middle is on the body.
+  const facing = CLIMBER_TURN + around;
+  const headDepth = CLIMBER_HEAD[2] * Math.cos(facing) * Math.cos(CLIMBER_NOD) - CLIMBER_HEAD[1] * Math.sin(CLIMBER_NOD);
+  const isBehind = Math.cos(facing) < 0;
+  const overHead = ({ depth, tags }) => {
+    const over = new Map();
+    for (const o in tags) if (tags[o] === "back" || (tags[o] === "top" && isBehind)) over.set(Number(o), depth[o] - headDepth + (isBehind && tags[o] === "back" ? 0.06 : 0));
+    return over;
+  };
   let outfit = null; // { look, gear }
   let bodies = {};
   let heads = {};
@@ -15590,13 +15603,13 @@ const createClimber = ({ w, h, scale, feet, light, around = 0 }) => {
     if (!bodies[pose]) {
       const drawn = drawFigure(climberBody(outfit.look, outfit.gear, pose), {
         ...{ w, h, scale, origin, light },
-        turn: CLIMBER_TURN + around,
-        nod: -0.2,
+        turn: facing,
+        nod: CLIMBER_NOD,
         casters: [egg(CLIMBER_HEAD, [0.2, 0.2, 0.2])],
       });
       const { chest, hips } = wearPrints(outfit.look);
       if (scale >= PRINT_SCALE) for (const print of [...chest, ...hips]) printOn(drawn, w, ...print);
-      bodies[pose] = { pixels: drawn.pixels };
+      bodies[pose] = { pixels: drawn.pixels, over: overHead(drawn) };
     }
     return bodies[pose];
   };
@@ -15632,9 +15645,10 @@ const createClimber = ({ w, h, scale, feet, light, around = 0 }) => {
       if (whole) shown = next;
       if (!shown) return;
       const { top, bottom } = shown;
-      const paint = ({ pixels }, up) => pixels.forEach((c, o) => c && put(o % w, Math.floor(o / w) - up, c));
-      paint(bottom, 0);
-      paint(top, lift);
+      const { over } = bottom;
+      const isHidden = (o) => over.size > 0 && over.get(o - lift * w) > top.depth[o];
+      bottom.pixels.forEach((c, o) => c && put(o % w, Math.floor(o / w), c));
+      top.pixels.forEach((c, o) => c && !isHidden(o) && put(o % w, Math.floor(o / w) - lift, c));
       for (const { at, stamp, colors, soft = 1 } of top.marks) {
         if (!at) continue;
         const rows = stamp(face);
@@ -15642,7 +15656,7 @@ const createClimber = ({ w, h, scale, feet, light, around = 0 }) => {
           [...row].forEach((ch, i) => {
             const x = at[0] + i - (row.length >> 1);
             const y = at[1] + j - (rows.length >> 1);
-            if (ch !== "." && top.pixels[y * w + x]) put(x, y - lift, hexColor(colors[ch]), soft);
+            if (ch !== "." && top.pixels[y * w + x] && !isHidden(y * w + x)) put(x, y - lift, hexColor(colors[ch]), soft);
           })
         );
       }
@@ -16168,7 +16182,10 @@ const handWear = (look, [elbow, wrist], side, s) => {
 };
 /* What's around the neck and on the back, and straps painted on the chest. */
 const upperWear = (look) => [wornCosmetic(look, "neck"), wornCosmetic(look, "back")].filter(Boolean);
-const wearOnChest = (look, top) => [...(top.shape?.() || []), ...upperWear(look).flatMap(({ def, c }) => def.shape?.(WEAR_KIT, c) || [])];
+const wearOnChest = (look, top) => [
+  ...(top.shape?.() || []).map((g) => ({ ...g, tag: "top" })),
+  ...upperWear(look).flatMap(({ def, c }) => (def.shape?.(WEAR_KIT, c) || []).map((g) => ({ ...g, tag: def.slot }))),
+];
 const wearStraps = (look, gear) => {
   const ropes = strapsOf(gear);
   const worn = upperWear(look).filter(({ def }) => def.straps);
