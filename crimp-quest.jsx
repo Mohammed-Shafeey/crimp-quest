@@ -5237,6 +5237,11 @@ const dropWallClimb = (data, b, t) => {
    in the `past`. Everything else, such as what the others climb, is worked
    out from the month, so it's the same every time.
 
+   First come the qualifiers: 20 boulders in two hours. The best go on to the
+   final, `final` in the comp: four boulders with four minutes each. Its `runs`
+   are your goes at them: { startedAt, tries, endedAt }, every try being a
+   "fall", a "zone" or a "top".
+
    Gyms are in `data.gyms`: { id, name, system: "v" | "font" | "own", grades,
    styles }. `grades` are the gym's own, each with the V-grade it starts at. */
 const COMP_STYLES = {
@@ -5249,13 +5254,14 @@ const COMP_STYLES = {
 const COMP_MINUTES = 120;
 const COMP_COUNTED = 8; // the best ones make the score
 const FLASH_POINTS = 50;
+const FINAL_MINUTES = 4; // for each of its boulders
 /* `need` is the ranking points for the next stage, `ahead` how much stronger than `level` the best of the field are, and
-   `behind` how much weaker the last. `pay` is what coins are multiplied by. */
+   `behind` how much weaker the last. The best `finalists` get to the final. `pay` is what coins are multiplied by. */
 const COMP_STAGES = [
-  { key: "local", name: "LOCAL", field: 12, need: 200, behind: 1.7, ahead: 0.5, pay: 1, color: C.cyan },
-  { key: "regional", name: "REGIONAL", field: 16, need: 250, behind: 1.5, ahead: 0.6, pay: 1.5, color: C.green },
-  { key: "national", name: "NATIONAL", field: 20, need: 300, behind: 1.4, ahead: 0.7, pay: 2, color: C.gold },
-  { key: "world", name: "INTERNATIONAL", field: 24, behind: 1.3, ahead: 0.8, pay: 3, color: C.magenta },
+  { key: "local", name: "LOCAL", field: 12, finalists: 6, need: 200, behind: 1.7, ahead: 0.5, pay: 1, color: C.cyan },
+  { key: "regional", name: "REGIONAL", field: 16, finalists: 6, need: 250, behind: 1.5, ahead: 0.6, pay: 1.5, color: C.green },
+  { key: "national", name: "NATIONAL", field: 20, finalists: 8, need: 300, behind: 1.4, ahead: 0.7, pay: 2, color: C.gold },
+  { key: "world", name: "INTERNATIONAL", field: 24, finalists: 8, behind: 1.3, ahead: 0.8, pay: 3, color: C.magenta },
 ];
 const PLACE_POINTS = [100, 80, 65, 55, 50, 45, 40, 35, 30, 25, 20, 15];
 const placePoints = (place) => PLACE_POINTS[place - 1] ?? 10;
@@ -5263,7 +5269,8 @@ const COMP_COINS = [150, 100, 75];
 const compCoins = (stage, place) => Math.round(COMP_STAGES[stage].pay * (COMP_COINS[place - 1] ?? 40));
 const COMP_XP = 60;
 const PODIUM_XP = [60, 40, 20];
-const compXP = ({ place }) => COMP_XP + (PODIUM_XP[place - 1] || 0);
+const FINAL_XP = 20;
+const compXP = ({ place, final }) => COMP_XP + (final?.isIn ? FINAL_XP : 0) + (PODIUM_XP[place - 1] || 0);
 
 /* Six who turn up every month, and always will. `off` is how far they are from the strongest of the field. */
 const RIVALS = [
@@ -5401,7 +5408,7 @@ const compScore = (sheet, tops) => {
   return { score: counted.reduce((sum, t) => sum + t.points, 0), counted: new Set(counted.map((t) => t.n)), tops: tops.length, flashes: tops.filter((t) => t.r === "flash").length };
 };
 const yourTops = (comp) => Object.entries(comp.tops).map(([n, top]) => ({ n: Number(n), ...top }));
-/* Everyone at a moment of a comp, best first. Equal scores go to more flashes, then to you. */
+/* Everyone at a moment of the qualifiers, best first. Equal scores go to more flashes, then to you. */
 const standings = (comp, minute = COMP_MINUTES) => {
   const { key, stage, level, sheet } = comp;
   const others = compField(key, stage, level).map((bot) => {
@@ -5431,6 +5438,55 @@ const formOf = (sheet, score) => {
   return (low + high) / 2;
 };
 
+/* ---- the final ---- */
+/* Its four boulders, in the grades of the sheet and in as many styles as there are. The hardest comes last. */
+const finalBoulders = ({ key, stage, level, sheet }) => {
+  const styles = shuffled([...new Set(sheet.map((b) => b.style))], compRandom(key, stage, "final"));
+  return [-1, 0, 0, 1].map((step, n) => {
+    const { name, v } = nearestGrade(sheet, Math.max(0, level + step));
+    return { style: styles[n % styles.length], name, v };
+  });
+};
+/* How a go at a boulder went: on which try the zone and the top were reached, 0 if they weren't, and the score in tenths
+   of a point. A top is worth 25 and a zone 10, less 0.1 for every try before it. */
+const runResult = ({ tries }) => {
+  const top = tries.indexOf("top") + 1;
+  const zone = tries.findIndex((t) => t !== "fall") + 1;
+  return { top, zone, tries: tries.length, score: top ? 251 - top : zone ? Math.max(0, 101 - zone) : 0 };
+};
+const finalPoints = (tenths) => (tenths / 10).toFixed(1);
+const botRun = (key, stage, { style, v }, n, bot) => {
+  const random = compRandom(key, stage, bot.id, "final", n);
+  const ease = bot.strength + (random() + random() - 1) * 0.5 + (bot.likes[style] || 0) - v;
+  const count = 3 + Math.floor(random() * 3); // as many as fit in the time
+  const tries = [];
+  while (tries.length < count && tries.at(-1) !== "top") {
+    const luck = random();
+    tries.push(luck < chanceOf(ease * 1.3 - 2 + (tries.length ? 0 : bot.flash * 0.4)) ? "top" : luck < chanceOf(ease * 1.3 - 0.2) ? "zone" : "fall");
+  }
+  return { tries };
+};
+/* Everyone by the final, and after the finalists the rest by their qualifiers. Finalists have `marks`: a result for each
+   boulder, or null if it's still to come. They climb in turn, the last of the qualifiers first, so the ones after you are
+   still to come until you're done. */
+const finalStandings = (comp) => {
+  const { key, stage, final } = comp;
+  const list = standings(comp);
+  const finalists = list.slice(0, COMP_STAGES[stage].finalists);
+  const you = finalists.findIndex((c) => c.isYou);
+  const done = final.runs.filter((run) => run.endedAt).length;
+  const isOver = !final.isIn || comp.place || done === final.boulders.length;
+  const ranked = finalists.map((c, rank) => {
+    const marks = final.boulders.map((boulder, n) => {
+      if (c.isYou) return final.runs[n]?.endedAt || isOver ? runResult(final.runs[n] || { tries: [] }) : null;
+      return isOver || n < done || (n === done && rank > you) ? runResult(botRun(key, stage, boulder, n, c)) : null;
+    });
+    return { ...c, marks, score: marks.reduce((sum, m) => sum + (m?.score || 0), 0) };
+  });
+  return [...ranked.sort((a, b) => b.score - a.score), ...list.slice(finalists.length)];
+};
+const compRanking = (comp) => (comp.final ? finalStandings(comp) : standings(comp));
+
 /* ---- entering, and handing in ---- */
 const compsOf = (data) => ({ stage: 0, points: 0, level: null, now: null, past: [], ...data.comps });
 const gymsOf = (data) => data.gyms || [];
@@ -5439,24 +5495,49 @@ const podiumsOf = (data) => compsOf(data).past.filter((r) => r.place <= 3).lengt
 const compNews = (data) => {
   const { now, past, seen } = compsOf(data);
   const key = monthKey();
-  return now ? "LIVE" : seen !== key && !past.some((r) => r.key === key) ? "NEW" : null;
+  return now ? (now.final ? "FINAL" : "LIVE") : seen !== key && !past.some((r) => r.key === key) ? "NEW" : null;
 };
 const newComp = (comps, gym, key = monthKey()) => ({
   ...{ key, stage: comps.stage, level: comps.level, gym: { id: gym.id, name: gym.name }, sheet: compSheet(key, comps.stage, comps.level, gym) },
   ...{ startedAt: Date.now(), tops: {} },
 });
-/* The save after a comp: the result goes to the past and to the log, and may take you up a stage. */
-const withCompDone = (data, endedAt = Date.now()) => {
+/* A save with a part of a comp in the log, if anything was climbed in it. */
+const withCompLogged = (data, { key, stage }, { name, startedAt, endedAt, most, climbs, note }) => {
+  if (!climbs.length) return data;
+  const date = localDateStr(new Date(startedAt));
+  const minutes = clamp(Math.round((endedAt - startedAt) / 60000), 1, most);
+  const session = { id: uid(), date, type: "CLIMBING", name: `${COMP_STAGES[stage].name} ${name}`, color: COMP_STAGES[stage].color, comp: key, minutes, climbs, note };
+  return { ...data, sessions: [session, ...data.sessions], entries: [...data.entries, ...newGymBests(climbs, data.entries, date).map((e) => ({ ...e, note: "From a comp" }))] };
+};
+/* The save after the qualifiers: on to the final, or the end of it. */
+const withQualifiersDone = (data, endedAt = Date.now()) => {
   const comps = compsOf(data);
   const { now: comp } = comps;
-  if (!comp) return data;
-  const { key, stage, sheet, gym, startedAt } = comp;
+  if (!comp || comp.final) return data;
+  const { key, stage, sheet, startedAt } = comp;
   const all = standings(comp);
-  const place = all.findIndex((c) => c.isYou) + 1;
-  const { score } = all[place - 1];
+  const rank = all.findIndex((c) => c.isYou) + 1;
+  const isIn = rank <= COMP_STAGES[stage].finalists;
   const climbs = yourTops(comp).map(({ n, r, t }) => ({ g: plainGrade(sheet[n].v), r, t })).sort((a, b) => a.t - b.t);
-  const date = localDateStr(new Date(startedAt));
-  const minutes = clamp(Math.round((Math.max(climbs.at(-1)?.t || 0, Math.min(endedAt, startedAt + COMP_MINUTES * 60000)) - startedAt) / 60000), 1, COMP_MINUTES);
+  const logged = withCompLogged(data, comp, {
+    ...{ name: "COMP", startedAt, climbs, most: COMP_MINUTES, note: `${ordinal(rank)} of ${all.length} ${isIn ? "in the qualifiers of" : "at"} ${compTitle(key, stage)}` },
+    endedAt: Math.max(climbs.at(-1)?.t || 0, Math.min(endedAt, startedAt + COMP_MINUTES * 60000)),
+  });
+  const next = { ...logged, comps: { ...comps, now: { ...comp, final: { isIn, boulders: finalBoulders(comp), runs: [] } } } };
+  return isIn ? next : withCompDone(next);
+};
+/* The save after a comp: the result goes to the past, and may take you up a stage. Boulders of the final that weren't
+   tried count as nothing. */
+const withCompDone = (data) => {
+  const comps = compsOf(data);
+  const { now: comp } = comps;
+  if (!comp?.final) return data;
+  const { key, stage, sheet, final } = comp;
+  const runs = final.runs.filter((run) => run.tries.length).map((run) => ({ ...run, endedAt: run.endedAt || Date.now() }));
+  const ended = { ...comp, final: { ...final, runs: final.runs.map((run) => ({ ...run, endedAt: run.endedAt || Date.now() })) } };
+  const all = finalStandings({ ...ended, place: 1 });
+  const place = all.findIndex((c) => c.isYou) + 1;
+  const { score } = compScore(sheet, yourTops(comp));
   const won = placePoints(place);
   const points = comps.points + won;
   const { need } = COMP_STAGES[stage];
@@ -5465,13 +5546,16 @@ const withCompDone = (data, endedAt = Date.now()) => {
   // The next stage is built around how you climb now. Otherwise the field stays as it is, for you to outgrow. It only
   // comes down after a comp that was far too hard.
   const level = isUp ? Math.max(comps.level, form) : place > all.length * 0.7 && form < comps.level - 0.7 ? comps.level - 0.35 : comps.level;
-  const result = { ...comp, place, of: all.length, score, points: won, form, isUp, coins: compCoins(stage, place) };
-  const session = { id: uid(), date, type: "CLIMBING", name: `${COMP_STAGES[stage].name} COMP`, color: COMP_STAGES[stage].color, comp: key, minutes, climbs, note: `${ordinal(place)} of ${all.length} at ${compTitle(key, stage)}` };
+  const result = { ...ended, place, of: all.length, score, points: won, form, isUp, coins: compCoins(stage, place) };
+  const climbs = runs.map((run) => {
+    const { top } = runResult(run);
+    return { g: plainGrade(final.boulders[final.runs.findIndex((r) => r.startedAt === run.startedAt)].v), r: top === 1 ? "flash" : top ? "send" : "fall", t: run.endedAt };
+  });
+  const logged = withCompLogged(data, comp, { name: "FINAL", startedAt: runs[0]?.startedAt, endedAt: runs.at(-1)?.endedAt, most: 90, climbs, note: `${ordinal(place)} of ${all.length} at ${compTitle(key, stage)}` });
   return {
-    ...data,
+    ...logged,
     coins: (data.coins ?? 50) + result.coins,
     comps: { ...comps, now: null, stage: isUp ? stage + 1 : stage, points: isUp ? 0 : points, level: Math.max(0, level), past: [result, ...comps.past] },
-    ...(climbs.length && { sessions: [session, ...data.sessions], entries: [...data.entries, ...newGymBests(climbs, data.entries, date).map((e) => ({ ...e, note: "From a comp" }))] }),
   };
 };
 const ordinal = (n) => `${n}${n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th"}`;
@@ -19933,7 +20017,14 @@ const createCompHall = (kit) => {
     if (!show) return;
     const tone = hexColor(show.color);
     // the walls glow a little in the color of the stage
+    // a final is in the dark, but for the wide, soft light on the wall
     f.addLight((x, y, z, nx, ny, nz) => {
+      if (show.isFinal) {
+        const far = clamp(Math.hypot((x - 0.1) / 1.7, (y - 1.3) / 1.35) - 0.35);
+        const dark = z > 0 && y > 0.05 ? 0.1 : 0.12 + 0.42 * far * far * (3 - 2 * far);
+        const k = 0.16 * clamp(1.1 - Math.abs(y - 0.3) / 1.6);
+        return tone.map((v, i) => v * k - dark * [1, 0.97, 0.82][i]);
+      }
       if (z > 0.2) return null;
       const k = 0.1 * clamp(1.1 - Math.abs(y - 0.3) / 1.6) * (0.5 + 0.5 * nz);
       return tone.map((v) => v * k);
@@ -19959,6 +20050,22 @@ const createCompHall = (kit) => {
       climber(f, { ...show, shift: [Math.round(at[0] - homeX), 0], rise: Math.round(homeY - at[1]) }, t, wind);
     }
     shown = true;
+    // a final has an audience: the backs of heads along the bottom, in the dark
+    if (show.isFinal)
+      for (let i = 0; i < 13; i++) {
+        const x0 = Math.round((i + 0.2 + 0.6 * hash(i, 5)) * (f.W / 13));
+        const r = 5 + Math.round(hash(i, 6));
+        if (!show.step && Math.abs(x0 - homeX) < 24) continue; // not in front of the climber
+        const y0 = f.H - 15 + Math.round(6 * hash(i, 7)) - (wind && Math.sin(t * (1.6 + hash(i, 8)) + i * 2) > 0.6 ? 1 : 0);
+        for (let y = -r; y < 16; y++) {
+          const neck = y - r;
+          const half = neck < 0 ? Math.max(r * 0.45, Math.sqrt(r * r - y * y) * 0.9) : Math.min(r * 1.7, r * 0.7 + Math.sqrt(neck) * 3);
+          for (let x = -Math.round(half); x <= half; x++) {
+            const rim = Math.abs(x) > half - 1.2 || y === -r || neck === 0 ? 0.22 : 0;
+            f.pixel(x0 + x, y0 + y, mix3(mix3(P.curtain, P.black, 0.15 + 0.4 * hash(i, 9)), tone, rim));
+          }
+        }
+      }
     if (show.confetti && wind)
       for (let i = 0; i < 70; i++) {
         const fall = (hash(i, 1) * 260 + t * (34 + 26 * hash(i, 2))) % 260;
@@ -27065,7 +27172,18 @@ function CompSheet({ sheet, tops = {}, counted, onLog }) {
 }
 
 /* ---- who's where ---- */
-function StandingsList({ list, look, name, short }) {
+/* A boulder of the final as on a results board: the lower half lights up for the zone, all of it for a top. */
+const MarkBox = ({ mark, big }) => {
+  const [w, h] = big ? [34, 34] : [13, 18];
+  const half = (isLit, color) => <span style={{ display: "block", height: "50%", boxSizing: "border-box", background: isLit ? color : C.bgDeep, border: isLit ? "none" : `1px solid ${mark ? C.boneDim : C.panelHi}` }} />;
+  return (
+    <span role="img" aria-label={!mark ? "to come" : mark.top ? `top on try ${mark.top}` : mark.zone ? `zone on try ${mark.zone}` : "nothing"} style={{ width: w, height: h, flexShrink: 0, display: "block", opacity: mark && !mark.zone ? 0.6 : 1 }}>
+      {half(mark?.top, C.green)}
+      {half(mark?.zone, mark?.top ? C.green : C.gold)}
+    </span>
+  );
+};
+function StandingsList({ list, look, name, short, cut }) {
   const [isAll, setIsAll] = useState(!short);
   const you = list.findIndex((c) => c.isYou);
   const isShown = (n) => isAll || n < 3 || Math.abs(n - you) < 2;
@@ -27076,7 +27194,7 @@ function StandingsList({ list, look, name, short }) {
           <div
             key={c.id}
             style={{
-              ...{ display: "flex", alignItems: "center", gap: 9, padding: "5px 8px", marginBottom: 3 },
+              ...{ display: "flex", alignItems: "center", gap: 9, padding: "5px 8px", marginBottom: n + 1 === cut ? 9 : 3, position: "relative" },
               background: c.isYou ? C.panelHi : "transparent",
               boxShadow: c.isYou ? `inset 4px 0 0 ${C.magenta}` : "none",
             }}
@@ -27087,11 +27205,20 @@ function StandingsList({ list, look, name, short }) {
             </span>
             <span style={{ flex: 1, minWidth: 0 }}>
               <span style={{ ...pixelFont(8, c.isYou ? C.bone : c.isRival ? C.gold : C.bone), display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1.3 }}>{c.isYou ? name : c.name}</span>
-              <span style={{ ...textFont(16, C.boneDim), display: "block", lineHeight: 1, marginTop: 3 }}>
-                {c.tops} {c.tops === 1 ? "top" : "tops"}, {c.flashes} flashed
-              </span>
+              {c.marks ? (
+                <span style={{ display: "flex", gap: 4, marginTop: 4 }}>
+                  {c.marks.map((mark, b) => (
+                    <MarkBox key={b} mark={mark} />
+                  ))}
+                </span>
+              ) : (
+                <span style={{ ...textFont(16, C.boneDim), display: "block", lineHeight: 1, marginTop: 3 }}>
+                  {c.tops} {c.tops === 1 ? "top" : "tops"}, {c.flashes} flashed
+                </span>
+              )}
             </span>
-            <span style={pixelFont(10, C.bone)}>{c.score}</span>
+            <span style={pixelFont(10, C.bone)}>{c.marks ? finalPoints(c.score) : c.score}</span>
+            {n + 1 === cut && <span style={{ position: "absolute", left: 0, right: 0, bottom: -6, height: 2, background: C.gold }} />}
           </div>
         ) : (
           isShown(n - 1) && (
@@ -27120,9 +27247,10 @@ function CompGoing({ comp, now, data, persist, onEnd }) {
   // The others only change when one of them tops something.
   const list = standings(comp, minute);
   const you = list.findIndex((c) => c.isYou);
+  const { finalists } = COMP_STAGES[stage];
   const mine = compScore(sheet, yourTops(comp));
   const news = list.filter((c) => c.last && minute - c.last.at < 12).sort((a, b) => b.last.at - a.last.at)[0];
-  const above = list[you - 1];
+  const above = list[you < finalists ? you - 1 : finalists - 1];
   const change = (edit) => persist((prev) => (prev.comps?.now ? { ...prev, comps: { ...prev.comps, now: edit(prev.comps.now) } } : prev));
   const log = (n, r) =>
     change((c) => {
@@ -27149,7 +27277,7 @@ function CompGoing({ comp, now, data, persist, onEnd }) {
         <div style={{ ...textFont(18, C.bone), lineHeight: 1.15, marginTop: 12, minHeight: 42 }}>
           {isOver
             ? "Add anything you still topped in time, then hand in your card."
-            : [above ? `${above.score - list[you].score || "A flash"} to pass ${above.name}.` : "You're in the lead!", news && `${news.name} just ${news.last.r === "flash" ? "flashed" : "topped"} a ${sheet[news.last.n].name}.`].filter(Boolean).join(" ")}
+            : [above ? `${above.score - list[you].score || "A flash"} ${you < finalists ? `to pass ${above.name}` : "to get into the final"}.` : "You're in the lead!", news && `${news.name} just ${news.last.r === "flash" ? "flashed" : "topped"} a ${sheet[news.last.n].name}.`].filter(Boolean).join(" ")}
         </div>
       </Panel>
       <Panel style={{ padding: 14, marginBottom: 14 }}>
@@ -27161,12 +27289,191 @@ function CompGoing({ comp, now, data, persist, onEnd }) {
         {asking === "end" && !isOver && <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>There's still time. The others keep climbing until the end, and this can't be undone.</div>}
       </Panel>
       <Panel style={{ padding: 14, marginBottom: 14 }}>
-        <PanelHead title="RIGHT NOW" note={`${list.length} climbers`} color={C.cyan} />
-        <StandingsList list={list} look={look} name={data.profile.name || "YOU"} short />
+        <PanelHead title="RIGHT NOW" note={`top ${finalists} make the final`} color={C.cyan} />
+        <StandingsList list={list} look={look} name={data.profile.name || "YOU"} cut={finalists} short />
       </Panel>
       <div style={{ textAlign: "center" }}>
         <TextLink color={asking === "drop" ? C.red : C.boneDim} onClick={() => (asking === "drop" ? persist((prev) => ({ ...prev, comps: { ...prev.comps, now: null } })) : setAsking("drop"))}>
           {asking === "drop" ? "REALLY? YOUR CARD WILL BE GONE" : `LEAVE WITHOUT A RESULT${key === monthKey() ? "" : " (LAST MONTH'S COMP)"}`}
+        </TextLink>
+      </div>
+    </>
+  );
+}
+
+/* ---- the final ---- */
+const styleWord = (style) => {
+  const word = COMP_STYLES[style].label.toLowerCase();
+  return style === "crimp" || style === "sloper" ? word.slice(0, -1) : word;
+};
+/* Beeps for the clock of a boulder: a minute left, the last five seconds, and the end. */
+const useFinalClock = (startedAt) =>
+  useEffect(() => {
+    if (!startedAt) return;
+    const end = startedAt + FINAL_MINUTES * 60000;
+    const timers = [[60, 880, 0.35], ...[5, 4, 3, 2, 1].map((s) => [s, 660, 0.1]), [0, 440, 0.9]].flatMap(([left, tone, long]) => {
+      const wait = end - left * 1000 - Date.now();
+      return wait > 0 ? [setTimeout(() => playTone(tone, long, 0.08), wait)] : [];
+    });
+    return () => timers.forEach(clearTimeout);
+  }, [startedAt]);
+
+const BigTap = ({ color, onClick, title, note }) => (
+  <button className="cq-btn" onClick={onClick} style={{ display: "block", width: "100%", marginBottom: 8, padding: "17px 10px 14px", background: color, border: "none", boxShadow: "inset 0 -5px 0 rgba(0,0,0,0.25)", cursor: "pointer" }}>
+    <span style={{ ...pixelFont(15, C.bgDeep), display: "block" }}>{title}</span>
+    <span style={{ ...textFont(17, C.bgDeep), display: "block", lineHeight: 1, marginTop: 7 }}>{note}</span>
+  </button>
+);
+
+function CompFinal({ comp, now, data, persist, onEnd }) {
+  const [asking, setAsking] = useState(false);
+  const tapped = useRef(0); // when: a second tap right after one is a slip, and would be another try
+  const { stage, final } = comp;
+  const { color, finalists } = COMP_STAGES[stage];
+  const { boulders, runs } = final;
+  const running = runs.find((run) => !run.endedAt);
+  const last = runs.at(-1);
+  const n = running ? runs.length - 1 : runs.length;
+  const boulder = boulders[n];
+  const list = finalStandings(comp).slice(0, finalists);
+  const you = list.findIndex((c) => c.isYou);
+  useWakeLock(!!running);
+  useFinalClock(running?.startedAt);
+  const change = (edit) =>
+    persist((prev) => {
+      const { now: comp } = compsOf(prev);
+      return comp?.final ? { ...prev, comps: { ...prev.comps, now: { ...comp, final: { ...comp.final, runs: edit(comp.final.runs) } } } } : prev;
+    });
+  const left = running ? running.startedAt + FINAL_MINUTES * 60000 - now : 0;
+  const isOver = running && left <= 0;
+  // The last try can still be going on when the time ends, so one more counts.
+  const log = (what) => {
+    if (Date.now() - tapped.current < 600) return;
+    tapped.current = Date.now();
+    playTone(what === "top" ? 1046.5 : what === "zone" ? 659.25 : 220, 0.14);
+    if (what === "top") playJingle([659.25, 783.99, 1046.5]);
+    const at = Date.now();
+    change((all) => {
+      const run = all.at(-1);
+      if (!run || run.endedAt) return all;
+      const isDone = !what || what === "top" || at > run.startedAt + FINAL_MINUTES * 60000;
+      return [...all.slice(0, -1), { ...run, tries: what ? [...run.tries, what] : run.tries, ...(isDone && { endedAt: at, isGivenUp: !what }) }];
+    });
+  };
+  const undo = () =>
+    change((all) => {
+      const { endedAt: _, isGivenUp, ...run } = all.at(-1);
+      return [...all.slice(0, -1), { ...run, tries: isGivenUp ? run.tries : run.tries.slice(0, -1) }];
+    });
+  const start = () => {
+    if (Date.now() - tapped.current < 600) return;
+    tapped.current = Date.now();
+    playJingle([440, 440, 880], { step: 180 });
+    change((all) => (all.length < boulders.length && all.every((run) => run.endedAt) ? [...all, { startedAt: Date.now(), tries: [] }] : all));
+    setAsking(false);
+    toTop();
+  };
+  const row = (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 6, margin: "14px 0" }}>
+      {boulders.map((b, i) => {
+        const mark = runs[i] && (runs[i].endedAt || runs[i].tries.length) ? runResult(runs[i]) : null;
+        return (
+          <div key={i} style={{ minWidth: 0, background: i === n ? C.panelHi : C.bgDeep, padding: "9px 2px 8px", borderTop: `4px solid ${COMP_STYLES[b.style].color}`, display: "flex", flexDirection: "column", alignItems: "center", gap: 7 }}>
+            <span style={{ ...pixelFont(b.name.length > 6 ? 7 : b.name.length > 4 ? 8 : 10, C.bone), maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1.3 }}>{b.name}</span>
+            <MarkBox mark={mark} big />
+            <span style={{ ...textFont(16, C.boneDim), lineHeight: 1 }}>{mark ? finalPoints(mark.score) : "-"}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+  if (running) {
+    const { zone, tries } = runResult(running);
+    return (
+      <Panel style={{ padding: 14, marginBottom: 14 }} accent={color}>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "baseline" }}>
+          <span style={{ ...pixelFont(9, COMP_STYLES[boulder.style].color), lineHeight: 1.5 }}>
+            {COMP_STYLES[boulder.style].label}, {boulder.name}
+          </span>
+          <span style={pixelFont(8, C.boneDim)}>
+            {n + 1} OF {boulders.length}
+          </span>
+        </div>
+        <div style={{ ...pixelFont(isOver ? 30 : 46, isOver || left < 11000 ? C.red : left < 61000 ? C.gold : C.bone), textAlign: "center", margin: "20px 0 16px" }}>{isOver ? "TIME!" : clockWords(left).slice(2).replace(/^0/, "")}</div>
+        <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, textAlign: "center", marginBottom: 14, minHeight: 44 }}>
+          {isOver ? "Were you still on the wall? That last try counts." : `${tries ? `${tries} ${tries === 1 ? "try" : "tries"}${zone ? ", zone reached" : ""}. ` : ""}Tap after every try.`}
+        </div>
+        <BigTap color={C.green} title="TOP" note={`${finalPoints(250 - tries)} points`} onClick={() => log("top")} />
+        <BigTap color={C.gold} title="ZONE" note={zone ? "fell after it again" : `fell after it, ${finalPoints(100 - tries)} points`} onClick={() => log("zone")} />
+        <BigTap color={C.boneDim} title="FELL" note="before the zone" onClick={() => log("fall")} />
+        <div style={{ display: "flex", justifyContent: "space-between" }}>
+          {tries ? <TextLink onClick={undo}>UNDO</TextLink> : <span />}
+          <TextLink onClick={() => log(null)}>{isOver ? "NO, I WAS DONE" : "STOP TRYING THIS ONE"}</TextLink>
+        </div>
+      </Panel>
+    );
+  }
+  const undoLast = last && !boulder?.startedAt && (
+    <TextLink onClick={undo} color={C.boneDim}>
+      FIX BOULDER {runs.length}
+    </TextLink>
+  );
+  if (!boulder)
+    return (
+      <Panel style={{ padding: 14, marginBottom: 14 }} accent={color}>
+        <div style={{ ...pixelFont(14, C.bone), lineHeight: 1.45 }}>THAT'S ALL FOUR</div>
+        {row}
+        <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, marginBottom: 14 }}>{finalPoints(list[you].score)} points. The last climbers are coming off the wall now.</div>
+        <Btn full color={color} onClick={onEnd}>
+          See the result
+        </Btn>
+        {undoLast}
+      </Panel>
+    );
+  const lead = list[you ? 0 : 1];
+  const gap = Math.abs(lead.score - list[you].score);
+  const rest = last ? now - last.endedAt : Infinity;
+  const isLast = n === boulders.length - 1;
+  return (
+    <>
+      <Panel style={{ padding: 14, marginBottom: 14 }} accent={color}>
+        <div style={{ ...pixelFont(8, color), lineHeight: 1.5 }}>
+          FINAL, BOULDER {n + 1} OF {boulders.length}
+        </div>
+        {!last && (
+          <>
+            <div style={{ ...pixelFont(14, C.bone), lineHeight: 1.45, margin: "8px 0 10px" }}>YOU'RE IN THE FINAL!</div>
+            <div style={{ ...textFont(19, C.bone), lineHeight: 1.15 }}>
+              You came {ordinal(standings(comp).findIndex((c) => c.isYou) + 1)}, and the best {finalists} start again from zero. Rest for an hour, or come back fresh on another day: it waits for you.
+            </div>
+          </>
+        )}
+        {row}
+        <div style={{ ...pixelFont(12, COMP_STYLES[boulder.style].color), lineHeight: 1.5, marginBottom: 8 }}>
+          {COMP_STYLES[boulder.style].label}, {boulder.name}
+        </div>
+        <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, marginBottom: 14 }}>
+          Find a {styleWord(boulder.style)} boulder you've never tried, {boulder.name} or harder. Pick a hold about halfway as the zone. Then you have {FINAL_MINUTES} minutes: 25 points for the top, 10 for the zone, and every extra try costs 0.1.
+        </div>
+        {last && (
+          <div style={{ ...textFont(19, C.gold), lineHeight: 1.15, marginBottom: 14 }}>
+            {gap ? (you ? `${finalPoints(gap)} behind ${lead.name}.` : `You lead by ${finalPoints(gap)}.`) : `Level with ${lead.name}.`}
+            {isLast && you > 0 && gap < 250 ? " A top now would put you in front." : ""}
+            {rest < 15 * 60000 ? ` Rested for ${clockWords(rest).slice(2).replace(/^0/, "")}, take about 5 minutes.` : ""}
+          </div>
+        )}
+        <Btn full color={color} onClick={start}>
+          Start {FINAL_MINUTES} minutes
+        </Btn>
+        {undoLast}
+      </Panel>
+      <Panel style={{ padding: 14, marginBottom: 14 }}>
+        <PanelHead title="THE FINAL" note="last in the qualifiers goes first" color={C.cyan} />
+        <StandingsList list={list} look={climberLook(data.profile)} name={data.profile.name || "YOU"} />
+      </Panel>
+      <div style={{ textAlign: "center" }}>
+        <TextLink color={asking ? C.red : C.boneDim} onClick={() => (asking ? onEnd() : setAsking(true))}>
+          {asking ? "REALLY? WHAT'S LEFT COUNTS AS ZERO" : last ? "STOP HERE" : "SKIP THE FINAL"}
         </TextLink>
       </div>
     </>
@@ -27179,7 +27486,16 @@ function CompResult({ result, data, onClose }) {
   const { color } = COMP_STAGES[stage];
   const { score, tops, flashes, counted } = compScore(result.sheet, yourTops(result));
   const isPodium = place <= 3;
-  const facts = [
+  const { final } = result;
+  const ranking = compRanking(result);
+  const { finalists } = COMP_STAGES[stage];
+  const mine = ranking[place - 1];
+  const qualified = final && standings(result);
+  const facts = final?.isIn ? [
+    ["SCORE", finalPoints(mine.score)],
+    ["TOPS", `${mine.marks.filter((m) => m.top).length}/${mine.marks.length}`],
+    ["ZONES", `${mine.marks.filter((m) => m.zone).length}/${mine.marks.length}`],
+  ] : [
     ["SCORE", score],
     ["TOPS", tops],
     ["FLASHED", flashes],
@@ -27203,7 +27519,10 @@ function CompResult({ result, data, onClose }) {
             </div>
           )}
           <div style={{ ...pixelFont(20, isPodium ? PLACE_METALS[place - 1] : C.bone), margin: "6px 0 8px" }}>{ordinal(place).toUpperCase()} PLACE</div>
-          <div style={{ ...textFont(18, C.boneDim), marginBottom: 14 }}>of {of} climbers, at {result.gym.name}</div>
+          <div style={{ ...textFont(18, C.boneDim), lineHeight: 1.15, marginBottom: 14 }}>
+            of {of} climbers, at {result.gym.name}
+            {final && !final.isIn && <span style={{ display: "block", color: C.bone, marginTop: 4 }}>{qualified[finalists - 1].score - score ? `${qualified[finalists - 1].score - score} points short of the final.` : "Out of the final on flashes."}</span>}
+          </div>
         </div>
         {result.isUp && (
           <div style={{ background: COMP_STAGES[stage + 1].color, padding: 12, marginBottom: 12, textAlign: "center" }}>
@@ -27232,10 +27551,10 @@ function CompResult({ result, data, onClose }) {
       </Panel>
       <Panel style={{ padding: 14, marginBottom: 14 }}>
         <PanelHead title="FINAL RESULT" note={monthLabel(key).toLowerCase().replace(/^./, (c) => c.toUpperCase())} color={C.cyan} />
-        <StandingsList list={standings(result)} look={climberLook(data.profile)} name={data.profile.name || "YOU"} />
+        <StandingsList list={ranking} cut={final && finalists} look={climberLook(data.profile)} name={data.profile.name || "YOU"} />
       </Panel>
       <Panel style={{ padding: 14, marginBottom: 14 }}>
-        <PanelHead title="YOUR CARD" note={`best ${COMP_COUNTED} counted`} color={C.gold} />
+        <PanelHead title={final ? "YOUR QUALIFIERS" : "YOUR CARD"} note={final ? `${ordinal(qualified.findIndex((c) => c.isYou) + 1)} with ${score}` : `best ${COMP_COUNTED} counted`} color={C.gold} />
         <CompSheet sheet={result.sheet} tops={result.tops} counted={counted} />
       </Panel>
     </>
@@ -27340,7 +27659,7 @@ function CompPoster({ data, persist, onGym }) {
   const gym = gyms.find((g) => g.id === comps.gym) || gyms[0];
   const key = monthKey();
   const { stage, level } = comps;
-  const { name, color, field } = COMP_STAGES[stage];
+  const { name, color, field, finalists } = COMP_STAGES[stage];
   const change = (parts) => persist((prev) => ({ ...prev, comps: { ...compsOf(prev), ...parts } }));
   const isReady = gym && level !== null;
   const days = new Date(Number(key.slice(0, 4)), Number(key.slice(5)), 0).getDate() - Number(today().slice(8));
@@ -27353,7 +27672,7 @@ function CompPoster({ data, persist, onGym }) {
       </div>
       <div style={{ ...pixelFont(14, C.bone), lineHeight: 1.45, margin: "8px 0 10px" }}>{compTitle(key, stage)}</div>
       <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, marginBottom: 14 }}>
-        Boulder bash: 20 boulders, 2 hours, and your best {COMP_COUNTED} count. {field - 1} others are climbing too. {days ? `Open for ${days} more ${days === 1 ? "day" : "days"}.` : "Today is the last day."}
+        Qualifiers: 20 boulders, 2 hours, and your best {COMP_COUNTED} count. The best {finalists} of {field} go on to the final: 4 boulders, {FINAL_MINUTES} minutes for each. {days ? `Open for ${days} more ${days === 1 ? "day" : "days"}.` : "Today is the last day."}
       </div>
       <Field label="GYM">
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
@@ -27381,7 +27700,7 @@ function CompPoster({ data, persist, onGym }) {
       )}
       {isReady && (
         <>
-          <div style={{ ...pixelFont(7, C.boneDim), margin: "16px 0 12px", lineHeight: 1.5 }}>WHAT TO CLIMB, AND THE POINTS (+{FLASH_POINTS} FOR A FLASH)</div>
+          <div style={{ ...pixelFont(7, C.boneDim), margin: "16px 0 12px", lineHeight: 1.5 }}>QUALIFIERS, AND THE POINTS (+{FLASH_POINTS} FOR A FLASH)</div>
           <CompSheet sheet={compSheet(key, stage, level, gym)} />
           <Btn
             full
@@ -27394,7 +27713,7 @@ function CompPoster({ data, persist, onGym }) {
           >
             Start the clock
           </Btn>
-          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 10 }}>Start when you're warm and at the gym. You get one go a month.</div>
+          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 10 }}>Start when you're warm and at the gym. The final can wait for another day. You get one go a month.</div>
           <TextLink onClick={() => change({ level: null })}>TOO EASY OR TOO HARD FOR YOU?</TextLink>
         </>
       )}
@@ -27428,7 +27747,7 @@ function CompLadder({ comps }) {
   );
 }
 function RivalList({ comps }) {
-  const meetings = useMemo(() => comps.past.map((r) => standings(r)), [comps.past]);
+  const meetings = useMemo(() => comps.past.map(compRanking), [comps.past]);
   const tally = (id) => {
     const wins = meetings.filter((list) => list.findIndex((c) => c.isYou) < list.findIndex((c) => c.id === id)).length;
     return [wins, meetings.length - wins];
@@ -27482,7 +27801,9 @@ function CompsTab({ data, persist }) {
   const { show, act, tapClimber } = useClimber(data, { cups: NO_CUPS });
   const result = past.find((r) => r.key === (viewed || fresh?.key));
   const { color } = COMP_STAGES[result ? result.stage : going ? going.stage : stage];
-  const place = going && standings(going, Math.min(COMP_MINUTES, (now - going.startedAt) / 60000)).findIndex((c) => c.isYou) + 1;
+  const final = going?.final;
+  const running = final?.runs.find((run) => !run.endedAt);
+  const place = going && (final ? finalStandings(going) : standings(going, Math.min(COMP_MINUTES, (now - going.startedAt) / 60000))).findIndex((c) => c.isYou) + 1;
   // Seen once, the menu stops pointing at it.
   useEffect(() => {
     if (comps.seen !== key) persist((prev) => ({ ...prev, comps: { ...compsOf(prev), seen: key } }));
@@ -27491,18 +27812,21 @@ function CompsTab({ data, persist }) {
 
   const podiums = past.filter((r) => r.place <= 3);
   const last = result || past[0];
+  const onWall = running && running.startedAt + FINAL_MINUTES * 60000 - now;
+  const finalBoard = final && [running ? `BOULDER ${final.runs.length}` : "FINAL", running ? (onWall > 0 ? clockWords(onWall).slice(2).replace(/^0/, "") : "TIME!") : !final.runs.length ? `TOP ${COMP_STAGES[going.stage].finalists}` : final.runs.length < final.boulders.length ? ordinal(place).toUpperCase() : "..."];
   Object.assign(show, {
     color,
-    isLive: !!going,
-    board: going ? [now - going.startedAt > COMP_MINUTES * 60000 ? "TIME!" : clockWords(going.startedAt + COMP_MINUTES * 60000 - now), `${ordinal(place).toUpperCase()}`] : result ? [shortMonth(result.key), ordinal(result.place).toUpperCase()] : [shortMonth(key), COMP_STAGES[stage].key.toUpperCase()],
+    isLive: !!going && (!final || !!running),
+    isFinal: !!final || !!result?.final?.isIn,
+    board: final ? finalBoard : going ? [now - going.startedAt > COMP_MINUTES * 60000 ? "TIME!" : clockWords(going.startedAt + COMP_MINUTES * 60000 - now), `${ordinal(place).toUpperCase()}`] : result ? [shortMonth(result.key), ordinal(result.place).toUpperCase()] : [shortMonth(key), COMP_STAGES[stage].key.toUpperCase()],
     trophies: podiums.slice(0, 3).map(compTrophy),
     step: !going && last?.place <= 3 && (result || done) ? last.place : 0,
     confetti: !!fresh && result?.place <= 3 && now - fresh.at < 15000,
   });
   const end = () => {
     const at = Date.now();
-    persist((prev) => withCompDone(prev, at));
-    setFresh({ key: going.key, at });
+    persist((prev) => (final ? withCompDone(prev) : withQualifiersDone(prev, at)));
+    setFresh({ key: going.key, at }); // shown once it's in the past
     playJingle(COMP_JINGLE);
     act("cheer");
     toTop();
@@ -27535,6 +27859,8 @@ function CompsTab({ data, persist }) {
             toTop();
           }}
         />
+      ) : final ? (
+        <CompFinal comp={going} now={now} data={data} persist={persist} onEnd={end} />
       ) : going ? (
         <CompGoing comp={going} now={now} data={data} persist={persist} onEnd={end} />
       ) : done ? (
@@ -33795,7 +34121,7 @@ function ProfileTab({ data, bw, persist }) {
           ["New ranks reached", xpBreakdown.rankUps, `${RANK_UP_XP} XP each, once per new best`],
           ["Weeks trained", xpBreakdown.consistency, `${CONSISTENCY_XP_PER_WEEK} XP per distinct week active`],
           ["Weekly quests completed", xpBreakdown.quests, "varies per quest — see WEEKLY QUESTS above"],
-          ["Competitions", xpBreakdown.comps, `${COMP_XP} XP each, more for the podium`],
+          ["Competitions", xpBreakdown.comps, `${COMP_XP} XP each, more for the final and the podium`],
         ].map(([label, val, note]) => (
           <div
             key={label}
