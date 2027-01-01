@@ -4679,6 +4679,17 @@ const lootCandidates = (catalog, slot, rarity) => {
   return { prefabs, candidates: [...(catalog[slot]?.[rarity] || []), ...prefabs] };
 };
 
+/* Something to wear, as what a chest gave. What's owned already, or only to be won, doesn't drop. */
+const WEAR_SHARE = 0.25; // of what's in chests
+const rollWear = (rarity, data) => {
+  const owned = ownedWear(data);
+  const left = Object.values(COSMETICS).filter((d) => d.rarity === rarity && dropStage(d.id) < 0 && !owned.includes(d.id));
+  if (!left.length) return null;
+  const { id, name } = left[Math.floor(Math.random() * left.length)];
+  const { w, h, data: pixels } = drawCosmetic(id, { ...climberLook(data.profile), wear: {} });
+  const image = drawToDataUrl(w, h, (ctx) => ctx.putImageData(new ImageData(pixels, w, h), 0, 0));
+  return { id: uid(), slot: "wear", wear: id, name, rarity, image };
+};
 const rollLoot = (tierKey = "standard", data) => {
   const catalog = getEffectiveCatalog(data);
   const tier = CHEST_TIERS[tierKey] || CHEST_TIERS.standard;
@@ -4692,6 +4703,10 @@ const rollLoot = (tierKey = "standard", data) => {
     }
     r -= w;
   }
+  // The rarity is settled by now, so clothes don't make any of them more common.
+  const wear = tierKey !== "holdbox" && Math.random() < WEAR_SHARE && rollWear(rarity, data);
+  if (wear) return wear;
+
   // Mystery Hold Box only ever drops wall items — never rolls a gear slot.
   const slot = tierKey === "holdbox" ? "wall" : LOOT_SLOTS[Math.floor(Math.random() * LOOT_SLOTS.length)];
 
@@ -23007,6 +23022,13 @@ const OUTFITS = {
   podium: { name: "Podium Kit", parts: ["laurel_wreath", "podium_jacket", "podium_pants"] },
   champion: { name: "World Champion", parts: ["gold_jacket", "gold_pants", "golden_cup", "champion_medal", "midas_hands"] },
 };
+/* The look with something new on, as "id" or "id:n". A hat that would hide it comes off. */
+const withCosmetic = (look, id) => {
+  const { slot } = COSMETICS[id.split(":")[0]];
+  const hat = wornCosmetic(look, "head")?.def;
+  const isHidden = ["hair", "beard", "face"].includes(slot) && (hat?.noEyes || hat?.hides < 0);
+  return { ...look, wear: cleanWear({ ...look.wear, [slot]: id, ...(isHidden && { head: undefined }) }) };
+};
 const outfitOf = (id) => Object.values(OUTFITS).find(({ parts }) => parts.includes(id));
 const wearOf = (parts) => Object.fromEntries(parts.map((id) => [COSMETICS[id].slot, id]));
 /* Only to be won, by the stage of the comp: `win` takes first place, and the others are for the whole podium. */
@@ -33657,7 +33679,7 @@ const babsGreeting = (outfit, isOwned, hour) => {
 /* Where something comes from. */
 const wearSource = (id) => {
   const stage = dropStage(id);
-  return stage < 0 ? "From Babs's shop" : `${COMP_DROPS[stage].win.includes(id) ? "For winning" : "For a podium at"} ${stage === 3 ? "an" : "a"} ${COMP_STAGES[stage].name.toLowerCase()} comp`;
+  return stage < 0 ? "From Babs's shop or a chest" : `${COMP_DROPS[stage].win.includes(id) ? "For winning" : "For a podium at"} ${stage === 3 ? "an" : "a"} ${COMP_STAGES[stage].name.toLowerCase()} comp`;
 };
 const WaySwatches = ({ name, ways, picked, onPick }) =>
   ways.length > 1 && (
@@ -33721,14 +33743,7 @@ function RailTab({ data, persist, top }) {
   const isOutfit = picked === "outfit";
   const def = isOutfit ? undefined : COSMETICS[picked];
   const colored = (n) => (n ? `${picked}:${n}` : picked);
-  /* What's on with something new. What would hide it comes off. */
-  const withWear = (base, id) => {
-    const { slot } = COSMETICS[id.split(":")[0]];
-    const hat = wornCosmetic(base, "head")?.def;
-    const isHidden = ["hair", "beard", "face"].includes(slot) && (hat?.noEyes || hat?.hides < 0);
-    return { ...base.wear, [slot]: id, ...(isHidden && { head: undefined }) };
-  };
-  const wearNow = isOutfit ? wearOf(outfit.parts) : def ? withWear(look, colored(way)) : look.wear;
+  const wearNow = isOutfit ? wearOf(outfit.parts) : def ? withCosmetic(look, colored(way)).wear : look.wear;
   const trying = { ...look, wear: cleanWear(wearNow) };
   const isOn = isOutfit ? outfit.parts.every((id) => wornCosmetic(look, COSMETICS[id].slot)?.def.id === id) : def && look.wear?.[def.slot] === colored(way);
   const isMine = isOutfit ? !missing.length : def && owned.includes(def.id);
@@ -33754,7 +33769,7 @@ function RailTab({ data, persist, top }) {
   const chat = () => say(pickLine(BABS_SMALL_TALK.filter((line) => line !== speech?.text)));
   const putOn = (prev) => {
     const now = climberLook(prev.profile);
-    return { ...prev.profile, look: { ...now, wear: cleanWear(isOutfit ? wearOf(outfit.parts) : withWear(now, colored(way))) } };
+    return { ...prev.profile, look: { ...now, wear: cleanWear(isOutfit ? wearOf(outfit.parts) : withCosmetic(now, colored(way)).wear) } };
   };
   const buy = () => {
     if (isMine || coins < price) return;
@@ -34028,7 +34043,7 @@ function FittingRoom({ data }) {
   const on = Object.keys(WEAR_SLOTS).filter((key) => wornCosmetic(look, key));
   return (
     <Fold title="FITTING ROOM" note={`${all.length} things`} color={C.magenta} open={isOpen} onToggle={() => setOpen(!isOpen)}>
-      <div style={{ ...textFont(17, C.boneDim), marginBottom: 12 }}>Try on anything there is. Babs sells most of it, the rest is won at comps. Nothing here is saved.</div>
+      <div style={{ ...textFont(17, C.boneDim), marginBottom: 12 }}>Try on anything there is. Babs and chests have most of it, the rest is won at comps. Nothing here is saved.</div>
       <div style={{ display: "flex", gap: 12, marginBottom: 14 }}>
         <div style={{ width: "50%", flexShrink: 0, background: "#4a4480", border: `2px solid ${C.panelHi}` }}>
           <canvas ref={canvasRef} {...{ width: FITTING_SIZE.w, height: FITTING_SIZE.h }} role="img" aria-label="Your climber trying things on" style={{ width: "100%", display: "block", imageRendering: "pixelated" }} />
@@ -34793,8 +34808,9 @@ function RevealStage({ item, chest, fused, open, onReady }) {
 
 const REVEAL_ITEM_AT = 0.25; // how far down the screen the item ends up
 /* `chest` is the tier it came out of, or `fused` the items merged into it.
-   `isNew` marks a first find, and `left` is how many more there are to open. */
-function LootReveal({ item, chest, fused, isNew, left, onNext, onClose }) {
+   `isNew` marks a first find, and `left` is how many more there are to open.
+   `clothes` is there for something to wear: { isOn, outfit, have, onWear }. */
+function LootReveal({ item, chest, fused, isNew, clothes, left, onNext, onClose }) {
   const [open, setOpen] = useState(false);
   const [shown, setShown] = useState(false);
   const show = () => {
@@ -34806,7 +34822,7 @@ function LootReveal({ item, chest, fused, isNew, left, onNext, onClose }) {
   const size = holdSize(item);
   const slotLabel = item.isPrefab
     ? "WALL PREFAB"
-    : { scene: "NEW MENU SCENE", wall: "WALL HOLD", volume: "VOLUME" }[kindOf(item)] || GEAR_SLOTS.find((s) => s.key === item.slot)?.label || (item.slot || "").toUpperCase();
+    : { scene: "NEW MENU SCENE", wear: clothes && `CLOTHES, ${WEAR_SLOTS[COSMETICS[item.wear].slot].toUpperCase()}`, wall: "WALL HOLD", volume: "VOLUME" }[kindOf(item)] || GEAR_SLOTS.find((s) => s.key === item.slot)?.label || (item.slot || "").toUpperCase();
 
   return (
     <div
@@ -34838,10 +34854,22 @@ function LootReveal({ item, chest, fused, isNew, left, onNext, onClose }) {
             </div>
             <div style={{ ...pixelFont(15, C.bone), lineHeight: 1.4, marginTop: 14, textShadow: `3px 3px 0 ${C.bgDeep}` }}>{item.name || `${slotLabel} TOKEN`}</div>
             <div style={{ ...textFont(19, C.bone), marginTop: 4, textShadow: `2px 2px 0 ${C.bgDeep}` }}>{slotLabel}</div>
+            {clothes?.outfit && (
+              <div style={{ ...textFont(19, C.bone), marginTop: 2, textShadow: `2px 2px 0 ${C.bgDeep}` }}>
+                {clothes.outfit.name}, {clothes.have} of {clothes.outfit.parts.length}
+              </div>
+            )}
           </div>
         </>
       )}
       <div style={{ position: "absolute", left: 16, right: 16, bottom: "max(18px, env(safe-area-inset-bottom))", textAlign: "center" }}>
+        {shown && clothes && (
+          <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: 360, margin: "0 auto 12px" }}>
+            <Btn onClick={clothes.onWear} color={C.cyan} disabled={clothes.isOn} full>
+              {clothes.isOn ? "You're wearing it" : "Put it on"}
+            </Btn>
+          </div>
+        )}
         {shown && left > 0 && (
           <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: 360, margin: "0 auto 12px" }}>
             <Btn onClick={onNext} color={color} full>
@@ -34895,10 +34923,20 @@ function useChests(data, bw, persist) {
       ...prev,
       ...(item.slot === "scene"
         ? { foundScenes: [...(prev.foundScenes || []), item.scene], homeScene: item.scene }
+        : item.slot === "wear"
+        ? { wardrobe: [...(prev.wardrobe || []), item.wear] }
         : { loot: [...(prev.loot || []), item] }),
       openedChests: { ...prev.openedChests, [tier]: prev.openedChests[tier] + 1 },
     }));
-    setReveal({ item, chest: tier, isNew: item.slot === "scene" || isNew(item) });
+    setReveal({ item, chest: tier, isNew: item.slot === "scene" || item.slot === "wear" || isNew(item) });
+  };
+  const worn = reveal?.item.wear;
+  const look = climberLook(data.profile);
+  const clothes = worn && {
+    isOn: wornCosmetic(look, COSMETICS[worn].slot)?.def.id === worn,
+    outfit: outfitOf(worn),
+    have: outfitOf(worn)?.parts.filter((id) => id === worn || ownedWear(data).includes(id)).length,
+    onWear: () => persist((prev) => ({ ...prev, profile: { ...prev.profile, look: withCosmetic(climberLook(prev.profile), worn) } })),
   };
   // More of the same first, then whatever else is waiting.
   const nextTier = reveal?.chest && (byTier[reveal.chest] > 0 ? reveal.chest : bestTier);
@@ -34906,7 +34944,7 @@ function useChests(data, bw, persist) {
   return {
     open,
     showMerged: (item, fused) => setReveal({ item, fused, isNew: isNew(item) }),
-    reveal: reveal && <LootReveal key={reveal.item.id} {...reveal} left={left} onNext={() => open(nextTier)} onClose={() => setReveal(null)} />,
+    reveal: reveal && <LootReveal key={reveal.item.id} {...reveal} clothes={clothes} left={left} onNext={() => open(nextTier)} onClose={() => setReveal(null)} />,
   };
 }
 

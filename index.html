@@ -4681,6 +4681,16 @@ const lootCandidates = (catalog, slot, rarity) => {
   const prefabs = slot === "wall" && rarity === "legendary" ? catalog.wallPrefabs.legendary : [];
   return { prefabs, candidates: [...catalog[slot]?.[rarity] || [], ...prefabs] };
 };
+const WEAR_SHARE = 0.25;
+const rollWear = (rarity, data) => {
+  const owned = ownedWear(data);
+  const left = Object.values(COSMETICS).filter((d) => d.rarity === rarity && dropStage(d.id) < 0 && !owned.includes(d.id));
+  if (!left.length) return null;
+  const { id, name } = left[Math.floor(Math.random() * left.length)];
+  const { w, h, data: pixels } = drawCosmetic(id, { ...climberLook(data.profile), wear: {} });
+  const image = drawToDataUrl(w, h, (ctx) => ctx.putImageData(new ImageData(pixels, w, h), 0, 0));
+  return { id: uid(), slot: "wear", wear: id, name, rarity, image };
+};
 const rollLoot = (tierKey = "standard", data) => {
   const catalog = getEffectiveCatalog(data);
   const tier = CHEST_TIERS[tierKey] || CHEST_TIERS.standard;
@@ -4694,6 +4704,8 @@ const rollLoot = (tierKey = "standard", data) => {
     }
     r -= w;
   }
+  const wear = tierKey !== "holdbox" && Math.random() < WEAR_SHARE && rollWear(rarity, data);
+  if (wear) return wear;
   const slot = tierKey === "holdbox" ? "wall" : LOOT_SLOTS[Math.floor(Math.random() * LOOT_SLOTS.length)];
   const { candidates, prefabs } = lootCandidates(catalog, slot, rarity);
   const catalogItem = candidates.length ? candidates[Math.floor(Math.random() * candidates.length)] : null;
@@ -21517,6 +21529,12 @@ const OUTFITS = {
   podium: { name: "Podium Kit", parts: ["laurel_wreath", "podium_jacket", "podium_pants"] },
   champion: { name: "World Champion", parts: ["gold_jacket", "gold_pants", "golden_cup", "champion_medal", "midas_hands"] }
 };
+const withCosmetic = (look, id) => {
+  const { slot } = COSMETICS[id.split(":")[0]];
+  const hat = wornCosmetic(look, "head")?.def;
+  const isHidden = ["hair", "beard", "face"].includes(slot) && (hat?.noEyes || hat?.hides < 0);
+  return { ...look, wear: cleanWear({ ...look.wear, [slot]: id, ...isHidden && { head: void 0 } }) };
+};
 const outfitOf = (id) => Object.values(OUTFITS).find(({ parts }) => parts.includes(id));
 const wearOf = (parts) => Object.fromEntries(parts.map((id) => [COSMETICS[id].slot, id]));
 const COMP_DROPS = [
@@ -30987,7 +31005,7 @@ const babsGreeting = (outfit, isOwned, hour) => {
 };
 const wearSource = (id) => {
   const stage = dropStage(id);
-  return stage < 0 ? "From Babs's shop" : `${COMP_DROPS[stage].win.includes(id) ? "For winning" : "For a podium at"} ${stage === 3 ? "an" : "a"} ${COMP_STAGES[stage].name.toLowerCase()} comp`;
+  return stage < 0 ? "From Babs's shop or a chest" : `${COMP_DROPS[stage].win.includes(id) ? "For winning" : "For a podium at"} ${stage === 3 ? "an" : "a"} ${COMP_STAGES[stage].name.toLowerCase()} comp`;
 };
 const WaySwatches = ({ name, ways, picked, onPick }) => ways.length > 1 && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 } }, ways.map((c, n) => /* @__PURE__ */ React.createElement(
   "button",
@@ -31039,13 +31057,7 @@ function RailTab({ data, persist, top }) {
   const isOutfit = picked === "outfit";
   const def = isOutfit ? void 0 : COSMETICS[picked];
   const colored = (n) => n ? `${picked}:${n}` : picked;
-  const withWear = (base, id) => {
-    const { slot } = COSMETICS[id.split(":")[0]];
-    const hat = wornCosmetic(base, "head")?.def;
-    const isHidden = ["hair", "beard", "face"].includes(slot) && (hat?.noEyes || hat?.hides < 0);
-    return { ...base.wear, [slot]: id, ...isHidden && { head: void 0 } };
-  };
-  const wearNow = isOutfit ? wearOf(outfit.parts) : def ? withWear(look, colored(way)) : look.wear;
+  const wearNow = isOutfit ? wearOf(outfit.parts) : def ? withCosmetic(look, colored(way)).wear : look.wear;
   const trying = { ...look, wear: cleanWear(wearNow) };
   const isOn = isOutfit ? outfit.parts.every((id) => wornCosmetic(look, COSMETICS[id].slot)?.def.id === id) : def && look.wear?.[def.slot] === colored(way);
   const isMine = isOutfit ? !missing.length : def && owned.includes(def.id);
@@ -31070,7 +31082,7 @@ function RailTab({ data, persist, top }) {
   const chat = () => say(pickLine(BABS_SMALL_TALK.filter((line) => line !== speech?.text)));
   const putOn = (prev) => {
     const now = climberLook(prev.profile);
-    return { ...prev.profile, look: { ...now, wear: cleanWear(isOutfit ? wearOf(outfit.parts) : withWear(now, colored(way))) } };
+    return { ...prev.profile, look: { ...now, wear: cleanWear(isOutfit ? wearOf(outfit.parts) : withCosmetic(now, colored(way)).wear) } };
   };
   const buy = () => {
     if (isMine || coins < price) return;
@@ -31254,7 +31266,7 @@ function FittingRoom({ data }) {
   const worn = wornCosmetic(look, slot);
   const change = (parts) => setLook({ ...look, ...parts });
   const on = Object.keys(WEAR_SLOTS).filter((key) => wornCosmetic(look, key));
-  return /* @__PURE__ */ React.createElement(Fold, { title: "FITTING ROOM", note: `${all.length} things`, color: C.magenta, open: isOpen2, onToggle: () => setOpen(!isOpen2) }, /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), marginBottom: 12 } }, "Try on anything there is. Babs sells most of it, the rest is won at comps. Nothing here is saved."), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 12, marginBottom: 14 } }, /* @__PURE__ */ React.createElement("div", { style: { width: "50%", flexShrink: 0, background: "#4a4480", border: `2px solid ${C.panelHi}` } }, /* @__PURE__ */ React.createElement("canvas", { ref: canvasRef, ...{ width: FITTING_SIZE.w, height: FITTING_SIZE.h }, role: "img", "aria-label": "Your climber trying things on", style: { width: "100%", display: "block", imageRendering: "pixelated" } })), /* @__PURE__ */ React.createElement("div", { style: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 10 } }, /* @__PURE__ */ React.createElement("div", { style: { minHeight: 84 } }, worn && /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, RARITY[worn.def.rarity].color), marginBottom: 8 } }, RARITY[worn.def.rarity].label), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(21, worn ? C.bone : C.boneDim), lineHeight: 1.05 } }, worn ? worn.def.name : `Pick something below`), worn && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.1, marginTop: 4 } }, wearSource(worn.def.id))), /* @__PURE__ */ React.createElement("div", { style: { marginTop: "auto", display: "grid", gap: 8 } }, /* @__PURE__ */ React.createElement(Btn, { small: true, color: C.cyan, onClick: () => setTurn((turn + 1) % FITTING_TURNS.length) }, "Turn"), /* @__PURE__ */ React.createElement(Btn, { small: true, color: C.panelHi, onClick: () => setPose((pose + 1) % FITTING_POSES.length) }, "Pose"), /* @__PURE__ */ React.createElement(Btn, { small: true, color: C.panelHi, onClick: () => setLook({ ...look, wear: {} }) }, "Clear")))), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 14 } }, Object.entries(WEAR_SLOTS).map(([key, label2]) => /* @__PURE__ */ React.createElement(Chip, { key, picked: slot === key, onClick: () => setSlot(key) }, label2, on.includes(key) && " \u2022"))), /* @__PURE__ */ React.createElement(CosmeticPicker, { key: slot, look, slot, ids: all.filter((d) => d.slot === slot).map((d) => d.id), change, hideName: true }));
+  return /* @__PURE__ */ React.createElement(Fold, { title: "FITTING ROOM", note: `${all.length} things`, color: C.magenta, open: isOpen2, onToggle: () => setOpen(!isOpen2) }, /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), marginBottom: 12 } }, "Try on anything there is. Babs and chests have most of it, the rest is won at comps. Nothing here is saved."), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 12, marginBottom: 14 } }, /* @__PURE__ */ React.createElement("div", { style: { width: "50%", flexShrink: 0, background: "#4a4480", border: `2px solid ${C.panelHi}` } }, /* @__PURE__ */ React.createElement("canvas", { ref: canvasRef, ...{ width: FITTING_SIZE.w, height: FITTING_SIZE.h }, role: "img", "aria-label": "Your climber trying things on", style: { width: "100%", display: "block", imageRendering: "pixelated" } })), /* @__PURE__ */ React.createElement("div", { style: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 10 } }, /* @__PURE__ */ React.createElement("div", { style: { minHeight: 84 } }, worn && /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(8, RARITY[worn.def.rarity].color), marginBottom: 8 } }, RARITY[worn.def.rarity].label), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(21, worn ? C.bone : C.boneDim), lineHeight: 1.05 } }, worn ? worn.def.name : `Pick something below`), worn && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(17, C.boneDim), lineHeight: 1.1, marginTop: 4 } }, wearSource(worn.def.id))), /* @__PURE__ */ React.createElement("div", { style: { marginTop: "auto", display: "grid", gap: 8 } }, /* @__PURE__ */ React.createElement(Btn, { small: true, color: C.cyan, onClick: () => setTurn((turn + 1) % FITTING_TURNS.length) }, "Turn"), /* @__PURE__ */ React.createElement(Btn, { small: true, color: C.panelHi, onClick: () => setPose((pose + 1) % FITTING_POSES.length) }, "Pose"), /* @__PURE__ */ React.createElement(Btn, { small: true, color: C.panelHi, onClick: () => setLook({ ...look, wear: {} }) }, "Clear")))), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 14 } }, Object.entries(WEAR_SLOTS).map(([key, label2]) => /* @__PURE__ */ React.createElement(Chip, { key, picked: slot === key, onClick: () => setSlot(key) }, label2, on.includes(key) && " \u2022"))), /* @__PURE__ */ React.createElement(CosmeticPicker, { key: slot, look, slot, ids: all.filter((d) => d.slot === slot).map((d) => d.id), change, hideName: true }));
 }
 function ItemsPage({ data, persist }) {
   const [name, setName] = useState("");
@@ -31770,7 +31782,7 @@ function RevealStage({ item, chest, fused, open, onReady }) {
   return /* @__PURE__ */ React.createElement("canvas", { ref: canvasRef, "aria-hidden": "true", style: { position: "absolute", inset: 0, width: "100%", height: "100%", imageRendering: "pixelated" } });
 }
 const REVEAL_ITEM_AT = 0.25;
-function LootReveal({ item, chest, fused, isNew, left, onNext, onClose }) {
+function LootReveal({ item, chest, fused, isNew, clothes, left, onNext, onClose }) {
   const [open, setOpen] = useState(false);
   const [shown, setShown] = useState(false);
   const show = () => {
@@ -31780,7 +31792,7 @@ function LootReveal({ item, chest, fused, isNew, left, onNext, onClose }) {
   const rarity = RARITY[item.rarity];
   const { color } = rarity;
   const size = holdSize(item);
-  const slotLabel = item.isPrefab ? "WALL PREFAB" : { scene: "NEW MENU SCENE", wall: "WALL HOLD", volume: "VOLUME" }[kindOf(item)] || GEAR_SLOTS.find((s) => s.key === item.slot)?.label || (item.slot || "").toUpperCase();
+  const slotLabel = item.isPrefab ? "WALL PREFAB" : { scene: "NEW MENU SCENE", wear: clothes && `CLOTHES, ${WEAR_SLOTS[COSMETICS[item.wear].slot].toUpperCase()}`, wall: "WALL HOLD", volume: "VOLUME" }[kindOf(item)] || GEAR_SLOTS.find((s) => s.key === item.slot)?.label || (item.slot || "").toUpperCase();
   return /* @__PURE__ */ React.createElement(
     "div",
     {
@@ -31798,8 +31810,8 @@ function LootReveal({ item, chest, fused, isNew, left, onNext, onClose }) {
         className: "cq-loot",
         style: { width: "min(200px, 30vh)", height: "min(200px, 30vh)", objectFit: "contain", imageRendering: "pixelated", filter: `drop-shadow(0 0 18px ${color})` }
       }
-    ) : /* @__PURE__ */ React.createElement("div", { className: "cq-loot", style: { width: 120, height: 120, background: C.panelHi, border: `4px solid ${color}` } })), /* @__PURE__ */ React.createElement("div", { className: "cq-loot-text", style: { position: "absolute", left: 16, right: 16, top: `calc(${REVEAL_ITEM_AT * 100}% + min(122px, 18vh))`, textAlign: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { display: "inline-flex", gap: 8 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.bgDeep), padding: "7px 9px 5px 10px", background: color } }, rarity.label), isNew && /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.bgDeep), padding: "7px 9px 5px 10px", background: C.green } }, "NEW"), size && /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.bone), padding: "7px 9px 5px 10px", background: C.panelHi } }, sizeText(size))), /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(15, C.bone), lineHeight: 1.4, marginTop: 14, textShadow: `3px 3px 0 ${C.bgDeep}` } }, item.name || `${slotLabel} TOKEN`), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(19, C.bone), marginTop: 4, textShadow: `2px 2px 0 ${C.bgDeep}` } }, slotLabel))),
-    /* @__PURE__ */ React.createElement("div", { style: { position: "absolute", left: 16, right: 16, bottom: "max(18px, env(safe-area-inset-bottom))", textAlign: "center" } }, shown && left > 0 && /* @__PURE__ */ React.createElement("div", { onClick: (e) => e.stopPropagation(), style: { maxWidth: 360, margin: "0 auto 12px" } }, /* @__PURE__ */ React.createElement(Btn, { onClick: onNext, color, full: true }, "Open next (", left, " left)")), /* @__PURE__ */ React.createElement("span", { style: textFont(17, C.boneDim) }, shown ? "Tap anywhere to continue" : "Tap to skip"))
+    ) : /* @__PURE__ */ React.createElement("div", { className: "cq-loot", style: { width: 120, height: 120, background: C.panelHi, border: `4px solid ${color}` } })), /* @__PURE__ */ React.createElement("div", { className: "cq-loot-text", style: { position: "absolute", left: 16, right: 16, top: `calc(${REVEAL_ITEM_AT * 100}% + min(122px, 18vh))`, textAlign: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { display: "inline-flex", gap: 8 } }, /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.bgDeep), padding: "7px 9px 5px 10px", background: color } }, rarity.label), isNew && /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.bgDeep), padding: "7px 9px 5px 10px", background: C.green } }, "NEW"), size && /* @__PURE__ */ React.createElement("span", { style: { ...pixelFont(10, C.bone), padding: "7px 9px 5px 10px", background: C.panelHi } }, sizeText(size))), /* @__PURE__ */ React.createElement("div", { style: { ...pixelFont(15, C.bone), lineHeight: 1.4, marginTop: 14, textShadow: `3px 3px 0 ${C.bgDeep}` } }, item.name || `${slotLabel} TOKEN`), /* @__PURE__ */ React.createElement("div", { style: { ...textFont(19, C.bone), marginTop: 4, textShadow: `2px 2px 0 ${C.bgDeep}` } }, slotLabel), clothes?.outfit && /* @__PURE__ */ React.createElement("div", { style: { ...textFont(19, C.bone), marginTop: 2, textShadow: `2px 2px 0 ${C.bgDeep}` } }, clothes.outfit.name, ", ", clothes.have, " of ", clothes.outfit.parts.length))),
+    /* @__PURE__ */ React.createElement("div", { style: { position: "absolute", left: 16, right: 16, bottom: "max(18px, env(safe-area-inset-bottom))", textAlign: "center" } }, shown && clothes && /* @__PURE__ */ React.createElement("div", { onClick: (e) => e.stopPropagation(), style: { maxWidth: 360, margin: "0 auto 12px" } }, /* @__PURE__ */ React.createElement(Btn, { onClick: clothes.onWear, color: C.cyan, disabled: clothes.isOn, full: true }, clothes.isOn ? "You're wearing it" : "Put it on")), shown && left > 0 && /* @__PURE__ */ React.createElement("div", { onClick: (e) => e.stopPropagation(), style: { maxWidth: 360, margin: "0 auto 12px" } }, /* @__PURE__ */ React.createElement(Btn, { onClick: onNext, color, full: true }, "Open next (", left, " left)")), /* @__PURE__ */ React.createElement("span", { style: textFont(17, C.boneDim) }, shown ? "Tap anywhere to continue" : "Tap to skip"))
   );
 }
 const SCENE_CHANCE = { epic: { daily: 0.02, standard: 0.06, rankup: 0.12 }, legendary: { standard: 0.02, rankup: 0.05 } };
@@ -31830,17 +31842,25 @@ function useChests(data, bw, persist) {
     const item = findScene(tier, data) || rollLoot(tier, data);
     persist((prev) => ({
       ...prev,
-      ...item.slot === "scene" ? { foundScenes: [...prev.foundScenes || [], item.scene], homeScene: item.scene } : { loot: [...prev.loot || [], item] },
+      ...item.slot === "scene" ? { foundScenes: [...prev.foundScenes || [], item.scene], homeScene: item.scene } : item.slot === "wear" ? { wardrobe: [...prev.wardrobe || [], item.wear] } : { loot: [...prev.loot || [], item] },
       openedChests: { ...prev.openedChests, [tier]: prev.openedChests[tier] + 1 }
     }));
-    setReveal({ item, chest: tier, isNew: item.slot === "scene" || isNew(item) });
+    setReveal({ item, chest: tier, isNew: item.slot === "scene" || item.slot === "wear" || isNew(item) });
+  };
+  const worn = reveal?.item.wear;
+  const look = climberLook(data.profile);
+  const clothes = worn && {
+    isOn: wornCosmetic(look, COSMETICS[worn].slot)?.def.id === worn,
+    outfit: outfitOf(worn),
+    have: outfitOf(worn)?.parts.filter((id) => id === worn || ownedWear(data).includes(id)).length,
+    onWear: () => persist((prev) => ({ ...prev, profile: { ...prev.profile, look: withCosmetic(climberLook(prev.profile), worn) } }))
   };
   const nextTier = reveal?.chest && (byTier[reveal.chest] > 0 ? reveal.chest : bestTier);
   const left = nextTier ? Object.values(byTier).reduce((a, b) => a + b) : 0;
   return {
     open,
     showMerged: (item, fused) => setReveal({ item, fused, isNew: isNew(item) }),
-    reveal: reveal && /* @__PURE__ */ React.createElement(LootReveal, { key: reveal.item.id, ...reveal, left, onNext: () => open(nextTier), onClose: () => setReveal(null) })
+    reveal: reveal && /* @__PURE__ */ React.createElement(LootReveal, { key: reveal.item.id, ...reveal, clothes, left, onNext: () => open(nextTier), onClose: () => setReveal(null) })
   };
 }
 function XPToast({ toast, onDone }) {
