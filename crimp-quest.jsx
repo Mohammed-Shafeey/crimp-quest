@@ -6289,15 +6289,17 @@ const withResult = (data, kind, comp, { place, of, score, form }) => {
   const { need } = COMP_STAGES[stage];
   const isUp = !!need && points >= need;
   const drops = compDrops(data, stage, place, `${comp.key}-${kind}`);
+  const scene = stage >= HOST_SCENE_STAGE && place === 1 && comp.host && !hasWonIn(data, comp.host) && sceneOfHost(comp.host)?.key;
   const wonKit = stage >= CONTINENT_STAGE && place === 1 && comp.host && !hasKit(data, comp.host);
-  const result = { ...comp, place, of, score, points: won, form, isUp, isNewJersey: isUp && stage + 1 > jerseysOf(data), stamp, coins: Math.round(compCoins(stage, place) * pay) + stamp, ...(drops.length && { drops }), ...(wonKit && { kit: comp.host }) };
+  const result = { ...comp, place, of, score, points: won, form, isUp, isNewJersey: isUp && stage + 1 > jerseysOf(data), stamp, coins: Math.round(compCoins(stage, place) * pay) + stamp, ...(drops.length && { drops }), ...(wonKit && { kit: comp.host }), ...(place <= 3 && comp.host && !hasLandWear(data, comp.host) && { clothes: true }), ...(scene && { scene }) };
   const worn = wonKit ? withKit(data, comp.host) : data;
-  return {
+  return withLandWear({
     ...worn,
     ...(drops.length && { wardrobe: [...(worn.wardrobe || []), ...drops] }),
     coins: (data.coins ?? 50) + result.coins,
+    ...(scene && { homeScene: scene }),
     [COMP_KINDS[kind]]: { ...comps, now: null, stage: isUp ? stage + 1 : stage, points: isUp ? 0 : points, past: [result, ...comps.past] },
-  };
+  });
 };
 /* The save after a boulder comp. Boulders of the final that weren't tried count as nothing. */
 const withCompDone = (data) => {
@@ -6861,7 +6863,7 @@ const migrateStages = (data) => {
 
 /* Everything a stored or imported save goes through before use. */
 const migrateSave = (data) =>
-  [migrateStarterLootTier, migrateOpenedChests, migrateRetiredHolds, migrateSetPictures, migrateNames, migrateOpenWalls, migrateLevels, migrateStages].reduce(
+  [migrateStarterLootTier, migrateOpenedChests, migrateRetiredHolds, migrateSetPictures, migrateNames, migrateOpenWalls, migrateLevels, migrateStages, withLandWear].reduce(
     // In this order: opened chests may be counted from holds that go next.
     (save, migrate) => migrate(save),
     { ...data, sessions: data.sessions || [] }
@@ -15840,6 +15842,9 @@ const createClimber = ({ w, h, scale, feet, light, around = 0 }) => {
   const isBehind = Math.cos(facing) < 0;
   const overHead = ({ depth, tags }) => {
     const over = new Map();
+    // Below the chin, a cloth that lies on the shoulders goes over its upper half, so there's no edge between them.
+    const chin = (origin[1] - 1.03 * scale) * w;
+    for (const o in tags) if (tags[o] === "rest" && o > chin) over.set(Number(o), depth[o] - headDepth + 0.08);
     for (const o in tags) if (tags[o] === "back" || (tags[o] === "top" && isBehind)) over.set(Number(o), depth[o] - headDepth + (isBehind && tags[o] === "back" ? 0.06 : 0));
     return over;
   };
@@ -15876,8 +15881,9 @@ const createClimber = ({ w, h, scale, feet, light, around = 0 }) => {
     dress: (look, gear) => {
       const { hair, coverColor, skin, hairColor, beard, wear = {}, ...clothes } = look;
       const { head: hat, face, hair: style, beard: grown, ...on } = wear;
+      const resting = wornCosmetic(look, "head")?.def.rests && hat;
       const next = [
-        JSON.stringify([clothes, on, skin, hair === "hijab" && !style && coverColor, gear.ids]),
+        JSON.stringify([clothes, on, skin, hair === "hijab" && !style && coverColor, gear.ids, resting]),
         JSON.stringify([hair, coverColor, skin, hairColor, beard, hat, face, style, grown]),
       ];
       if (next[0] !== keys[0]) bodies = {};
@@ -16858,7 +16864,7 @@ const bentClimber = (look, { hips, lean, bend, head, legs, arms, reach = 1, side
         [loose(bone(knee, ankle, LIMB * (shorts ? 0.86 : 1.12), LIMB * (shorts ? 0.7 : 0.98)), !shorts), shorts ? skin : color],
       ],
     });
-    groups.push(...(bottom.shape?.({ hip, knee, ankle, s }) || []));
+    groups.push(...(bottom.shape?.({ hip, knee, ankle, s }) || []).filter((g) => !g.gown));
     // The foot's own frame has the sole at 0 and the ankle 0.15 above it.
     const up = sole.map((v) => -v);
     const foot = frameAt(goAlong(ankle, sole, 0.15), up, toes);
@@ -16889,7 +16895,7 @@ const bentClimber = (look, { hips, lean, bend, head, legs, arms, reach = 1, side
   groups.push(...inFrame(chest, onTop));
   // The same, for what's made to be worn by someone who stands at 0.
   const standing = { ...chest, o: outOf(chest, [0, -HIP - 0.11, 0]) };
-  groups.push(...inFrame(standing, [...(top.collar ? [collarGroup(top.collar)] : []), ...wearOnChest(look, top)]));
+  groups.push(...inFrame(standing, [...(top.collar ? [collarGroup(top.collar)] : []), ...wearOnChest(look, top).filter((g) => !g.gown)]));
 
   arms.forEach(({ hand: goal, elbow: toward, reach: own = reach }, i) => {
     const s = i ? 1 : -1;
@@ -17075,6 +17081,7 @@ const createStretcher = ({ w, h, feet, light, poses = STRETCH_POSES }) => {
                  paint(x, y, z, c)  on the skin, with null for where there's nothing
                  noEyes, noBrows    they're behind something. noEyes can be 1 or -1, for just the left or right eye
      hair, beard shape(kit)     groups, with kit.hair for the color. `size` is how wide the hair is (1 is flat), for hats
+                 rests(kit, c)  for a hat: what hangs down from it and lies on the body, around that instead of the head
      neck, back  shape(kit, c), marks(c), and straps(x, y, z, c): painted on what's under it
      top         cut            "tee", "tank" or "long", with `sleeves` for how far down a tee's go (0 to 1, 0.5 is normal)
                  paint(x, y, z, c), sleeve(t, out, front, s, c): colors, or null for the main one. `t` goes from 0 at the
@@ -17082,11 +17089,12 @@ const createStretcher = ({ w, h, feet, light, poses = STRETCH_POSES }) => {
                                 and `s` is -1 for the right arm
                  puff           how much thicker it is, in metres, or puff(y). sleevePuff is the same for the arms: (t)
                  hood, cords, collar: colors, or functions of `c` that give them. hem: how far it hangs below the hips
-                 shape, marks   more on top
+                 shape, marks   more on top. A group with `gown` hangs around both legs, and is only there standing up
      bottom      cut            "pants" or "shorts"
                  paint(t, out, front, s, c)  like `sleeve`, from 0 at the hip to 1 at the ankle
                  waist(x, y, z, c), wide: thicker legs, in metres, or wide(t)
                  shape(kit, c, { hip, knee, ankle, s })  for each leg, marks(c)
+                 high           how far it reaches above the head, in metres, for its picture
      hands       paint(x, y, z, c, s)  on the hand, and shape(kit, c, s). Both are around the wrist, with the elbow up (y)
                                 and the back of the hand toward z. `only` is -1 for just the right one, or 1 */
 const WEAR_SLOTS = { head: "Hat", hair: "Hair", beard: "Beard", face: "Face", neck: "Neck", top: "Top", bottom: "Legs", back: "Back", hands: "Hands" };
@@ -17266,6 +17274,7 @@ const upperWear = (look) => [wornCosmetic(look, "neck"), wornCosmetic(look, "bac
 const wearOnChest = (look, top) => [
   ...(top.shape?.() || []).map((g) => ({ ...g, tag: "top" })),
   ...upperWear(look).flatMap(({ def, c }) => (def.shape?.(WEAR_KIT, c) || []).map((g) => ({ ...g, tag: def.slot }))),
+  ...(wornCosmetic(look, "head")?.def.rests?.(WEAR_KIT, wornCosmetic(look, "head").c) || []).map((g) => ({ ...g, tag: "rest" })),
 ];
 const wearStraps = (look, gear) => {
   const ropes = strapsOf(gear);
@@ -17341,8 +17350,9 @@ const cosmeticFigure = (look, slot) => {
   const bare = { ...look, skin: null };
   if (slot === "hair" || slot === "beard" || def.paint && slot === "face") return { groups: climberHead(look), view: { turn: -0.35, nod: 0 }, face: climberMarks(look), marks: [] };
   const view = { turn: -0.42, nod: -0.16, ...def.view };
-  if (slot === "head" || slot === "face") return { groups: def.shape(WEAR_KIT, c), view, marks: (def.marks?.(c) || []).map(([p, ...rest]) => [p.map((v) => v * HEAD), ...rest]) };
-  if (slot === "neck" || slot === "back") return { groups: def.shape(WEAR_KIT, c), view: { ...view, ...(slot === "back" && { turn: 2.6, ...def.view }) }, marks: def.marks?.(c) || [] };
+  const moved = (groups, by) => inFrame({ o: by, x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }, groups);
+  if (slot === "head" || slot === "face") return { groups: [...def.shape(WEAR_KIT, c), ...moved(def.rests?.(WEAR_KIT, c) || [], CLIMBER_HEAD.map((v) => -v))], view, marks: (def.marks?.(c) || []).map(([p, ...rest]) => [p.map((v) => v * HEAD), ...rest]) };
+  if (slot === "neck" || slot === "back") return { groups: moved(def.shape(WEAR_KIT, c), [0, -(def.high || 0), 0]), view: { ...view, ...(slot === "back" && { turn: 2.6, ...def.view }) }, marks: def.marks?.(c) || [] };
   if (slot === "hands") {
     const s = def.only || 1;
     const color = def.paint && ((x, y, z) => def.paint(x, y, z, c, s) || DUMMY);
@@ -25980,7 +25990,1690 @@ const isTeamWear = (id) => id.startsWith("kit_");
 const teamKit = (code) => [kitId(code), `${kitId(code)}_shorts`];
 const teamJacket = (code) => KIT_JACKETS.find(({ id }) => id === `${kitId(code)}_jacket`)?.id;
 
-const COSMETICS = Object.fromEntries([...WARDROBE_BACK, ...WARDROBE_FACE, ...WARDROBE_HAIR, ...WARDROBE_HATS, ...WARDROBE_JACKETS, ...WARDROBE_LEGS, ...WARDROBE_SHIRTS, ...WARDROBE_SETS, ...WARDROBE_COMPS, ...WARDROBE_STORIES, ...WARDROBE_CLOSER, ...WARDROBE_KITS, ...KIT_JACKETS].map((def) => [def.id, def]));
+/* ---- clothes from the countries that comps are in ---- */
+/* Each id starts with its country's code. */
+/* ---- clothes from where you climb ---- */
+/* Each country's own, for a podium there (see LAND_WEAR). A group with `gown` hangs from the waist over both legs, which only
+   works standing up: in any other position it's left out, and what's under it has the same colors. */
+const LAND_WHITE = "#f6f2e8";
+/* A long hem, as such a group: `long` metres from the belt down. */
+const landGown = (kit, long, flare, color, folds = 9) => ({ gown: true, parts: [setSkirt(kit, long, flare, color, folds)] });
+/* The same, but open in front by `open` metres at the belt, and wider further down. */
+const landCoat = (kit, long, flare, color, edge, open = 0.05) => {
+  const [skirt] = setSkirt(kit, long, flare, color, 7);
+  const gap = (x, y, z) => (z > 0 ? open + (0.6 - y) * 0.16 - Math.abs(x) : -1);
+  const paint = (x, y, z) => (edge && (gap(x, y, z) > -0.018 || y < 0.622 - long) ? edge : typeof color === "function" ? color(x, y, z) : color);
+  return { gown: true, parts: [[kit.solid(skirt.c, skirt.r, (x, y, z) => Math.max(skirt.d(x, y, z), gap(x, y, z) * 0.85)), paint]] };
+};
+/* A cloth over the head that hangs down to `end` and leaves `wide` open for the face, in HEADs. */
+const landDrape = ({ cap, solid: shape }, paint, { r = 1.12, wide = 0.78, end = -0.94, flare = 0.02, top = 0.36 } = {}) => {
+  const [R, W, E] = [r, wide, end].map((v) => v * HEAD);
+  return {
+    blend: 0.02,
+    parts: [
+      [cap(r, top, 0.1), paint],
+      [
+        shape([0, -0.35 * HEAD, 0], 2.1 * HEAD, (x, y, z) => {
+          const b = z + 0.012;
+          const fold = 0.006 * Math.sin(Math.atan2(x, b) * 11) * clamp(-y * 6);
+          const far = R * 0.98 + Math.max(0, -0.025 - y) * flare + fold;
+          return Math.max(Math.abs(Math.sqrt(x * x + b * b) - far) - 0.014, y - 0.55 * HEAD, E - y - Math.max(0, z) * 0.35, Math.min(W - Math.abs(x), z + 0.05)) * 0.7;
+        }),
+        paint,
+      ],
+    ],
+  };
+};
+/* What's around the head, in HEADs, as something that `rests` on the body. */
+const landRest = (groups) => inFrame({ o: CLIMBER_HEAD, x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }, groups);
+/* Where such a cloth lies on the shoulders, down to these heights at the back, the sides and the front, which is open by
+   `open` metres. `paint` is that of the cloth. */
+const landMantle = ({ solid: shape }, paint, { back = 0.7, side = 0.9, front = 0.75, open = 0.085, wide = 0.285 } = {}) => {
+  const [, hy, hz] = CLIMBER_HEAD;
+  return {
+    parts: [
+      [
+        shape([0, 0.88, 0], 0.42, (x, y, z) => {
+          const high = smoothstep(0.93, 1.06, y);
+          const low = clamp((0.93 - y) / 0.25);
+          const rx = wide - 0.012 * high - 0.05 * low;
+          const rz = (z > 0 ? 0.192 + 0.02 * low : 0.178 + 0.022 * low) * (1 - high) + 0.268 * high;
+          const q = Math.sqrt((x * x) / (rx * rx) + (z * z) / (rz * rz));
+          const turn = Math.abs(z) / (Math.hypot(x, z) || 1);
+          const hem = side + ((z > 0 ? front : back) - side) * turn * turn;
+          const fold = 0.006 * Math.sin(x * 62 + 1) * low;
+          return Math.max((Math.abs(q - 1) * Math.min(rx, rz) - 0.013 - fold) * 0.8, hem - y, y - 1.1, z > 0 ? open - Math.abs(x) : -1) * 0.75;
+        }),
+        (x, y, z) => paint(x, y - hy, z - hz),
+      ],
+    ],
+  };
+};
+/* A cloth's two cords. */
+const landCords = ({ hoop }, color, y = 0.6, r = 1.06) => ({ parts: [0, 0.13].map((up) => [hoop([0, y + up, -0.05], r - up * 0.5, 0.065, 0, 0.1, HEAD), color]) });
+/* Around the head, for patterns on cloth and hats, in metres. */
+const landAround = (x, z) => Math.atan2(x, z + 0.01) * HEAD;
+/* The front of a shirt with buttons: a placket down to `low`. */
+const landPlacket = (x, y, z, c, low = 0.76) => {
+  if (z < 0 || Math.abs(x) > 0.017 || y < low) return null;
+  return Math.abs(x) < 0.007 && Math.abs(shirtRound(y - 0.8, 0.05)) < 0.008 ? c.button : c.trim;
+};
+/* A vest that's open in front over a shirt: what's on it at a place on the chest. */
+const landVest = (x, y, z, c, art) => {
+  const open = jacketOpen(x, y, z);
+  if (open < 0) return c.shirt;
+  return open < 0.014 && z > 0 ? c.trim : art?.(x, y, z, open) || null;
+};
+/* A friend on the left shoulder: where it sits, and a way to place things around that. */
+const LAND_PERCH = [0.31, 1.03, 0.0];
+const landAt = (x, y, z) => [LAND_PERCH[0] + x, LAND_PERCH[1] + y, LAND_PERCH[2] + z];
+/* One that's `k` times as big, from its feet up, and moved. */
+const landPal = ({ solid: shape }, groups, k, by = [0, 0, 0]) => {
+  const back = (x, y, z) => [x, y, z].map((v, i) => (v - LAND_PERCH[i] - by[i]) / k + LAND_PERCH[i]);
+  const there = (p) => p.map((v, i) => (v - LAND_PERCH[i]) * k + LAND_PERCH[i] + by[i]);
+  return groups.map((g) => ({ ...g, blend: g.blend && g.blend * k, parts: g.parts.map(([s, color]) => [shape(there(s.c), s.r * k, (x, y, z) => s.d(...back(x, y, z)) * k), typeof color === "function" ? (x, y, z) => color(...back(x, y, z)) : color]) }));
+};
+const landEyes = ({ egg }, x, y, z, apart = 0.034, r = 0.012) => ({ parts: [-1, 1].map((s) => [egg(landAt(x + s * apart, y, z), [r, r * 1.15, r]), "#2a1a30"]) });
+
+/* Its little checks. */
+const landShemagh = (c) => (x, y, z) => (kitTile(["##..", "##..", "..##", "..##"], 0.0135, landAround(x, z), y > 0.8 * HEAD ? Math.hypot(x, z) : y) === "#" ? c.main : c.light);
+/* The stripes of a pharaoh's headdress, pointing down in the middle. */
+const landNemes = (c) => (x, y) => (Math.sin((y - Math.abs(x) * 0.55) * 118) > 0 ? c.blue : c.main);
+
+const WARDROBE_LANDS_1 = [
+  /* Saudi Arabia */
+  {
+    ...{ id: "sau_thobe", slot: "top", name: "White Thobe", rarity: "epic", cut: "long", puff: 0.008, hem: 0.02 },
+    ways: [{ main: LAND_WHITE, trim: "#ddd6c6", button: "#b9ab90" }, { main: "#c9b590", trim: "#ab966e", button: "#f6f2e8" }],
+    sleevePuff: (t) => 0.008 + 0.01 * t,
+    paint: (x, y, z, c) => landPlacket(x, y, z, c) || (z > 0 && Math.abs(x - 0.085) < 0.032 && Math.abs(y - 0.855) < 0.005 ? c.trim : null),
+    sleeve: (t, out, front, s, c) => (t > 0.93 ? c.trim : null),
+    collar: (c) => c.main,
+    shape: (kit, c) => [landGown(kit, 0.42, 0.11, (x, y, z) => (y < 0.2 ? c.trim : c.main))],
+  },
+  {
+    ...{ id: "sau_shemagh", slot: "head", name: "Red Shemagh", rarity: "epic", hides: -3 },
+    ways: [{ main: "#d23a42", light: LAND_WHITE, cord: "#23202c" }],
+    shape: (kit, c) => [landDrape(kit, landShemagh(c)), landCords(kit, c.cord)],
+    rests: (kit, c) => [landMantle(kit, landShemagh(c))],
+  },
+  /* United Arab Emirates */
+  {
+    ...{ id: "are_kandura", slot: "top", name: "Kandura", rarity: "epic", cut: "long", puff: 0.008, hem: 0.02 },
+    ways: [{ main: "#efe3c8", trim: "#d3c19a", tassel: "#b98f4a" }, { main: "#8fa6b8", trim: "#73899c", tassel: "#f6f2e8" }],
+    sleevePuff: (t) => 0.006 + 0.022 * t,
+    paint: (x, y, z, c) => (z > 0 && Math.abs(x) < 0.006 && y > 0.78 ? c.trim : shirtNeck(x, y, z) ? c.trim : null),
+    sleeve: (t, out, front, s, c) => (t > 0.94 ? c.trim : null),
+    shape: (kit, c) => [
+      landGown(kit, 0.42, 0.11, (x, y, z) => (y < 0.195 ? c.trim : c.main)),
+      { blend: 0.008, parts: [[kit.bone([0.012, 0.93, 0.16], [0.014, 0.8, 0.196], 0.01), c.tassel], [kit.bone([0.014, 0.8, 0.198], [0.014, 0.72, 0.202], 0.016, 0.024), c.tassel]] },
+    ],
+  },
+  {
+    ...{ id: "are_ghutra", slot: "head", name: "White Ghutra", rarity: "rare", hides: -3 },
+    ways: [{ main: LAND_WHITE, shade: "#ddd8cc", cord: "#23202c" }],
+    shape: (kit, c) => [landDrape(kit, c.main), landCords(kit, c.cord)],
+    rests: (kit, c) => [landMantle(kit, () => c.main)],
+  },
+  {
+    ...{ id: "are_falcon", slot: "back", name: "Falcon", rarity: "legendary", view: { turn: -0.42 } },
+    ways: [{ main: "#6d5343", dark: "#45342f", light: "#f0e2c6", beak: "#ffc53d", grey: "#565266" }, { main: "#cfd3dc", dark: "#8d93a5", light: "#f7f5ee", beak: "#ffc53d", grey: "#6b6f82" }],
+    shape: (kit, c) => {
+      const chest = (x, y, z) => (z < LAND_PERCH[2] + 0.02 ? c.main : Math.sin(y * 190) > 0.45 && Math.sin(x * 150 + Math.floor(y * 30) * 2) > -0.2 && y < 1.15 ? c.dark : c.light);
+      const face = (x, y, z) => {
+        const [u, v] = [Math.abs(x - LAND_PERCH[0]), y - LAND_PERCH[1]];
+        if (z < LAND_PERCH[2] + 0.02 || v > 0.245) return c.dark;
+        return Math.abs(u - 0.036) < 0.011 && v < 0.21 ? c.dark : v < 0.222 ? c.light : c.dark;
+      };
+      const big = [
+        { blend: 0.03, parts: [[kit.egg(landAt(0, 0.085, 0), [0.07, 0.115, 0.07]), chest], [kit.egg(landAt(0, 0.222, 0.012), [0.062, 0.056, 0.06]), face]] },
+        { blend: 0.008, parts: [[kit.bone(landAt(0, 0.215, 0.07), landAt(0, 0.204, 0.088), 0.017, 0.012), c.beak], [kit.bone(landAt(0, 0.204, 0.088), landAt(0, 0.186, 0.086), 0.011, 0.004), c.grey]] },
+        landEyes(kit, 0, 0.23, 0.06, 0.034, 0.013),
+        ...[-1, 1].map((s) => ({ blend: 0.015, parts: [[kit.egg(landAt(s * 0.066, 0.09, -0.015), [0.024, 0.1, 0.052], s * 0.1), (x, y) => (Math.sin(y * 150) > 0.5 ? c.dark : c.main)], [kit.bone(landAt(s * 0.06, 0.03, -0.05), landAt(s * 0.02, -0.1, -0.085), 0.024, 0.01), c.dark]] })),
+        { parts: [[kit.slab(landAt(0, -0.1, -0.09), [0.034, 0.09, 0.012]), (x, y) => (Math.sin(y * 130) > 0.3 ? c.dark : c.main)]] },
+        { parts: [-1, 1].map((s) => [kit.bone(landAt(s * 0.026, -0.018, 0.04), landAt(s * 0.028, -0.03, 0.072), 0.015), c.beak]) },
+      ];
+      return landPal(kit, big, 1.3, [0.06, 0, 0.07]);
+    },
+  },
+  /* Jordan */
+  {
+    ...{ id: "jor_cloak", slot: "top", name: "Striped Desert Cloak", rarity: "epic", cut: "long", hem: 0.02 },
+    ways: [{ main: "#8a5638", light: "#ead9b6", edge: "#d9a441", shirt: "#f6f2e8", sash: "#c8403f" }, { main: "#3d3a4c", light: "#a59a8a", edge: "#d9a441", shirt: "#f6f2e8", sash: "#c8403f" }],
+    puff: 0.014,
+    sleevePuff: (t) => 0.012 + 0.03 * clamp(t * 1.5),
+    paint: (x, y, z, c) => {
+      const open = jacketOpen(x, y, z);
+      if (open < 0) return c.shirt;
+      return open < 0.016 ? c.edge : Math.abs(shirtRound(Math.atan2(x, Math.abs(z)) * 0.16, 0.062)) < 0.015 ? c.light : null;
+    },
+    sleeve: (t, out, front, s, c) => (t > 0.95 ? c.edge : Math.cos(Math.atan2(out, front) * 4) > 0.35 ? c.light : null),
+    shape: (kit, c) => [
+      landCoat(kit, 0.4, 0.14, (x, y, z) => (Math.abs(shirtRound(Math.atan2(x, z) * 0.2, 0.0628)) < 0.015 ? c.light : c.main), c.edge),
+      { parts: [[kit.hoop([0, 0.605, 0], [0.186, 0.184], 0.014, 0.026), (x, y, z) => (z > 0 && Math.abs(x) < 0.075 ? c.sash : c.main)]] },
+    ],
+  },
+  {
+    ...{ id: "jor_scarf", slot: "neck", name: "Desert Scarf", rarity: "rare" },
+    ways: [{ main: "#cf3b42", light: LAND_WHITE }, { main: "#b98a4e", light: LAND_WHITE }],
+    shape: (kit, c) => {
+      const weave = (x, y, z) => (kitTile(["##..", "##..", "..##", "..##"], 0.0135, z > 0.08 ? x : x + z, y) === "#" ? c.main : c.light);
+      return [
+        { parts: [[faceCloth(faceBandana, 0.014, 0.014, [0, 0.86, 0.17], 0.17), weave]] },
+        { blend: 0.02, parts: [[kit.hoop([0, 1.0, 0.0], [0.112, 0.108], 0.036, 0.012, -0.16), weave], [kit.hoop([0, 0.965, 0.008], [0.13, 0.125], 0.034, 0.008, -0.22), weave]] },
+        { parts: [-1, 1].map((s) => [kit.bone([0.1 + s * 0.02, 0.94, 0.12], [0.1 + s * 0.035, 0.82, 0.185], 0.018, 0.024), weave]) },
+      ];
+    },
+  },
+  /* Lebanon */
+  {
+    ...{ id: "lbn_vest", slot: "top", name: "Mountain Vest", rarity: "epic", cut: "long", puff: 0.008, hem: 0 },
+    ways: [{ main: "#8c2437", trim: "#e9b84c", shirt: LAND_WHITE, sash: "#2f8a55" }, { main: "#2b3d66", trim: "#e9b84c", shirt: LAND_WHITE, sash: "#b3303f" }],
+    sleevePuff: (t) => 0.01 + 0.018 * Math.sin(t * Math.PI),
+    paint: (x, y, z, c) => (y < 0.645 ? c.sash : landVest(x, y, z, c, (u, v, w, open) => {
+      if (w < 0) return Math.abs(Math.abs(u) + Math.abs(v - 0.8) - 0.08) < 0.009 || Math.abs(u) + Math.abs(v - 0.8) < 0.022 ? c.trim : null;
+      return Math.abs(open - 0.045 - 0.014 * Math.sin(v * 70)) < 0.0065 || Math.abs(v - 0.67) < 0.006 ? c.trim : null;
+    })),
+    sleeve: (t, out, front, s, c) => (t > 0.93 ? c.trim : c.shirt),
+    shape: (kit, c) => [storySash(kit, c.sash, 0.1)],
+  },
+  {
+    ...{ id: "lbn_cap", slot: "head", name: "Felt Labbade", rarity: "rare", hides: 0.4 },
+    ways: [{ main: "#c7a67c", dark: "#a5835a" }, { main: "#efe6d2", dark: "#cfc2a6" }],
+    shape: (kit, c) => [
+      { blend: 0.05, parts: [[hatTub(kit, [1.03, 0.38], [0.7, 1.42], 0.14, 0.26), (x, y, z) => (hash(Math.floor(x / 0.012), Math.floor(y / 0.012), Math.floor(z / 0.012)) > 0.9 ? c.dark : c.main)]] },
+      { parts: [[kit.hoop([0, 0.42, -0.05], 1.0, 0.05, 0.03, 0.14, HEAD), c.dark]] },
+    ],
+  },
+  {
+    ...{ id: "lbn_sherwal", slot: "bottom", name: "Sherwal", rarity: "rare", cut: "pants" },
+    ways: [{ main: "#3a3846", trim: "#e9b84c", sock: LAND_WHITE }, { main: "#6a4a3a", trim: "#e9b84c", sock: LAND_WHITE }],
+    wide: (t) => (t < 0.64 ? 0.03 + 0.018 * Math.sin((t / 0.64) * Math.PI) : 0.002),
+    paint: (t, out, front, s, c) => (t > 0.66 ? c.sock : t > 0.62 || (out > 0.97 && t > 0.03) ? c.trim : null),
+  },
+  /* Oman */
+  {
+    ...{ id: "oma_dishdasha", slot: "top", name: "Dishdasha", rarity: "epic", cut: "long", puff: 0.008, hem: 0.02 },
+    ways: [{ main: "#b9a7d6", trim: "#8a73b4", thread: LAND_WHITE }, { main: "#8fc4b4", trim: "#5c9a8a", thread: LAND_WHITE }, { main: LAND_WHITE, trim: "#c8a45a", thread: "#c8a45a" }],
+    sleevePuff: (t) => 0.006 + 0.016 * t,
+    paint: (x, y, z, c) => {
+      const far = Math.hypot(x, z * 0.9);
+      if (shirtNeck(x, y, z)) return c.trim;
+      if (y > 0.87 && far < 0.137) return Math.sin(Math.atan2(x, z) * 16) > 0 ? c.thread : c.trim;
+      return z > 0 && Math.abs(x) < 0.01 && y > 0.79 ? c.trim : null;
+    },
+    sleeve: (t, out, front, s, c) => (t > 0.93 ? c.trim : t > 0.89 && Math.sin(Math.atan2(out, front) * 7) > 0 ? c.thread : null),
+    shape: (kit, c) => [
+      landGown(kit, 0.42, 0.11, (x, y, z) => (y < 0.2 ? c.trim : y < 0.222 && Math.sin(Math.atan2(x, z) * 22) > 0 ? c.thread : c.main)),
+      { blend: 0.008, parts: [[kit.bone([0.06, 0.93, 0.15], [0.062, 0.85, 0.186], 0.009), c.trim], [kit.bone([0.062, 0.85, 0.19], [0.062, 0.79, 0.196], 0.013, 0.02), c.trim]] },
+    ],
+  },
+  {
+    ...{ id: "oma_kumma", slot: "head", name: "Kumma Cap", rarity: "epic", hides: 0.34 },
+    ways: [{ main: LAND_WHITE, a: "#7a58b0", b: "#e0a63c" }, { main: LAND_WHITE, a: "#c23b45", b: "#2f8a55" }, { main: LAND_WHITE, a: "#2c6fb0", b: "#e0a63c" }],
+    shape: (kit, c) => [
+      {
+        parts: [
+          [
+            hatTub(kit, [1.06, 0.3], [0.94, 1.14], 0.14, 0.3),
+            (x, y, z) => {
+              const v = y - z * 0.14;
+              if (v > 0.255 && Math.hypot(x, z) < 0.2) return Math.cos(Math.atan2(x, z) * 8) > 0.55 && Math.hypot(x, z) > 0.05 ? c.a : c.main;
+              if (v < 0.105 || v > 0.24) return Math.sin(Math.atan2(x, z) * 24) > 0 ? c.a : c.main;
+              return { "#": c.a, o: c.b }[kitTile(["#...o...", ".#.ooo.#", "..#.o.#.", "...#.#..", "...#.#..", "..#.o.#.", ".#.ooo.#", "#...o..."], 0.0132, landAround(x, z), v - 0.12)] || c.main;
+            },
+          ],
+        ],
+      },
+    ],
+  },
+  /* Egypt */
+  {
+    ...{ id: "egy_nemes", slot: "head", name: "Pharaoh's Headdress", rarity: "legendary", hides: -3 },
+    ways: [{ main: "#ffc53d", blue: "#2a4fa8", dark: "#d18f22", red: "#d8403f" }, { main: "#f2ead8", blue: "#1f8a86", dark: "#c8b894", red: "#d8403f" }],
+    shape: (kit, c) => {
+      const stripes = landNemes(c);
+      return [
+        landDrape(kit, (x, y, z) => (y > 0.3 * HEAD ? (Math.sin(Math.hypot(x, z) * 118 + y * 60) > 0 ? c.blue : c.main) : stripes(x, y, z)), { r: 1.13, wide: 0.86, end: -0.94, flare: 0.46, top: 0.3 }),
+        { parts: [[kit.hoop([0, 0.36, -0.05], 1.06, 0.06, 0.07, 0.1, HEAD), c.main]] },
+        // a cobra on the forehead
+        { blend: 0.02, parts: [[kit.stick([0, 0.46, 1.06], [0, 0.72, 1.22], 0.09), c.main], [kit.ball([0, 0.82, 1.24], [0.16, 0.2, 0.09]), (x, y, z) => (Math.abs(x) < 0.012 ? c.red : c.main)], [kit.stick([0, 0.98, 1.24], [0, 1.0, 1.4], 0.08, 0.05), c.dark]] },
+      ];
+    },
+    // two ends in front of the shoulders, and one down the back
+    rests: (kit, c) => {
+      const stripes = landNemes(c);
+      const end = (x, y) => (y < 0.775 ? c.main : stripes(0, y));
+      return [
+        landMantle(kit, stripes, { back: 0.86, side: 0.95, front: 0.95, open: 0.12, wide: 0.32 }),
+        ...[-1, 1].map((s) => ({ parts: [[kit.slab(kit.frameAt([s * 0.15, 0.865, 0.2], [s * 0.1, 1, -0.2], [0, 0, 1]), [0.046, 0.125, 0.016], 0.012), end]] })),
+        { blend: 0.01, parts: [[kit.bone([0, 0.9, -0.2], [0, 0.7, -0.225], 0.04, 0.022), (x, y) => (Math.sin(y * 150) > 0 ? c.blue : c.main)]] },
+      ];
+    },
+  },
+  {
+    ...{ id: "egy_beard", slot: "beard", name: "Pharaoh's Beard", rarity: "rare" },
+    shape: ({ stick }) => [{ parts: [[stick([0, -0.88, 0.72], [0, -1.5, 0.98], 0.13, 0.16), (x, y, z) => (Math.sin((y - z * 0.4) * 150) > 0 ? "#2a4fa8" : "#ffc53d")]] }, hairBody(-1.5, 1, 0.5)],
+  },
+  {
+    ...{ id: "egy_collar", slot: "neck", name: "Golden Collar", rarity: "epic" },
+    ways: [{ main: "#ffc53d", a: "#2a4fa8", b: "#2fb5a8", c: "#d8403f" }],
+    shape: (kit, c) => {
+      const ring = (n) => (x, y, z) => (n % 2 ? (Math.sin(Math.atan2(x, z) * (14 + n * 2)) > 0 ? (n > 2 ? c.a : c.b) : n > 2 ? c.c : c.main) : c.main);
+      return [
+        { blend: 0.004, parts: [0, 1, 2, 3, 4].map((n) => [kit.hoop([0, 0.992 - n * 0.02, 0.004 + n * 0.007], [0.094 + n * 0.027, 0.092 + n * 0.026], 0.0165, 0, -0.12 - n * 0.07), ring(n)]) },
+        { parts: [[kit.egg([0, 0.835, 0.214], [0.028, 0.032, 0.016]), c.b]] },
+      ];
+    },
+  },
+  {
+    ...{ id: "egy_tunic", slot: "top", name: "Linen Wrap", rarity: "rare", cut: "tank", hem: 0 },
+    ways: [{ main: LAND_WHITE, shade: "#d9cfb8", gold: "#ffc53d" }],
+    paint: (x, y, z, c) => {
+      const v = x * (z > 0 ? 0.6 : -0.6) + y * 0.8;
+      return Math.abs(v - 0.665) < 0.011 ? c.gold : Math.sin(v * 130) > 0.5 ? c.shade : null;
+    },
+  },
+  {
+    ...{ id: "egy_kilt", slot: "bottom", name: "Linen Kilt", rarity: "rare", cut: "shorts", wide: 0.006 },
+    ways: [{ main: LAND_WHITE, shade: "#d9cfb8", gold: "#ffc53d", a: "#2a4fa8", b: "#d8403f" }],
+    waist: (x, y, z, c) => (y > 0.6 ? c.gold : null),
+    paint: (t, out, front, s, c) => (Math.sin(legsAngle(out, front) * 16) > 0.5 ? c.shade : null),
+    shape: (kit, c, { s }) =>
+      s < 0
+        ? []
+        : [
+            landGown(kit, 0.26, 0.2, (x, y, z) => (y < 0.365 ? c.gold : Math.sin(Math.atan2(x, z) * 30) > 0.45 ? c.shade : c.main), 15),
+            { gown: true, parts: [[kit.hoop([0, 0.61, 0], [0.19, 0.187], 0.014, 0.024), (x, y, z) => (Math.sin(Math.atan2(x, z) * 14) > 0.3 ? c.a : c.gold)], [kit.slab([0, 0.48, 0.245], [0.045, 0.12, 0.012], 0.006), (x, y) => (Math.abs(x) > 0.034 || y < 0.375 ? c.gold : [c.a, c.b, c.gold][Math.floor((y + 1) / 0.03) % 3])]] },
+          ],
+  },
+  /* Kenya */
+  {
+    ...{ id: "ken_shuka", slot: "top", name: "Red Shuka", rarity: "epic", cut: "tank", hem: 0.03 },
+    ways: [{ main: "#d8303a", band: "#a31f36", dark: "#4a1830", line: "#3a58b8" }, { main: "#4d55c8", band: "#33398f", dark: "#1f2256", line: "#e5484d" }],
+    paint: (x, y, z, c) => legsPlaid(Math.atan2(x, Math.abs(z)) * 0.17, y, c),
+    shape: (kit, c) => {
+      const plaid = (x, y, z) => legsPlaid(x * 0.8 + y * 0.6, y * 0.8 - x * 0.6, c) || c.main;
+      return [
+        landGown(kit, 0.3, 0.16, (x, y, z) => legsPlaid(Math.atan2(x, z) * 0.22, y, c) || c.main, 9),
+        // over the left shoulder, and across the chest
+        { blend: 0.04, parts: [[kit.bone([0.09, 0.97, -0.02], [0.235, 0.9, 0.0], 0.082, 0.095), plaid], [kit.bone([0.19, 0.9, 0.06], [-0.13, 0.66, 0.14], 0.052, 0.045), plaid], [kit.bone([0.19, 0.9, -0.06], [-0.13, 0.66, -0.13], 0.052, 0.045), plaid], [kit.bone([0.235, 0.88, 0.02], [0.245, 0.68, 0.03], 0.085, 0.07), plaid]] },
+      ];
+    },
+  },
+  {
+    ...{ id: "ken_beads", slot: "neck", name: "Bead Collar", rarity: "rare" },
+    ways: [{ main: LAND_WHITE, a: "#d8303a", b: "#2c6fd0", c: "#ffc53d", d: "#2f9a55" }],
+    shape: (kit, c) => {
+      const colors = [c.a, c.main, c.b, c.c, c.d];
+      return [
+        { parts: [0, 1, 2, 3].map((n) => [kit.hoop([0, 0.995 - n * 0.016, 0.004 + n * 0.006], [0.092 + n * 0.03, 0.09 + n * 0.029], 0.0165, 0, -0.12 - n * 0.06), (x, y, z) => colors[(n + (Math.floor((Math.atan2(x, z) + 7) * (2 + n * 0.5)) % 2) * 2) % 5]]) },
+        { parts: [-1, 0, 1].map((n) => [kit.bone([n * 0.042, 0.9, 0.19], [n * 0.045, 0.83, 0.206], 0.009), (x, y) => colors[Math.floor((y + 1) / 0.02) % 5]]) },
+      ];
+    },
+  },
+  /* South Africa */
+  {
+    ...{ id: "rsa_shirt", slot: "top", name: "Loud Painted Shirt", rarity: "epic", hem: 0.045, sleeves: 0.7 },
+    ways: [{ main: LAND_WHITE, line: "#23202c", a: "#e5484d", b: "#2c6fd0", c: "#ffc53d", d: "#2f9a55", e: "#8a4fc0" }, { main: "#ffe0b0", line: "#3a2440", a: "#ff7a3c", b: "#2fb5a8", c: "#ff4d8d", d: "#ffc53d", e: "#5f55c8" }],
+    // the painted houses of the Ndebele: bold shapes with black around them
+    ...(() => {
+      const art = (u, v, c) => {
+        const [w, h] = [0.13, 0.15];
+        const [i, j] = [Math.floor(u / w + 20), Math.floor(v / h + 20)];
+        const a = Math.abs(u / w + 20 - i - 0.5) * w;
+        const b = (v / h + 20 - j) * h;
+        if (b < 0.011 || a > w / 2 - 0.0055) return c.line;
+        // steps up to a point, in three colors
+        const step = Math.floor((b - 0.011) / 0.023) * 0.0125;
+        const k = 0.058 - step - a;
+        const set = (i * 2 + j * 3) % 5;
+        const tone = (n) => [c.a, c.b, c.c, c.d, c.e][(set + n) % 5];
+        return k < -0.011 ? null : k < 0 ? c.line : k < 0.018 ? tone(0) : k < 0.027 ? c.line : k < 0.043 ? tone(2) : tone(4);
+      };
+      return shirtAround(art);
+    })(),
+    collar: (c) => c.line,
+    marks: () => [0.84, 0.77, 0.7].map((y) => [[0, y, 0.17], ["##", "##"], { "#": "#f2efe6" }]),
+  },
+  {
+    ...{ id: "rsa_vuvuzela", slot: "back", name: "Vuvuzela", rarity: "epic" },
+    ways: [{ main: "#ffd02e", dark: "#e0a012", strap: "#2f9a55" }, { main: "#e5484d", dark: "#b02f40", strap: "#23202c" }, { main: "#2fa85c", dark: "#1f7a44", strap: "#ffd02e" }],
+    shape: (kit, c) => [
+      {
+        blend: 0.012,
+        parts: [
+          [kit.bone([-0.26, 0.5, -0.24], [0.16, 1.1, -0.24], 0.024, 0.044), (x, y) => (Math.abs(shirtRound(x * 0.57 + y * 0.82, 0.2)) < 0.012 ? c.dark : c.main)],
+          [kit.bone([0.16, 1.1, -0.24], [0.27, 1.255, -0.24], 0.044, 0.098), (x, y) => (x * 0.57 + y * 0.82 > 1.2 ? c.dark : c.main)],
+          [kit.bone([-0.26, 0.5, -0.24], [-0.285, 0.465, -0.24], 0.034), c.dark],
+        ],
+      },
+    ],
+    straps: (x, y, z, c) => (y > 0.6 && backSling(x, y) < 0.017 ? c.strap : null),
+  },
+  /* Morocco */
+  {
+    ...{ id: "mar_djellaba", slot: "top", name: "Djellaba", rarity: "epic", cut: "long", puff: 0.012, hem: 0.02 },
+    ways: [{ main: "#e8d8b4", line: "#a8713f", trim: "#7a4a2c" }, { main: "#2f6f8a", line: "#e8d8b4", trim: "#e9b84c" }, { main: "#7a2f3f", line: "#d9a878", trim: "#e9b84c" }],
+    sleevePuff: (t) => 0.012 + 0.03 * t * t,
+    paint: (x, y, z, c) => {
+      if (z > 0 && Math.abs(x) < 0.012 && y > 0.7) return Math.abs(shirtRound(y, 0.03)) < 0.009 ? c.line : c.trim;
+      return Math.abs(shirtRound(Math.atan2(x, Math.abs(z)) * 0.16 + 0.016, 0.032)) < 0.0055 ? c.line : null;
+    },
+    sleeve: (t, out, front, s, c) => (t > 0.95 ? c.trim : Math.cos(Math.atan2(out, front) * 9) > 0.72 ? c.line : null),
+    shape: (kit, c) => {
+      const cloth = (x, y, z) => (Math.sin(x * 190) > 0.72 ? c.line : c.main);
+      return [
+        landGown(kit, 0.42, 0.12, (x, y, z) => (y < 0.197 ? c.trim : Math.abs(shirtRound(Math.atan2(x, z) * 0.2 + 0.0157, 0.0314)) < 0.0055 ? c.line : c.main), 7),
+        // the hood lies on the back, down to its point
+        { blend: 0.05, parts: [[kit.bone([-0.1, 0.99, -0.05], [0.1, 0.99, -0.05], 0.066), cloth], [kit.bone([0, 0.96, -0.13], [0, 0.7, -0.225], 0.095, 0.022), cloth], [kit.bone([-0.11, 0.985, 0], [-0.03, 0.95, 0.11], 0.034), cloth], [kit.bone([0.11, 0.985, 0], [0.03, 0.95, 0.11], 0.034), cloth]] },
+        { parts: [[kit.egg([0, 0.66, -0.235], [0.018, 0.045, 0.018]), c.trim]] },
+      ];
+    },
+  },
+  {
+    ...{ id: "mar_fez", slot: "head", name: "Red Fez", rarity: "rare", hides: 0.42 },
+    ways: [{ main: "#b8202f", dark: "#8a1628", tassel: "#23202c" }],
+    shape: (kit, c) => [
+      { parts: [[hatTub(kit, [0.98, 0.36], [0.76, 1.38], 0.12, 0.08), (x, y, z) => (y - z * 0.12 < 0.43 * HEAD ? c.dark : c.main)]] },
+      { blend: 0.01, parts: [[kit.stick([0, 1.38, 0], [0.5, 1.42, 0.3], 0.035), c.tassel], [kit.stick([0.5, 1.42, 0.3], [0.84, 1.26, 0.48], 0.035), c.tassel], [kit.stick([0.84, 1.26, 0.48], [0.92, 0.72, 0.52], 0.055, 0.1), c.tassel]] },
+    ],
+  },
+];
+
+/* A flat cap of cloth: a wide, soft disc over a band. `side` is how far it hangs over to the left. */
+const landBeret = ({ ball, hoop }, color, band, { side = 0.2, wide = 1.24, tall = 0.36, y = 0.72 } = {}) => [
+  { blend: 0.05, parts: [[ball([side, y, -0.1], [wide, tall, wide], -side * 0.7), color], [ball([0, 0.6, -0.06], [0.98, 0.42, 0.98]), color]] },
+  { parts: [[hoop([0, 0.42, -0.05], 1.0, 0.05, 0.05, 0.16, HEAD), band]] },
+];
+/* A hat with a straight crown and a stiff brim. */
+const landHat = (kit, color, band, { crown = 1.16, top = 0.84, brim = 1.5, drop = 0.36, thick = 0.05, round = 0.1, wave = 0, slant = 0.12 } = {}) => [
+  { parts: [[hatFlare(kit, [0.94, 0.42], [brim, drop], thick, slant, wave), color]] },
+  { parts: [[hatTub(kit, [0.98, 0.4], [top, crown], slant, round), (x, y, z) => (y - z * slant < 0.64 * HEAD ? band : typeof color === "function" ? color(x, y, z) : color)]] },
+];
+/* Small checks, like those of a picnic cloth. */
+const landCheck = (u, v, c) => {
+  const [a, b] = [Math.floor(u / 0.0155 + 99) % 2, Math.floor(v / 0.0155 + 99) % 2];
+  return a && b ? c.dark : a || b ? c.band : null;
+};
+/* Pleats around a gown, as how dark they are from 0 to 1. */
+const landPleat = (x, z, n) => Math.sin(Math.atan2(x, z) * n) > 0.35;
+
+/* The star on a mitten. */
+const landSelbu = (x, y, z, c) => (y < -0.11 || kitStamp(["#..#..#", ".##.##.", ".##.##.", "#..#..#", ".##.##.", ".##.##.", "#..#..#"], 0.0125, x, y + 0.055) === "#" ? c.dark : c.main);
+
+const WARDROBE_LANDS_2 = [
+  /* Turkey */
+  {
+    ...{ id: "tur_vest", slot: "top", name: "Kilim Vest", rarity: "epic", cut: "long", puff: 0.01, hem: 0.03 },
+    ways: [{ main: "#b3303a", trim: "#f0e2c6", shirt: LAND_WHITE, a: "#1f4f74", b: "#e0a63c", c: "#23202c" }, { main: "#1f5f6a", trim: "#f0e2c6", shirt: LAND_WHITE, a: "#b3303a", b: "#e0a63c", c: "#23202c" }],
+    sleevePuff: (t) => 0.008 + 0.016 * Math.sin(t * Math.PI),
+    paint: (x, y, z, c) => landVest(x, y, z, c, (u, v) => {
+      const t = kitTile(["cc..aa..cc", "c..aaaa..c", "..aabbaa..", ".aabccbaa.", "aabc..cbaa", ".aabccbaa.", "..aabbaa..", "c..aaaa..c", "cc..aa..cc", "bbbbbbbbbb", "cccccccccc", "bbbbbbbbbb"], 0.0115, u + 0.0575, v);
+      return c[t] || null;
+    }),
+    sleeve: (t, out, front, s, c) => (t > 0.94 ? c.trim : c.shirt),
+  },
+  {
+    ...{ id: "tur_bead", slot: "neck", name: "Blue Glass Bead", rarity: "rare" },
+    ways: [{ main: "#1f4fb8", light: LAND_WHITE, pale: "#6fc3ee", ink: "#1a1730", cord: "#e0a63c" }],
+    shape: (kit, c) => {
+      const at = [0, 0.79, 0.212];
+      return [
+        { parts: [[faceCord(faceLoop(0.84, 0.008), 0.0085), c.cord]] },
+        { parts: [[kit.egg(at, [0.062, 0.062, 0.02]), (x, y) => {
+          const far = Math.hypot(x, y - at[1]);
+          return far < 0.013 ? c.ink : far < 0.026 ? c.pale : far < 0.04 ? c.light : c.main;
+        }]] },
+      ];
+    },
+  },
+  {
+    ...{ id: "tur_trousers", slot: "bottom", name: "Shalvar", rarity: "rare", cut: "pants" },
+    ways: [{ main: "#1f4f74", trim: "#e0a63c" }, { main: "#3a3846", trim: "#b3303a" }],
+    wide: (t) => 0.014 + 0.036 * Math.sin(clamp(t / 0.9) * Math.PI) ** 0.8 * (t < 0.9 ? 1 : 0),
+    waist: (x, y, z, c) => (y > 0.625 ? c.trim : null),
+    paint: (t, out, front, s, c) => (t > 0.91 || Math.abs(out - 0.95) < 0.04 ? c.trim : null),
+  },
+  /* Greece */
+  {
+    ...{ id: "gre_vest", slot: "top", name: "Embroidered Vest", rarity: "epic", cut: "long", puff: 0.008, hem: 0 },
+    ways: [{ main: "#1f2f5c", trim: "#ffc53d", shirt: LAND_WHITE, sash: "#c8303c" }, { main: "#8c2437", trim: "#ffc53d", shirt: LAND_WHITE, sash: "#1f4fa8" }],
+    sleevePuff: (t) => 0.006 + 0.036 * t,
+    paint: (x, y, z, c) => (y < 0.65 ? c.sash : landVest(x, y, z, c, (u, v) => {
+      const k = Math.hypot(Math.abs(shirtRound(u, 0.1)) - 0.02, shirtRound(v, 0.075));
+      return Math.abs(k - 0.022) < 0.006 ? c.trim : null;
+    })),
+    sleeve: (t, out, front, s, c) => c.shirt,
+  },
+  {
+    ...{ id: "gre_skirt", slot: "bottom", name: "Fustanella", rarity: "epic", cut: "pants", wide: 0.002 },
+    ways: [{ main: LAND_WHITE, shade: "#d3d0d8", trim: "#1f2f5c", pom: "#23202c" }],
+    paint: (t, out, front, s, c) => (Math.abs(t - 0.6) < 0.022 ? c.pom : null),
+    shape: (kit, c, leg) => {
+      const at = legsPoint(leg, 0.66, 1.2, 0.012);
+      const tassel = { blend: 0.01, parts: [[kit.egg(at, [0.022, 0.05, 0.022]), c.pom]] };
+      return leg.s < 0 ? [tassel] : [tassel, landGown(kit, 0.24, 0.5, (x, y, z) => (landPleat(x, z, 22) ? c.shade : c.main), 22)];
+    },
+  },
+  {
+    ...{ id: "gre_cap", slot: "head", name: "Tasseled Cap", rarity: "rare", hides: 0.42 },
+    ways: [{ main: "#c8303c", dark: "#98243a", tassel: "#23202c" }],
+    shape: (kit, c) => [
+      { blend: 0.04, parts: [[kit.cap(1.03, 0.42, 0.14), c.main], [kit.ball([0, 0.86, -0.08], [0.72, 0.42, 0.72]), c.main]] },
+      { parts: [[kit.hoop([0, 0.46, -0.05], 0.98, 0.05, 0.03, 0.14, HEAD), c.dark]] },
+      // long and black, down to the shoulder
+      { blend: 0.02, parts: [[kit.stick([0.1, 1.26, -0.06], [0.8, 1.02, -0.02], 0.06), c.tassel], [kit.stick([0.8, 1.02, -0.02], [1.14, 0.3, 0.06], 0.07, 0.09), c.tassel], [kit.stick([1.14, 0.3, 0.06], [1.16, -0.62, 0.1], 0.09, 0.14), (x, y) => (Math.sin(x * 260) > 0.4 && y < 0.05 ? "#3a3650" : c.tassel)]] },
+    ],
+  },
+  /* Italy */
+  {
+    ...{ id: "ita_shirt", slot: "top", name: "Gondolier's Shirt", rarity: "rare", cut: "long", hem: 0.04 },
+    ways: [{ main: LAND_WHITE, stripe: "#d8303a", scarf: "#d8303a" }, { main: LAND_WHITE, stripe: "#22305e", scarf: "#d8303a" }],
+    paint: (x, y, z, c) => (Math.abs(shirtRound(y, 0.062)) < 0.0165 ? c.stripe : null),
+    sleeve: (t, out, front, s, c) => (Math.abs(shirtRound(t * 0.43, 0.062)) < 0.0165 ? c.stripe : null),
+    shape: (kit, c) => [
+      { blend: 0.015, parts: [[kit.hoop([0, 0.985, 0.004], [0.102, 0.1], 0.02, 0.014, -0.2), c.scarf], [kit.bone([0, 0.945, 0.135], [-0.045, 0.85, 0.172], 0.02, 0.028), c.scarf], [kit.bone([0, 0.945, 0.135], [0.05, 0.86, 0.17], 0.02, 0.028), c.scarf]] },
+    ],
+  },
+  {
+    ...{ id: "ita_boater", slot: "head", name: "Gondolier's Boater", rarity: "rare", hides: 0.42 },
+    ways: [{ main: "#ecd08c", dark: "#cfa75f", band: "#d8303a" }, { main: "#ecd08c", dark: "#cfa75f", band: "#22305e" }],
+    shape: (kit, c) => [
+      ...landHat(kit, (x, y, z) => (Math.sin(Math.hypot(x, z) * 150) > 0.5 ? c.dark : c.main), c.band, { crown: 0.98, top: 0.94, brim: 1.52, drop: 0.42, thick: 0.045, round: 0.05, slant: 0.1 }),
+      { blend: 0.01, parts: [[kit.stick([0.9, 0.5, -0.4], [1.3, 0.1, -0.75], 0.06, 0.09), c.band], [kit.stick([0.9, 0.5, -0.4], [1.12, 0.0, -0.9], 0.06, 0.09), c.band]] },
+    ],
+  },
+  {
+    ...{ id: "ita_gelato", slot: "hands", name: "Two Scoops", rarity: "epic", only: -1, view: { turn: -0.9 } },
+    ways: [{ main: "#f7a8c0", b: "#a8dcb4", cone: "#dca25c", dark: "#b87c3c" }, { main: "#6b4030", b: "#f6ead0", cone: "#dca25c", dark: "#b87c3c" }],
+    shape: ({ bone, egg }, c) => [
+      { parts: [[bone([0.055, -0.1, 0.02], [0.078, 0.035, 0.02], 0.014, 0.05), (x, y, z) => (Math.sin((y + z) * 190) > 0.7 || Math.sin((y - z) * 190) > 0.7 ? c.dark : c.cone)]] },
+      { blend: 0.01, parts: [[egg([0.082, 0.075, 0.02], [0.056, 0.05, 0.056]), c.b], [egg([0.09, 0.145, 0.02], [0.05, 0.048, 0.05]), c.main]] },
+      { parts: [[bone([0.1, 0.16, 0.05], [0.112, 0.225, 0.075], 0.009), c.cone]] },
+    ],
+  },
+  /* Spain */
+  {
+    ...{ id: "esp_shirt", slot: "top", name: "Human Tower Shirt", rarity: "epic", cut: "long", puff: 0.004, hem: 0 },
+    ways: [{ main: "#c8323c", dark: "#98243a", sash: "#23202c", button: LAND_WHITE }, { main: "#2f8a55", dark: "#226a44", sash: "#23202c", button: LAND_WHITE }, { main: "#3d6fc0", dark: "#2c5294", sash: "#23202c", button: LAND_WHITE }],
+    paint: (x, y, z, c) => (landPlacket(x, y, z, { trim: c.dark, button: c.button }, 0.72) || (z > 0 && Math.abs(Math.hypot(x - 0.08, y - 0.84) - 0.024) < 0.006 ? c.button : null)),
+    sleeve: (t, out, front, s, c) => (t > 0.62 && t < 0.68 ? c.dark : null),
+    shape: (kit, c) => [
+      { blend: 0.02, parts: jacketLapels(kit, c.main, 0.02).parts },
+      // the sash that they climb on
+      { parts: [[kit.hoop([0, 0.635, 0], [0.188, 0.184], 0.018, 0.058), (x, y) => (Math.sin(y * 210 + x * 12) > 0.75 ? "#3d394c" : c.sash)]] },
+      { blend: 0.01, parts: [[kit.bone([0.15, 0.6, 0.15], [0.165, 0.43, 0.185], 0.02, 0.028), c.sash]] },
+    ],
+  },
+  {
+    ...{ id: "esp_trousers", slot: "bottom", name: "White Trousers", rarity: "common", cut: "pants", wide: 0.006 },
+    ways: [{ main: LAND_WHITE, dark: "#cfc9bd", stitch: "#cfc9bd" }],
+    waist: legsDenim,
+    paint: (t, out, front, s, c) => (t > 0.93 || legsPocket(t, out, front) ? c.dark : null),
+  },
+  {
+    ...{ id: "esp_bandana", slot: "head", name: "Dotted Headscarf", rarity: "rare", hides: 0.3 },
+    ways: [{ main: "#c8323c", dot: LAND_WHITE }, { main: "#3d6fc0", dot: LAND_WHITE }],
+    shape: (kit, c) => {
+      const dots = (x, y, z) => (y - z * 0.16 < 0.4 * HEAD ? c.main : kitTile([".....", ".##..", ".##..", ".....", "....."], 0.0125, landAround(x, z) + Math.floor(y / 0.0625) * 0.03, y) === "#" ? c.dot : c.main);
+      return [
+        { parts: [[kit.cap(1.06, 0.28, 0.16), dots]] },
+        { blend: 0.02, parts: [[kit.ball([0, 0.16, -1.12], [0.16, 0.14, 0.12]), c.main], [kit.stick([0, 0.14, -1.12], [-0.34, -0.3, -1.22], 0.09, 0.16), dots], [kit.stick([0, 0.14, -1.12], [0.26, -0.4, -1.2], 0.09, 0.16), dots]] },
+      ];
+    },
+  },
+  /* France */
+  {
+    ...{ id: "fra_shirt", slot: "top", name: "Breton Shirt", rarity: "rare", cut: "long", hem: 0.04 },
+    ways: [{ main: LAND_WHITE, stripe: "#22305e" }, { main: "#22305e", stripe: LAND_WHITE }, { main: LAND_WHITE, stripe: "#c8323c" }],
+    paint: (x, y, z, c) => (y > 0.9 ? null : Math.abs(shirtRound(y, 0.036)) < 0.0085 ? c.stripe : null),
+    sleeve: (t, out, front, s, c) => (t > 0.08 && t < 0.94 && Math.abs(shirtRound(t * 0.43, 0.036)) < 0.0085 ? c.stripe : null),
+  },
+  {
+    ...{ id: "fra_beret", slot: "head", name: "Beret", rarity: "rare", hides: 0.42 },
+    ways: [{ main: "#23202c", band: "#3d394c" }, { main: "#c8323c", band: "#98243a" }, { main: "#2c3f6e", band: "#1f2c50" }],
+    shape: (kit, c) => [...landBeret(kit, c.main, c.band, { side: 0.24 }), { parts: [[kit.stick([0.26, 1.02, -0.1], [0.3, 1.2, -0.1], 0.05), c.main]] }],
+  },
+  {
+    ...{ id: "fra_baguette", slot: "back", name: "Two Baguettes", rarity: "epic" },
+    ways: [{ main: "#dc9a48", light: "#f4cf8a", dark: "#b06f2c", paper: LAND_WHITE, print: "#c9c2b4", strap: "#7c4a34" }],
+    shape: (kit, c) => {
+      const loaf = (x0, x1, top) => {
+        const long = (x, y) => (x - x0) * 0.24 + y;
+        return [kit.bone([x0, 0.58, -0.25], [x1, top, -0.25], 0.05, 0.043), (x, y, z) => (z < -0.3 || z > -0.24 || Math.abs(shirtRound(long(x, y) + (x - x0) * 0.9, 0.095)) > 0.014 ? (z < -0.27 && Math.abs(shirtRound(long(x, y) + x * 1.2, 0.095)) < 0.013 ? c.light : c.main) : c.light)];
+      };
+      return [
+        { parts: [loaf(0.02, 0.235, 1.27)] },
+        { parts: [loaf(-0.05, 0.1, 1.33)] },
+        { blend: 0.01, parts: [[kit.slab([0.02, 0.69, -0.25], [0.135, 0.17, 0.07], 0.04), (x, y) => (Math.abs(x + y * 0.35 - 0.27) < 0.02 || Math.abs(x + y * 0.35 - 0.19) < 0.01 ? c.print : c.paper)]] },
+      ];
+    },
+    straps: (x, y, z, c) => (y > 0.6 && backSling(x, y) < 0.017 ? c.strap : null),
+  },
+  /* Great Britain */
+  {
+    ...{ id: "gbr_cap", slot: "head", name: "Flat Cap", rarity: "rare", hides: 0.4 },
+    ways: [{ main: "#8a7a5c", band: "#6a5c46", line: "#b8a47c" }, { main: "#5f6672", band: "#474d5a", line: "#8d95a5" }, { main: "#7a4f3c", band: "#5a382c", line: "#a87a5c" }],
+    shape: (kit, c) => {
+      const tweed = (x, y, z) => ((Math.abs(shirtRound(x, 0.07)) < 0.006 || Math.abs(shirtRound(z, 0.07)) < 0.006) ? c.line : c.main);
+      return [
+        { blend: 0.04, parts: [[kit.cap(1.05, 0.4, 0.18), tweed], [kit.ball([0, 0.74, 0.2], [1.02, 0.26, 1.02], 0), tweed]] },
+        { parts: [[hatBrim(kit, { y: 0.145, wide: 0.72, long: 0.5, bend: 0.9 }), c.band]] },
+      ];
+    },
+  },
+  {
+    ...{ id: "gbr_jacket", slot: "top", name: "Waxed Jacket", rarity: "epic", cut: "long", hem: 0.06 },
+    ways: [{ main: "#5a6247", dark: "#454b38", cord: "#7c5238", lining: "#b04a3c", brass: "#e0b04a", shirt: "#e8dcc0" }, { main: "#3a4460", dark: "#2c3448", cord: "#7c5238", lining: "#b04a3c", brass: "#e0b04a", shirt: "#e8dcc0" }],
+    puff: 0.016,
+    sleevePuff: 0.012,
+    paint: (x, y, z, c) => {
+      if (z > 0 && y > 0.84 && Math.abs(x) < (y - 0.84) * 0.55) return c.shirt;
+      if (z > 0 && Math.abs(x) < 0.02) return Math.hypot(x, shirtRound(y - 0.03, 0.085)) < 0.0095 ? c.brass : c.dark;
+      const u = Math.abs(Math.abs(x) - 0.105);
+      if (z > 0 && y > 0.52 && y < 0.655 && u < 0.052) return u > 0.043 || y > 0.625 || y < 0.53 ? c.dark : null;
+      return z > 0 && u < 0.03 && Math.abs(y - 0.79) < 0.007 ? c.dark : null;
+    },
+    sleeve: (t, out, front, s, c) => (t > 0.94 ? c.dark : null),
+    shape: (kit, c) => [jacketLapels(kit, c.cord, 0.03)],
+  },
+  {
+    ...{ id: "gbr_mug", slot: "hands", name: "Mug of Tea", rarity: "epic", only: -1, view: { turn: -0.9, nod: -0.35 } },
+    ways: [{ main: LAND_WHITE, band: "#3d6fc0", tea: "#a8622c" }, { main: "#3d5f4a", band: "#e0b04a", tea: "#a8622c" }, { main: "#c8323c", band: LAND_WHITE, tea: "#a8622c" }],
+    shape: ({ solid: shape, egg }, c) => {
+      const o = [0.115, -0.03, 0.03];
+      return [
+        { parts: [[shape(o, 0.1, (x, y, z) => Math.max(Math.hypot(x - o[0], z - o[2]) - 0.056, Math.abs(y - o[1]) - 0.06) * 0.9), (x, y, z) => (y > o[1] + 0.05 && Math.hypot(x - o[0], z - o[2]) < 0.045 ? c.tea : Math.abs(y - o[1]) < 0.016 ? c.band : c.main)]] },
+        { parts: [[shape([o[0] - 0.056, o[1], o[2]], 0.06, (x, y, z) => Math.hypot(Math.hypot(x - o[0] + 0.056, y - o[1]) - 0.034, z - o[2]) - 0.011), c.main]] },
+        { blend: 0.02, parts: [[egg([o[0] + 0.012, o[1] + 0.1, o[2]], [0.012, 0.03, 0.012]), "#e6e4ee"], [egg([o[0] - 0.01, o[1] + 0.155, o[2]], [0.011, 0.026, 0.011]), "#e6e4ee"]] },
+      ];
+    },
+  },
+  /* Norway */
+  {
+    ...{ id: "nor_sweater", slot: "top", name: "Setesdal Sweater", rarity: "epic", cut: "long", puff: 0.01, hem: 0.03 },
+    ways: [{ main: "#23202c", dot: LAND_WHITE, red: "#c8323c", green: "#2f8a55", clasp: "#dfe3ee" }, { main: "#2c3f6e", dot: LAND_WHITE, red: "#c8323c", green: "#e0a63c", clasp: "#dfe3ee" }],
+    paint: (x, y, z, c) => {
+      const u = Math.atan2(x, Math.abs(z)) * 0.17;
+      if (y < 0.62) return LAND_WHITE;
+      if (z > 0 && Math.abs(x) < 0.04 && y > 0.8) return Math.abs(x) < 0.007 ? c.main : Math.abs(x) > 0.032 ? c.green : Math.sin(y * 200 + Math.abs(x) * 130) > 0 ? c.red : c.dot;
+      if (y > 0.87) return kitTile(["..#..#", ".#.##.", "#...#.", ".#.##.", "..#..#"], 0.0115, u, y) === "#" ? c.dot : null;
+      return kitTile(["....", ".#..", "....", "...#"], 0.0125, u, y) === "#" ? c.dot : null;
+    },
+    sleeve: (t, out, front, s, c) => (t > 0.9 ? (t > 0.95 ? c.red : c.green) : kitTile(t < 0.2 ? ["..#..#", ".#.##.", "#...#.", ".#.##."] : ["....", ".#..", "....", "...#"], 0.0125, Math.atan2(out, front) * 0.08, t * 0.43) === "#" ? c.dot : null),
+    shape: (kit, c) => [{ parts: [0.92, 0.86].map((y) => [kit.slab([0, y, 0.178 - (y - 0.86) * 0.45], [0.03, 0.012, 0.01], 0.006), c.clasp]) }, { parts: [[kit.hoop([0, 0.985, 0], [0.096, 0.094], 0.02, 0.018, -0.1), (x, y, z) => (Math.sin(Math.atan2(x, z) * 18) > 0 ? c.red : c.green)]] }],
+  },
+  {
+    ...{ id: "nor_hat", slot: "head", name: "Fjord Hat", rarity: "rare", hides: 0.3 },
+    ways: [{ main: LAND_WHITE, dark: "#2c3f6e", red: "#c8323c" }, { main: "#c8323c", dark: LAND_WHITE, red: "#2c3f6e" }],
+    shape: (kit, c) => {
+      const knit = (x, y, z) => {
+        const v = y - z * 0.1;
+        if (v < 0.1) return c.dark;
+        if (v > 0.24) return Math.cos(Math.atan2(x, z) * 8) > 0.5 ? c.dark : c.main;
+        return kitTile([".....#.....", "#...###...#", ".#.#.#.#.#.", "..##.#.##..", ".#########.", "..##.#.##..", ".#.#.#.#.#.", "#...###...#", ".....#....."], 0.0135, landAround(x, z), v - 0.17) === "#" ? c.dark : c.main;
+      };
+      return [
+        { parts: [[kit.cap(1.07, 0.3, 0.1), knit]] },
+        { blend: 0.03, parts: [-1, 1].map((s) => [kit.ball([s * 0.98, 0.02, -0.02], [0.14, 0.42, 0.36]), c.main]) },
+        { parts: [-1, 1].flatMap((s) => kit.cord([[s * 0.98, -0.3, 0], [s * 0.96, -0.85, 0.15]].map((p) => p.map((v) => v * HEAD)), 0.011, c.red)) },
+        { parts: [[hatFluff(kit, [0, 1.3, -0.04], [0.27, 0.25, 0.27]), c.red]] },
+      ];
+    },
+    rests: (kit, c) => landRest([-1, 1].map((s) => ({ parts: [[kit.stick([s * 0.96, -0.8, 0.14], [s * 0.62, -1.5, 0.66], 0.044), c.dark], [kit.ball([s * 0.6, -1.58, 0.7], 0.13), c.red]] }))),
+  },
+  {
+    ...{ id: "nor_mittens", slot: "hands", name: "Selbu Mittens", rarity: "rare" },
+    ways: [{ main: LAND_WHITE, dark: "#23202c" }, { main: "#c8323c", dark: LAND_WHITE }],
+    paint: (x, y, z, c) => c.main,
+    shape: ({ bone, hoop }, c) => [{ parts: [[hoop([0, 0.01, 0], 0.058, 0.016, 0.03), (x, y) => (Math.sin(y * 260) > 0 ? c.dark : c.main)]] }, { blend: 0.01, parts: [[bone([0, -0.04, 0], [0, -0.085, 0], 0.068, 0.054), (x, y, z) => landSelbu(x, y, z, c)], [bone([0, -0.045, 0.02], [0.062, -0.065, 0.036], 0.028), c.main]] }],
+  },
+  /* Germany */
+  {
+    ...{ id: "ger_shirt", slot: "top", name: "Checked Shirt and Braces", rarity: "epic", cut: "long", hem: 0.01 },
+    ways: [{ main: LAND_WHITE, band: "#e89aa0", dark: "#c8323c", line: "#f2c8c8", brace: "#7c5236", edge: "#4f8a4a", light: "#e8cf9a" }, { main: LAND_WHITE, band: "#9ac0e4", dark: "#3d6fc0", line: "#cfe2f4", brace: "#7c5236", edge: "#4f8a4a", light: "#e8cf9a" }],
+    paint: (x, y, z, c) => {
+      const k = Math.abs(Math.abs(x) - 0.095);
+      if (k < 0.023) return k > 0.016 ? c.edge : c.brace;
+      if (z > 0 && Math.abs(y - 0.775) < 0.034 && Math.abs(x) < 0.08) return Math.abs(y - 0.775) > 0.027 ? c.edge : Math.hypot(x, (y - 0.775) * 1.4) < 0.02 || Math.abs(Math.abs(x) - 0.045) + Math.abs(y - 0.775) < 0.014 ? c.light : c.brace;
+      if (z < 0 && Math.abs(Math.abs(x) * 0.9 + y - 0.9) < 0.02) return c.brace;
+      return landPlacket(x, y, z, { trim: LAND_WHITE, button: c.brace }) || landCheck(Math.atan2(x, Math.abs(z)) * 0.17, y, c);
+    },
+    sleeve: (t, out, front, s, c) => (t > 0.94 ? c.main : landCheck(Math.atan2(out, front) * 0.08, t * 0.43, c)),
+    shape: (kit, c) => [jacketLapels(kit, c.main, 0.019)],
+  },
+  {
+    ...{ id: "ger_lederhosen", slot: "bottom", name: "Lederhosen", rarity: "epic", cut: "shorts" },
+    ways: [{ main: "#7c5236", dark: "#5f3c28", light: "#e8cf9a", edge: "#4f8a4a" }, { main: "#3d394c", dark: "#2a2636", light: "#e8cf9a", edge: "#4f8a4a" }],
+    wide: (t) => legsShort(t, 0.012),
+    waist: (x, y, z, c) => {
+      if (y > 0.645) return c.dark;
+      if (z > 0 && y > 0.5 && Math.abs(x) < 0.082) return Math.abs(x) > 0.073 || y < 0.512 ? c.edge : Math.abs(Math.hypot(Math.abs(x) - 0.04, y - 0.575) - 0.02) < 0.006 || Math.hypot(x, y - 0.6) < 0.01 ? c.light : null;
+      return null;
+    },
+    paint: (t, out, front, s, c) => {
+      if (Math.abs(out - 0.94) < 0.05) return c.edge;
+      if (t > 0.415) return t > 0.44 ? c.dark : c.edge;
+      const [u, v] = [legsAcross(out, front, 0.75), legsDown(t, 0.3)];
+      return Math.abs(u) + Math.abs(v) < 0.014 || (Math.hypot(u, v) < 0.036 && Math.cos(Math.atan2(u, v) * 4) > 0.55 && Math.hypot(u, v) > 0.02) ? c.light : null;
+    },
+  },
+  {
+    ...{ id: "ger_pretzel", slot: "neck", name: "Giant Pretzel", rarity: "epic" },
+    ways: [{ main: "#b8692c", dark: "#8f4c20", salt: LAND_WHITE, cord: "#4f8a4a" }],
+    shape: (kit, c) => {
+      const y0 = 0.765;
+      const on = (x, y) => [x, y0 + y, faceChest(x, y0 + y) + 0.03];
+      const turns = [[0.03, -0.075], [-0.045, -0.085], [-0.1, -0.03], [-0.1, 0.035], [-0.05, 0.065], [0, 0.03], [0.035, -0.03], [0.062, -0.07]];
+      const dough = (x, y) => (hash(Math.floor(x / 0.0125), Math.floor(y / 0.0125), 2) > 0.86 ? c.salt : c.main);
+      const rope = (s) => turns.slice(1).map((p, n) => [kit.bone(on(turns[n][0] * s, turns[n][1]), on(p[0] * s, p[1]), 0.021), dough]);
+      return [{ parts: [[faceCord(faceLoop(0.83, 0.008, 0.04), 0.009), c.cord]] }, { blend: 0.008, parts: [...rope(1), ...rope(-1)] }];
+    },
+  },
+  /* Austria */
+  {
+    ...{ id: "aut_jacket", slot: "top", name: "Loden Jacket", rarity: "epic", cut: "long", puff: 0.014, hem: 0.05, sleevePuff: 0.01 },
+    ways: [{ main: "#8d8f98", trim: "#2f7a4c", horn: "#e8dcc0", shirt: LAND_WHITE, tie: "#c8323c" }, { main: "#3f6a4c", trim: "#c8323c", horn: "#e8dcc0", shirt: LAND_WHITE, tie: "#e0a63c" }],
+    paint: (x, y, z, c) => {
+      if (z < 0) return Math.abs(x) < 0.006 || Math.abs(y - 0.655) < 0.009 ? c.trim : null;
+      const edge = Math.abs(x) - Math.max(0, y - 0.83) * 0.5;
+      if (edge < 0) return Math.abs(x) < 0.012 ? c.tie : c.shirt;
+      if (edge < 0.013) return c.trim;
+      if (Math.abs(Math.abs(x) - 0.052) < 0.011 && Math.abs(shirtRound(y - 0.03, 0.07)) < 0.011 && y < 0.84) return c.horn;
+      return Math.abs(Math.abs(x) - 0.11) < 0.04 && Math.abs(y - 0.645) < 0.008 ? c.trim : null;
+    },
+    sleeve: (t, out, front, s, c) => (t > 0.86 ? c.trim : null),
+    shape: (kit, c) => [{ parts: [[kit.hoop([0, 0.995, 0], [0.094, 0.092], 0.018, 0.026, -0.1), c.trim]] }],
+  },
+  {
+    ...{ id: "aut_hat", slot: "head", name: "Feathered Hat", rarity: "epic", hides: 0.42 },
+    ways: [{ main: "#3f6a4c", band: "#e0b04a", tuft: LAND_WHITE, dark: "#3a2c28", red: "#c8323c" }, { main: "#7c6a58", band: "#2f7a4c", tuft: LAND_WHITE, dark: "#3a2c28", red: "#c8323c" }],
+    shape: (kit, c) => [
+      ...landHat(kit, c.main, c.band, { crown: 1.3, top: 0.66, brim: 1.34, drop: 0.5, round: 0.16, thick: 0.05 }),
+      // a tuft like a brush, and a feather
+      { blend: 0.02, parts: [[kit.stick([0.8, 0.66, -0.1], [0.98, 1.1, -0.16], 0.07, 0.1), c.dark], [kit.stick([0.98, 1.1, -0.16], [1.24, 1.72, -0.24], 0.13, 0.27), (x, y, z) => (y > 0.38 ? c.tuft : Math.sin(x * 240) > 0 ? c.dark : "#5c463c")]] },
+      { parts: [[kit.stick([0.84, 0.66, 0.16], [0.98, 1.62, -0.3], 0.07, 0.02), c.red]] },
+    ],
+  },
+  {
+    ...{ id: "aut_skis", slot: "back", name: "Wooden Skis", rarity: "epic" },
+    ways: [{ main: "#c98a4a", dark: "#a0662f", tip: "#c8323c", strap: "#7c4a34" }, { main: "#3d6fc0", dark: "#2c5294", tip: LAND_WHITE, strap: "#7c4a34" }],
+    shape: (kit, c) => [
+      ...[-1, 1].map((s) => {
+        const frame = kit.frameAt([s * 0.02, 0.92, -0.26 - s * 0.016], [s * 0.34, 0.94, 0], [0, 0, 1]);
+        return { blend: 0.02, parts: [[kit.slab(frame, [0.034, 0.5, 0.012], 0.01), (x, y) => (y > 1.22 || y < 0.5 ? c.tip : Math.abs(y - 0.86) < 0.05 ? "#3a3846" : Math.abs(x - s * 0.02 - s * (y - 0.92) * 0.36) < 0.006 ? c.dark : c.main)], [kit.bone([s * 0.19, 1.385, -0.26 - s * 0.016], [s * 0.205, 1.44, -0.225], 0.026, 0.012), c.tip]] };
+      }),
+    ],
+    straps: (x, y, z, c) => backStraps(x, y, z, c, 0.017),
+  },
+  /* Switzerland */
+  {
+    ...{ id: "sui_shirt", slot: "top", name: "Edelweiss Shirt", rarity: "epic", sleeves: 0.62, hem: 0.04 },
+    ways: [{ main: "#8fb4dc", dark: "#5f86b8", petal: LAND_WHITE, heart: "#ffc53d", leaf: "#4f8a5a", trim: LAND_WHITE, button: "#5f86b8" }, { main: "#c8404a", dark: "#98303c", petal: LAND_WHITE, heart: "#ffc53d", leaf: "#2f6a44", trim: LAND_WHITE, button: "#98303c" }],
+    ...(() => {
+      const art = (u, v, c) => {
+        if (Math.abs(shirtRound(u, 0.07)) < 0.0055) return c.dark;
+        const k = Math.round((u - 0.035) / 0.07);
+        const [a, b] = [u - 0.035 - k * 0.07, shirtRound(v + (k % 2) * 0.04, 0.08)];
+        const far = Math.hypot(a, b);
+        if (far < 0.0085) return c.heart;
+        return far < 0.0265 && Math.cos(Math.atan2(a, b) * 6) > -0.25 ? c.petal : Math.abs(a) < 0.005 ? c.leaf : null;
+      };
+      const all = shirtAround(art);
+      return { ...all, paint: (x, y, z, c) => landPlacket(x, y, z, c) || all.paint(x, y, z, c) };
+    })(),
+    shape: (kit, c) => [jacketLapels(kit, c.trim, 0.019)],
+  },
+  {
+    ...{ id: "sui_bell", slot: "neck", name: "Big Cowbell", rarity: "legendary" },
+    ways: [{ main: "#e8b548", dark: "#b07f2c", strap: "#6b4030", red: "#d8303a", light: LAND_WHITE }, { main: "#c3c8d6", dark: "#8d93a5", strap: "#3a3846", red: "#d8303a", light: LAND_WHITE }],
+    shape: (kit, c) => {
+      const [y0, z0] = [0.775, 0.245];
+      return [
+        { parts: [[faceCord(faceLoop(0.86, 0.014, 0.03), 0.024), (x, y, z) => (Math.abs(shirtRound(y + Math.abs(x), 0.05)) < 0.009 ? c.light : c.strap)]] },
+        { blend: 0.01, parts: [[kit.solid([0, y0, z0], 0.15, (x, y, z) => {
+          const t = clamp((y0 + 0.085 - y) / 0.17);
+          const r = 0.045 + 0.042 * Math.sin(Math.min(1, t * 1.15) * 1.57);
+          return Math.max(Math.hypot(x, (z - z0) * 1.35) - r, Math.abs(y - y0) - 0.085) * 0.75;
+        }), (x, y) => {
+          const [u, v] = [Math.abs(x), Math.abs(y - y0 + 0.008)];
+          if (Math.max(u, v) < 0.034) return (u < 0.01 && v < 0.024) || (v < 0.01 && u < 0.024) ? c.light : c.red;
+          return y < y0 - 0.066 || y > y0 + 0.07 ? c.dark : c.main;
+        }], [kit.bone([0, y0 - 0.08, z0], [0, y0 - 0.108, z0], 0.016), c.dark]] },
+      ];
+    },
+  },
+  {
+    ...{ id: "sui_cap", slot: "head", name: "Herder's Cap", rarity: "rare", hides: 0.44 },
+    ways: [{ main: "#23202c", thread: "#e0a63c", red: "#c8323c", leaf: "#4f8a5a" }],
+    shape: (kit, c) => [{ parts: [[hatTub(kit, [0.99, 0.42], [0.9, 1.06], 0.12, 0.24), (x, y, z) => {
+      const v = y - z * 0.12 - 0.17;
+      if (Math.abs(v) > 0.05) return v < -0.05 ? c.red : c.main;
+      const a = shirtRound(landAround(x, z), 0.1);
+      const far = Math.hypot(a, v);
+      return far < 0.01 ? c.thread : far < 0.03 && Math.cos(Math.atan2(a, v) * 5) > 0 ? c.red : Math.abs(Math.abs(a) - 0.04) + Math.abs(v) < 0.012 ? c.leaf : null || c.main;
+    }]] }],
+  },
+  /* Slovenia */
+  {
+    ...{ id: "slo_coat", slot: "top", name: "Kurent Fur", rarity: "epic", cut: "long", hem: 0.04 },
+    ways: [{ main: "#efe6d2", dark: "#cbbd9f", bell: "#c3c8d6", chain: "#8d93a5" }, { main: "#5a4638", dark: "#423228", bell: "#e0b04a", chain: "#b07f2c" }],
+    puff: (y) => 0.032 + 0.012 * Math.sin(y * 90),
+    sleevePuff: (t) => 0.026 + 0.01 * Math.sin(t * 40),
+    paint: (x, y, z, c) => (jacketTuft(x, y * 0.6, z) ? c.dark : null),
+    sleeve: (t, out, front, s, c) => (jacketTuftArm(t * 0.7, out, front) ? c.dark : null),
+    shape: (kit, c) => [
+      landGown(kit, 0.18, 0.3, (x, y, z) => (Math.sin(Math.atan2(x, z) * 26 + y * 40) > 0.3 ? c.dark : c.main), 20),
+      // heavy bells on a chain around the waist
+      { parts: [[kit.hoop([0, 0.63, 0], [0.235, 0.228], 0.012, 0.004), (x, y, z) => (Math.sin(Math.atan2(x, z) * 26) > 0 ? c.chain : c.bell)]] },
+      ...[-2.3, -1.15, 0, 1.15, 2.3, 3.14].map((a) => {
+        const [x, z] = [Math.sin(a + 0.25) * 0.25, Math.cos(a + 0.25) * 0.245];
+        return { blend: 0.01, parts: [[kit.bone([x, 0.6, z], [x * 1.04, 0.52, z * 1.04], 0.03, 0.05), (u, y) => (y < 0.505 || Math.abs(y - 0.57) < 0.006 ? c.chain : c.bell)]] };
+      }),
+    ],
+  },
+  {
+    ...{ id: "slo_mask", slot: "head", name: "Kurent Mask", rarity: "legendary", hides: -3, noEyes: true, noBrows: true },
+    ways: [{ main: "#efe6d2", dark: "#cbbd9f", leather: "#7c4a34", red: "#d8303a", ink: "#23202c", ribbons: ["#3d6fc0", "#2f9a55", "#ffc53d", "#e5484d"] }, { main: "#5a4638", dark: "#423228", leather: "#8a5a3c", red: "#d8303a", ink: "#23202c", ribbons: ["#3d6fc0", "#2f9a55", "#ffc53d", "#e5484d"] }],
+    shape: (kit, c) => {
+      const fur = (x, y, z) => (Math.sin(x * 90 + Math.sin(y * 40) * 2) * Math.sin(y * 70 + z * 60) > 0.3 ? c.dark : c.main);
+      const face = (x, y, z) => {
+        const [u, v] = [Math.abs(x) / HEAD, y / HEAD];
+        const eye = Math.hypot(u - 0.36, (v - 0.08) * 0.95);
+        if (eye < 0.13) return c.ink;
+        if (eye < 0.2) return c.red;
+        return v < -0.36 && v > -0.62 && u < 0.5 ? (Math.sin(x * 130) > -0.2 && Math.abs(v + 0.49) > 0.06 ? LAND_WHITE : c.ink) : c.leather;
+      };
+      return [
+        { parts: [[hatFluff(kit, [0, 0.16, -0.12], [1.2, 1.22, 1.16], 0.02), fur], [hatFluff(kit, [0, -0.6, -0.16], [1.12, 0.8, 1.0], 0.02), fur]] },
+        { parts: [[kit.ball([0, -0.1, 0.34], [0.82, 0.86, 0.86]), face]] },
+        // a long nose and a longer tongue
+        { blend: 0.02, parts: [[kit.stick([0, 0.06, 1.14], [0, -0.3, 1.52], 0.13, 0.16), c.leather]] },
+        { blend: 0.01, parts: [[kit.stick([0, -0.5, 1.12], [0, -0.72, 1.28], 0.14), c.red], [kit.stick([0, -0.72, 1.28], [0.04, -1.35, 1.2], 0.14, 0.12), c.red]] },
+        ...[-1, 1].map((s) => ({ blend: 0.02, parts: [[kit.stick([s * 0.62, 1.02, 0], [s * 1.1, 1.5, -0.04], 0.2, 0.15), c.leather], [kit.stick([s * 1.1, 1.5, -0.04], [s * 1.02, 2.0, 0.02], 0.15, 0.04), LAND_WHITE]] })),
+        { parts: [-1, 1].flatMap((s) => c.ribbons.map((color, n) => [kit.stick([s * (1.0 + n * 0.04), 1.3 + n * 0.06, -0.04], [s * (1.34 + n * 0.1), 0.72 + n * 0.16, -0.1 + n * 0.06], 0.045, 0.06), color])) },
+      ];
+    },
+  },
+  {
+    ...{ id: "slo_legs", slot: "bottom", name: "Kurent Leggings", rarity: "rare", cut: "pants" },
+    ways: [{ main: "#2f7a4c", band: "#d8303a", fur: "#efe6d2", dark: "#cbbd9f" }, { main: "#d8303a", band: "#2f7a4c", fur: "#5a4638", dark: "#423228" }],
+    wide: (t) => (t < 0.4 ? 0.022 : 0.006),
+    paint: (t, out, front, s, c) => (t < 0.4 ? (jacketTuftArm(t, out, front) ? c.dark : c.fur) : Math.abs(shirtRound(t * 0.4 + legsAngle(out, front) * 0.016, 0.05)) < 0.009 ? c.band : null),
+  },
+  /* Czechia */
+  {
+    ...{ id: "cze_vest", slot: "top", name: "Puppet Vest", rarity: "epic", cut: "long", puff: 0.008, hem: 0.01 },
+    ways: [{ main: "#2c5fa8", trim: "#ffc53d", shirt: LAND_WHITE, wood: "#dca25c", dark: "#a8713f" }, { main: "#b3303a", trim: "#ffc53d", shirt: LAND_WHITE, wood: "#dca25c", dark: "#a8713f" }],
+    sleevePuff: (t) => (t < 0.44 ? 0.02 * Math.sin((t / 0.44) * Math.PI) : 0),
+    paint: (x, y, z, c) => {
+      if (z > 0 && Math.abs(Math.abs(x) - 0.05) < 0.014 && Math.abs(shirtRound(y - 0.035, 0.07)) < 0.014 && y < 0.88) return c.trim;
+      if (z > 0 && Math.abs(x) < 0.005) return c.trim;
+      return y > 0.9 && z > 0 && Math.abs(x) < (y - 0.9) * 1.2 ? c.shirt : Math.abs(y - 0.6) < 0.01 ? c.trim : null;
+    },
+    // wooden forearms, with a joint at the elbow
+    sleeve: (t, out, front, s, c) => (t < 0.44 ? c.shirt : Math.abs(t - 0.52) < 0.03 ? c.dark : Math.sin(Math.atan2(out, front) * 5 + t * 9) > 0.86 ? c.dark : c.wood),
+  },
+  {
+    ...{ id: "cze_face", slot: "face", name: "Puppet Face", rarity: "epic" },
+    paint: (x, y, z) => {
+      if (z < 0.1) return null;
+      const [u, v] = [Math.abs(x) / HEAD, y / HEAD];
+      if (v < -0.3 && Math.abs(u - 0.3) < 0.03) return "#5f3c28";
+      if (Math.hypot(u - 0.56, v + 0.26) < 0.17) return "#e5606a";
+      return null;
+    },
+  },
+  {
+    ...{ id: "cze_strings", slot: "back", name: "Puppet Strings", rarity: "legendary", view: { turn: -0.3 }, high: 0.55 },
+    ways: [{ main: "#c98a4a", dark: "#8a5a34", cord: "#f2efe6" }],
+    shape: (kit, c) => {
+      const top = [0, 1.72, 0.02];
+      const wood = (x, y, z) => (Math.sin(x * 60 + z * 90) > 0.75 ? c.dark : c.main);
+      const string = (from, to) => [kit.bone([top[0] + from[0], top[1], top[2] + from[1]], to, 0.0115), c.cord];
+      return [
+        { blend: 0.01, parts: [[kit.slab(top, [0.3, 0.022, 0.03], 0.012), wood], [kit.slab(top, [0.03, 0.022, 0.19], 0.012), wood]] },
+        { parts: [string([-0.28, 0], [-0.25, 1.0, 0.02]), string([0.28, 0], [0.25, 1.0, 0.02]), string([-0.15, 0], [-0.27, 0.6, 0.1]), string([0.15, 0], [0.33, 0.68, 0.1]), string([0, -0.17], [0, 0.95, -0.17])] },
+      ];
+    },
+  },
+];
+
+/* A cloth with a hole for the head, woven by `weave(x, y, z)`. It hangs down to `hem(x)`. */
+const landPoncho = ({ solid: shape, hoop, bone }, weave, hemAt, neck) => [
+  {
+    blend: 0.06,
+    parts: [
+      [bone([-0.19, 0.9, 0], [0.19, 0.9, 0], 0.108), weave],
+      [
+        shape([0, 0.75, 0], 0.46, (x, y, z) => {
+          const q = Math.sqrt(x * x + z * z * 2.3 + 0.0001);
+          const folds = 0.007 * Math.sin(x * 34) * clamp((0.9 - y) * 6);
+          return Math.max((q - 0.26 - (0.9 - y) * 0.32 - folds) * 0.62, (hemAt(x) - y) * 0.9, y - 0.9);
+        }),
+        weave,
+      ],
+    ],
+  },
+  { parts: [[hoop([0, 0.985, 0.0], [0.096, 0.094], 0.022, 0.022, -0.1), neck]] },
+];
+const WARDROBE_LANDS_3 = [
+  /* United States */
+  {
+    ...{ id: "usa_hat", slot: "head", name: "Cowboy Hat", rarity: "epic", hides: 0.42 },
+    ways: [{ main: "#9a6238", dark: "#6b4028", band: "#3a2a28", gold: "#ffc53d" }, { main: "#efe3cc", dark: "#cbb894", band: "#6b4028", gold: "#ffc53d" }, { main: "#35313f", dark: "#23202c", band: "#9a6238", gold: "#dfe3ee" }],
+    shape: (kit, c) => {
+      // the brim curls up at the sides and dips in front
+      const brim = kit.solid([0, 0.55 * HEAD, 0], 2.0 * HEAD, (x, y, z) => {
+        const q = Math.sqrt(x * x + z * z * 0.92);
+        const u = Math.max(0, Math.abs(x) - 0.2);
+        const v = y - 0.42 * HEAD + Math.abs(z) * 0.14 - u * u * 2.5;
+        return Math.max(Math.abs(v) * 0.6 - 0.011, q - 1.72 * HEAD, 0.86 * HEAD - q) * 0.62;
+      });
+      const crown = hatTub(kit, [0.98, 0.38], [0.78, 1.42], 0.1, 0.2);
+      const dent = (x, y, z) => 0.075 - Math.hypot(x * 1.3, y - 1.56 * HEAD - z * 0.1);
+      const pinch = (x, y, z) => 0.1 - Math.hypot(Math.abs(x) - 0.235, (y - 1.24 * HEAD) * 0.7, z - 0.16);
+      return [
+        { parts: [[brim, (x, y, z) => (Math.hypot(x, z) > 1.64 * HEAD ? c.dark : c.main)]] },
+        { parts: [[kit.solid(crown.c, crown.r, (x, y, z) => Math.max(crown.d(x, y, z), dent(x, y, z), pinch(x, y, z)) * 0.85), (x, y, z) => (y - z * 0.1 < 0.62 * HEAD ? (z > 0.2 && Math.abs(x) < 0.035 ? c.gold : c.band) : c.main)]] },
+      ];
+    },
+  },
+  {
+    ...{ id: "usa_jacket", slot: "top", name: "Fringe Jacket", rarity: "epic", cut: "long", puff: 0.014, hem: 0.04, sleevePuff: 0.012 },
+    ways: [{ main: "#b87c48", dark: "#8a5830", light: "#e0b47c", shirt: "#d8404a", star: LAND_WHITE }, { main: "#3a3846", dark: "#23202c", light: "#6a6580", shirt: "#e8dcc0", star: "#ffc53d" }],
+    paint: (x, y, z, c) => {
+      const open = jacketOpen(x, y, z);
+      if (open < 0) return Math.abs(shirtRound(x, 0.03)) < 0.005 || Math.abs(shirtRound(y, 0.03)) < 0.005 ? c.star : c.shirt;
+      if (open < 0.013) return c.dark;
+      // fringes below a yoke that comes to a point
+      const v = y - 0.83 + Math.abs(Math.abs(x) - 0.1) * -0.35;
+      if (Math.abs(v) < 0.007) return c.dark;
+      if (v < 0 && v > -0.085) return Math.sin(x * 330) > 0.1 ? c.dark : c.light;
+      return z > 0 && v > 0.03 && Math.abs(Math.abs(x) - 0.115) + Math.abs(y - 0.89) < 0.018 ? c.star : null;
+    },
+    sleeve: (t, out, front, s, c) => (t > 0.94 ? c.dark : null),
+    shape: (kit, c) => [
+      jacketLapels(kit, c.dark, 0.022),
+      // and under the arms, from the elbow's height
+      { parts: [[kit.hoop([0, 0.535, 0], [0.2, 0.19], 0.012, 0.035), (x, y, z) => (z > 0 && Math.abs(x) < 0.07 ? c.shirt : Math.sin(Math.atan2(x, z) * 52) > 0 ? c.dark : c.light)]] },
+    ],
+  },
+  {
+    ...{ id: "usa_jeans", slot: "bottom", name: "Jeans and Boots", rarity: "rare", cut: "pants" },
+    ways: [{ main: "#4a6ea8", dark: "#35507e", stitch: "#ffc53d", boot: "#8a5230", light: "#e0b47c", buckle: "#ffc53d" }, { main: "#35313f", dark: "#23202c", stitch: "#dfe3ee", boot: "#b8323c", light: LAND_WHITE, buckle: "#dfe3ee" }],
+    waist: (x, y, z, c) => (y > 0.625 && y < 0.67 ? (z > 0 && Math.hypot(x, (y - 0.645) * 1.3) < 0.036 ? c.buckle : c.boot) : legsDenim(x, y, z, c)),
+    wide: (t) => (t > 0.66 ? 0.014 : 0.002),
+    paint: (t, out, front, s, c) => {
+      if (t < 0.66) return legsPocket(t, out, front) ? c.stitch : null;
+      if (t < 0.69) return c.light;
+      const u = legsAcross(out, front, 0.2);
+      return Math.abs(Math.abs(u) - 0.026 - 0.016 * Math.sin(t * 30)) < 0.006 ? c.light : c.boot;
+    },
+  },
+  /* Canada */
+  {
+    ...{ id: "can_hat", slot: "head", name: "Trapper Hat", rarity: "epic", hides: 0.34 },
+    ways: [{ main: "#c8323c", dark: "#4a1a28", band: "#8f2234", line: LAND_WHITE, fur: "#a07a58", tip: "#7c5a40" }, { main: "#3f6a8c", dark: "#1f3044", band: "#2c4f6c", line: LAND_WHITE, fur: "#e6dcc8", tip: "#c4b698" }],
+    shape: (kit, c) => {
+      const fur = (x, y, z) => (Math.sin(x * 95) * Math.sin(y * 105 + z * 40) > 0.25 ? c.tip : c.fur);
+      const plaid = (x, y, z) => legsPlaid(landAround(x, z) * 0.9, y + z * 0.5, c) || c.main;
+      return [
+        { parts: [[kit.cap(1.08, 0.34, 0.14), plaid]] },
+        // flaps over the ears, and one on the forehead
+        ...[-1, 1].map((s) => ({ blend: 0.03, parts: [[hatFluff(kit, [s * 1.0, -0.06, 0.02], [0.22, 0.62, 0.42]), fur], [hatFluff(kit, [s * 0.94, -0.5, 0.1], [0.19, 0.28, 0.3]), fur]] })),
+        { parts: [[hatFluff(kit, [0, 0.72, 0.88], [0.72, 0.3, 0.24]), fur]] },
+      ];
+    },
+  },
+  {
+    ...{ id: "can_jacket", slot: "top", name: "Lumberjack Jacket", rarity: "epic", cut: "long", puff: 0.018, hem: 0.05, sleevePuff: 0.014 },
+    ways: [{ main: "#c8323c", dark: "#2a1a28", band: "#7c2034", line: "#e88a8a", fur: "#efe3cc", zip: "#dfe3ee" }, { main: "#3f8a55", dark: "#16302a", band: "#265c40", line: "#9ad0a0", fur: "#efe3cc", zip: "#dfe3ee" }],
+    paint: (x, y, z, c) => {
+      if (z > 0 && Math.abs(x) < 0.015) return Math.hypot(x, shirtRound(y, 0.075)) < 0.01 ? c.zip : c.dark;
+      if (z > 0 && Math.abs(Math.abs(x) - 0.09) < 0.036 && y > 0.79 && y < 0.86 && (y > 0.845 || Math.abs(Math.abs(x) - 0.09) > 0.029 || y < 0.797)) return c.dark;
+      return legsPlaid(Math.atan2(x, Math.abs(z)) * 0.17, y, c);
+    },
+    sleeve: (t, out, front, s, c) => (t > 0.95 ? c.fur : legsPlaid(Math.atan2(out, front) * 0.08, t * 0.43, c)),
+    shape: (kit, c) => [jacketLapels(kit, c.fur, 0.036)],
+  },
+  {
+    ...{ id: "can_tail", slot: "back", name: "Beaver Tail", rarity: "epic" },
+    ways: [{ main: "#7c5a42", dark: "#553c2e", strap: "#35313f" }],
+    shape: (kit, c) => {
+      return [
+        { blend: 0.03, parts: [[kit.solid([0, 0.36, -0.29], 0.25, (x, y, z) => {
+          const v = (y - 0.36) / 0.21;
+          return Math.max((Math.hypot(x / 0.118, v) - 1) * 0.11, Math.abs(z + 0.29 - (y - 0.36) * 0.16) - 0.024) * 0.8;
+        }), (x, y) => (Math.abs(shirtRound(x + y, 0.036)) < 0.0055 || Math.abs(shirtRound(x - y, 0.036)) < 0.0055 ? c.dark : c.main)], [kit.bone([0, 0.56, -0.17], [0, 0.48, -0.26], 0.06, 0.05), c.dark]] },
+      ];
+    },
+    straps: (x, y, z, c) => (Math.abs(y - 0.6) < 0.018 ? c.strap : null),
+  },
+  /* Mexico */
+  {
+    ...{ id: "mex_mask", slot: "head", name: "Luchador Mask", rarity: "legendary", hides: -3, noBrows: true },
+    ways: [{ main: "#2c6fd0", trim: "#ffc53d", red: "#e5484d", light: LAND_WHITE }, { main: "#d8303a", trim: LAND_WHITE, red: "#2f9a55", light: LAND_WHITE }, { main: "#23202c", trim: "#dfe3ee", red: "#8a4fc0", light: LAND_WHITE }],
+    shape: (kit, c) => {
+      const head = kit.ball([0, 0.02, -0.02], [1.045, 1.1, 1.06]);
+      const eye = (u, v) => Math.hypot(u - 0.36, (v - 0.04 - (u - 0.36) * 0.35) * 1.35);
+      const mouth = (u, v) => Math.hypot(u, (v + 0.52) * 1.5);
+      const hole = (x, y, z) => {
+        const [u, v] = [Math.abs(x) / HEAD, y / HEAD];
+        return z < 0.08 ? -1 : Math.max(0.22 - eye(u, v), 0.25 - mouth(u, v), 0.13 - Math.hypot(u, v + 0.2)) * HEAD;
+      };
+      const paint = (x, y, z) => {
+        const [u, v] = [Math.abs(x) / HEAD, y / HEAD];
+        if (z < 0) return Math.abs(x) < 0.02 ? (Math.sin(y * 150) > 0 ? c.light : c.main) : Math.abs(v - 0.1 - u * 0.6) < 0.1 ? c.trim : c.main;
+        if (eye(u, v) < 0.37) return eye(u, v) < 0.29 ? c.light : c.trim;
+        if (mouth(u, v) < 0.36) return mouth(u, v) < 0.3 ? c.light : c.trim;
+        // flames up over the forehead
+        const flame = v - 0.42 - 0.34 * Math.abs(Math.sin(u * 4.4 + 0.3)) + u * 0.3;
+        if (flame > 0 && flame < 0.12) return c.trim;
+        return flame >= 0.12 ? c.red : null || (u > 0.72 && Math.abs(v + 0.35 - u * 0.2) < 0.09 ? c.trim : c.main);
+      };
+      return [{ parts: [[kit.solid(head.c, head.r, (x, y, z) => Math.max(head.d(x, y, z), hole(x, y, z), -1.02 * HEAD - y) * 0.85), paint]] }];
+    },
+  },
+  {
+    ...{ id: "mex_cape", slot: "back", name: "Luchador Cape", rarity: "epic" },
+    ways: [{ main: "#2c6fd0", trim: "#ffc53d", red: "#e5484d" }, { main: "#d8303a", trim: LAND_WHITE, red: "#2f9a55" }, { main: "#23202c", trim: "#dfe3ee", red: "#8a4fc0" }],
+    shape: (kit, c) => {
+      const cloth = kit.solid([0, 0.66, -0.2], 0.5, (x, y, z) => {
+        const t = clamp((0.99 - y) / 0.72);
+        const half = 0.17 + 0.12 * t;
+        const at = -0.165 - 0.12 * t + x * x * 1.2 + 0.014 * Math.sin(x * 46) * t;
+        return Math.max(Math.abs(z - at) - 0.012, Math.abs(x) - half, 0.27 - y, y - 0.99) * 0.7;
+      });
+      const star = (x, y) => {
+        const a = Math.atan2(x, y - 0.66);
+        return Math.hypot(x, y - 0.66) < 0.058 + 0.05 * Math.abs(((a / (Math.PI / 5)) % 2 + 2) % 2 - 1) ** 1.2;
+      };
+      return [
+        { parts: [[cloth, (x, y) => (y < 0.3 || Math.abs(x) > 0.155 + 0.12 * clamp((0.99 - y) / 0.72) ? c.trim : star(x, y) ? c.trim : Math.hypot(x, y - 0.66) < 0.14 ? c.red : c.main)]] },
+        { blend: 0.02, parts: [[kit.hoop([0, 0.99, 0.0], [0.125, 0.122], 0.026, 0.02, -0.16), c.trim]] },
+      ];
+    },
+  },
+  {
+    ...{ id: "mex_tights", slot: "bottom", name: "Lucha Tights", rarity: "rare", cut: "pants" },
+    ways: [{ main: "#2c6fd0", trim: "#ffc53d", red: "#e5484d", light: LAND_WHITE }, { main: "#d8303a", trim: LAND_WHITE, red: "#2f9a55", light: LAND_WHITE }, { main: "#23202c", trim: "#dfe3ee", red: "#8a4fc0", light: LAND_WHITE }],
+    waist: (x, y, z, c) => (y > 0.63 ? (z > 0 && Math.abs(x) < 0.06 ? c.light : c.trim) : y > 0.47 ? c.red : null),
+    wide: (t) => (t > 0.66 ? 0.014 : 0),
+    paint: (t, out, front, s, c) => {
+      if (t > 0.66) return t < 0.69 ? c.trim : Math.abs(legsAcross(out, front, 0.15)) < 0.018 ? (Math.sin(t * 90) > 0 ? c.light : c.red) : c.red;
+      if (t < 0.14 - Math.abs(out) * 0.06) return c.red;
+      const flame = (t - 0.6 + 0.16 * Math.abs(Math.sin(legsAngle(out, front) * 2.5)));
+      return Math.abs(flame) < 0.02 ? c.trim : flame > 0 ? c.red : null;
+    },
+  },
+  {
+    ...{ id: "mex_singlet", slot: "top", name: "Lucha Singlet", rarity: "rare", cut: "tank", hem: 0 },
+    ways: [{ main: "#2c6fd0", trim: "#ffc53d", red: "#e5484d" }, { main: "#d8303a", trim: LAND_WHITE, red: "#2f9a55" }, { main: "#23202c", trim: "#dfe3ee", red: "#8a4fc0" }],
+    paint: (x, y, z, c) => {
+      const flame = y - 0.72 - 0.05 * Math.abs(Math.sin(x * 24 + 0.6)) - Math.abs(x) * 0.2;
+      if (flame < 0) return flame > -0.012 ? c.trim : c.red;
+      return Math.abs(Math.abs(x) - 0.145 + Math.max(0, y - 0.84) * 0.5) < 0.008 ? c.trim : null;
+    },
+  },
+  /* Brazil */
+  {
+    ...{ id: "bra_feathers", slot: "back", name: "Carnival Feathers", rarity: "legendary", high: 0.25 },
+    ways: [{ main: "#2fa85c", a: "#ffd02e", b: "#2c6fd0", gem: "#ff4d8d" }, { main: "#ff4d8d", a: "#ff9a3c", b: "#8a4fc0", gem: "#5fdfe8" }, { main: "#2fb5c8", a: "#f6f2e8", b: "#2c5fd0", gem: "#ffd02e" }],
+    shape: (kit, c) => {
+      const o = [0, 0.78, -0.24];
+      const plume = (n, count, long, wide, color, tip, z) => {
+        const a = ((n + 0.5) / count - 0.5) * 3.9;
+        const at = [o[0] + Math.sin(a) * long * 0.56, o[1] + Math.cos(a) * long * 0.56, z];
+        return backWing(at, [wide, long * 0.5, 0.016], a, (far, x, y) => (Math.abs(x) < 0.09 ? tip : y > 0.62 - Math.abs(x) * 0.3 ? tip : color));
+      };
+      return [
+        { parts: Array.from({ length: 13 }, (_, n) => plume(n, 13, 0.62, 0.07, c.main, c.a, -0.29)) },
+        { parts: Array.from({ length: 10 }, (_, n) => plume(n, 10, 0.44, 0.062, c.a, c.b, -0.262)) },
+        { parts: Array.from({ length: 7 }, (_, n) => plume(n, 7, 0.28, 0.055, c.b, c.main, -0.236)) },
+        { parts: [[kit.egg([0, 0.78, -0.2], [0.07, 0.07, 0.04]), (x, y) => (Math.hypot(x, y - 0.78) < 0.03 ? c.gem : c.a)]] },
+      ];
+    },
+  },
+  {
+    ...{ id: "bra_crown", slot: "head", name: "Carnival Crown", rarity: "epic" },
+    ways: [{ main: "#ffd02e", a: "#2fa85c", b: "#2c6fd0", gem: "#ff4d8d" }, { main: "#ffd02e", a: "#ff4d8d", b: "#8a4fc0", gem: "#5fdfe8" }, { main: "#dfe3ee", a: "#2fb5c8", b: "#2c5fd0", gem: "#ffd02e" }],
+    shape: (kit, c) => [
+      { parts: [[hatBand(kit, 1.07, 0.4, 0.66, 0.12), (x, y, z) => (Math.abs(shirtRound(landAround(x, z), 0.062)) < 0.014 && Math.abs(y - z * 0.12 - 0.53 * HEAD) < 0.016 ? c.gem : c.main)]] },
+      {
+        parts: [-3, -2, -1, 0, 1, 2, 3].map((n) => {
+          const a = n * 0.3;
+          const long = 0.66 - Math.abs(n) * 0.06;
+          return backWing([Math.sin(a) * (0.66 + long * 0.55) * HEAD, (0.5 + Math.cos(a) * (long + 0.1)) * HEAD, (0.82 - Math.abs(n) * 0.13) * HEAD], [0.15 * HEAD, long * HEAD, 0.05 * HEAD], a, (far, x, y) => (Math.abs(x) < 0.14 || y > 0.55 ? c.main : n % 2 ? c.b : c.a));
+        }),
+      },
+      { parts: [[kit.ball([0, 0.56, 1.06], [0.14, 0.17, 0.07]), c.gem]] },
+    ],
+  },
+  {
+    ...{ id: "bra_top", slot: "top", name: "Samba Shirt", rarity: "rare", cut: "long", hem: 0.03 },
+    ways: [{ main: "#ffd02e", a: "#2fa85c", b: LAND_WHITE }, { main: "#ff9a3c", a: "#ff4d8d", b: LAND_WHITE }, { main: "#f6f2e8", a: "#2fb5c8", b: "#ffd02e" }],
+    // ruffles all the way down the sleeves
+    sleevePuff: (t) => 0.012 + 0.032 * (((t * 5) % 1 + 1) % 1),
+    paint: (x, y, z, c) => (z > 0 && Math.abs(x) < 0.05 - (0.94 - y) * 0.1 && y > 0.66 ? (Math.sin(y * 150) > 0 ? c.b : c.a) : Math.abs(y - 0.63) < 0.014 ? c.a : Math.sin(x * 90 + y * 90) * Math.sin(x * 90 - y * 90) > 0.86 ? c.b : null),
+    sleeve: (t, out, front, s, c) => [c.main, c.a, c.b, c.a, c.main][Math.min(4, Math.floor(t * 5))],
+  },
+  /* Chile */
+  {
+    ...{ id: "chi_chamanto", slot: "top", name: "Chamanto", rarity: "epic", cut: "long", hem: 0.03 },
+    ways: [{ main: "#7c1f3a", a: "#e8cfa0", b: "#23202c", c: "#a83450", under: LAND_WHITE }, { main: "#23304f", a: "#e8cfa0", b: "#8c2437", c: "#35507e", under: LAND_WHITE }],
+    sleevePuff: 0.006,
+    paint: (x, y, z, c) => c.under,
+    sleeve: (t, out, front, s, c) => c.under,
+    shape: (kit, c) => {
+      const hem = (x) => 0.63 + Math.abs(x) * 0.3;
+      return landPoncho(kit, (x, y, z) => {
+        const edge = y - hem(x);
+        if (edge < 0.016) return c.a;
+        if (edge < 0.03) return c.b;
+        // wide stripes with leaves and grapes in them
+        const u = shirtRound(x, 0.15);
+        const a = Math.abs(u);
+        if (Math.abs(a - 0.04) < 0.0055) return c.a;
+        if (a > 0.0455) return c.c;
+        const v = shirtRound(y + Math.floor(x / 0.15 + 0.5) * 0.04, 0.088);
+        return Math.abs(u) < 0.004 || Math.hypot(a - 0.017, v - 0.012) < 0.012 || Math.hypot(u, v + 0.02) < 0.011 ? c.a : null || c.main;
+      }, hem, c.b);
+    },
+  },
+  {
+    ...{ id: "chi_hat", slot: "head", name: "Chupalla", rarity: "rare", hides: 0.42 },
+    ways: [{ main: "#ecd9a8", dark: "#cdb27a", band: "#23202c" }, { main: "#ecd9a8", dark: "#cdb27a", band: "#b3303a" }],
+    shape: (kit, c) => landHat(kit, (x, y, z) => (Math.sin(Math.hypot(x, z) * 150) > 0.5 ? c.dark : c.main), c.band, { crown: 0.92, top: 0.9, brim: 1.66, drop: 0.42, thick: 0.04, round: 0.06, slant: 0.1 }),
+  },
+  /* Argentina */
+  {
+    ...{ id: "arg_vest", slot: "top", name: "Gaucho Vest", rarity: "epic", cut: "long", puff: 0.01, hem: 0 },
+    ways: [{ main: "#3a3040", trim: "#8a6a50", shirt: LAND_WHITE, scarf: "#d8303a", silver: "#dfe3ee", belt: "#7c4a34" }, { main: "#7c5238", trim: "#a87a50", shirt: "#a8d0f0", scarf: LAND_WHITE, silver: "#dfe3ee", belt: "#3a2a28" }],
+    sleevePuff: (t) => 0.008 + 0.014 * Math.sin(t * Math.PI),
+    paint: (x, y, z, c) => {
+      // a wide belt with coins
+      if (y < 0.655) return Math.hypot(shirtRound(Math.atan2(x, Math.abs(z)) * 0.18, 0.046), (y - 0.625) * 1.1) < 0.0145 ? c.silver : c.belt;
+      return landVest(x, y, z, c, () => null);
+    },
+    sleeve: (t, out, front, s, c) => (t > 0.94 ? c.trim : c.shirt),
+    shape: (kit, c) => [
+      { blend: 0.015, parts: [[kit.hoop([0, 0.985, 0.004], [0.104, 0.102], 0.024, 0.014, -0.22), c.scarf], [kit.egg([0, 0.935, 0.142], [0.026, 0.024, 0.02]), c.scarf], [kit.bone([0, 0.93, 0.15], [-0.05, 0.83, 0.184], 0.022, 0.03), c.scarf], [kit.bone([0, 0.93, 0.15], [0.045, 0.83, 0.184], 0.022, 0.03), c.scarf]] },
+      { parts: [[kit.slab([0, 0.625, 0.212], [0.05, 0.034, 0.012], 0.006), (x, y) => (Math.hypot(x, y - 0.625) < 0.02 ? "#ffc53d" : c.silver)]] },
+    ],
+  },
+  {
+    ...{ id: "arg_bombachas", slot: "bottom", name: "Bombachas and Boots", rarity: "rare", cut: "pants" },
+    ways: [{ main: "#b8a07c", dark: "#94805f", boot: "#4a3028" }, { main: "#4a5240", dark: "#363c30", boot: "#4a3028" }],
+    wide: (t) => (t < 0.68 ? 0.012 + 0.034 * Math.sin((t / 0.68) * Math.PI) : 0.01),
+    paint: (t, out, front, s, c) => (t > 0.68 ? (t < 0.71 ? c.dark : c.boot) : out > 0.9 && Math.sin(t * 70) > 0 ? c.dark : null),
+  },
+  {
+    ...{ id: "arg_boina", slot: "head", name: "Boina", rarity: "rare", hides: 0.42 },
+    ways: [{ main: "#b3303a", band: "#8a2434" }, { main: "#23202c", band: "#3d394c" }, { main: LAND_WHITE, band: "#cfc9bd" }],
+    shape: (kit, c) => [...landBeret(kit, c.main, c.band, { side: -0.1, wide: 1.2, tall: 0.3, y: 0.66 }), { parts: [[hatFluff(kit, [-0.14, 1.02, -0.1], [0.17, 0.12, 0.17], 0.008), c.band]] }],
+  },
+  /* Colombia */
+  {
+    ...{ id: "col_hat", slot: "head", name: "Sombrero Vueltiao", rarity: "epic", hides: 0.42 },
+    ways: [{ main: "#efe2c0", dark: "#2a2230" }],
+    shape: (kit, c) => {
+      const rings = (x, y, z) => {
+        const far = Math.hypot(x, z) / HEAD;
+        const a = Math.atan2(x, z + 0.01);
+        if (far > 1.66 || Math.abs(far - 1.24) < 0.045) return c.dark;
+        if (far > 1.29 && far < 1.58) return (Math.floor((a + 7) * 7) + Math.floor((far - 1.29) * 11)) % 2 ? c.dark : c.main;
+        return c.main;
+      };
+      const crown = (x, y, z) => {
+        const v = (y - z * 0.1) / HEAD;
+        const a = Math.atan2(x, z + 0.01);
+        if (v < 0.6) return c.dark;
+        if (v < 0.9) return Math.abs(shirtRound(a * 0.25, 0.1)) < 0.034 - Math.abs(v - 0.75) * 0.2 ? c.dark : c.main;
+        return v < 0.98 ? c.dark : Math.sin(Math.hypot(x, z) * 120) > 0.6 ? c.dark : c.main;
+      };
+      return [
+        { parts: [[hatFlare(kit, [0.94, 0.42], [1.74, 0.5], 0.05, 0.1, 0.16), rings]] },
+        { parts: [[hatTub(kit, [0.98, 0.4], [0.84, 1.16], 0.1, 0.12), crown]] },
+      ];
+    },
+  },
+  {
+    ...{ id: "col_shirt", slot: "top", name: "Cumbia Shirt", rarity: "rare", cut: "long", hem: 0.04 },
+    ways: [{ main: LAND_WHITE, shade: "#dcd6ca", scarf: "#d8303a", button: "#cbbd9f" }, { main: LAND_WHITE, shade: "#dcd6ca", scarf: "#ffc53d", button: "#cbbd9f" }],
+    paint: (x, y, z, c) => (landPlacket(x, y, z, { trim: c.main, button: c.button }, 0.6) || (Math.abs(Math.abs(Math.abs(x) - 0.085) - 0.012) < 0.0045 && y < 0.9 ? c.shade : null)),
+    sleeve: (t, out, front, s, c) => (t > 0.93 ? c.shade : null),
+    shape: (kit, c) => [
+      { blend: 0.02, parts: [[kit.hoop([0, 0.985, 0.004], [0.104, 0.102], 0.026, 0.014, -0.22), c.scarf], [kit.egg([0, 0.93, 0.144], [0.028, 0.026, 0.022]), c.scarf], [kit.bone([0, 0.92, 0.152], [-0.055, 0.8, 0.19], 0.022, 0.034), c.scarf], [kit.bone([0, 0.92, 0.152], [0.05, 0.79, 0.19], 0.022, 0.034), c.scarf]] },
+    ],
+  },
+  {
+    ...{ id: "col_mochila", slot: "back", name: "Woven Mochila", rarity: "epic", view: { turn: -0.5 } },
+    ways: [{ main: "#efe2c0", a: "#d8303a", b: "#2c6fd0", c: "#ffc53d" }, { main: "#7c5a42", a: "#efe2c0", b: "#35282a", c: "#c8a070" }, { main: "#8a4fc0", a: "#ffc53d", b: "#ff4d8d", c: "#2fb5a8" }],
+    shape: (kit, c) => {
+      const o = [0.265, 0.52, -0.02];
+      const weave = (x, y, z) => {
+        const u = Math.atan2(x - o[0], z - o[2]) * 0.1;
+        const v = y - o[1];
+        if (v > 0.085) return Math.sin(u * 200) > 0 ? c.a : c.main;
+        if (Math.abs(v + 0.02) < 0.062) {
+          const d = Math.abs(shirtRound(u, 0.078)) * 1.4 + Math.abs(v + 0.02);
+          return d < 0.018 ? c.c : d < 0.036 ? c.b : d < 0.054 ? c.a : c.main;
+        }
+        return Math.abs(v + 0.1) < 0.008 ? c.b : Math.abs(v - 0.06) < 0.008 ? c.b : c.main;
+      };
+      return [
+        { blend: 0.03, parts: [[kit.egg([o[0], o[1] - 0.04, o[2]], [0.092, 0.112, 0.116]), weave], [kit.bone([o[0], o[1] - 0.02, o[2]], [o[0], o[1] + 0.085, o[2]], 0.086, 0.07), weave]] },
+        { parts: [-1, 1].map((s) => [kit.bone([o[0] - 0.02, o[1] + 0.1, o[2] + s * 0.05], [0.18, 0.72, s * 0.15], 0.014), c.a]) },
+      ];
+    },
+    straps: (x, y, z, c) => (y > 0.6 && backSling(x, y, -1) < 0.019 ? (Math.sin(y * 170) > 0 ? c.a : c.b) : null),
+  },
+];
+
+/* A hat that comes to a point, from [radius, height] to a top at `y1`, in HEADs. */
+const landCone = ({ solid: shape }, [r, y0], y1, color) => {
+  const [R, b, h] = [r * HEAD, y0 * HEAD, (y1 - y0) * HEAD];
+  const k = h / Math.hypot(R, h);
+  return [
+    shape([0, b + h / 2, 0], Math.hypot(R, h / 2) + 0.03, (x, y, z) => {
+      const v = y - b - z * 0.08;
+      const q = Math.sqrt(x * x + z * z);
+      return Math.max(Math.abs((q - R * (1 - v / h)) * k) - 0.016, q - R) * 0.85;
+    }),
+    color,
+  ];
+};
+/* Someone furry who holds on to our back, with their head over the left shoulder, at LAND_HUG. */
+const LAND_HUG = [0.325, 1.1, -0.085];
+const landHug = ({ egg, bone }, { body, limb, claw, big = 1 }) => [
+  {
+    blend: 0.05,
+    parts: [
+      [egg([0.05, 0.8, -0.25], [0.22 * big, 0.25 * big, 0.13 * big]), body],
+      [bone([0.13, 0.95, -0.22], [0.26, 1.03, -0.15], 0.12, 0.1), body],
+    ],
+  },
+  ...[-1, 1].map((s) => ({ blend: 0.02, parts: [[bone([s * 0.13, 0.9, -0.2], [s * 0.125, 1.0, -0.05], 0.05), limb], [bone([s * 0.125, 1.0, -0.05], [s * 0.1, 0.93, 0.125], 0.048), limb], [bone([s * 0.1, 0.93, 0.125], [s * 0.07, 0.82, 0.175], 0.046, 0.042), limb]] })),
+  ...(claw ? [{ parts: [-1, 1].flatMap((s) => [-1, 0, 1].map((n) => [bone([s * 0.066 + n * 0.022, 0.795, 0.205], [s * 0.062 + n * 0.022, 0.77, 0.21], 0.0085), claw])) }] : []),
+  ...[-1, 1].map((s) => ({ blend: 0.02, parts: [[bone([s * 0.14, 0.64, -0.22], [s * 0.23, 0.63, -0.02], 0.056), limb], [bone([s * 0.23, 0.63, -0.02], [s * 0.2, 0.61, 0.11], 0.05), limb]] })),
+];
+/* The front of that head: how far to the side and up a place is, or null at the back of it. It looks where we do. */
+const landFace = (x, y, z) => {
+  const [a, b] = [x - LAND_HUG[0], z - LAND_HUG[2]];
+  return a * 0.408 + b * 0.913 < 0.03 ? null : [a * 0.913 - b * 0.408, y - LAND_HUG[1]];
+};
+const landOn = (u, v, w) => [LAND_HUG[0] + u * 0.913 + w * 0.408, LAND_HUG[1] + v, LAND_HUG[2] - u * 0.408 + w * 0.913];
+/* Rows of cloth strips: how far into its row a height is, from 0 to 1, and which row. */
+const landRows = (v, tall) => [((v / tall) % 1 + 1) % 1, Math.floor(v / tall)];
+
+/* Waves in rows, each a few rings, up to `high` metres above the hem and fewer toward the top. */
+const landSeigaiha = (u, v, high) => {
+  if (v < 0 || v > high) return false;
+  const row = Math.floor(v / 0.03);
+  const far = Math.hypot(shirtRound(u + (row % 2) * 0.03, 0.06), v - row * 0.03);
+  return (far < 0.031 && far > 0.0245) || (far < 0.0175 && far > 0.011);
+};
+/* The big checks of a wool shirt. */
+const landBush = (u, v, c) => {
+  const [a, b] = [Math.abs(shirtRound(u, 0.14)) < 0.035, Math.abs(shirtRound(v, 0.14)) < 0.035];
+  if (Math.abs(Math.abs(shirtRound(u, 0.14)) - 0.052) < 0.0055 || Math.abs(Math.abs(shirtRound(v, 0.14)) - 0.052) < 0.0055) return c.line;
+  return a && b ? c.dark : a || b ? c.band : null;
+};
+
+const WARDROBE_LANDS_4 = [
+  /* Japan */
+  {
+    ...{ id: "jpn_happi", slot: "top", name: "Happi Coat", rarity: "epic", cut: "long", puff: 0.01, hem: 0.03, sleevePuff: (t) => 0.014 + 0.03 * t },
+    ways: [{ main: "#2c4a9c", light: LAND_WHITE, collar: "#d8303a", shirt: LAND_WHITE, belt: LAND_WHITE }, { main: "#c8323c", light: LAND_WHITE, collar: "#23202c", shirt: LAND_WHITE, belt: "#23202c" }, { main: "#35313f", light: "#ffc53d", collar: "#8a4fc0", shirt: LAND_WHITE, belt: "#8a4fc0" }],
+    paint: (x, y, z, c) => {
+      if (z > 0) {
+        const open = Math.abs(x) - 0.022 - Math.max(0, y - 0.8) * 0.2;
+        if (open < 0) return c.shirt;
+        if (open < 0.03) return Math.abs(shirtRound(y, 0.05)) < 0.006 ? c.light : c.collar;
+      } else {
+        // a big crest on the back: a wave in a ring
+        const [u, v] = [x, y - 0.79];
+        const far = Math.hypot(u, v);
+        if (far < 0.088) return far > 0.074 || v < 0.014 * Math.sin(u * 70) - 0.022 || Math.abs(Math.hypot(u - 0.012, v - 0.006) - 0.03) < 0.0075 ? c.light : null;
+      }
+      return landSeigaiha(Math.atan2(x, Math.abs(z)) * 0.17, y - 0.53, 0.12) ? c.light : null;
+    },
+    sleeve: (t, out, front, s, c) => (landSeigaiha(Math.atan2(out, front) * 0.085, (1 - t) * 0.43, 0.09) ? c.light : null),
+    shape: (kit, c) => [storySash(kit, c.belt, 0.06)],
+  },
+  {
+    ...{ id: "jpn_hachimaki", slot: "head", name: "Hachimaki", rarity: "rare" },
+    ways: [{ main: LAND_WHITE, twist: "#2c4a9c" }, { main: LAND_WHITE, twist: "#d8303a" }],
+    shape: (kit, c) => {
+      const cloth = (x, y, z) => (Math.sin(Math.atan2(x, z) * 15 + y * 60) > 0.35 ? c.twist : c.main);
+      return [
+        { parts: [[kit.hoop([0, 0.42, -0.04], 1.02, 0.115, 0, 0.14, HEAD), cloth]] },
+        // tied above the forehead, to the side
+        { blend: 0.02, parts: [[kit.ball([0.42, 0.6, 0.94], [0.16, 0.15, 0.13]), c.main], [kit.stick([0.42, 0.62, 0.96], [0.16, 0.98, 1.0], 0.08, 0.11), c.main], [kit.stick([0.42, 0.62, 0.96], [0.74, 0.92, 0.84], 0.08, 0.11), c.main]] },
+      ];
+    },
+  },
+  {
+    ...{ id: "jpn_trousers", slot: "bottom", name: "Momohiki", rarity: "rare", cut: "pants", wide: 0.002 },
+    ways: [{ main: "#22305e", dark: "#182244", light: LAND_WHITE }, { main: LAND_WHITE, dark: "#d6d0c4", light: "#22305e" }],
+    paint: (t, out, front, s, c) => (t > 0.94 ? c.dark : t > 0.84 && Math.abs(legsAcross(out, front, 2.4)) < 0.007 ? c.light : null),
+  },
+  {
+    ...{ id: "jpn_fan", slot: "back", name: "Festival Fan", rarity: "epic" },
+    ways: [{ main: "#cfe9f2", fish: "#e5484d", wave: "#4fa8d0", wood: "#dca25c" }, { main: "#ffe6c4", fish: "#ff7a3c", wave: "#ff4d8d", wood: "#dca25c" }],
+    shape: (kit, c) => {
+      const lean = 0.5;
+      const [cos, sin] = [Math.cos(lean), Math.sin(lean)];
+      const o = [-0.04, 0.9, -0.25];
+      const own = (x, y) => [(x - o[0]) * cos - (y - o[1]) * sin, (x - o[0]) * sin + (y - o[1]) * cos];
+      const disc = kit.solid(o, 0.28, (x, y, z) => {
+        const [u, v] = own(x, y);
+        return Math.max((Math.hypot(u / 1.06, v) - 0.225) * 0.9, Math.abs(z - o[2]) - 0.012, -0.17 - v) * 0.9;
+      });
+      const fish = (u, v) => Math.hypot(u / 1.7, v) < 0.03 || (u > 0.035 && u < 0.095 && Math.abs(v) < (u - 0.03) * 0.75 && Math.abs(v) > (u - 0.07) * 0.8);
+      const art = (x, y) => {
+        const [u, v] = own(x, y);
+        if (Math.hypot(u / 1.06, v) > 0.21) return c.wood;
+        if (fish(u + 0.03, v - 0.05 - u * 0.3)) return c.fish;
+        if (fish(-u + 0.05, v + 0.055 + u * 0.3)) return c.fish;
+        return Math.abs(Math.hypot(u - 0.1, v + 0.14) % 0.035) < 0.006 && v < -0.02 ? c.wave : c.main;
+      };
+      const at = (u, v) => [o[0] + u * cos + v * sin, o[1] - u * sin + v * cos, o[2]];
+      return [{ parts: [[disc, art]] }, { parts: [[kit.bone(at(0, -0.16), at(0, -0.42), 0.017, 0.021), c.wood]] }];
+    },
+  },
+  /* South Korea */
+  {
+    ...{ id: "kor_jeogori", slot: "top", name: "Hanbok Jacket", rarity: "epic", cut: "long", puff: 0.014, hem: 0.02 },
+    ways: [{ main: "#8fd0c4", collar: LAND_WHITE, tie: "#d8405c", cuff: LAND_WHITE, gold: "#e0b04a" }, { main: "#f4a8b8", collar: LAND_WHITE, tie: "#4f5fb8", cuff: LAND_WHITE, gold: "#e0b04a" }, { main: "#4f5fb8", collar: LAND_WHITE, tie: "#ffc53d", cuff: LAND_WHITE, gold: "#e0b04a" }],
+    // round sleeves, narrow at the wrist
+    sleevePuff: (t) => 0.014 + 0.032 * Math.sin(clamp((t - 0.25) / 0.7) * Math.PI),
+    paint: (x, y, z, c) => {
+      if (z > 0 && y > 0.72) {
+        // one side goes over the other
+        const a = x + 0.05 - (0.96 - y) * 0.62;
+        const b = -x + 0.05 - (0.96 - y) * 0.62;
+        if (Math.abs(a) < 0.019 && x > -0.06) return c.collar;
+        if (Math.abs(b) < 0.019 && a < -0.019) return c.collar;
+        if (a < 0 && b < 0 && y > 0.88) return c.collar;
+      }
+      return Math.abs(y - 0.575) < 0.012 || (Math.hypot(shirtRound(x, 0.09), shirtRound(y - 0.03, 0.09)) < 0.012 && y < 0.8) ? c.gold : null;
+    },
+    sleeve: (t, out, front, s, c) => (t > 0.9 ? c.cuff : t > 0.87 ? c.gold : null),
+    shape: (kit, c) => [
+      { blend: 0.012, parts: [[kit.egg([0.075, 0.79, 0.196], [0.03, 0.022, 0.016]), c.tie], [kit.bone([0.075, 0.79, 0.198], [0.15, 0.835, 0.17], 0.015, 0.02), c.tie], [kit.bone([0.075, 0.785, 0.2], [0.05, 0.58, 0.222], 0.014, 0.022), c.tie], [kit.bone([0.075, 0.785, 0.2], [0.11, 0.54, 0.215], 0.014, 0.022), c.tie]] },
+    ],
+  },
+  {
+    ...{ id: "kor_baji", slot: "bottom", name: "Hanbok Trousers", rarity: "rare", cut: "pants" },
+    ways: [{ main: LAND_WHITE, shade: "#d6d0dc", tie: "#8fd0c4" }, { main: "#9a8fc8", shade: "#7d72ac", tie: LAND_WHITE }],
+    wide: (t) => 0.01 + 0.04 * Math.sin(clamp(t / 0.88) * Math.PI) ** 0.7 * (t < 0.88 ? 1 : 0),
+    paint: (t, out, front, s, c) => (t > 0.87 && t < 0.93 ? c.tie : Math.abs(Math.sin(legsAngle(out, front) * 2 + t * 3)) < 0.07 && t < 0.85 ? c.shade : null),
+  },
+  {
+    ...{ id: "kor_gat", slot: "head", name: "Gat", rarity: "epic", hides: 0.44 },
+    ways: [{ main: "#2a2634", mesh: "#454054", bead: "#e0a63c", stone: "#d8405c" }],
+    shape: (kit, c) => {
+      const mesh = (x, y, z) => (Math.sin(Math.hypot(x, z) * 130) > 0.55 || Math.sin(Math.atan2(x, z) * 30) > 0.86 ? c.mesh : c.main);
+      return [
+        { parts: [[hatFlare(kit, [0.8, 0.5], [1.86, 0.4], 0.035, 0.08), mesh]] },
+        { parts: [[hatTub(kit, [0.84, 0.44], [0.7, 1.5], 0.08, 0.07), (x, y, z) => (Math.abs(y - z * 0.08 - 0.6 * HEAD) < 0.02 ? c.mesh : Math.sin(y * 130) > 0.75 ? c.mesh : c.main)]] },
+        { parts: [-1, 1].flatMap((s) => kit.cord([[s * 0.98, 0.36, 0.16], [s * 0.99, -0.1, 0.26], [s * 0.86, -0.62, 0.42]].map((p) => p.map((v) => v * HEAD)), 0.011, c.main)) },
+      ];
+    },
+    // a string of beads under the chin
+    rests: (kit, c) => landRest([{ parts: Array.from({ length: 15 }, (_, n) => {
+      const a = (n / 14 - 0.5) * 2;
+      return [kit.ball([a * 0.84, -1.5 + a * a * 0.84, 0.86 - a * a * 0.42], n % 7 === 0 ? 0.085 : 0.056), n % 7 === 0 ? c.stone : n % 2 ? c.bead : c.main];
+    }) }]),
+  },
+  /* China */
+  {
+    ...{ id: "chn_lion", slot: "head", name: "Lion Dance Head", rarity: "legendary", hides: -3 },
+    ways: [{ main: "#d8303a", gold: "#ffc53d", fur: LAND_WHITE, green: "#2fa06a", ink: "#23202c", mirror: "#cfe9f2", dark: "#7c1f30" }, { main: "#ffc53d", gold: "#e5484d", fur: LAND_WHITE, green: "#2fa06a", ink: "#23202c", mirror: "#cfe9f2", dark: "#8a5a1c" }, { main: "#3a3458", gold: "#2fb5a8", fur: LAND_WHITE, green: "#8a4fc0", ink: "#23202c", mirror: "#cfe9f2", dark: "#211d33" }],
+    shape: (kit, c) => {
+      const scales = (x, y, z) => {
+        if (z > 0.2 && y < 0.34 * HEAD) return c.gold;
+        const u = landAround(x, z);
+        const row = Math.floor(y / 0.036);
+        return Math.hypot(shirtRound(u + (row % 2) * 0.024, 0.048), y - row * 0.036 - 0.03) < 0.0135 ? c.gold : c.main;
+      };
+      const fluff = (at, r) => [hatFluff(kit, at, r, 0.013), c.fur];
+      return [
+        // we look out of its mouth
+        { parts: [setHelm(kit, [1.3, 1.26, 1.3], [0.76, -0.66, 0.3], -0.95, { main: scales, rim: c.gold, inside: c.dark })] },
+        // a wide upper lip with a nose on it, and teeth
+        { blend: 0.03, parts: [[kit.ball([0, 0.44, 1.2], [0.92, 0.17, 0.26]), c.gold], [kit.ball([0, 0.62, 1.36], [0.3, 0.2, 0.2]), c.green]] },
+        { parts: [-2, -1, 1, 2].map((n) => [kit.ball([n * 0.26, 0.28, 1.2 - Math.abs(n) * 0.05], [0.1, 0.1, 0.06]), LAND_WHITE]) },
+        // round eyes under tufts
+        ...[-1, 1].map((s) => ({ parts: [[kit.ball([s * 0.54, 0.9, 1.02], [0.33, 0.33, 0.24]), (x, y, z) => {
+          const far = Math.hypot(x - s * 0.52 * HEAD, y - 0.87 * HEAD) / HEAD;
+          return far < 0.13 ? c.ink : far < 0.24 ? LAND_WHITE : c.green;
+        }]] })),
+        { blend: 0.02, parts: [-1, 1].flatMap((s) => [fluff([s * 0.56, 1.26, 0.94], [0.4, 0.16, 0.2]), fluff([s * 0.2, 1.16, 1.1], [0.2, 0.13, 0.16])]) },
+        { parts: [[kit.ball([0, 1.02, 1.17], [0.15, 0.15, 0.08]), c.mirror]] },
+        { blend: 0.02, parts: [[kit.stick([0, 1.24, 0.62], [0, 1.78, 0.5], 0.2, 0.1), c.green], [kit.ball([0, 1.84, 0.48], 0.14), c.gold]] },
+        ...[-1, 1].map((s) => ({ blend: 0.02, parts: [[kit.ball([s * 1.24, 0.92, 0.1], [0.34, 0.24, 0.13], s * 0.7), c.green], fluff([s * 1.08, 0.72, 0.16], [0.17, 0.17, 0.17])] })),
+        // its beard, and a mane around the neck
+        { blend: 0.03, parts: Array.from({ length: 12 }, (_, n) => {
+          const a = (n / 12) * 2 * Math.PI;
+          return fluff([Math.sin(a) * 1.02, -0.86, Math.cos(a) * 1.0], [0.34, 0.2, 0.32]);
+        }) },
+      ];
+    },
+  },
+  ...["top", "bottom"].map((slot) => {
+    const colors = (c) => [c.main, c.gold, c.main, c.green];
+    const strips = (u, v, c) => {
+      const [k, row] = landRows(v, 0.062);
+      if (k < 0.24) return LAND_WHITE;
+      return Math.sin(u * 170) > 0.62 ? c.dark : colors(c)[((row % 4) + 4) % 4];
+    };
+    const ways = [{ main: "#d8303a", gold: "#ffc53d", green: "#2fa06a", dark: "#8f2234" }, { main: "#ffc53d", gold: "#e5484d", green: "#2fa06a", dark: "#b07f2c" }, { main: "#4a4276", gold: "#2fb5a8", green: "#8a4fc0", dark: "#2a2444" }];
+    return slot === "top"
+      ? { ...{ id: "chn_coat", slot, name: "Lion Dance Coat", rarity: "epic", cut: "long", ways, hem: 0.03, puff: (y) => 0.01 + 0.018 * (1 - landRows(y, 0.062)[0]), sleevePuff: (t) => 0.008 + 0.016 * landRows(t * 0.43, 0.062)[0] }, paint: (x, y, z, c) => strips(Math.atan2(x, Math.abs(z)) * 0.17, y, c), sleeve: (t, out, front, s, c) => strips(Math.atan2(out, front) * 0.08, 0.992 - t * 0.43, c) }
+      : { ...{ id: "chn_trousers", slot, name: "Lion Dance Trousers", rarity: "epic", cut: "pants", ways, wide: (t) => (t > 0.93 ? 0 : 0.012 + 0.018 * landRows(t * 0.4, 0.062)[0]) }, paint: (t, out, front, s, c) => (t > 0.93 ? c.gold : strips(Math.atan2(out, front) * 0.09, 0.992 - t * 0.4, c)) };
+  }),
+  {
+    ...{ id: "chn_panda", slot: "back", name: "Panda", rarity: "legendary", view: { turn: -0.42 } },
+    ways: [{ main: LAND_WHITE, dark: "#2a2634", nose: "#23202c", leaf: "#4fa85c" }, { main: "#f0dcc0", dark: "#7c4a34", nose: "#35231e", leaf: "#4fa85c" }],
+    shape: (kit, c) => {
+      const face = (x, y, z) => {
+        const at = landFace(x, y, z);
+        if (!at) return c.main;
+        const [u, v] = [Math.abs(at[0]), at[1]];
+        return Math.hypot((u - 0.052 + v * 0.3) * 1.3, v - 0.008) < 0.033 ? c.dark : Math.hypot(at[0] * 0.7, v + 0.032) < 0.012 ? c.nose : Math.abs(v + 0.056) < 0.005 && u < 0.022 ? c.nose : c.main;
+      };
+      return [
+        ...landHug(kit, { body: (x, y) => (y > 0.86 ? c.dark : c.main), limb: c.dark }),
+        { blend: 0.02, parts: [[kit.egg(LAND_HUG, [0.145, 0.126, 0.126]), face], [kit.egg(landOn(0, -0.035, 0.1), [0.05, 0.036, 0.034]), face]] },
+        { parts: [-1, 1].map((s) => [kit.egg(landOn(s * 0.105, 0.105, -0.01), [0.046, 0.046, 0.034]), c.dark]) },
+        { parts: [-1, 1].map((s) => [kit.egg(landOn(s * 0.047, 0.014, 0.122), [0.012, 0.013, 0.01]), LAND_WHITE]) },
+        // a snack
+        { parts: [[kit.bone(landOn(0.02, -0.062, 0.135), landOn(0.17, -0.03, 0.12), 0.0095), c.leaf], [kit.egg(landOn(0.19, -0.005, 0.12), [0.04, 0.016, 0.012], 0.6), c.leaf], [kit.egg(landOn(0.19, -0.05, 0.12), [0.04, 0.015, 0.012], -0.5), c.leaf]] },
+      ];
+    },
+  },
+  /* India */
+  {
+    ...{ id: "ind_turban", slot: "head", name: "Festive Turban", rarity: "epic", hides: 0.34 },
+    ways: [{ main: "#ff7a2c", b: "#ff4d8d", c: "#ffc53d", gem: "#2fb5a8" }, { main: "#d8305c", b: "#ffc53d", c: "#2fa06a", gem: LAND_WHITE }, { main: "#3d6fd0", b: "#2fb5a8", c: "#ffc53d", gem: "#ff4d8d" }],
+    shape: (kit, c) => {
+      const cloth = (x, y, z) => {
+        const k = (((y / HEAD + z * 0.5 + Math.abs(x) * 1.1) / 0.17) % 3 + 3) % 3;
+        return k % 1 < 0.16 ? darker(k < 1 ? c.main : k < 2 ? c.b : c.c, 0.7) : k < 1 ? c.main : k < 2 ? c.b : c.c;
+      };
+      return [
+        { blend: 0.03, parts: [[kit.hoop([0, 0.5, -0.05], 0.98, 0.2, 0.05, 0.16, HEAD), cloth], [kit.hoop([0, 0.8, -0.06], 0.86, 0.22, 0.02, 0.16, HEAD), cloth], [kit.ball([0, 0.86, -0.06], [0.84, 0.44, 0.84]), cloth]] },
+        { blend: 0.02, parts: [[kit.stick([0.3, 1.16, -0.1], [0.42, 1.62, -0.22], 0.16, 0.26), cloth]] },
+        // a brooch with a feather
+        { parts: [[kit.ball([0, 0.82, 1.1], [0.13, 0.15, 0.07]), c.gem], [kit.ball([0, 0.82, 1.06], [0.19, 0.21, 0.07]), "#ffc53d"]] },
+        { parts: [backWing([0, 1.28 * HEAD, 1.02 * HEAD], [0.1 * HEAD, 0.36 * HEAD, 0.05 * HEAD], 0.12, (far, x, y) => (Math.hypot(x, y - 0.4) < 0.4 ? "#2c5fd0" : Math.abs(x) < 0.14 ? "#ffc53d" : "#2fa06a"))] },
+      ];
+    },
+    rests: (kit, c) => [{ blend: 0.02, parts: [[kit.bone([-0.1, 1.06, -0.24], [-0.09, 0.62, -0.235], 0.03, 0.05), (x, y) => [c.main, c.b, c.c][(Math.floor(y / 0.05) % 3 + 3) % 3]]] }],
+  },
+  {
+    ...{ id: "ind_kurta", slot: "top", name: "Kurta", rarity: "epic", cut: "long", puff: 0.008, hem: 0.02 },
+    ways: [{ main: "#f4e6c4", trim: "#d8a03a", thread: "#c8323c" }, { main: "#2f8a86", trim: "#ffd06a", thread: LAND_WHITE }, { main: "#8a2f5c", trim: "#ffd06a", thread: LAND_WHITE }],
+    sleevePuff: (t) => 0.006 + 0.01 * t,
+    paint: (x, y, z, c) => {
+      if (z > 0 && Math.abs(x) < 0.03 && y > 0.72) return Math.abs(x) > 0.022 || y < 0.73 ? c.thread : Math.abs(x) < 0.008 && Math.abs(shirtRound(y, 0.04)) < 0.009 ? c.thread : c.trim;
+      return Math.hypot(shirtRound(Math.atan2(x, Math.abs(z)) * 0.17 + (Math.floor(y / 0.05) % 2) * 0.03, 0.06), shirtRound(y - 0.025, 0.05)) < 0.0085 ? c.trim : null;
+    },
+    sleeve: (t, out, front, s, c) => (t > 0.9 ? (t < 0.92 ? c.thread : c.trim) : null),
+    collar: (c) => c.trim,
+    shape: (kit, c) => [landGown(kit, 0.27, 0.15, (x, y, z) => (y < 0.37 ? (y > 0.358 ? c.thread : c.trim) : Math.hypot(shirtRound(Math.atan2(x, z) * 0.2 + (Math.floor(y / 0.05) % 2) * 0.03, 0.0628), shirtRound(y - 0.025, 0.05)) < 0.0085 ? c.trim : c.main))],
+  },
+  {
+    ...{ id: "ind_garland", slot: "neck", name: "Marigold Garland", rarity: "rare" },
+    ways: [{ main: "#ff8a1f", b: "#ffc53d", leaf: "#3f8a4a" }, { main: "#ffc53d", b: LAND_WHITE, leaf: "#3f8a4a" }],
+    shape: (kit, c) => {
+      const places = faceAlong(faceLoop(0.66, 0.018), 0.047);
+      return [
+        { parts: places.map((p, n) => [hatFluff({ ball: (at, r) => kit.egg(at, [r, r, r]), solid: kit.solid }, p, 0.03, 0.005), Math.floor((n + 1) / 2) % 3 ? c.main : c.b]) },
+        { blend: 0.01, parts: [[kit.egg([0, 0.625, 0.215], [0.036, 0.034, 0.03]), c.b], [kit.egg([0, 0.58, 0.22], [0.03, 0.036, 0.024]), c.leaf]] },
+      ];
+    },
+  },
+  /* Singapore */
+  {
+    ...{ id: "sgp_shirt", slot: "top", name: "Peranakan Tile Shirt", rarity: "epic", hem: 0.045 },
+    ways: [{ main: "#8fdcc8", line: "#2f9a86", a: "#ff7f9f", b: "#ffd06a", leaf: "#2f9a55", light: LAND_WHITE }, { main: "#f4b8c8", line: "#c8507a", a: "#4f9fd0", b: "#ffd06a", leaf: "#2f9a55", light: LAND_WHITE }, { main: "#a8d0f0", line: "#3d6fb0", a: "#ffc53d", b: "#e5484d", leaf: "#2f9a55", light: LAND_WHITE }],
+    ...shirtAround((u, v, c) => {
+      // tiles of old shophouses, with a flower on each
+      const [a, b] = [shirtRound(u, 0.112), shirtRound(v, 0.112)];
+      const edge = Math.max(Math.abs(a), Math.abs(b));
+      if (edge > 0.051) return c.light;
+      if (edge > 0.045) return c.line;
+      const far = Math.hypot(a, b);
+      if (far < 0.0105) return c.b;
+      if (far < 0.03 && Math.cos(Math.atan2(a, b) * 5) > -0.35) return c.a;
+      if (far < 0.041 && Math.abs(Math.abs(a) - Math.abs(b)) < 0.011) return c.leaf;
+      return Math.hypot(Math.abs(a) - 0.045, Math.abs(b) - 0.045) < 0.0135 ? c.b : null;
+    }),
+    shape: (kit, c) => [jacketLapels(kit, c.line, 0.019)],
+    marks: (c) => [0.83, 0.76, 0.69].map((y) => [[0, y, 0.17], ["##", "##"], { "#": c.light }]),
+  },
+  {
+    ...{ id: "sgp_merlion", slot: "back", name: "Little Merlion", rarity: "legendary", view: { turn: -0.42 } },
+    ways: [{ main: LAND_WHITE, mane: "#d9d3c6", scale: "#b9c9d6", water: "#7fd0f0" }, { main: "#ffd06a", mane: "#e0a23c", scale: "#f0b84a", water: "#7fd0f0" }],
+    shape: (kit, c) => {
+      const scales = (x, y, z) => {
+        const row = Math.floor((y - LAND_PERCH[1]) / 0.024);
+        return Math.hypot(shirtRound(x + (row % 2) * 0.014, 0.028), y - LAND_PERCH[1] - row * 0.024 - 0.006) < 0.0105 ? c.main : c.scale;
+      };
+      const mane = (x, y, z) => (Math.sin(Math.atan2(x - LAND_PERCH[0], y - LAND_PERCH[1] - 0.2) * 9) > 0.3 ? c.main : c.mane);
+      const groups = [
+        // a fish up to the chest, with its tail curled up
+        { blend: 0.03, parts: [[kit.egg(landAt(0, 0.05, -0.01), [0.072, 0.1, 0.075]), scales], [kit.bone(landAt(0.03, -0.02, -0.03), landAt(0.11, -0.03, -0.04), 0.048, 0.036), scales], [kit.bone(landAt(0.11, -0.03, -0.04), landAt(0.155, 0.06, -0.04), 0.036, 0.02), scales]] },
+        { blend: 0.01, parts: [[kit.egg(landAt(0.135, 0.12, -0.04), [0.022, 0.058, 0.014], -0.5), c.main], [kit.egg(landAt(0.19, 0.11, -0.04), [0.022, 0.058, 0.014], 0.7), c.main]] },
+        { blend: 0.01, parts: Array.from({ length: 11 }, (_, n) => {
+          const a = (n / 11) * 2 * Math.PI;
+          return [kit.egg(landAt(Math.sin(a) * 0.072, 0.195 + Math.cos(a) * 0.072, 0.0), [0.036, 0.036, 0.05]), mane];
+        }) },
+        { blend: 0.02, parts: [[kit.egg(landAt(0, 0.195, 0.03), [0.068, 0.066, 0.06]), c.main], [kit.egg(landAt(0, 0.172, 0.085), [0.036, 0.028, 0.03]), c.main]] },
+        { parts: [[kit.egg(landAt(0, 0.19, 0.11), [0.016, 0.011, 0.01]), "#4a4356"]] },
+        landEyes(kit, 0, 0.212, 0.082, 0.03, 0.011),
+        // and the water it's known for
+        { blend: 0.02, parts: [[kit.bone(landAt(0, 0.158, 0.11), landAt(0, 0.13, 0.19), 0.013, 0.016), c.water], [kit.bone(landAt(0, 0.13, 0.19), landAt(0, 0.03, 0.235), 0.016, 0.02), c.water]] },
+      ];
+      return landPal(kit, groups, 1.1);
+    },
+  },
+  /* Indonesia */
+  {
+    ...{ id: "ina_shirt", slot: "top", name: "Batik Shirt", rarity: "epic", cut: "long", hem: 0.045 },
+    ways: [{ main: "#5c3324", light: "#f0dcb0", gold: "#d8963a", dark: "#35201c" }, { main: "#22365e", light: "#f0e6d2", gold: "#5fa0d0", dark: "#16223c" }, { main: "#7c1f34", light: "#f0dcb0", gold: "#e0a63c", dark: "#4a1424" }],
+    ...(() => {
+      // parang: waves that run down like a row of knives
+      const all = shirtAround((u, v, c) => {
+        const a = (u + v) * 0.7071;
+        const b = (v - u) * 0.7071;
+        const k = shirtRound(a, 0.064);
+        if (Math.abs(k) > 0.0265) return c.light;
+        const w = (((b + k * 0.9) / 0.034) % 1 + 1) % 1;
+        const bend = Math.abs(k + 0.008 * Math.sin(w * 6.28));
+        return bend < 0.018 ? (w < 0.42 ? c.light : w < 0.58 ? c.gold : w < 0.66 ? c.dark : null) : Math.abs(k) > 0.0215 ? c.dark : null;
+      });
+      return { ...all, paint: (x, y, z, c) => (z > 0 && Math.abs(x) < 0.006 ? c.dark : all.paint(x, y, z, c)) };
+    })(),
+    shape: (kit, c) => [jacketLapels(kit, c.dark, 0.02)],
+  },
+  {
+    ...{ id: "ina_cap", slot: "head", name: "Blangkon", rarity: "epic", hides: 0.36 },
+    ways: [{ main: "#5c3324", light: "#f0dcb0", gold: "#d8963a" }, { main: "#22365e", light: "#f0e6d2", gold: "#5fa0d0" }, { main: "#7c1f34", light: "#f0dcb0", gold: "#e0a63c" }],
+    shape: (kit, c) => {
+      const batik = (x, y, z) => {
+        const u = landAround(x, z);
+        const v = y - z * 0.3;
+        // folds that meet above the forehead
+        if (z > 0 && Math.abs(Math.abs(u) * 0.5 - v + 0.07) < 0.006) return c.light;
+        return { "#": c.light, o: c.gold }[kitTile([".#...#..", "#.#.#.#.", ".#.o.#..", "..ooo...", ".#.o.#..", "#.#.#.#.", ".#...#..", "........"], 0.0125, u, v)] || c.main;
+      };
+      return [
+        { blend: 0.02, parts: [[kit.cap(1.07, 0.3, 0.3), batik]] },
+        { parts: [[kit.hoop([0, 0.36, -0.05], 1.02, 0.06, 0.05, 0.3, HEAD), c.main]] },
+        { blend: 0.02, parts: [[kit.ball([0, 0.24, -1.12], [0.24, 0.2, 0.18]), batik], [kit.stick([0, 0.14, -1.14], [-0.14, -0.16, -1.16], 0.07, 0.1), c.main], [kit.stick([0, 0.14, -1.14], [0.14, -0.16, -1.16], 0.07, 0.1), c.main]] },
+      ];
+    },
+  },
+  {
+    ...{ id: "ina_sarong", slot: "bottom", name: "Batik Sarong", rarity: "rare", cut: "pants", wide: 0.002 },
+    ways: [{ main: "#8c4a2c", light: "#f0dcb0", gold: "#d8963a", dark: "#35201c" }, { main: "#35568c", light: "#f0e6d2", gold: "#9ad0e8", dark: "#16223c" }, { main: "#a8324c", light: "#f0dcb0", gold: "#e0a63c", dark: "#4a1424" }],
+    waist: (x, y, z, c) => (y > 0.63 ? c.dark : null),
+    shape: (kit, c, { s }) =>
+      s < 0
+        ? []
+        : [
+            landGown(kit, 0.37, 0.1, (x, y, z) => {
+              const u = Math.atan2(x, z) * 0.21;
+              if (z > 0 && Math.abs(x - 0.06 - (0.6 - y) * 0.12) < 0.009) return c.dark;
+              if (y < 0.27) return Math.abs(shirtRound(u, 0.04)) * 1.5 < y - 0.235 ? c.gold : y < 0.24 ? c.dark : c.light;
+              const [a, b] = [shirtRound(u, 0.0825), shirtRound(y, 0.0825)];
+              const far = Math.hypot(a, b);
+              // kawung: four petals around a dot
+              if (far < 0.007) return c.gold;
+              return far < 0.038 && Math.abs(Math.abs(a) - Math.abs(b)) < 0.015 * Math.sin((far / 0.038) * Math.PI) + 0.003 ? c.light : c.main;
+            }, 5),
+            { gown: true, parts: [[kit.hoop([0, 0.6, 0], [0.192, 0.188], 0.014, 0.022), c.dark]] },
+          ],
+  },
+  /* Thailand */
+  {
+    ...{ id: "tha_pants", slot: "bottom", name: "Elephant Pants", rarity: "epic", cut: "pants" },
+    ways: [{ main: "#3d56a8", light: LAND_WHITE, band: "#26366e" }, { main: "#d8503c", light: LAND_WHITE, band: "#8f2f2c" }, { main: "#2f8a7c", light: LAND_WHITE, band: "#1f5f58" }],
+    wide: (t) => (t > 0.92 ? 0 : 0.02 + 0.024 * Math.sin((t / 0.92) * Math.PI)),
+    waist: (x, y, z, c) => legsString(x, y, z, c.band, c.light),
+    paint: (t, out, front, s, c) => {
+      if (t > 0.91) return c.band;
+      const u = Math.atan2(out, front) * 0.108;
+      const v = 0.4 * t;
+      const at = ((v / 0.13) % 1) * 0.13;
+      if (at > 0.088) return kitTile(["#...", "##..", "#.#.", "#..#"], 0.0105, u, -v) === "#" ? c.light : at > 0.12 || at < 0.096 ? c.light : null;
+      return kitTile(["...............", "...#####.......", "..########.##..", ".##############", ".#########.####", "#.########..##.", "..########...#.", "..###..###..#..", "..##....##.....", "..............."], 0.0098, u * (s > 0 ? 1 : -1), -at) === "#" ? c.light : null;
+    },
+  },
+  {
+    ...{ id: "tha_shirt", slot: "top", name: "Mo Hom Shirt", rarity: "rare", hem: 0.045, sleeves: 0.75 },
+    ways: [{ main: "#2c3f78", dark: "#1f2c58", tie: LAND_WHITE, dark2: "#d8303a", band: "#ff9aa8", light: LAND_WHITE }, { main: "#3a3846", dark: "#26242f", tie: LAND_WHITE, dark2: "#2c6fd0", band: "#9ac0e4", light: LAND_WHITE }],
+    paint: (x, y, z, c) => (z > 0 && Math.abs(x) < 0.008 ? c.dark : null),
+    shape: (kit, c) => {
+      const check = (x, y, z) => landCheck(z > 0.1 ? x : x + z, y, { dark: c.dark2, band: c.band }) || c.light;
+      return [
+        { parts: [0.84, 0.76, 0.68].map((y) => [kit.bone([-0.032, y, 0.19], [0.032, y, 0.19], 0.0085), c.tie]) },
+        // a checked cloth around the waist
+        { blend: 0.015, parts: [[kit.hoop([0, 0.6, 0], [0.198, 0.192], 0.02, 0.022), check], [kit.egg([-0.08, 0.6, 0.212], [0.036, 0.032, 0.024]), check], [kit.bone([-0.08, 0.59, 0.216], [-0.1, 0.42, 0.25], 0.02, 0.032), check], [kit.bone([-0.08, 0.59, 0.216], [-0.03, 0.46, 0.245], 0.02, 0.03), check]] },
+      ];
+    },
+  },
+  {
+    ...{ id: "tha_hat", slot: "head", name: "Ngob", rarity: "rare", hides: 0.42 },
+    ways: [{ main: "#e6cf96", dark: "#bf9c5c", rib: "#9a7440" }],
+    shape: (kit, c) => {
+      const palm = (x, y, z) => (Math.abs(shirtRound(Math.atan2(x, z) * 0.3, 0.157)) < 0.008 ? c.rib : Math.sin(Math.hypot(x, z) * 95) > 0.7 ? c.dark : c.main);
+      return [
+        { parts: [landCone(kit, [1.72, 0.3], 1.3, palm)] },
+        { blend: 0.02, parts: [[hatTub(kit, [0.62, 0.72], [0.66, 1.34], 0.08, 0.08), palm]] },
+      ];
+    },
+  },
+  /* Australia */
+  {
+    ...{ id: "aus_hat", slot: "head", name: "Cork Hat", rarity: "epic", hides: 0.42 },
+    ways: [{ main: "#b08a5c", dark: "#8a6840", band: "#4a3028", cork: "#e0b47c", end: "#a8743f" }],
+    shape: (kit, c) => {
+      const corks = [-2.5, -1.75, -1.05, -0.62, 0.62, 1.05, 1.75, 2.5];
+      return [
+        ...landHat(kit, c.main, c.band, { crown: 1.22, top: 0.76, brim: 1.56, drop: 0.36, round: 0.2, wave: 0.14 }),
+        { parts: corks.map((a) => [kit.stick([Math.sin(a) * 1.5, 0.36 + Math.cos(a) * 0.17, Math.cos(a) * 1.5], [Math.sin(a) * 1.52, -0.08 + Math.cos(a) * 0.17, Math.cos(a) * 1.52], 0.022), c.dark]) },
+        { parts: corks.map((a) => [kit.stick([Math.sin(a) * 1.52, -0.08 + Math.cos(a) * 0.17, Math.cos(a) * 1.52], [Math.sin(a) * 1.52, -0.26 + Math.cos(a) * 0.17, Math.cos(a) * 1.52], 0.085), (x, y) => (hash(Math.floor(x / 0.011), Math.floor(y / 0.011), 5) > 0.75 ? c.end : c.cork)]) },
+      ];
+    },
+  },
+  {
+    ...{ id: "aus_shirt", slot: "top", name: "Outback Shirt", rarity: "rare", hem: 0.03, sleeves: 0.72 },
+    ways: [{ main: "#c8a870", dark: "#a08250", button: "#f0e2c0", patch: "#2f7a55" }, { main: "#7c8a5c", dark: "#5f6c44", button: "#f0e2c0", patch: "#d8963a" }],
+    paint: (x, y, z, c) => {
+      const button = landPlacket(x, y, z, { trim: c.main, button: c.button }, 0.6);
+      if (button) return button;
+      const u = Math.abs(Math.abs(x) - 0.088);
+      if (z > 0 && u < 0.034 && y > 0.765 && y < 0.85) return y > 0.828 || u > 0.028 || y < 0.772 || u < 0.003 ? c.dark : null;
+      return z > 0 && Math.abs(x) < 0.022 && Math.abs(x) > 0.017 ? c.dark : null;
+    },
+    sleeve: (t, out, front, s, c) => (t > 0.33 ? c.dark : t > 0.12 && t < 0.22 && out > 0.8 ? c.patch : null),
+    shape: (kit, c) => [jacketLapels(kit, c.main, 0.022)],
+  },
+  {
+    ...{ id: "aus_shorts", slot: "bottom", name: "Outback Shorts", rarity: "common", cut: "shorts" },
+    ways: [{ main: "#c8a870", dark: "#a08250", belt: "#4a3028", buckle: "#dfe3ee" }, { main: "#7c8a5c", dark: "#5f6c44", belt: "#4a3028", buckle: "#dfe3ee" }],
+    wide: (t) => legsShort(t, 0.01),
+    waist: (x, y, z, c) => (y > 0.625 ? (z > 0 && Math.abs(x) < 0.022 ? c.buckle : c.belt) : z > 0 && Math.abs(x) < 0.006 ? c.dark : null),
+    paint: (t, out, front, s, c) => (t > 0.41 ? c.dark : Math.abs(legsAcross(out, front, 1.4)) < 0.045 && t > 0.2 && t < 0.24 ? c.dark : legsPocket(t, out, front) ? c.dark : null),
+  },
+  {
+    ...{ id: "aus_koala", slot: "back", name: "Koala", rarity: "legendary", view: { turn: -0.42 } },
+    ways: [{ main: "#9a98a8", light: LAND_WHITE, nose: "#35313f", claw: "#35313f" }, { main: "#a8907c", light: LAND_WHITE, nose: "#35231e", claw: "#35231e" }],
+    shape: (kit, c) => {
+      const ear = (x, y, z) => {
+        const at = landFace(x, y, z + 0.02);
+        return at && Math.hypot(Math.abs(at[0]) - 0.125, at[1] - 0.07) < 0.032 ? c.light : c.main;
+      };
+      const face = (x, y, z) => {
+        const at = landFace(x, y, z);
+        return at && at[1] < -0.045 ? c.light : c.main;
+      };
+      return [
+        ...landHug(kit, { body: c.main, limb: c.main, claw: c.claw }),
+        { parts: [[kit.egg(LAND_HUG, [0.13, 0.115, 0.115]), face]] },
+        ...[-1, 1].map((s) => ({ parts: [[hatFluff({ ball: (at, r) => kit.egg(at, r), solid: kit.solid }, landOn(s * 0.128, 0.072, -0.01), [0.066, 0.064, 0.036], 0.008), ear]] })),
+        { parts: [[kit.egg(landOn(0, -0.01, 0.112), [0.027, 0.042, 0.022]), c.nose]] },
+        { parts: [-1, 1].map((s) => [kit.egg(landOn(s * 0.056, 0.018, 0.102), [0.0135, 0.0145, 0.011]), "#1d1828"]) },
+      ];
+    },
+  },
+  /* New Zealand */
+  {
+    ...{ id: "nzl_shirt", slot: "top", name: "Bush Shirt", rarity: "epic", cut: "long", puff: 0.014, sleevePuff: 0.012, hem: 0.03 },
+    ways: [{ main: "#3f6a55", dark: "#16241f", band: "#274538", line: "#7c9a84", lace: "#e8dcc0" }, { main: "#a83a40", dark: "#24161f", band: "#6b2432", line: "#d88a84", lace: "#e8dcc0" }, { main: "#4a5f8c", dark: "#161c2c", band: "#2f3f62", line: "#8fa4c8", lace: "#e8dcc0" }],
+    paint: (x, y, z, c) => {
+      if (z > 0 && y > 0.8 && Math.abs(x) < 0.02) return Math.abs(Math.abs(x) - Math.abs(shirtRound(y, 0.045)) * 0.85) < 0.0055 ? c.lace : c.dark;
+      return landBush(Math.atan2(x, Math.abs(z)) * 0.17, y, c);
+    },
+    sleeve: (t, out, front, s, c) => (t > 0.95 ? c.band : landBush(Math.atan2(out, front) * 0.085, t * 0.43, c)),
+    hood: (c) => c.band,
+    shape: (kit, c) => [landGown(kit, 0.16, 0.18, (x, y, z) => (y < 0.455 ? c.band : landBush(Math.atan2(x, z) * 0.2, y, c) || c.main))],
+  },
+  {
+    ...{ id: "nzl_gumboots", slot: "bottom", name: "Gumboots", rarity: "rare", cut: "pants" },
+    ways: [{ main: "#5f5a4c", dark: "#48443a", boot: "#35504a", sole: "#e0b04a", sock: "#efe6d2" }, { main: "#4a5a74", dark: "#38455a", boot: LAND_WHITE, sole: "#35313f", sock: "#d8503c" }],
+    wide: (t) => (t > 0.64 ? 0.018 : t > 0.58 ? 0.012 : 0.004),
+    paint: (t, out, front, s, c) => (t > 0.97 ? c.sole : t > 0.67 ? c.boot : t > 0.645 ? c.sole : t > 0.58 ? c.sock : legsPocket(t, out, front) ? c.dark : null),
+  },
+  {
+    ...{ id: "nzl_kiwi", slot: "back", name: "Kiwi", rarity: "legendary", view: { turn: -0.42 } },
+    ways: [{ main: "#8a6242", dark: "#6b4830", light: "#b08a60", beak: "#f0dcb8", foot: "#d8a878" }, { main: "#e8dcc4", dark: "#c8b898", light: LAND_WHITE, beak: "#f0c8a0", foot: "#e0a880" }],
+    shape: (kit, c) => {
+      const down = (x, y, z) => (Math.sin(y * 120 + Math.sin(x * 150 + z * 110) * 1.6) > 0.55 ? c.dark : Math.sin(y * 90 + x * 170) > 0.86 ? c.light : c.main);
+      const groups = [
+        { blend: 0.03, parts: [[kit.egg(landAt(0, 0.095, -0.02), [0.1, 0.095, 0.11]), down], [kit.egg(landAt(0, 0.2, 0.05), [0.058, 0.054, 0.058]), down]] },
+        { blend: 0.005, parts: [[kit.bone(landAt(0, 0.198, 0.1), landAt(0.01, 0.13, 0.215), 0.015, 0.007), c.beak]] },
+        landEyes(kit, 0, 0.215, 0.095, 0.034, 0.011),
+        { parts: [-1, 1].flatMap((s) => [[kit.bone(landAt(s * 0.04, 0.02, 0.01), landAt(s * 0.042, -0.02, 0.03), 0.014), c.foot], ...[-1, 0, 1].map((n) => [kit.bone(landAt(s * 0.042, -0.02, 0.03), landAt(s * 0.042 + n * 0.022, -0.026, 0.078), 0.0095), c.foot])]) },
+      ];
+      return landPal(kit, groups, 1.15, [0.01, 0, 0.02]);
+    },
+  },
+];
+
+const WARDROBE_LANDS = [...WARDROBE_LANDS_1, ...WARDROBE_LANDS_2, ...WARDROBE_LANDS_3, ...WARDROBE_LANDS_4];
+const landOf = (id) => WARDROBE_LANDS.some((def) => def.id === id) && HOSTS.find(({ code }) => id.startsWith(`${code.toLowerCase()}_`));
+const landWear = (code) => WARDROBE_LANDS.filter(({ id }) => id.startsWith(`${code.toLowerCase()}_`)).map(({ id }) => id);
+const landName = ({ country }) => `${country.startsWith("UNITED") ? "the " : ""}${properCase(country)}`;
+
+const COSMETICS = Object.fromEntries([...WARDROBE_BACK, ...WARDROBE_FACE, ...WARDROBE_HAIR, ...WARDROBE_HATS, ...WARDROBE_JACKETS, ...WARDROBE_LEGS, ...WARDROBE_SHIRTS, ...WARDROBE_SETS, ...WARDROBE_COMPS, ...WARDROBE_STORIES, ...WARDROBE_CLOSER, ...WARDROBE_KITS, ...KIT_JACKETS, ...WARDROBE_LANDS].map((def) => [def.id, def]));
 
 /* What goes together. In their first color the parts match. */
 const OUTFITS = {
@@ -26017,6 +27710,7 @@ const OUTFITS = {
   podium: { name: "Podium Kit", parts: ["laurel_wreath", "podium_jacket", "podium_pants"] },
   atlas: { name: "Around the World", parts: ["atlas_jacket", "atlas_pants", "neck_pillow", "atlas_globe"] },
   champion: { name: "World Champion", parts: ["gold_jacket", "gold_pants", "golden_cup", "champion_medal", "midas_hands"] },
+  ...Object.fromEntries(HOSTS.map((h) => [h.code, { name: `From ${landName(h)}`, parts: landWear(h.code) }])),
 };
 /* The look with something new on, as "id" or "id:n". A hat that would hide it comes off. */
 const withCosmetic = (look, id) => {
@@ -26047,8 +27741,8 @@ const LEVEL_WEAR = [
   [72, "summit_mitts"], [73, "summit_pants"], [74, "suit_8000"],
 ];
 const levelOfWear = (id) => LEVEL_WEAR.find(([, piece]) => piece === id)?.[0];
-/* Babs and the chests have everything that isn't for winning, for a level or a team's. */
-const isForSale = (id) => dropStage(id) < 0 && !levelOfWear(id) && !isTeamWear(id);
+/* Babs and the chests have everything that isn't for winning, for a level, a team's or from a country. */
+const isForSale = (id) => dropStage(id) < 0 && !levelOfWear(id) && !isTeamWear(id) && !landOf(id);
 const wearDue = (data, level) => LEVEL_WEAR.filter(([from, id]) => from <= level && !(data.wardrobe || []).includes(id)).map(([, id]) => id);
 const ownedWear = (data) => (data.wardrobe || []).filter((id) => COSMETICS[id]);
 /* What a comp brings: two things for winning and one for the rest of the podium, as long as there's something left. Once a
@@ -26064,6 +27758,14 @@ const compDrops = (data, stage, place, key) => {
   const first = left.find((id) => COMP_DROPS[stage].win.includes(id)) || left[0];
   const second = left.find((id) => id !== first && COMP_DROPS[stage].podium.includes(id)) || left.find((id) => id !== first);
   return [first, second].filter(Boolean);
+};
+
+/* A podium in a country brings all of its clothes, and it's enough to have done it once, at any comp. */
+const hasLandWear = (data, code) => landWear(code).every((id) => (data.wardrobe || []).includes(id));
+const withLandWear = (data) => {
+  const stamps = stampsOf(data);
+  const due = HOSTS.filter(({ code }) => stamps[code]?.best <= 3 && !hasLandWear(data, code));
+  return due.length ? { ...data, wardrobe: [...new Set([...(data.wardrobe || []), ...due.flatMap(({ code }) => landWear(code))])] } : data;
 };
 
 /* ---- the teams' jerseys ---- */
@@ -39031,8 +40733,558 @@ const createMarket = () =>
     };
   });
 
+/* ---- Jeddah, from high up ---- */
+/* A living room behind glass over the Corniche, with the Red Sea and its fountain. What's outside is measured in metres
+   from the eye: `d` away, `x` to the right, and `up` from the ground. */
+const CORNICHE = {
+  eye: 120, // how high up we are
+  back: -1.6, // the window
+  top: 2.9, // the ceiling
+  bars: [-1.42, -0.62, 0.62, 1.42],
+  fountain: { x: -300, d: 2000, up: 312 },
+  // the shore, as [x, d] from left to right: everything nearer than that is land
+  shore: [[-900, 1750], [-420, 1390], [-250, 1230], [-110, 1120], [0, 1090], [90, 1150], [150, 1330], [205, 1650], [290, 2050], [420, 2600], [700, 3600], [1300, 5200], [4000, 9000]],
+  // towers: [x0, x1, d0, d1, up, kind]
+  towers: [
+    [128, 164, 930, 965, 206, "glass"], [134, 158, 936, 960, 217, "crown"], [176, 204, 800, 830, 148, "stone"], [172, 196, 1180, 1215, 172, "white"], [212, 234, 1180, 1215, 160, "white"],
+    [214, 262, 980, 1010, 104, "glassB"], [262, 300, 1500, 1540, 178, "glass"], [318, 352, 1700, 1740, 168, "stone"], [330, 372, 2050, 2100, 190, "glassB"],
+    [-178, -128, 660, 690, 30, "white"], [-116, -84, 700, 722, 24, "stoneB"], [-74, -50, 640, 660, 19, "stone"], [-36, 10, 690, 712, 26, "white"], [24, 50, 640, 655, 18, "stoneB"], [62, 92, 690, 712, 28, "stone"], [104, 150, 640, 664, 22, "white"],
+  ],
+};
+const createCorniche = () =>
+  createScene(HOME_VIEW, (kit) => {
+    const { W, H, CAM, part, quad, box, beam, tri, project } = kit;
+    const { eye: EYE, back, top, bars, fountain, shore, towers } = CORNICHE;
+    const HZ = CAM.horizon;
+    const P = hexColors({
+      marble: "#e9dfd2", marbleB: "#ddd0c0", vein: "#c2ae9a", ceiling: "#efe6da", ceilingB: "#d8cbbb", frame: "#3a3140", cove: "#ffe0a8",
+      wood: "#8a5636", woodB: "#73452c", woodC: "#a06a44", linen: "#f3eadb", linenB: "#d9cbb6",
+      sofa: "#f0e7d8", sofaB: "#dccfbb", red: "#b3303f", black: "#2a2331", white: "#f7efe0", ochre: "#e0a13c",
+      brass: "#e2ab45", brassB: "#a87428", date: "#5c3326", cup: "#fbf4e6", cupB: "#3f8f8a",
+      pot: "#cfc2b0", plant: "#4f9a58", plantB: "#35754a", plantC: "#78b866", earth: "#4a3830",
+      rug: "#a62f3c", rugB: "#2b2440", rugC: "#efdcb8", rugD: "#dd8f3a",
+    });
+    const PLAIN = "ceiling ceilingB frame linen sofa red white brass brassB date cup cupB pot plant plantB plantC earth black".split(" ");
+    const RUG = { x: 0.93, z0: -0.86, z1: 0.66 };
+    // a woven band, in rows of little diamonds
+    const sadu = (u, v) => {
+      const a = Math.abs(shirtRound(u, 0.11));
+      const b = Math.abs(v);
+      if (b > 0.052) return P.black;
+      if (b > 0.042) return P.white;
+      return a * 0.8 + b < 0.014 ? P.ochre : a * 0.8 + b < 0.03 ? P.white : P.black;
+    };
+    const materials = {
+      floor: (x, y, z) => {
+        const [u, v] = [(x + 9.45) / 0.9, (z + 9.1) / 0.9];
+        if (u % 1 < 0.009 || v % 1 < 0.012) return P.vein;
+        const cell = hash(Math.floor(u), Math.floor(v));
+        const wave = Math.abs(noise(x * 2.3 + cell * 40, z * 3.1 + cell * 20) + 0.35 * noise(x * 8 + 3, z * 9) - 0.68);
+        return wave < 0.014 ? P.vein : wave < 0.05 || cell > 0.6 ? P.marbleB : P.marble;
+      },
+      rug: (x, y, z) => {
+        const [u, v] = [RUG.x - Math.abs(x), Math.min(z - RUG.z0, RUG.z1 - z)];
+        const edge = Math.min(u, v);
+        if (edge < 0.03) return P.rugC;
+        if (edge < 0.15) {
+          const along = u < v ? z : x;
+          const k = Math.abs(shirtRound(along, 0.13)) * 0.9 + Math.abs(edge - 0.09);
+          return k < 0.022 ? P.rugD : k < 0.045 ? P.rugC : P.rugB;
+        }
+        if (edge < 0.175) return P.rugD;
+        // one row of big diamonds
+        const k = Math.abs(shirtRound(x, 0.5)) * 1.1 + Math.abs(z + 0.1) * 0.62;
+        if (k < 0.07) return P.rugD;
+        if (k < 0.12) return P.rugB;
+        if (k < 0.2) return P.rugC;
+        if (k < 0.235) return P.rugB;
+        return Math.abs(shirtRound(x + 0.25, 0.5)) * 1.1 + Math.abs(Math.abs(z + 0.1) - 0.36) * 0.9 < 0.05 ? P.rugC : P.rug;
+      },
+      wood: (x, y, z) => (noise(x * 30 + z * 4, y * 5) > 0.6 ? P.woodB : noise(x * 44, y * 9 + 4) > 0.7 ? P.woodC : P.wood),
+      curtain: (x) => (Math.sin(x * 74) > 0.3 ? P.linenB : P.linen),
+      cushion: (x, y, z) => (Math.abs(y - 0.3) < 0.06 ? sadu(x + z * 0.4, y - 0.3) : P.red),
+      seat: (x, y, z) => (z > -0.84 && y < 0.17 ? sadu(x, y - 0.1) : P.sofa),
+      cove: () => P.cove,
+      lantern: () => P.cove,
+      ...Object.fromEntries(PLAIN.map((name) => [name, () => P[name]])),
+    };
+    const LANTERN = [-1.0, 2.02, -1.12];
+    const TABLE = [-0.68, 0.34, -0.42];
+
+    const build = () => {
+      part();
+      quad([-3, 0, 3.4], [3, 0, 3.4], [3, 0, back], [-3, 0, back], "floor");
+      part();
+      quad([-RUG.x, 0.008, RUG.z1], [RUG.x, 0.008, RUG.z1], [RUG.x, 0.008, RUG.z0], [-RUG.x, 0.008, RUG.z0], "rug");
+      // the ceiling, with light around a lower part of it
+      part();
+      quad([-3, top, 3.4], [3, top, 3.4], [3, top, back], [-3, top, back], "ceiling");
+      box(-3, 3, top - 0.1, top - 0.02, back + 0.42, 3, "ceilingB");
+      box(-3, 3, top - 0.05, top - 0.02, back + 0.4, back + 0.42, "cove", { glow: "cove" });
+      // glass from floor to ceiling
+      box(-3, 3, 0, 0.05, back - 0.05, back + 0.03, "frame");
+      box(-3, 3, top - 0.12, top, back - 0.05, back + 0.02, "frame");
+      for (const x of bars) box(x - 0.014, x + 0.014, 0, top, back - 0.07, back + 0.02, "frame");
+      // a linen curtain to the left
+      for (let n = 0; n < 7; n++) {
+        const x = -1.46 + n * 0.045;
+        beam([x, 0.03, back + 0.12 + 0.025 * (n % 2)], [x, top - 0.12, back + 0.12 + 0.025 * (n % 2)], 0.026, "curtain");
+      }
+      // and the carved screen of an old house's window to the right
+      const SCREEN = { x0: 1.06, x1: 1.5, z: back + 0.2 };
+      const bar = (x0, x1, y0, y1, deep = 0.03) => box(x0, x1, y0, y1, SCREEN.z - deep, SCREEN.z + deep, "wood");
+      bar(SCREEN.x0, SCREEN.x0 + 0.04, 0, 2.34, 0.04);
+      for (const [y0, y1] of [[0, 0.06], [0.56, 0.62], [1.42, 1.48], [2.28, 2.36]]) bar(SCREEN.x0 - 0.01, SCREEN.x1, y0, y1, 0.045);
+      bar(SCREEN.x0 + 0.04, SCREEN.x1, 0.06, 0.56, 0.012);
+      for (const x of [SCREEN.x0 + 0.1, SCREEN.x0 + 0.27]) box(x, x + 0.11, 0.13, 0.49, SCREEN.z, SCREEN.z + 0.025, "wood");
+      part();
+      for (let x = SCREEN.x0 - 0.9; x < SCREEN.x1; x += 0.088)
+        for (const s of [-1, 1])
+          for (const [y0, y1] of [[0.62, 1.42], [1.48, 2.28]]) {
+            // slats that cross, cut off by the frame
+            const from = s > 0 ? x : x + 0.9;
+            const at = (y) => from + s * (y - y0);
+            const [a, b] = [SCREEN.x0 + 0.03, SCREEN.x1];
+            const [lo, hi] = s > 0 ? [Math.max(y0, y0 + a - from), Math.min(y1, y0 + b - from)] : [Math.max(y0, y0 + from - b), Math.min(y1, y0 + from - a)];
+            if (hi - lo > 0.02) beam([at(lo), lo, SCREEN.z + s * 0.006], [at(hi), hi, SCREEN.z + s * 0.006], 0.0105, "wood");
+          }
+
+      // low seats along the glass, with cushions
+      const SEAT = { x0: -1.5, x1: -0.66, z0: back + 0.1, z1: -0.82 };
+      box(SEAT.x0, SEAT.x1, 0.02, 0.19, SEAT.z0, SEAT.z1, "seat");
+      box(SEAT.x0, SEAT.x1 - 0.015, 0.19, 0.22, SEAT.z0 + 0.01, SEAT.z1 - 0.02, "sofa");
+      for (const [x, lean] of [[-1.2, 0.02], [-0.86, -0.02]]) {
+        part();
+        const [a, b] = [x - 0.155, x + 0.155];
+        quad([a, 0.21, SEAT.z0 + 0.3], [b, 0.21, SEAT.z0 + 0.3], [b - 0.01, 0.43 + lean, SEAT.z0 + 0.1], [a + 0.01, 0.43 - lean, SEAT.z0 + 0.1], "cushion");
+        quad([b, 0.21, SEAT.z0 + 0.3], [b, 0.21, SEAT.z0 + 0.12], [b - 0.01, 0.43 + lean, SEAT.z0 + 0.04], [b - 0.01, 0.43 + lean, SEAT.z0 + 0.1], "red");
+      }
+
+      // coffee and dates on a brass table
+      const [tx, ty, tz] = TABLE;
+      const ring = (r, y, mat, x = tx, z = tz, sides = 22) => {
+        part();
+        const at = (n) => [x + Math.cos((n / sides) * 6.2832) * r, y, z + Math.sin((n / sides) * 6.2832) * r];
+        for (let n = 0; n < sides; n++) {
+          tri([x, y, z], at(n), at(n + 1), mat);
+          quad(at(n), at(n + 1), [at(n + 1)[0], y - 0.022, at(n + 1)[2]], [at(n)[0], y - 0.022, at(n)[2]], `${mat}B`);
+        }
+      };
+      for (const a of [0.5, 2.6, 4.7]) beam([tx + Math.cos(a) * 0.17, 0, tz + Math.sin(a) * 0.17], [tx - Math.cos(a) * 0.1, ty - 0.02, tz - Math.sin(a) * 0.1], 0.012, "wood");
+      ring(0.24, ty, "brass");
+      const spin = (x, z, y0, rows, mat, sides = 14) => {
+        part();
+        const at = (i, n) => [x + Math.cos((n / sides) * 6.2832) * rows[i][1], y0 + rows[i][0], z + Math.sin((n / sides) * 6.2832) * rows[i][1]];
+        for (let i = 0; i + 1 < rows.length; i++) for (let n = 0; n < sides; n++) quad(at(i, n), at(i, n + 1), at(i + 1, n + 1), at(i + 1, n), mat);
+      };
+      // the pot: a wide belly, a narrow waist, a pointed lid and a beak
+      const [px, pz] = [tx - 0.09, tz - 0.04];
+      spin(px, pz, ty, [[0, 0.055], [0.05, 0.066], [0.1, 0.05], [0.14, 0.03], [0.17, 0.042]], "brass");
+      spin(px, pz, ty, [[0.17, 0.044], [0.2, 0.03], [0.23, 0.01], [0.27, 0.008], [0.275, 0.001]], "brassB");
+      beam([px + 0.035, ty + 0.11, pz + 0.01], [px + 0.115, ty + 0.175, pz + 0.02], 0.02, "brass", 0.006);
+      for (const [a, b] of [[[-0.035, 0.16], [-0.1, 0.17]], [[-0.1, 0.17], [-0.105, 0.09]], [[-0.105, 0.09], [-0.055, 0.05]]]) beam([px + a[0], ty + a[1], pz], [px + b[0], ty + b[1], pz], 0.009, "brassB");
+      for (const [x, z] of [[0.05, 0.11], [-0.03, 0.15]]) spin(tx + x, tz + z, ty, [[0, 0.016], [0.045, 0.03], [0.046, 0.022], [0.03, 0.001]], "cup", 10);
+      spin(tx + 0.12, tz - 0.01, ty, [[0, 0.04], [0.03, 0.072], [0.026, 0.06]], "cupB");
+      for (let n = 0; n < 9; n++) {
+        const a = n * 2.4;
+        const r = 0.014 * Math.sqrt(n);
+        beam([tx + 0.12 + Math.cos(a) * r - 0.012, ty + 0.04 - r * 0.2, tz - 0.01 + Math.sin(a) * r], [tx + 0.12 + Math.cos(a) * r + 0.012, ty + 0.045 - r * 0.2, tz - 0.01 + Math.sin(a) * r + 0.008], 0.0105, "date");
+      }
+
+      // a palm in a pot, by the screen
+      const pot = [0.98, 0, -1.02];
+      spin(pot[0], pot[2], 0, [[0, 0.085], [0.05, 0.12], [0.2, 0.125], [0.24, 0.1], [0.24, 0.001]], "pot", 16);
+      for (let i = 0; i < 11; i++) {
+        const a = i * 2.4 + 0.4;
+        const long = 0.3 + 0.07 * (i % 3);
+        const rise = 0.42 + 0.06 * (i % 4);
+        const at = (v) => [pot[0] + Math.cos(a) * long * v, 0.24 + rise * Math.sin(v * 1.9) * 0.95, pot[2] + Math.sin(a) * long * v * 0.7];
+        for (let n = 0; n < 7; n++) {
+          beam(at(n / 7), at((n + 1) / 7), 0.007, "plantB");
+          if (n < 2) continue;
+          // leaflets on both sides
+          const [x, y, z] = at(n / 7);
+          for (const s of [-1, 1]) beam([x, y, z], [x - Math.sin(a) * s * 0.085 + Math.cos(a) * 0.05, y - 0.05, z + Math.cos(a) * s * 0.07 + Math.sin(a) * 0.04], 0.011, (i + n) % 3 ? "plant" : "plantC", 0.003);
+        }
+      }
+
+      // a brass lantern
+      const [lx, ly, lz] = LANTERN;
+      beam([lx, ly + 0.16, lz], [lx, top - 0.02, lz], 0.005, "brassB");
+      spin(lx, lz, ly, [[-0.14, 0.03], [-0.1, 0.075], [0.04, 0.085], [0.1, 0.05]], "lantern", 12);
+      spin(lx, lz, ly, [[0.1, 0.055], [0.15, 0.02], [0.18, 0.006]], "brassB", 12);
+      for (let n = 0; n < 12; n++) {
+        const at = (r, y, m) => [lx + Math.cos(((n + m) / 12) * 6.2832) * r, ly + y, lz + Math.sin(((n + m) / 12) * 6.2832) * r];
+        beam(at(0.076, -0.1, 0), at(0.087, 0.04, 1), 0.0045, "brassB");
+        beam(at(0.076, -0.1, 1), at(0.087, 0.04, 0), 0.0045, "brassB");
+      }
+      spin(lx, lz, ly, [[-0.11, 0.078], [-0.095, 0.082]], "brassB", 12);
+      spin(lx, lz, ly, [[0.035, 0.09], [0.055, 0.09]], "brassB", 12);
+    };
+
+    /* ---- outside ---- */
+    const shoreAt = (x) => {
+      let i = 0;
+      while (i + 2 < shore.length && shore[i + 1][0] < x) i++;
+      const [a, b] = [shore[i], shore[i + 1]];
+      return lerp(a[1], b[1], clamp((x - a[0]) / (b[0] - a[0])));
+    };
+    // how far inland a place is, in metres; the sea is below 0
+    const inland = (x, d) => {
+      const k = (shoreAt(x + 12) - shoreAt(x - 12)) / 24;
+      return (shoreAt(x) - d) / Math.sqrt(1 + k * k);
+    };
+    const C = hexColors({
+      sand: "#efd9ac", walk: "#e8ddc8", walkB: "#d3c5ae", lawn: "#6fae5a", lawnB: "#5a9a50", road: "#5b5a68", line: "#e8e2d2", plot: "#dcc9a6", plotB: "#cbb793", palm: "#3f7f45", rocks: "#9a8b78",
+      glass: "#5f93b4", glassB: "#4d7f9c", stone: "#e2cfae", stoneB: "#d5bd98", white: "#f2ebdf", crown: "#e9f2f4", dark: "#3d5468", pane: "#6f8ca0", roof: "#c9bca6",
+    });
+    const own = new Float32Array(W * H * 3);
+    const away = new Float32Array(W * H); // how far, or 0 for the sky
+    const face = new Int8Array(W * H); // 1 ground, 2 facing us, 3 a side, 4 a roof, -1 the sea
+    const inside = new Float32Array(W * H); // how deep inland, or out at sea
+    const lit = new Float32Array(W * H); // from which hour on there's light there
+    // from the water: rocks, a promenade, palms on lawns, the road, and then the town
+    const land = (x, d) => {
+      const q = inland(x, d);
+      if (q < 12) return C.rocks;
+      if (q < 48) return q > 42 ? C.walkB : C.walk;
+      if (q < 104) return hash(Math.floor(x / 9), Math.floor(d / 22), 3) > 0.8 ? C.palm : hash(Math.floor(x / 40), Math.floor(d / 60)) > 0.45 ? C.lawn : C.lawnB;
+      if (q < 112) return C.walk;
+      if (q < 176) return Math.abs(q - 144) < 5 ? C.lawn : C.road;
+      if (q < 184) return C.walk;
+      const [u, v] = [(x + 2000) / 74, d / 92];
+      if (u % 1 < 0.13 || v % 1 < 0.12) return C.road;
+      const plot = hash(Math.floor(u), Math.floor(v), 7);
+      if (plot > 0.84) return hash(Math.floor(x / 9), Math.floor(d / 17), 5) > 0.7 ? C.palm : C.lawn;
+      // flat roofs, each with a wall in the shade
+      const [a, b] = [((u % 1) * 74) / 21, ((v % 1) * 92) / 27];
+      if (a % 1 < 0.16) return C.plotB;
+      const roof = hash(Math.floor(a) + Math.floor(u) * 9, Math.floor(b) + Math.floor(v) * 7, 4);
+      return b % 1 < 0.3 ? mix3(C.dark, C.plotB, 0.45) : mix3(C.white, C.stoneB, roof);
+    };
+    const wall = (kind, u, up, n) => {
+      const floor = up / 4;
+      const row = floor % 1;
+      const col = (u / 4.5) % 1;
+      if (kind === "glass" || kind === "glassB") return row < 0.2 ? C.dark : hash(Math.floor(u / 9), Math.floor(floor / 2), n) > 0.72 ? C.pane : C[kind];
+      if (kind === "crown") return C.crown;
+      return row > 0.35 && row < 0.85 && col > 0.22 ? (hash(Math.floor(u / 4.5), Math.floor(floor), n) > 0.5 ? C.pane : C.dark) : C[kind];
+    };
+    const findOutside = function* (isOpen) {
+      for (let y = 0; y < H; y++) {
+        if (y % 12 === 0) yield;
+        for (let x = 0; x < W; x++) {
+          const o = y * W + x;
+          if (!isOpen(o)) continue;
+          const sum = [0, 0, 0];
+          let count = 0;
+          let first = null;
+          for (const [i, j] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]) {
+            const u = (x + i - W / 2) / CAM.f;
+            const v = (y + j - HZ) / CAM.f;
+            let hit = v > 0 && EYE / v < 60000 ? { d: EYE / v, kind: 1 } : null;
+            towers.forEach(([x0, x1, d0, d1, up, name], n) => {
+              // its front, then whichever side can be seen
+              if (u * d0 > x0 && u * d0 < x1 && EYE - v * d0 < up && (!hit || d0 < hit.d)) hit = { d: d0, kind: 2, c: wall(name, u * d0 - x0, EYE - v * d0, n), n };
+              const side = u > 0 ? x0 : x1;
+              const d = side / u;
+              if (d > d0 && d < d1 && EYE - v * d < up && (!hit || d < hit.d)) hit = { d, kind: 3, c: wall(name, d - d0, EYE - v * d, n), n };
+              const r = (EYE - up) / v;
+              if (up < EYE && r > d0 && r < d1 && u * r > x0 && u * r < x1 && (!hit || r < hit.d)) hit = { d: r, kind: 4, c: C.roof, n };
+            });
+            if (!hit) continue;
+            const q = hit.kind === 1 ? inland(u * hit.d, hit.d) : 0;
+            if (q < 0) hit.kind = -1;
+            const c = hit.kind === 1 ? land(u * hit.d, hit.d) : hit.c || [0, 0, 0];
+            for (let k = 0; k < 3; k++) sum[k] += c[k];
+            count++;
+            if (!first || hit.d < first.d) first = { ...hit, q, u: u * hit.d, up: EYE - v * hit.d };
+          }
+          if (count < 2) continue;
+          own.set(sum.map((v) => v / count), o * 3);
+          away[o] = first.d;
+          face[o] = first.kind;
+          inside[o] = first.q;
+          // windows with someone home, and lamps along the road
+          const isHome = (first.kind === 2 || first.kind === 3) && hash(Math.floor(first.u / 4.6), Math.floor(first.up / 4), first.n + 11) > 0.68;
+          const isStreet = first.kind === 1 && first.q > 184 && hash(x, y, 3) > 0.9;
+          lit[o] = isHome || isStreet ? 17.9 + 1.6 * hash(x, y, 5) : 0;
+        }
+      }
+    };
+    const DEEP = hexColor("#1c6f9c");
+    const REEF = hexColor("#35b8bc");
+    const SHALLOW = hexColor("#7fdccb");
+    const NIGHT_SEA = hexColor("#0c1a3c");
+    const seaAt = (o, T) => {
+      const out = -inside[o];
+      const own = out < 60 ? mix3(SHALLOW, REEF, out / 60) : mix3(REEF, DEEP, smoothstep(60, 520, out));
+      const bright = mix3(own, NIGHT_SEA, 0.9 * T.night);
+      return mix3(bright.map((v, i) => v * lerp(1, [0.95, 0.74, 0.78][i], T.dusk)), T.low, clamp(0.1 + 0.5 * smoothstep(1500, 16000, away[o]) + 0.22 * T.dusk));
+    };
+    const TOWER_FAR = { col: 161, half: 2.6, rise: 36 }; // the tallest one, a long way up the coast
+    const far = (x, y, T, band) => {
+      const o = y * W + x;
+      if (!away[o]) {
+        const up = (HZ - y) / TOWER_FAR.rise;
+        if (up >= 0 && up < 1 && Math.abs(x + 0.5 - TOWER_FAR.col) < TOWER_FAR.half * (1 - up) + 0.4) return mix3(band, [0.34, 0.4, 0.56], 0.5 - 0.15 * T.night);
+        return null;
+      }
+      if (face[o] === -1) return seaAt(o, T);
+      const i = o * 3;
+      const k = { 1: [1, 0.85], 2: [0.72, 1 - T.back], 3: [0.58, 0.25 + 0.5 * T.back], 4: [1, 0.9] }[face[o]];
+      const c = [0, 1, 2].map((n) => own[i + n] * (T.air[n] * k[0] + T.sunny[n] * k[1]));
+      if (lit[o] && T.h !== undefined) {
+        const on = T.h < 12 ? 1 - smoothstep(4.6, 6, T.h) : smoothstep(lit[o], lit[o] + 0.3, T.h);
+        if (on) return mix3(c, hash(x, y, 9) > 0.75 ? [0.85, 0.92, 1] : [1, 0.8, 0.48], (0.45 + 0.5 * hash(x, y, 2)) * on);
+      }
+      return mix3(c, T.low, 0.55 * smoothstep(500, 5200, away[o]) + 0.06);
+    };
+    const sky = createSky(kit, far);
+
+    /* Places outside on the picture, in pixels. */
+    const spot = (x, d, up = 0) => [W / 2 + (x / d) * CAM.f, HZ + ((EYE - up) / d) * CAM.f];
+    /* Along the shore and some way inland. */
+    const along = (x, q) => {
+      const k = (shoreAt(x + 12) - shoreAt(x - 12)) / 24;
+      const n = Math.sqrt(1 + k * k);
+      return [x + (q * k) / n, shoreAt(x) - q / n];
+    };
+    const ROAD = Array.from({ length: 150 }, (_, n) => -520 + n * 7);
+    const LAMPS = ROAD.filter((_, n) => n % 3 === 0).flatMap((x) => [along(x, 110), along(x, 46)]);
+    const PALMS = ROAD.filter((_, n) => n % 2 === 0).map((x, n) => [...along(x, 52 + 46 * hash(n, 4)), 13 + 8 * hash(n, 8)]);
+    let open = null;
+    const dab = (f, x, y, c, a = 1, d = 0) => {
+      const [i, j] = [Math.floor(x), Math.floor(y)];
+      if (i < 0 || j < 0 || i >= W || j >= H) return;
+      const o = j * W + i;
+      if (open[o] && (!away[o] || away[o] >= d - 30)) f.pixel(i, j, c, a);
+    };
+    const shine = (f, x, y, r, c, a, d = 0) => {
+      for (let j = Math.floor(y - r); j <= y + r; j++)
+        for (let i = Math.floor(x - r); i <= x + r; i++) {
+          const k = 1 - Math.hypot(i + 0.5 - x, j + 0.5 - y) / r;
+          if (k > 0) dab(f, i, j, c, a * k * k, d);
+        }
+    };
+    const drawSea = (f, T, t, orb) => {
+      for (let y = HZ; y < HZ + 84; y++) {
+        const near = (y - HZ) / 84;
+        // ripples get longer as they come nearer
+        const long = 2 + Math.floor(near * 5);
+        for (let x = 0; x < W; x++) {
+          const o = y * W + x;
+          if (!open[o] || face[o] !== -1) continue;
+          const cell = Math.floor((x + t * (1 + near * 3) + 40 * hash(y)) / long);
+          const roll = hash(cell, y, Math.floor(t * 1.7 + 3 * hash(cell, y)));
+          // a path of light under the sun or the moon
+          const path = T.path * Math.exp(-(((x - orb[0]) / (9 + near * 34)) ** 2));
+          if (roll < 0.1 + path * 0.62) f.pixel(x, y, mix3(T.low, T.spark, clamp(path * 1.7)), 0.2 + 0.72 * path);
+          else if (roll > 0.94) f.pixel(x, y, [0.02, 0.12, 0.25], 0.16);
+        }
+      }
+    };
+    const WATER = [0.96, 0.98, 1];
+    const drawFountain = (f, T, t, wind) => {
+      const { x, d, up } = fountain;
+      const [cx, foot] = spot(x, d);
+      const tall = (up / d) * CAM.f;
+      const tone = mix3(mix3(WATER, T.low, 0.18 + 0.42 * T.dusk), [0.82, 0.9, 1], T.night);
+      const lean = 7 * (wind ? 0.8 + 0.3 * Math.sin(t * 0.3) : 0.8);
+      for (let j = 0; j < tall; j++) {
+        const v = j / tall;
+        // a jet that loses itself in spray, blown to the right
+        const jet = 1.15 + 0.9 * v;
+        const mist = 1.5 + 9 * Math.pow(v, 1.5) * (1 - 0.55 * smoothstep(0.86, 1, v));
+        const drift = lean * v * v * 0.5;
+        for (let i = -4; i < mist * 2.2 + lean; i++) {
+          const a = i - drift;
+          const core = Math.abs(a) < jet ? 0.98 - 0.22 * v : 0;
+          const grain = noise(i * 0.55 - t * 1.2, j * 0.32 + t * (4 - 3 * v));
+          const soft = clamp(1 - Math.abs(a - mist * 0.55) / mist) * (0.24 + 0.56 * v) * smoothstep(0.2, 0.65, grain);
+          const k = Math.max(core * (0.75 + 0.25 * hash(i, Math.floor(j / 2 + t * 9))), soft) * (1 - smoothstep(0.93, 1, v));
+          if (k > 0.04) dab(f, cx + i, foot - j, tone, k, d);
+        }
+      }
+      for (let i = -5; i <= 9; i++) dab(f, cx + i, foot + (i % 2 ? 0 : 1), tone, 0.35 + 0.3 * hash(i, Math.floor(t * 6)), d);
+      shine(f, cx, foot - 4, 20, [0.5, 0.72, 1], 0.5 * T.night, d);
+      shine(f, cx + 2, foot - tall * 0.5, 34, [0.5, 0.66, 1], 0.2 * T.night, d);
+    };
+    /* Boats, as rows of letters. They go back and forth. */
+    const DHOW = ["....s....", "...ss....", "..sss.s..", ".ssss.ss.", "sssss.sss", "....m.m..", "hhhhhhhhh", ".ddddddd."];
+    const YACHT = ["....ww...", "..wwwww..", "wwwwwwwww", ".bbbbbbb."];
+    const SHIP = [".......ww", "c.cc.c.ww", "ccccccccc", "hhhhhhhhh"];
+    const INK = hexColors({ s: "#fbf1dc", m: "#7c4f36", h: "#8a5636", d: "#5f3a2b", w: "#fbf8f0", b: "#3f6f9c", c: "#c8624a" });
+    const drawBoat = (f, T, rows, x, d, { back: isBack, wake, dim = 0 }) => {
+      const [cx, cy] = spot(x, d);
+      const n = rows[0].length;
+      rows.forEach((row, j) => [...(isBack ? [...row].reverse() : row)].forEach((key, i) => key !== "." && dab(f, cx - n / 2 + i, cy - rows.length + 1 + j, mix3(INK[key].map((v, k) => v * (T.air[k] * 0.75 + T.sunny[k] * 0.6)), T.low, dim), 1, d)));
+      if (wake) for (let i = 0; i < 12; i++) if (hash(i, Math.floor(T.h * 60), Math.floor(wake * 3)) > 0.3) dab(f, cx + (isBack ? 1 : -1) * (n / 2 + i), cy + 1 + (i > 6 && i % 2 ? 1 : 0), [1, 1, 1], 0.5 - i * 0.035, d);
+      if (T.night > 0.2) {
+        dab(f, cx, cy - rows.length + 1, [1, 0.9, 0.6], T.night, d);
+        for (let i = 2; i < 7; i++) dab(f, cx + (i % 2 ? 0 : 1), cy + i, [1, 0.8, 0.45], T.night * (0.5 - i * 0.06), d);
+      }
+    };
+    const swing = (t, slow, from, to) => {
+      const v = ((t / slow) % 2 + 2) % 2;
+      return [lerp(from, to, v < 1 ? v : 2 - v), v >= 1];
+    };
+    const drawTown = (f, T, t, wind) => {
+      for (const [x, d, tall] of PALMS) {
+        const [cx, foot] = spot(x, d);
+        const high = Math.max(2, (tall / d) * CAM.f);
+        const c = mix3(C.palm.map((v, i) => v * (T.air[i] + T.sunny[i] * 0.6)), T.low, 0.1);
+        for (let j = 0; j < high; j++) dab(f, cx, foot - j, c.map((v) => v * 0.8), 1, d);
+        const sway = wind * 0.5 * Math.sin(t * 1.3 + x);
+        for (const [i, j] of [[-1, 0], [1, 0], [0, 1], [-1, -1], [1, -1]]) dab(f, cx + i + sway, foot - high - j, c, 1, d);
+      }
+      // cars, with their lights on after dark
+      for (let n = 0; n < 26; n++) {
+        const isBack = n % 2;
+        const u = ((n * 0.173 + (isBack ? -1 : 1) * t * (0.006 + 0.003 * hash(n, 2))) % 1 + 1) % 1;
+        const [x, d] = along(-500 + u * 1000, isBack ? 161 : 128);
+        const [cx, cy] = spot(x, d, 2);
+        const paint = [[0.95, 0.95, 0.95], [0.75, 0.2, 0.22], [0.2, 0.22, 0.3], [0.9, 0.85, 0.7]][n % 4];
+        dab(f, cx, cy, mix3(paint.map((v, i) => v * (T.air[i] + 0.5 * T.sunny[i])), isBack ? [1, 0.3, 0.22] : [1, 0.94, 0.75], 0.95 * T.lamps), 1, d);
+        if (T.lamps) shine(f, cx, cy, 2.6, isBack ? [1, 0.25, 0.2] : [1, 0.9, 0.6], 0.4 * T.lamps, d);
+      }
+      if (!T.lamps) return;
+      LAMPS.forEach(([x, d], n) => {
+        const [cx, cy] = spot(x, d, 10);
+        shine(f, cx, cy + 1, 3.4, [1, 0.7, 0.34], 0.34 * T.lamps, d);
+        dab(f, cx, cy, n % 2 ? [0.9, 0.96, 1] : [1, 0.86, 0.56], T.lamps, d);
+      });
+      // red lights on top of the towers
+      towers.slice(0, 9).forEach(([x0, x1, d0, , up], n) => {
+        const [cx, cy] = spot((x0 + x1) / 2, d0, up + 3);
+        const on = T.lamps * (wind ? smoothstep(0.1, 0.8, Math.sin(t * 1.8 + n * 1.3)) : 1);
+        dab(f, cx, cy, [1, 0.25, 0.25], on, d0);
+      });
+    };
+    /* The polished floor mirrors the window: its frame, and the sky and the sea behind. */
+    const SILL = Math.round(HZ + (CAM.y * CAM.f) / (CAM.z - back));
+    const mirrored = [];
+    const findMirror = (isFloor) => {
+      for (let y = SILL; y < H; y++)
+        for (let x = 0; x < W; x++) {
+          const o = y * W + x;
+          if (!isFloor(o)) continue;
+          const from = 2 * HZ - y;
+          const through = Math.max(2 * SILL - y, 62);
+          if (from < 1 || !open[through * W + x]) continue;
+          mirrored.push([o * 3, from, x, 0.34 * (1 - smoothstep(SILL, SILL + 150, y)) + 0.05]);
+        }
+    };
+
+    const lamps = [{ p: [-0.5, 2.7, 2.6], aim: [0.05, 0.5, -0.5], power: 0.95, inner: 0.55, outer: 1.15, falloff: 0.05, color: [1, 0.9, 0.76], on: (T) => 0.62 - 0.2 * T.lamps }];
+    const extraLight = (p, n, T, out) => {
+      // all of the window gives light, more the nearer it is
+      let sum = 0;
+      for (const x of [-1, 0, 1]) {
+        const [a, b, c] = [x - p[0], 1.5 - p[1], back - p[2]];
+        const r2 = a * a + b * b + c * c;
+        sum += (Math.max(0, a * n[0] + b * n[1] + c * n[2]) / Math.sqrt(r2 + 0.01) * 0.8 + 0.2) / (0.8 + r2);
+      }
+      for (let i = 0; i < 3; i++) out[i] += T.pane[i] * sum;
+      // the strip in the ceiling, and the lantern
+      const strip = ((0.05 + 0.22 * T.lamps) * (0.35 + 0.65 * Math.max(0, n[1]) + 0.3 * Math.max(0, n[2]))) / (0.5 + (top - p[1]) ** 2 * 0.35 + (p[2] - back - 0.4) ** 2 * 0.5);
+      const [a, b, c] = [LANTERN[0] - p[0], LANTERN[1] - p[1], LANTERN[2] - p[2]];
+      const r2 = a * a + b * b + c * c;
+      const glow = (T.lamps * 0.5 * (Math.max(0, a * n[0] + b * n[1] + c * n[2]) / Math.sqrt(r2 + 0.01) * 0.8 + 0.2)) / (0.5 + r2);
+      out[0] += strip + glow;
+      out[1] += strip * 0.8 + glow * 0.68;
+      out[2] += strip * 0.56 + glow * 0.34;
+    };
+
+    const climber = homeClimber();
+    let shown = false;
+    const animate = (f, T, t, wind, show) => {
+      if (!open) {
+        open = Uint8Array.from({ length: W * H }, (_, o) => (f.isSky(o) ? 1 : 0));
+        findMirror((o) => isFloor[o]);
+      }
+      sky(f, T, t, T.orb);
+      drawSea(f, T, t, T.orb);
+      drawBoat(f, T, SHIP, swing(t, 1400, 3600, -3400)[0], 15500, { back: true, dim: 0.5 });
+      drawFountain(f, T, t, wind);
+      const [yx, yBack] = swing(t, 150, -380, -90);
+      drawBoat(f, T, YACHT, yx, 1530, { back: !yBack ? false : true, wake: wind ? t : 0 });
+      const [dx, dBack] = swing(t + 60, 420, -560, -180);
+      drawBoat(f, T, DHOW, dx, 2900, { back: dBack, dim: 0.15 });
+      drawTown(f, T, t, wind);
+      for (const [i, y, x, k] of mirrored) {
+        const from = (y * W + x) * 3;
+        // a little of what's behind the glass, and where that's hidden, plain sky
+        const c = open[y * W + x] ? [f.frame[from], f.frame[from + 1], f.frame[from + 2]] : mix3(T.top, T.low, y / HZ);
+        for (let n = 0; n < 3; n++) f.frame[i + n] = lerp(f.frame[i + n], c[n], k);
+      }
+      if (T.lamps) {
+        f.halo(LANTERN, 30, [1, 0.66, 0.3], 0.3 * T.lamps * (wind ? 0.95 + 0.05 * Math.sin(t * 2.3) : 1));
+        // and in the glass, the lantern once more
+        const [gx, gy] = project([LANTERN[0] * 1.02, LANTERN[1] + 0.02, back - 0.9]);
+        shine(f, gx + 13, gy + 6, 7, [1, 0.74, 0.4], 0.3 * T.lamps);
+      }
+      // steam from the coffee
+      for (let i = 0; i < 7; i++) {
+        const a = (t * 0.22 + i / 7) % 1;
+        f.point([TABLE[0] + 0.03 + 0.016 * Math.sin(t * 1.4 + i * 2 + a * 5), TABLE[1] + 0.19 + a * 0.24, TABLE[2] - 0.02], [1, 1, 1], 0.3 * (1 - a) * (wind ? 1 : 0.6));
+      }
+      if (!show) return;
+      if (show.chest) drawChest(f, show.chest, HOME_CHEST, t, wind);
+      if (shown) climber(f, show, t, wind, T.tint);
+      shown = true;
+    };
+    // where the floor shows, past the rug and everything on it
+    const isFloor = new Uint8Array(W * H);
+    return {
+      ...{ materials, build, animate, lamps, extraLight },
+      setUp: function* () {
+        yield* findOutside(() => true);
+        for (let y = SILL; y < H; y++) {
+          const z = CAM.z - (CAM.y * CAM.f) / (y + 0.5 - HZ);
+          for (let x = 0; x < W; x++) {
+            const u = ((x + 0.5 - W / 2) * (CAM.z - z)) / CAM.f;
+            isFloor[y * W + x] = Math.abs(u) < RUG.x && z > RUG.z0 && z < RUG.z1 ? 0 : 1;
+          }
+        }
+      },
+      timeOfDay: (h) => {
+        const T = homeTime(h);
+        // The window looks west: the sun comes around in the afternoon and goes down into the sea.
+        const west = T.day ? smoothstep(12.6, 15, h) : 0;
+        const low = clamp((SUNSET - h) / (SUNSET - 12.6));
+        const dusk = h < 12 ? 0 : smoothstep(16, 17.7, h) * (1 - smoothstep(18.3, 19.4, h));
+        const gold = mix3([1, 0.93, 0.8], [1, 0.56, 0.28], smoothstep(0.35, 0.02, low));
+        const light = T.day ? clamp((h - SUNRISE) / 1.2) * clamp((SUNSET - h) / 0.5) : 0;
+        const orb = T.day ? (west ? [80 - 2 * low, HZ + 6 - low * 205] : [-200, -200]) : [176 - 30 * T.m, 120 - 30 * Math.sin(Math.PI * T.m)];
+        return {
+          ...{ ...T, dusk, orb },
+          dir: normalize([-0.34, 0.16 + 1.5 * low, -1]),
+          col: gold.map((v) => v * 0.27 * west * clamp((SUNSET - h) / 0.6)),
+          amb: mix3([0.5, 0.47, 0.47], [0.2, 0.19, 0.29], T.night).map((v, i) => v * lerp(1, [1.06, 0.92, 0.9][i], dusk)),
+          pane: mix3(mix3(T.low, [1, 1, 1], 0.35), gold, 0.5 * dusk).map((v) => v * lerp(0.1, 0.46, T.day ? clamp(light + 0.3) : 0)),
+          // outside: the light of the sky and of the sun, and whether that's behind what we see
+          air: T.amb.map((v, i) => v * lerp(0.92, [1, 0.86, 0.9][i], dusk)),
+          sunny: gold.map((v) => v * 0.6 * light),
+          back: west,
+          path: T.day ? west * (0.45 + 0.55 * dusk) : 0.42,
+          spark: T.day ? mix3([1, 1, 0.94], [1, 0.8, 0.5], dusk) : [0.86, 0.9, 1],
+          tint: mix3(mix3([1, 1, 1], [1, 0.88, 0.78], dusk), [0.93, 0.88, 0.86], T.night),
+        };
+      },
+      glow: (tag, T) => (tag === "cove" ? [1, 0.86, 0.6, 0.45 + 0.5 * T.lamps] : [1, 0.8, 0.46, 0.15 + 0.8 * T.lamps]),
+      skyFill: 0.16,
+      bounce: 0.12,
+      lightSteps: 30,
+      shades: 60,
+      lampSkips: ["ceiling", "ceilingB", "cove", "lantern", "brassB"],
+      sunArea: { center: [0, 1.2, -0.8], radius: 3.2 },
+    };
+  });
+
 /* `unlockLevel` is a training level, as with the walls. Scenes with a
-   `rarity` instead turn up in chests, once (see findScene). */
+   `rarity` instead turn up in chests, once (see findScene), and those with a
+   `host` are for winning a big enough comp in that country. */
 const HOME_SCENES = Object.fromEntries(
   [
     ["bedroom", "BEDROOM", 0, createBedroom],
@@ -39051,11 +41303,16 @@ const HOME_SCENES = Object.fromEntries(
     ["tiny", "ANT'S EYE VIEW", "legendary", createTiny],
     ["clock", "BEHIND THE CLOCK", "legendary", createClock],
     ["market", "TREETOP MARKET", "legendary", createMarket],
+    ["corniche", "JEDDAH CORNICHE", "SAU", createCorniche],
   ].map(([key, label, unlock, create]) => [
     key,
-    { key, label, create, ...(unlock in RARITY ? { rarity: unlock } : { unlockLevel: unlock }), grid: [HOME_VIEW.width, HOME_VIEW.height] },
+    { key, label, create, ...(unlock in RARITY ? { rarity: unlock } : typeof unlock === "string" ? { host: unlock } : { unlockLevel: unlock }), grid: [HOME_VIEW.width, HOME_VIEW.height] },
   ])
 );
+
+const HOST_SCENE_STAGE = 2; // the national comps
+const sceneOfHost = (code) => Object.values(HOME_SCENES).find((s) => s.host === code);
+const hasWonIn = (data, code) => allComps(data).some(({ past }) => past.some((r) => r.host === code && r.place === 1 && r.stage >= HOST_SCENE_STAGE));
 
 /* ---------------------------- PAGE ROOMS ---------------------------- */
 /* Every page opens on a place of its own, drawn by the same engine as the
@@ -46328,6 +48585,7 @@ const babsGreeting = (outfit, isOwned, hour) => {
 const wearSource = (id) => {
   const stage = dropStage(id);
   if (isTeamWear(id)) return "Won or swapped at a continental comp or a World Cup";
+  if (landOf(id)) return `For a podium in ${landName(landOf(id))}`;
   if (levelOfWear(id)) return `From level ${levelOfWear(id)}`;
   return stage < 0 ? "From Babs's shop or a chest" : `${COMP_DROPS[stage].win.includes(id) ? "For winning" : "For a podium at"} a ${stageComp(stage)}`;
 };
@@ -47571,6 +49829,7 @@ const SCENE_PICTURES = {
   gym: "data:image/png;base64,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",
   final: "data:image/png;base64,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",
   cove: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFgAAABYCAYAAABxlTA0AAAQAElEQVR4Aeyd7X0jOXKH6+cMkEKn0CnwQuCGoA1BE8IohFUIpxDMFBiCGYIZgv08/2qQTVEzO+e786fVoYBCvaNQQDcpzd5//Pd//9f//AX/vhz8R/3182/NwF8J/remt+qvBP9/J/jt/VL/CHx7P9e3t4/6/dsb8H7TfYf2/q3n397ON3rbRge9N+jv6L1/+73e377V5f0tcAL/+PatJpzf3kpaAPr57a3Ob2/hn9G5frzX+/tvxPEbMfytfvv2t/rb73+rb7/9Xm+//x656KKjjzp91AUd7Z+gnd/a3gnb78Db799qnE8bfDAijx/l5Wur0B+n93J0Lsj/vF9PFTw+S/zJfBT/G2styxE43KSvY6lxPWc+xt7qqdY613o91VIArAXZFTvLMmpBVljBQetaVderPYgNeQdB/pyOK/6wcSCWI/C6YHEyESZKuFUXTEnGPNS2DQn8WsYpT4ATGs4ZH5vhnOlosFv7UeI+e0rwsuAIvk4E0H+uXS/oG8QlCX3B6CAyhiwY5r0hRstCTfJkSCukO0n0N2URUoG9lWy/rmu9rEvADdrbqN1P29sR6sr/9nM2gp1wY/ey2hubGC6js+dvrIfhKcEHAlxJsmCy19EJf9D6hyYXdplKpWKPSyt2UG3XgF3IhYhZE7LNVZJUOpDwDLcFIUq6TXnT7clvaOKCuiZ5St2t9obEBkqOgjqm+XCk8olT+UmXN0GbnjSsTBJ+9SbcSDfkKcFyVpMMHITDUoe16kDSJyxLh21y9lCffi4wr1wHB1JjhSVgOpMJKdIuysVkgjyNgJmByGNgbs+S0IWTtkMzv3UkrQhwcAe4jiPxd7RUJUp7XyZKH9JgsZHtx9jcdDy2WQXANL2SDK8SbbYMjNkUmPg2fpngjVcXSkowEIOdcFxHHbluJ6wkfwFGqp2QqdbL9b2o3TKxHi1j1JZ3V+zPtciAYGzkpEyMC3g7n+uD6+Xj2iMiJIAlk4lNhTxcqXg5ggYFcIfAINeAuHoompTEcWZS/QMLW1VnaKePc2xKa659y5KO+oCvviblCM015c4e4csEa+B8Jj14MaBHlZ6ZhAkmXocLYY5xpuLORb7rZVnrMJZaqKh1WepwWOq4Mh+jCikDiw1mzj1kzvFcVzZL8pyTWqeBjumeXM1pMUw7DTsC6uOKyLTQ19JKDMYB+9ZYKjLaBMQgGE8EcKAdfUzfof9C92WCrdg9/IKdiBA3CRz1ejgwrqnebNblwtObVROoZWilRoFFOCZ4o3cCWMUcktKe4GZBprUQlrDnlgCQkghtkxhblyDim32wW4uYQuhlaAKoVt2EFu0Z9nvqHt0m8bfRXY+m5vTz+JRgd8jqPXMeTM4XMX62kXkufzzRiJLwUPSu1R5oBxjJGeeVK2TizUAriAtYx4ErinuTN711cOlvFgYOaJFzcSKhQbQ+rT8TrF954m5gcDp9KGNstZ0SAk6DfWtea5vLpmGf1vjWxy+4I8OX7SnBJnUveQt0T/wCH9SAi5nDFNH5QmQJeBK/GN0EF20CXK3yXi8HrhbUv9C4b466gr4cJ0wl9bXrPl3Hpc7e7ZdTnThZ8qaceuJzFJ+wlwsthHTlade+EN6ue0owV28J+CYQKgit0+lSgpVtwifc7BgRvkyQNBc6wUQJ0q0IdX0zNj3WZeh06p5w3BtsDUNUwWEHuKFw4YPoQxYhsifUpXFA0BZDN4S8cjJBR1kftJCpBXTCQH0bMyD3QMGuegkHnlrxAT3ydBbRgw4021OCJd4Aq9rgtshxdjz5pAWSKHeBMAfcy8mHG95pZAATI5/KcjylFT/Yo6fQGwlPAqAfbUaUSUsQskiICKWR3G1ELJibopjxebVNepjo0oImKWDOlYk81QzpsWEsXhgnI1XPG82ZE8AH5zptetoK9I5N8dv48wTfxEBwZlDCYb2SPAiXc134zH4h0cyqKwV3TlBJY2owJ4J7VxbiuixdDPCYpg1wK71tQMKGNLCHJi0AFRE2i7MQ3SZYXdKZdduEEWG3Kq9ihMspbSl9tiB9hHqUK7gJbow4nDKvsxA8iZqXLkwZ8QlPCVbhp0C1+lFXAwuPeJ8TVlAfEdZARAnAYDWEoFX1zqo+qHKvAUhPrcXtmyWWKuopveELoLd2T6eczEQ4VRHRiAi0nJYrFgW2dx0r34n4yrgwa8Hu2TB1NnAJg4JYi5dQM4rtBWJksZvTOuebzn54SvCe+RkfGifBSSClfOXOFI9DnFhO7rZ6LMUB/41dTTyUCyWgqMD0oXUSIBk4w13G5QDQcasbuEzob22bbsNGRge/TmILprH64DySNHHjJ8PEWfVyPPCpdVU80DziR9kH2R+HY31fj7XyxdIylsjcusHGALf5hvwDCeYliA8R5DiqLhS/5Uv7crgHNfkRsmNRLuZlXcsvY17XA4v5HIm2i2uHE6Bh9UZFDnVnJPXK1gZNN+lOjCNJcgLceY3ZYw5ON3GT26+WI7aN+8QJ85S1VMcEs6cqIaQvC2FdlloOVPUWrzRttvC9/6UEa3tZuHc5Jr0QKZ0AslBcaGQGo6zEANx5jysUQoII4iuXH5vlMdXMFnvz1+VeEep67Xi3K6uOJ8NxAoZl3QEztNi98SSYAIHAaJHX1pkryzEEOkW9vvR7f5CzxvDg0uRp29Ubh7imEflhe0qwyou1gqb4gQcaH8w4OiQAmruUwIx2XW+GDVinkpWR4VwQ/wzES3ym0kV4DH0llIokw9QzBv3hOhsCSwV0kZsNon7n1HHqi3d1BbOjJkYtbKj02n6U18fKMilMqBilN6nvbyd8DnQ6Tn1Jt9pnbO7s7QFd95/nBLOiQfjDb8EOVC0ONaiKLsURIUgoVMEVKOQNLulCSBkDtiKkw0b43ryP77PEnmnLaqC4LsZtQVA+m6ivfsYkbogxhOScoOaDWBpTBz5yc/XogJk0Y4g4c5uF4/3rGp0Lt41BT3lprIKcqNmz2T8l2DJZeDU4HNgtK9kE8jrG+xg63EssdfCgKj4J+VlWk/gpk+vzRNxdnThKaHR1Smse0gganCDNN40rdgVW3ToqTAOhOPkE2NlTTFKfICK78VwLKZC5F4ZvJfaakYcHSfdJlrEZ12JZw5ttb8bYQ0d9Tw+N7jnBLMTXsGdhqhkjHgXh4hvElvgLXy3eHGHUwDCDmGehk+si3BB5yrqQWWEuPzjMHvnK0I1ljjlNOZChHtITS9iMZAMeSILGWsZ9zeENdlfijg5NUWFSuTlqcGr1Mau3NwzKQMFBEO8pM1rmewI02lOCrdEz74jZxrlIV8I7YNSNlTkf5ni2WYkcMSqN5ylfUV5qbEm/MlrpBunDyspEmhd1Ppxg9wIfU3wcRx97uTYcAfaOvUDOjXNCoGQwOVAHEexoLQw2EiofZPSpLz/Su4kwWkAFtinfV5sIxJtRtZDRHHloRx4pr8elBMjw/N57bTPwW2dkuF030iU5tmT4s3tKsM6oVRZOykgqWbQEKUAWRKBWGPlkXshU8YthQi/uTE0ikxnpGOQDeZM8NpoSkGUEtIVIvnQxIStMmmKAH8AZaNIE0FJOcD3qSzNxHnW/MCfzsU3Hl2UsgGtHXDmToh1Bv+qLp0JNvJPId/wHsmw+1H0AZTfCPo7pZ2NleEpwqHQm+cJXhh/E+O6XPVTSB3Aiux+AhhFLJNQtCSchEnVOoI0OqoDzJq36xyftDBqxnG45uGEbpDBjYG18pzx4zx6RiQnoJgb3qRWm28aO+DmwQ8d1qeNxqX4TqIogAwHe1j8IyeRKFmY8BGBDNNGDOyqxgQ4Fg0hA0j2BPdp/hh8mWEGvi8EnlyvGrBBOEEeXKtUBAnEP7pgEgTCFQxToMKWgsAIiH2oW6dgv+cWbtVtZdWA5F3RcrIvXn4nM1YHFzw2TJHfwpX5z1HEn1B9NIrcbhrBxRQaezxhIYAmHsWcffEL77XSo305rvV04wXyshlkYAjZbEohzngarP5w2IfcBfprgSGJsXQ+1rCspwE/6cNovnnSgfcEFOrYEmEygF1gkZeNsrIUpaBg+scUNWk++8J9V3Hx2gpQQUFGZ+DBxa3K8QiRQCg4N2HHDfEPyjvZTm6+RbuT0ywEtKihXyxVhT2sr7/qxw0FdL8MWodgjPCVY/SfgTC0keSwr615qyYgUi6Mvclycqzgx2Bm0Y4iuGr8mS7TvZDFTAIhmu6pWjFntk2QOF5KjfUzMIaMbYCIykbkBuYlbgiUuGvo8VxHjNBHzgfvjhddQf3nrtaJPVY0rDzr4Rz65+mD2IS0vkKCC0bnyytoHM4zbP8FTgp8kJGiBwIokr8djrccDv8Bk5COelT0WvpGCr3+rR1DFI6u69PtOL1m8SRAyobM6yQPPVK4MbLnwIwudi9dOg9ZIXRxYcPyKtElZLPtDRpGENrALlt6YIJEH+9bnys4Vsy7Ej5Rz5QXtEAbxOMMZTQyxVmYuf1FXRLNZUKRu3RcJVnIHGkKcITU26AMY9SjrYOX6SOIPR6qbYAdVDh+1xJMVk70V/jgcahxeyL1WlCBehunR6tVXVyYM7Lg5Bz/8YE2eVb2Cc8HzBnItj7pvELgggZ10ebxyOAkNS2n6CYFkuKkdG49p/BAULO3xHo7gwjqyMRqONp0BABaVax8L2wifcwjzuX2R4E0II+TSthG+GjYhpEyXL/I6NiELiTTpVninkN5FYIbYWYsaWR64RI8vo7aQ04aL870WkowM1v8ExEK3Y5n8Wutcfj8gjrdKSU+hgRSOfcCBpUlyLnBjYJ8Y6MOk8wp55c4wFvcTUjc2h52oZdVCryH86aul0v84wbA7BSCzae8zTB6jLBfWftQGqAKTHJoC7vbpI5WFSlmNkuUfqAbxq9GCeIfzhuhapASyWBS3NWZz1B3qgtDIq6+MWMGXylb7EXsHToF8UCzMRtaRc9P0b36JOnavsOJPhQnQoolOeJnQyU+E4Lv2wwRHfieoY4/EsnL8J3D/SL+LERoLLZJ6ow1pnUawkL1a1DNWARESPbmdexPoicAVJaIUW4dt41LeDDDlDh08GLmWMKi8i44MnnICSIQjU+wUfoJ1B2+fE6OUwdYgq09AGYMRZN5g48Ef0pjmWhLfwXOCke4FIMWO885SwvKUTPlVN/omOyCvK6GK3GCUVUwOapgVbJ15x/Tj9kDG9IRX/WOsLhzWLSGsg0UTCsTbBiGYhELTjtAWiioGg6+P5CYGMMHo/Q4LAdoNwfY66sCDNfah55tCPq73F1tnlTkQpB8bvs7lCzA++XkleQKMGYsP7TnBD+yeuAgT0LNP/SCwPYn5fnrDSerEx7LWyh1tFbp4E2Pe48PghS1a+aw1szyUnGBIN12xTLYmLedABJp2g4JsargwHSQJw7G3kxsk07eWA8WyAFZkvjNBlsyWvyLz2mo9LBpnEuyj2U900LC3b7+UYBOxV/pX4AsJX1dvx7a2sHTqnkR2oAnVIghpMwAAEABJREFUBcA2SS5qHnVxQToKVJbXypXfGPdCpamaDw7oW7FWcmzCdBOiS+Jh98sGCuGTZKtRUAayIviAOyeOJr056eEiE/She0qwRh8knGjQ8R8A7fwIppl1Ja0s0g8gnTyf4h2nr12uQRtTPovYJtI9WSbaDwTOc7TlM4kscYOydZnBmSMoTV7l6LRPbeXow9u30CFY+8LXMm0DsYf2lODJ1fkENv2uTYxWhBBZ5jKnrGPoP+1UEvp6IQ9UEXOaSZqVbOIhcc8P8nC3bGKLn7lwUBqbg4j5mvzc93Dm3A3Tl/FC7oYD9jj4nZ9pOtgtHoR4+Zo1SdbReigCi1wXSNCH7ocJ3uxtwtxZ3DUm+vTxUaf398CZ38JaPZtQhke9kH7aKW+sLm4G6YI9xvJMSBI5WByWpDE8NGnqOyLG1SmGCIacC8zyqWzKORe07b0q3rDpMhGLf/A0CSDZMK44UO6mwi75YTL9gN7aDxNsMm9SInj6eHvjheK6vRZVnd7e2d3NqzLCp6mkR6DSIBiMYMVimmNMoJuuCyA30AZhELx0YdNjSJPUcqyTzOW7CYnh0mmYwTbA3UiM+rzyl2GSe9fAEgvjjaCgcxnTifNJ58uNKwWW7154I3IdikVk1z0lOPYQcGT4smXXWQjtia/ez4CMPeoQFS3PUXKUj75mYNKm8M0XxmmQrXH2F0zlPP3J4NTLKG8DN02Z1u00alO6byOoaibSPhx9KLZU5YqSqXyAzivSv86M3EAyQBcL9+4pwXcWGIbo740q8Di5ayb5ydxn+btmsB+xXaQC1qtJFncj9KGOoK+FY2mlyDchjoSULE8b0vZgoh/ng2uTzcGWSSt+tN14fwL07neTYUEOV7SrHj3fVfJLBwLTvhvnJvGpJ3L77ucJVhIjLlYUb6B9xD0pLjj0vUwIP+oQNN4daCNJQoVl03PcEQtCpyhDmmQT6aIaD5lceI1IIdc9NIN+2ga9N4xqQ1shrjxWIag6N9gkJtEIzI1W3u9GusCs2sF1SdTomg+Sg/Rj+yLBunkGj4QOBjsod9lGVodFKX8OrCtx7EdSggkTVO5fjY2ZmLvDPk2cQS9j+HrHhKZ4J0AOBNqXSYWeFjtqMWOILF3IkOYJIW3EgwC0JA4ZH8JSfDtZl6WsWsgsAd80RT/DFwn+LNJzA3B337D4gZd3Ju5yc//vvQuZsU17pA+DOKmRJzSumFfWKaJ8NtsJ4Jyw8qonDukunEl3bgS7iR03VEl80MI1YcdDfgd45OPygd/rzff0sfqxYzOp3OjkTlV945yjN1cQi+l+OcFKu2Nsa125AHlwljsp/Z+CLUqXq51tSrwkgVSsy1J++T5geP/7prAtFW7x01eWi2xoS3NTEHhonWRPCwZRoG9zqjkB9NXA9oO4mXph1rLKYBVWYlCVKQ0G/b49JTj3CxL4pn9sBjdOmHsHTvj60Soe1X46S0hEikWLiwcQdnHuPNGnixS8UeQ7lAhHqHmiPtFRLX/cHtci/iWogLBrCvjqwGsXpE08AhveG2KB6T8e08FGzI1PKu7KMLo9JVgZP6YanNUiiAvZSS0pBBw4OjGjs88Qxi90JJcDkXxNEzNRsLgkWFzMwO0WWdyHOrsVnqBOaCw8I52oYPwCpDaKMK+zmU5HmIn9Jt57RDNR30T7xiNOOXCNXerMF9f+O5YI7bqnBO94N9TFTDAZ7qKjwdyE9oir2c//DEfeijNYRZk6NLAyWuMEYbWZAfe5ieRqE9jHI0nQlg8nC8UxOghiSsVa2BUf3CML4m2CEfYMJeKzM7FekTlGGofhQ9Hfehxe1lqPK5TH9ksJ3qv4R4EHKtd3PwPuBROPK3Y1idwbS60QKI6eG/iXsAWrtFqZKogmliVlXUFuXW/JnFpN0dsI2ooJ5v5dMnmj0ngOEV/TkRBRSYgvhB0VFkXWrwKQLB903FEY4HvhE/ej/A3cnMA23w9PCeZ3tLxQ85UhN92XOE83rwv/obc59W8MPjjTvng7vosTQ4/Xcnzf5sFRyojcHP2Dk4WFuQ0uhjpKjHPznJgLSg6UR00m6Zjf2yBRwqRoy1h9n7X6jvzizYpDbIqwcZ/toEViWX7vLVNPTCs4aSx8VKUoTvgd3saew1OCFZ5KwZk4RgHcqjVY34sXv1mCKY2hn/ybjDRfWiY9cyb9QGADxQUi5Xe6/cKOE/JOoYy6JblYJ3KspRcwkYwwP7V78gYneQH4dEYgXhGYyVxDN3URobYf4t+wDG5IEJVFdGCFTx3k94WgyB6eEnxjakDYCLGP8SQXmu+Il2WtC1+aM/264fxrxo46ZbjYjbv9VCcc/86zADYibZOHlaLZWQoqPcjWeZVp16lJ9gF+r0ipG6hIDJQ0Owot81EPR1/fXI/sEnukAKIGiHhsyhffwdcJVnDCJuzRG9oEGh/4YVI3X2D/x9Zmav5WN3+yROAb2byykradsODRQjf5gtzmdTyJVSJw4IPD6sMMg4MkKgeZ+5TSDkKnAvwkmClW0qeTPpX2I9fd45NgMqOV7jnBGhPCphMXQF0Ue3qLwWNvsh+CQS6lpY7g/BfAa8LwVmSJm+vmblW/kNuvQk6SXmRMDPMbWZyJce3dr8tSfkIztqYjRMtvJ3SA0/P7idctHhjYaGdIal85nkyp0s2vuNek+VA8AWMj+K7rBO8I0Y/BjQh+M7KRnOvX0Tt1I98HdJ7sEOtdAMz5BKazRZUFG6s+pIcGorgJAm3zyImbTMdt6to7P9wNOeIYokU1f+cWYTsA49HDuDImzcIpHwJCe6LaOUQ+IPxAwu/tdJLqVQ8zcNN/7p4T/FmCuRc9djpo5vfmc98ZUToAc7Ggj+0u8kzf8chJHnIu1g1U2AR4DSQGCBkR2KlBvTdYD7/VSGYnezxr+aHBhC3cr/43exaqPe90JtOdVhejeVUT38C4gho0/GxMCPfulxKsuGG5YJOtIRNpII5jLCUuKPsAyQaUOYKmaVDIpLs5JdYQ5uhEP6UNJtJdk+/jXaEVVnAYjvuHW7jqqhhJjMw2s2Qi87HOKABainfKTX1/D/dkw/rlbUWdKb+Nf5pg7eYoqMBE3Dj9s04TLZh4jxZsCuGTF6d70M6PADnPhMn0bcUREpuHZZzSt6b4ZzCxcJU3wSiR15sGHHAaSNPFSa7yZdKwR/BkKhRkkFSGIQ3ZeV/7aHQ/7gWljpFH8qH70wRHVWs48F8W3YKAkaRC5zxyrI2tneTITTcGOWHSfjQih9lwQTN6Ykx0JrMjGdLimk4dN9k7THqyowEZUycjRHSDfq5CicoL4gK4BSQqMGWp/b2DH7AsNq+uC3ez/o1VuT38aYIVdqcO7LKwLnxnCogLK/RlWUtYGdd15WQtqjUkKlBHhh+1yTZg0pDli7NtwdUjlzysWVaOMmlUUAbAB0ximLRpDcatbbSdTlga5TflVqf+/OQniUXoOoMbJ1hQfqmjnDX3wRc8yqfokLztXQx395RgwxDCRkNcIyc+tQlnxp/BiScsKcBd4vvlMf7ocHlLKNMN16IPckYCMr/5uzEzwdxBPeVvIHFObklVeBJ7jBhkA1VspTYc5fpVQapS48AC04fg8bjWy8tafsnj9xywWCxGpmLdf54SPFmIB20H6GfW47yDHD2Si09dvLSOh6VhU3kYmvMcibpWRYRhYy6odJMgFOluOh+1cW4lKdQ0sc+Adis2g2lWgP0QVJy4BOfKbLQx+IZEWnYUhnTv+sOBgmaCbdkMan8JXyYYUwiTCm2AmWQNmczmQZTHxDuKurIAWD9EWs9hIgaxgwnu8uRuk0JYw3PKaJINGA6z2aYt597wwpU3Ke58BPNQk7WD88elvBt3JEPp6c6cazIMI2vm1hvXBEkGZaIDbcAN9nOAJ/zJlzrAU4JbVXezSpBiEfRcNf7RyTaBoH8TooNJXdlhbdwBOwbHKiYNVRbLBiLr5i2OgIvVjpumXUj8JnzwAB2MVdr2sPCpt3EC0Gbtf/QFSPdBlJ13DsE7tIiDhbBA4sKJH8uNHzTkuyk3D6U7Iao8BIqPe9xXfvaERMB8Etfq84ai+5TgLJLAXXQqgzvJr/twVz5IDEi6rgUtK8uJxRy+iXRADGhnA0jwiQYkesxc0UwmalR61QH5SDmSYZPpJii+0DXPhY3Sr/FGEfnKDxI4cGqcuGtqyLyrUoGwQ8N8+c8EtCPBWJJs3grYE94YOG3IywtMxUyyRxtGPDfsEfkiwQgTTBKkrEYFcaKFFcxFuzhHA8NdisVFDTMhKKnCBr3ozb4T+TvIf3MYWW1Ol44u2o3Vj0fSxUdt2kDnNt9o67rwG+IZBFwMLezWsvINILgf0srjQGX44c5kw85p0YR+/ObNN4Xb8UcPS93wmSmdeUCxtN/Me/+UYOQtrCRLsbm74t45VrHODcKgehzYd0tIXgmDj/IATKkCjwsKraMyQX5Q8WRoa4JJ9M8BhDdegb7xC9aPqvL3ByeUaInrgyD9sl4Zv+RXHxKSbjOAXxeBt9AeOnK+cqapzfyjGUc0CBppEq7qYGEr2RbcbE9XfNtNYzikZZYEo079Zb7vnhJsIrzrppA2YwCCdJPlPE6hOSZReJPPwDXFAwhF6XswEcorg2q3GZijFEdAGRfvH3VK9n4ysZxev9dqwJh/H+a/pX7n1yZvPNisuA+O9RuC/c+7eNghFxuzw76JI0RiZWJmqOzi7SAiMiCb7CSZhBu7BeB3ykLHhzRy2SDQr9pTghVSGZuiVF1RnQ0eUZ3KGHTGwZBqdXShBmKi5UtLyWFQWYaQ7LJRLGyOlBAndsXfygOsv9sYWPYVMKMVRYU5F8ZYajBXr/yhMrMhnHfz6UlzQ8h5vXESfv84U7Gd7CtMq9Qkq5q4eH9HwGnni6vDievw6Jto14Wp8tdjJtsTjVvFfghfJlijagwQgzAAg3YxJkq64IKUE5wfOXoGobxVLp21qNYgYQNl9iDZDXw5vtTL8bVeX155mX+po/OXI8V1rEGVrYdDLQsAfjgeW+bwwqZA45PkIBAaG9UuZ7zatwDe/T8BINleQ2fWN8iQ8vItjl6ns/KWAYgSI9K/cVf5PDD3mChuscoVOg202kP/nGCccro4OryJYNudgvSghL/MD1QQIjmu0nSurkx9ujl+0nEMsBhUanCE/X0eRUliRkC6p+b93P/Rzg9G8Y/zR33jo+w7FeZ1ILzzaTLXwImqxLEx1LDq11qWlzocXnnAkfTDkQ0i8WtXu8k3ttoWlEShnEp3hO6dL/i1u+Df2Hjfu/kDvuCptHpN+hmCRYQ6mxHrD91Tgj2yCyLYou+mspgJwF7iM1idKjvpypg0dYXQIQZnZJnRXYhQKJJ2BWCVvPbD/c0GaNsFCPLnghzzx9QQ9eWqfGD6Ef2NhLspb/xaXT1fLb0iahxIOsl+eamFyvc+b1+leplIC8P7Htd8gOHBysbl+cEuYLb4ZUdkcZvT4USPA+0AAATdSURBVKgNZaxkrw5lpO/hKcFWSC9O9UpCyAcJaDU3QKLHycQp5SjXanU+Qe1sSDolAFauvBu0gJgslokL0wGGslcPg25YFDMm+l1RRxBany5MkQw2hGTIeqFS/Q/gHT0OnCv/pmGg4D/Fcl2CCX4h0V5DK19UjbHwjGF7CSYxOQrGjFFCLM0RBX7piWXe4Ss7nA1hdxzHisKn9pRgj/JdRoMABOwSKgmg16lzAzKObX0uiSCqTLQykUbQDVMGFH4n8uZHA2RqMUL82NR9ACcwPIqWjyomzlPgv2djnZKxzdczXB8m1k9t8aseIO4V9k45et18nM9J7OqdTqIP3OOHI9eLwNWyrsc6rP0MOEJ7ZVMGmXZDsm5sWvHCin7swIf80J4S7BH0QSWYFNfGhhKMWLGI1pdm0OTbQoXRdJMbPbJA3mAnrc2kN8gcSZjKmQi/KvRffqISP9qeSVPeBwnFWX0dXamoUYPFBAZ4AYxm2Q+w2ULm2vE31UeQF+D7YalX4MBSEifxWN1nNsWrZYKV7tr8r8Z6BeStgWX4n5A8vnLVAAcSfnx9qcEGuR7lL1cjxOiufZFg7h8W726bAKo/ScV+kqgheT78HN1Nrwv5yocPIo11uHTcUW/QBgvJA47Fk/nYXRTi6b+YQaQRvrfNqCISnQ5kXMZtA2QgIE+AremAscmeNOq7TJgJSfI4Nf7nctTDRHnCBX8x6josNr6xwITbxmWM1Y/zuTwB3vfe9S7FzeKS4eQaGeK79pxgmAobnJXjUfbF2qNlUuWRK2IeZXX4Mm+1G6ABGZigDKYIqXJPsmcsbvB8IQir78A777rWGdyjn/BR0oYLVh4n0XfeVYlFHbmqDWXIv3zCagmypQmYc8hGxgaddo3P0WT398rUDjwfVIL/qWmPpbaEFStuqIl8oRBeA6OOMH2G5Erirrj4H+tDdt+eEmyy8IVHGgg2uIsGsADUDwQTX/yYeDcClORd61JgLN5NMWkmiGmOtDTOf/k3bbxOVl6FsNXHWl/3u97Fq+/pSeI1S6ojDp5NIDZQ1PkCByfKRS9Z1RbxgJvESfdUzWzzeQTUB2Qldm1q3yR6ZfHVGBtnXJxofCUW7WFMO8rj3MayOi+EYUgP8JRgj71B9Wd/A7jyQk3AGDeh8rsC8EpEfewqSXRztA7HoYglwTvJ/y/GAAMMREh0QVgILPXwlIWrCynNL2Z8FXJR078xijtKD2QTBpU8OO6M2O6q1nK1u6ryChjI+s3dylxoOd9O2Bj0vBS8Stw4RJDuGMUtnHm1aFkZ5XPKInDvnhJsRbqLHn8rVcBfHDhq3GoMjp0h0Hl1JGAYTNlVFiQPhXm82Gdm3Suvn7kwRLsZcWPd7+YXytpFuJhelAm5AzWQDbXahC4EEqONCa6EAAkzGznJjhBoYDSdO2gTIptWATfGmOULyjSNh6+2Je7gKcF/vBzrO/DKx1DhO+MfPDH3IP1hzmvNkaepryuO8l+gOap/BHcuPkHey+HA77WOpa2/Tx/fv9ffhdfX+gP4+/fX+k/A8QbSAfl7+A6t4aW+84QXf4X28gDf6+W14RU/33fg/A/mf+BPXW3rU5njy2tNWHltewH8OC8c+Gi/Aguwy23QpwSH+lf3L8vAXwn+l6Xya0N/JfjrvPzLqP8LAAD///jM1skAAAAGSURBVAMAxieUHa5tqRYAAAAASUVORK5CYII=",
+  corniche: "data:image/png;base64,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",
 };
 
 /* Opening chests, from any page. Returns `open(tier)`, `showMerged(item, from)`
@@ -47700,7 +49959,7 @@ function XPToast({ toast, onDone }) {
 const levelUnlocks = (from, to) =>
   [
     ...WALL_ORDER.map((key) => ({ kind: "NEW WALL", name: WALL_DEFS[key].label, level: WALL_DEFS[key].unlockLevel, picture: SCENE_PICTURES[key] })),
-    ...Object.values(HOME_SCENES).map(({ key, label, unlockLevel }) => ({ kind: "NEW SCENE", name: label, level: unlockLevel, picture: SCENE_PICTURES[key] })),
+    ...Object.values(HOME_SCENES).filter((s) => s.unlockLevel).map(({ key, label, unlockLevel }) => ({ kind: "NEW SCENE", name: label, level: unlockLevel, picture: SCENE_PICTURES[key] })),
     ...LEVEL_WEAR.map(([level, wear]) => ({ kind: "NEW CLOTHES", name: COSMETICS[wear].name, level, wear })),
   ]
     .filter(({ level }) => level > from && level <= to)
@@ -48483,7 +50742,7 @@ const MenuButton = ({ name, label, color, badge, onClick }) => (
 );
 
 function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) {
-  const isUnlocked = (key) => (HOME_SCENES[key].rarity ? (data.foundScenes || []).includes(key) : trainingLevel >= HOME_SCENES[key].unlockLevel);
+  const isUnlocked = (key) => (HOME_SCENES[key].host ? hasWonIn(data, HOME_SCENES[key].host) : HOME_SCENES[key].rarity ? (data.foundScenes || []).includes(key) : trainingLevel >= HOME_SCENES[key].unlockLevel);
   const unlocked = HOME_ORDER.filter(isUnlocked);
   const key = unlocked.includes(data.homeScene) ? data.homeScene : unlocked[0];
   const scene = HOME_SCENES[key];
@@ -49111,22 +51370,37 @@ const Stamp = ({ host, stamp, big }) => {
     </span>
   );
 };
-function Passport({ data }) {
+function Passport({ data, persist }) {
+  const [picked, setPicked] = useState(null);
   const stamps = stampsOf(data);
+  const host = HOSTS.find((h) => h.code === picked);
+  const look = climberLook(data.profile);
+  const been = stamps[picked];
   return (
     <>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "14px 12px", padding: "6px 4px" }}>
-        {HOSTS_BY_AREA.map((h) =>
-          stamps[h.code] ? (
-            <Stamp key={h.code} host={h} stamp={stamps[h.code]} />
-          ) : (
-            <span key={h.code} aria-label={`${properCase(h.country)}, not yet`} style={{ ...pixelFont(9, "#5f588c"), height: 54, boxSizing: "border-box", border: "2px dashed #3a3466", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              {teamCode(h.code)}
-            </span>
-          )
-        )}
+        {HOSTS_BY_AREA.map((h) => (
+          <button key={h.code} className="cq-btn" aria-label={properCase(h.country)} aria-pressed={picked === h.code} onClick={() => setPicked(picked === h.code ? null : h.code)} style={{ minWidth: 0, padding: 0, background: picked === h.code ? C.panelHi : "none", border: "none", cursor: "pointer" }}>
+            {stamps[h.code] ? (
+              <Stamp host={h} stamp={stamps[h.code]} />
+            ) : (
+              <span style={{ ...pixelFont(9, picked === h.code ? C.bone : "#8d86b8"), height: 54, boxSizing: "border-box", border: `2px dashed ${picked === h.code ? C.bone : "#3a3466"}`, display: "flex", alignItems: "center", justifyContent: "center" }}>{teamCode(h.code)}</span>
+            )}
+          </button>
+        ))}
       </div>
-      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 14 }}>A stamp for every country you compete in, worth {STAMP_COINS} coins. A podium there turns it gold, silver or bronze.</div>
+      {host && (
+        <div style={{ marginTop: 14 }}>
+          <LandView {...{ host, look }} />
+          <div style={{ ...textFont(20, C.bone), lineHeight: 1.1, margin: "10px 0 4px" }}>{properCase(host.country)}</div>
+          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginBottom: 10 }}>
+            {been ? `Best: ${ordinal(been.best)}, in ${been.times} ${been.times > 1 ? "comps" : "comp"}.` : "You haven't been here yet."}
+            {!hasLandWear(data, picked) && " A podium brings these clothes."}
+          </div>
+          {hasLandWear(data, picked) && <LandButton {...{ host, look, persist }} />}
+        </div>
+      )}
+      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 14 }}>A stamp for every country you compete in, worth {STAMP_COINS} coins. A podium turns it gold, silver or bronze and brings clothes from there.</div>
     </>
   );
 }
@@ -49184,7 +51458,11 @@ function WorldMap({ data, kind, onPick, onClose }) {
                   {pay > 0 && <span style={{ color: C.gold, display: "block", marginTop: 9 }}>+{pay}% ranking points and coins</span>}
                 </div>
               )}
-              <div style={{ ...textFont(18, been ? PLACE_METALS[been.best - 1] || C.cyan : C.boneDim), lineHeight: 1.1, marginTop: 10 }}>{been ? `You've been here${been.times > 1 ? ` ${been.times} times` : ""}. Best: ${ordinal(been.best)}.` : `A new stamp for your passport, +${STAMP_COINS} coins.`}</div>
+              <LandRow {...{ host, look: climberLook(data.profile) }} style={{ marginTop: 12 }}>
+                <span style={{ ...textFont(18, been ? PLACE_METALS[been.best - 1] || C.cyan : C.boneDim), lineHeight: 1.1, display: "block", marginBottom: 8 }}>{been ? `You've been here${been.times > 1 ? ` ${been.times} times` : ""}. Best: ${ordinal(been.best)}.` : `A new stamp for your passport, +${STAMP_COINS} coins.`}</span>
+                {hasLandWear(data, host.code) ? "These clothes are yours." : "These clothes for a podium."}
+                {isForScene(data, stage, host) && <span style={{ display: "block", color: C.gold, marginTop: 6 }}>A main menu scene for a win.</span>}
+              </LandRow>
             </Panel>
             <Btn
               full
@@ -49702,6 +51980,44 @@ const KitButton = ({ code, look, persist }) => (
   </Btn>
 );
 const kitStory = (result) => `${result.swapped ? `Swapped with ${properCase(result.swapped)}` : "Won"} in ${properCase(hostOf(result).city)}, ${monthWords(result.key)}`;
+/* You in a country's clothes. */
+const inLandWear = (look, code) => ({ ...look, wear: { ...Object.fromEntries(["hair", "beard", "face"].map((slot) => [slot, look.wear?.[slot]])), ...wearOf(landWear(code)) } });
+const LandView = ({ host, look }) => (
+  <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 132px))", justifyContent: "center", background: "#4a4480" }}>
+    <KitPicture big look={inLandWear(look, host.code)} label={`Clothes from ${landName(host)}`} />
+    <KitPicture big isBack look={inLandWear(look, host.code)} label="From behind" />
+  </div>
+);
+const LandButton = ({ host, look, persist }) => {
+  const isOn = landWear(host.code).every((id) => look.wear?.[COSMETICS[id].slot]?.split(":")[0] === id);
+  return (
+    <Btn full small color={C.cyan} disabled={isOn} onClick={() => persist((prev) => ({ ...prev, profile: { ...prev.profile, look: inLandWear(climberLook(prev.profile), host.code) } }))}>
+      {isOn ? "You're wearing them" : "Put them on"}
+    </Btn>
+  );
+};
+const LandPrize = ({ host, data, persist }) => {
+  const look = climberLook(data.profile);
+  return (
+    <div style={{ background: C.bgDeep, padding: 12, marginBottom: 16 }}>
+      <div style={{ ...pixelFont(9, C.gold), lineHeight: 1.5, marginBottom: 10 }}>FROM {landName(host).toUpperCase()}</div>
+      <LandView {...{ host, look }} />
+      <div style={{ ...textFont(18, C.boneDim), lineHeight: 1.15, margin: "10px 0" }}>{landWear(host.code).map((id) => COSMETICS[id].name).join(", ").replace(/, (?=[^,]*$)/, " and ")} are in your wardrobe.</div>
+      <LandButton {...{ host, look, persist }} />
+    </div>
+  );
+};
+/* If winning there would bring a scene. */
+const isForScene = (data, stage, { code }) => stage >= HOST_SCENE_STAGE && !!sceneOfHost(code) && !hasWonIn(data, code);
+/* A small picture of a country's clothes, next to what it says about them. */
+const LandRow = ({ host, look, style, children }) => (
+  <div style={{ display: "flex", alignItems: "center", gap: 12, ...style }}>
+    <span style={{ width: 92, flexShrink: 0, background: "#4a4480" }}>
+      <KitPicture look={inLandWear(look, host.code)} label={`Clothes from ${landName(host)}`} />
+    </span>
+    <span style={{ ...textFont(17, C.bone), lineHeight: 1.15, minWidth: 0 }}>{children}</span>
+  </div>
+);
 /* After a comp with teams: the kit it brought, or who there is to swap with. */
 function KitPrize({ result, data, persist }) {
   const [picked, setPicked] = useState(null);
@@ -49814,6 +52130,10 @@ function CompPrizes({ data, stage, host }) {
         ))}
       </div>
       <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15 }}>The top 3 get one, the winner two.</div>
+      <LandRow {...{ host, look }} style={{ background: C.bgDeep, padding: 10, marginTop: 10 }}>
+        {hasLandWear(data, host.code) ? `The clothes from ${landName(host)} are yours already.` : `The top 3 also get clothes from ${landName(host)}.`}
+        {isForScene(data, stage, host) && <span style={{ display: "block", color: C.gold, marginTop: 6 }}>A win brings a main menu scene, too.</span>}
+      </LandRow>
       {stage >= CONTINENT_STAGE && (
         <div style={{ display: "flex", alignItems: "center", gap: 12, background: C.bgDeep, padding: 10, marginTop: 10 }}>
           <span style={{ width: 92, flexShrink: 0, background: "#4a4480" }}>
@@ -49910,6 +52230,17 @@ function ResultHead({ result, data, persist, facts, missed, onClose }) {
           </div>
         </div>
       )}
+      {result.scene && (
+        <div style={{ display: "flex", alignItems: "center", gap: 12, background: C.bgDeep, padding: 12, marginBottom: 16 }}>
+          <img src={SCENE_PICTURES[result.scene]} alt="" style={{ width: 88, height: 88, flexShrink: 0, imageRendering: "pixelated" }} />
+          <div style={{ minWidth: 0 }}>
+            <div style={{ ...pixelFont(8, C.gold), lineHeight: 1.5 }}>NEW SCENE</div>
+            <div style={{ ...textFont(20, C.bone), lineHeight: 1.05, margin: "5px 0" }}>{properCase(HOME_SCENES[result.scene].label)}</div>
+            <div style={{ ...textFont(16, C.boneDim), lineHeight: 1.1 }}>It's your main menu now.</div>
+          </div>
+        </div>
+      )}
+      {result.clothes && host && <LandPrize {...{ host, data, persist }} />}
       <KitPrize {...{ result, data, persist }} />
       <Btn full color={color} onClick={() => Date.now() - opened.current > 600 && onClose()}>
         Done
@@ -50855,7 +53186,7 @@ function CompsTab({ data, persist, isCovered }) {
       {!going && !result && (
         <>
           <CompSeason data={data} kind={kind} />
-          {fold("passport", "PASSPORT", `${Object.keys(stampsOf(data)).length} of ${HOSTS.length} countries`, C.magenta, <Passport data={data} />)}
+          {fold("passport", "PASSPORT", `${Object.keys(stampsOf(data)).length} of ${HOSTS.length} countries`, C.magenta, <Passport {...{ data, persist }} />)}
           {fold("teams", "TEAM JERSEYS", `${HOSTS.filter((h) => hasKit(data, h.code)).length} of ${HOSTS.length}`, C.gold, <TeamKits {...{ data, persist }} />)}
           {fold("rivals", "RIVALS", "six familiar faces", C.gold, <RivalList comps={comps} kind={kind} />)}
           {past.length > 0 &&
