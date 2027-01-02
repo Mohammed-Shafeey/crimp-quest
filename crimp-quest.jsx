@@ -23682,7 +23682,7 @@ const WARDROBE_STORIES = [
     slot: "head",
     name: "Deep Water Solo Helmet",
     rarity: "legendary",
-    hides: -0.9,
+    hides: -3,
     slant: 0,
     ways: SET_DIVER,
     shape: (kit, c) => {
@@ -23775,7 +23775,473 @@ const WARDROBE_STORIES = [
   },
 ];
 
-const COSMETICS = Object.fromEntries([...WARDROBE_BACK, ...WARDROBE_FACE, ...WARDROBE_HAIR, ...WARDROBE_HATS, ...WARDROBE_JACKETS, ...WARDROBE_LEGS, ...WARDROBE_SHIRTS, ...WARDROBE_SETS, ...WARDROBE_COMPS, ...WARDROBE_STORIES].map((def) => [def.id, def]));
+/* ---- the same four worlds, closer ---- */
+const SET_POWER = [
+  { main: "#f5822e", dark: "#c65c1e", under: "#2f5fc8", deep: "#22407f", trim: "#ffd84a", glow: "#ffc22e", rim: "#ff9a2a", core: "#fff4b8", hair: "#ffd23d" },
+  { main: "#3a63c8", dark: "#284690", under: "#f2efe6", deep: "#c2443f", trim: "#f2efe6", glow: "#4fb8ff", rim: "#3a86f0", core: "#dcf6ff", hair: "#63cdfa" },
+  { main: "#7d4fb0", dark: "#573383", under: "#2f2c4a", deep: "#211f38", trim: "#ff8fb8", glow: "#ff4f78", rim: "#d83070", core: "#ffd0dc", hair: "#ff5f80" },
+];
+const SET_ORE = [
+  { main: "#6b3038", dark: "#43202c", edge: "#a84a3a", glow: "#ff7a2a", core: "#ffd84a", mail: "#332030", wood: "#8a5638", slime: "#4f9cff", shine: "#c4e4ff", inner: "#2f6fd8" },
+  { main: "#3a6fc4", dark: "#274c8f", edge: "#74aef0", glow: "#7fe8ff", core: "#eafcff", mail: "#263054", wood: "#8a5638", slime: "#6fd858", shine: "#dcffc4", inner: "#3fa03f" },
+  { main: "#4a8f5f", dark: "#2f6446", edge: "#86cf8a", glow: "#d0f04a", core: "#fbffc8", mail: "#25403a", wood: "#6f4a3a", slime: "#ff7ab8", shine: "#ffdcec", inner: "#d84a90" },
+];
+const SET_ARMOR = [
+  { main: "#c9303a", dark: "#8f2030", trim: "#f0b53a", steel: "#4a4660", deep: "#2c2940", glow: "#8feaff", core: "#f2feff" },
+  { main: "#3d5f9f", dark: "#2a4374", trim: "#d8dbe6", steel: "#4a4a5f", deep: "#26283c", glow: "#ffb13d", core: "#fff2c8" },
+  { main: "#3a3848", dark: "#262433", trim: "#8d8fa6", steel: "#55526a", deep: "#1f1d2b", glow: "#7af07a", core: "#eaffe0" },
+];
+const SET_CANDY = [
+  { main: "#f6f1e6", dark: "#d3cad0", tee: "#4fbcec", teeDark: "#3a98cc", shorts: "#2f5cab", pack: "#7ccb4a", packDark: "#58a038", pal: "#ff94b4", palB: "#ffd3df", ear: "#f7b8c4" },
+  { main: "#ffc2d8", dark: "#e592b2", tee: "#a06fe0", teeDark: "#7f50bd", shorts: "#53348f", pack: "#ffd04a", packDark: "#dba12c", pal: "#63d6b8", palB: "#cdf7e8", ear: "#fff0f4" },
+  { main: "#8f7a6a", dark: "#6b584c", tee: "#f26a5a", teeDark: "#c94a44", shorts: "#3a3a55", pack: "#4fb0c8", packDark: "#358aa4", pal: "#ffb84a", palB: "#fff0c0", ear: "#e8c8a8" },
+];
+/* Cracks with something hot in them. */
+const storyCracks = (u, v, c) => {
+  const w = Math.abs(Math.sin(u * 19 + Math.sin(v * 41) * 0.7 + 0.6) + Math.sin(v * 23 + u * 9) * 0.75);
+  const isHot = Math.sin(u * 12 + 1) + Math.sin(v * 15 + u * 5) > -0.25;
+  return !isHot ? null : w < 0.1 ? c.core : w < 0.22 ? c.glow : null;
+};
+const storyHex = (x, y) => Math.max(Math.abs(y), Math.abs(x) * 0.866 + Math.abs(y) * 0.5);
+
+const WARDROBE_CLOSER = [
+  /* ---- a training hall, and somebody very strong ---- */
+  {
+    id: "power_hair",
+    slot: "head",
+    name: "Powered-Up Hair",
+    rarity: "epic",
+    hides: -3,
+    slant: 0,
+    ways: SET_POWER.map((c) => ({ ...c, main: c.hair })),
+    shape: (kit, c) => {
+      const color = (x, y, z) => (y > 1.25 * HEAD && Math.sin(x * 60 + z * 40) > -0.2 ? c.core : c.hair);
+      const tongue = (a, b, d, r) => [[kit.stick(a, b, r, r * 0.66), color], [kit.stick(b, d, r * 0.66, 0.02), color]];
+      return [
+        {
+          blend: 0.012,
+          parts: [
+            [kit.cap(1.0, 0.24, 0.42), color],
+            ...tongue([0, 0.72, 0.0], [0.05, 1.5, -0.1], [0.22, 2.12, -0.02], 0.46),
+            ...[-1, 1].flatMap((s) => [
+              ...tongue([s * 0.38, 0.72, 0.02], [s * 0.62, 1.36, -0.05], [s * 0.6, 1.88, 0.0], 0.38),
+              ...tongue([s * 0.66, 0.44, -0.12], [s * 1.06, 0.92, -0.16], [s * 1.18, 1.42, -0.12], 0.32),
+              ...tongue([s * 0.72, 0.1, -0.24], [s * 1.06, 0.3, -0.36], [s * 1.34, 0.72, -0.4], 0.27),
+            ]),
+            ...tongue([0, 0.45, -0.6], [0, 1.1, -0.95], [0, 1.66, -1.0], 0.42),
+            ...tongue([0, 0.05, -0.66], [0, 0.3, -1.12], [0, 0.72, -1.38], 0.36),
+            // what falls over the forehead
+            [kit.stick([0.24, 0.84, 0.56], [0.34, 0.4, 1.04], 0.2, 0.02), color],
+            [kit.stick([-0.2, 0.86, 0.56], [-0.36, 0.5, 1.0], 0.19, 0.02), color],
+          ],
+        },
+      ];
+    },
+  },
+  {
+    id: "power_gi",
+    slot: "top",
+    name: "Heavy Training Gi",
+    rarity: "epic",
+    cut: "tee",
+    sleeves: 0.66,
+    ways: SET_POWER,
+    puff: 0.012,
+    sleevePuff: (t) => (t < 0.22 ? 0.03 : 0.004),
+    hem: 0.02,
+    paint: (x, y, z, c) => {
+      const open = z > 0 ? (y - 0.735) * 0.52 - Math.abs(x) : -1;
+      if (open > 0) return y > 0.925 - Math.abs(x) * 0.2 ? c.deep : c.under;
+      if (open > -0.02 && y > 0.7) return c.dark;
+      if (z > 0 && y < 0.76 && Math.abs(x - (0.76 - y) * 0.1) < 0.008) return c.dark;
+      // torn
+      if (x > 0.06 && x < 0.15 && Math.abs(y - 0.72 - (x - 0.06) * 0.5) < 0.014 - Math.abs(x - 0.105) * 0.25) return c.under;
+      return null;
+    },
+    sleeve: (t, out, front, s, c) => (t < 0.19 + 0.028 * Math.sin(legsAngle(out, front) * 7) ? null : c.under),
+    shape: (kit, c) => [
+      { parts: [setSkirt(kit, 0.13, 0.3, (x, y, z) => (y < 0.487 ? c.dark : c.main), 9)] },
+      storySash(kit, c.under, 0.05),
+    ],
+  },
+  {
+    id: "power_trousers",
+    slot: "bottom",
+    name: "Heavy Training Trousers",
+    rarity: "rare",
+    cut: "pants",
+    ways: SET_POWER,
+    wide: (t) => (t < 0.76 ? 0.016 + 0.034 * Math.sin((t / 0.76) * Math.PI * 0.88) : 0.008),
+    paint: (t, out, front, s, c) => {
+      if (t > 0.79) return Math.abs(legsAcross(out, front, 0)) < 0.014 ? c.trim : c.deep;
+      if (t > 0.755) return c.trim;
+      return s > 0 && Math.abs(t - 0.44 - legsAcross(out, front, 0) * 0.8) < 0.016 && Math.abs(legsAcross(out, front, 0)) < 0.045 ? c.dark : null;
+    },
+    shape: (kit, c, leg) => [{ parts: [[legsPlate(leg, 0.785, { half: 0.018, thick: 0.03, round: 0.01 }), c.trim]] }],
+  },
+  {
+    id: "power_bands",
+    slot: "hands",
+    name: "Heavy Wristbands",
+    rarity: "rare",
+    ways: SET_POWER.map((c) => ({ ...c, main: c.under })),
+    paint: () => null,
+    shape: (kit, c) => [
+      { parts: [[kit.hoop([0, 0.055, 0], 0.056, 0.019, 0.032), (x, y) => (Math.abs(y - 0.055) < 0.006 ? c.deep : c.main)]] },
+    ],
+  },
+  {
+    id: "power_aura",
+    slot: "back",
+    name: "Blazing Aura",
+    rarity: "legendary",
+    ways: SET_POWER.map((c) => ({ ...c, main: c.glow })),
+    view: { turn: Math.PI, nod: 0 },
+    shape: (kit, c) => {
+      // a wall of fire behind you that's open in the middle. Its tongues go up
+      const wide = (y) => 0.43 * Math.sqrt(Math.max(0.02, 1 - ((y - 0.72) / 0.98) ** 2));
+      const tooth = (v) => v - Math.floor(v);
+      const out = (x, y) => {
+        const far = Math.abs(x);
+        const p = tooth(y * 4.6 + (x > 0 ? 0 : 0.45));
+        const side = far - wide(y) - 0.05 - 0.1 * p * p;
+        const top = y - 1.46 + far * 0.55 - 0.2 * (1 - Math.abs(tooth(x * 5.2 + 0.5) - 0.5) * 2) ** 1.6;
+        return Math.max(side, top, 0.06 - y, y > 1.1 ? 0.21 + 0.03 * Math.sin(y * 24) - far : -1);
+      };
+      const hole = (x, y) => {
+        const [a, b] = [x / 0.37, (y - 0.7) / (y > 0.7 ? 0.74 : 0.66)];
+        return (Math.sqrt(a * a + b * b) - 1) * 0.37 + 0.018 * Math.sin(y * 21 + x * 9);
+      };
+      return [
+        {
+          parts: [
+            [
+              kit.solid([0, 0.85, -0.2], 1.0, (x, y, z) => Math.max(out(x, y) * 0.6, -hole(x, y) * 0.8, Math.abs(z + 0.26 - x * x * 0.5) - 0.022) * 0.7),
+              (x, y) => {
+                const [a, b] = [hole(x, y), -out(x, y)];
+                return a < 0.035 ? c.core : b < 0.022 && a > 0.06 ? c.rim : c.glow;
+              },
+            ],
+          ],
+        },
+      ];
+    },
+  },
+  /* ---- dug up, melted and hammered ---- */
+  {
+    id: "ore_helmet",
+    slot: "head",
+    name: "Hot Ore Helmet",
+    rarity: "epic",
+    hides: -0.74,
+    slant: 0,
+    ways: SET_ORE,
+    shape: (kit, c) => [
+      {
+        parts: [
+          setHelm(kit, [1.1, 1.08, 1.14], [0.66, -0.66, 0.4], -0.76, {
+            main: (x, y, z) => storyCracks(Math.atan2(x, z) * 0.22, y, c) || (Math.sin(y * 60) * Math.sin(Math.atan2(x, z) * 9) > 0.55 ? c.dark : c.main),
+            rim: c.edge,
+            inside: c.mail,
+          }),
+        ],
+      },
+      // a brow in blocks, and horns in steps
+      { parts: [[kit.slab([0, 0.128, 0.255], [0.2, 0.026, 0.04], 0.006), c.edge], [kit.slab([0, 0.165, 0.258], [0.05, 0.055, 0.042], 0.006), (x, y) => (Math.abs(x) + Math.abs(y - 0.17) < 0.034 ? c.core : c.edge)]] },
+      ...[-1, 1].map((s) => ({
+        parts: [
+          [kit.slab([s * 0.29, 0.1, 0], [0.045, 0.055, 0.055], 0.006), c.dark],
+          [kit.slab([s * 0.345, 0.17, 0], [0.036, 0.055, 0.042], 0.006), c.edge],
+          [kit.slab([s * 0.375, 0.265, 0], [0.026, 0.055, 0.03], 0.006), c.glow],
+          [kit.slab([s * 0.37, 0.335, 0], [0.016, 0.03, 0.02], 0.005), c.core],
+        ],
+      })),
+    ],
+  },
+  {
+    id: "ore_plate",
+    slot: "top",
+    name: "Hot Ore Breastplate",
+    rarity: "epic",
+    cut: "long",
+    ways: SET_ORE,
+    puff: 0.01,
+    sleevePuff: 0.006,
+    hem: 0.03,
+    paint: (x, y, z, c) => c.mail,
+    sleeve: (t, out, front, s, c) => (t > 0.56 && t < 0.92 ? (Math.abs(t - 0.74) < 0.16 ? storyCracks(legsAngle(out, front) * 0.08, t * 0.4, c) || c.main : c.edge) : setMail(legsAngle(out, front) * 20, t * 80) ? c.dark : c.mail),
+    shape: (kit, c) => [
+      {
+        parts: [
+          [
+            kit.slab([0, 0.815, 0.0], [0.2, 0.125, 0.19], 0.035),
+            (x, y, z) => (Math.abs(Math.abs(y - 0.815) - 0.112) < 0.012 || Math.abs(Math.abs(x) - 0.185) < 0.009 ? c.edge : storyCracks(x + (z < 0 ? 0.3 : 0), y, c) || (Math.sin(x * 46) * Math.sin(y * 52) > 0.6 ? c.dark : c.main)),
+          ],
+        ],
+      },
+      { parts: [0.645, 0.59, 0.535].map((y, n) => [kit.slab([0, y, 0], [0.178 + n * 0.012, 0.022, 0.172 + n * 0.008], 0.014), n % 2 ? c.edge : c.main]) },
+      { parts: [[kit.slab([0, 0.59, 0.185], [0.04, 0.034, 0.016], 0.005), (x, y) => (Math.max(Math.abs(x), Math.abs(y - 0.59)) < 0.018 ? c.core : c.glow)]] },
+      // shoulders in steps
+      ...[-1, 1].map((s) => ({
+        parts: [
+          [kit.slab([s * 0.235, 0.885, 0], [0.082, 0.045, 0.105], 0.012), c.dark],
+          [kit.slab([s * 0.225, 0.945, 0], [0.078, 0.04, 0.09], 0.01), (x, y, z) => storyCracks(z, x, c) || c.main],
+          [kit.slab([s * 0.25, 0.995, 0], [0.04, 0.03, 0.05], 0.008), c.edge],
+        ],
+      })),
+      { parts: [[kit.hoop([0, 0.965, 0], [0.1, 0.1], 0.022, 0.008), c.mail]] },
+    ],
+  },
+  {
+    id: "ore_greaves",
+    slot: "bottom",
+    name: "Hot Ore Greaves",
+    rarity: "epic",
+    cut: "pants",
+    ways: SET_ORE,
+    waist: (x, y, z, c) => c.mail,
+    paint: (t, out, front, s, c) => (setMail(legsAngle(out, front) * 20, t * 90) ? c.dark : c.mail),
+    shape: (kit, c, leg) => [
+      { parts: [[legsPlate(leg, 0.25, { a: 0.35, span: 1.25, half: 0.07, thick: 0.03, round: 0.008, upper: true }), (x, y, z) => storyCracks(x, y, c) || c.main]] },
+      { parts: [[legsPlate(leg, 0.5, { a: 0.1, span: 0.85, half: 0.042, thick: 0.055, round: 0.01, upper: true }), c.edge]] },
+      { parts: [[legsPlate(leg, 0.8, { half: 0.07, thick: 0.034, flare: 0.14, round: 0.01 }), (x, y, z) => storyCracks(x + z, y, c) || c.main], [legsPlate(leg, 0.93, { half: 0.02, thick: 0.05, round: 0.008 }), c.edge]] },
+    ],
+  },
+  {
+    id: "slime_pal",
+    slot: "back",
+    name: "Pickaxe and a Slime",
+    rarity: "legendary",
+    ways: SET_ORE.map((c) => ({ ...c, main: c.slime })),
+    shape: (kit, c) => {
+      const o = [0.3, 1.0, -0.03];
+      const at = (x, y, z) => [o[0] + x, o[1] + y, o[2] + z];
+      const [top, low] = [[-0.24, 1.02, -0.25], [0.2, 0.46, -0.25]];
+      return [
+        // it's a tool
+        { parts: [[kit.bone(top, low, 0.02), (x, y) => (Math.sin(y * 60) > 0.75 ? c.dark : c.wood)], [kit.egg(low, [0.028, 0.028, 0.028]), c.edge]] },
+        {
+          blend: 0.01,
+          parts: [
+            [kit.bone([-0.24, 1.02, -0.25], [-0.38, 0.99, -0.25], 0.042, 0.036), c.edge],
+            [kit.bone([-0.38, 0.99, -0.25], [-0.47, 0.88, -0.25], 0.036, 0.008), c.glow],
+            [kit.bone([-0.24, 1.02, -0.25], [-0.14, 1.11, -0.25], 0.042, 0.036), c.edge],
+            [kit.bone([-0.14, 1.11, -0.25], [0.0, 1.14, -0.25], 0.036, 0.008), c.glow],
+          ],
+        },
+        // and it's on your shoulder
+        {
+          parts: [
+            [
+              kit.solid(at(0, 0.06, 0), 0.19, (x, y, z) => {
+                const [a, b, d] = [(x - o[0]) / 0.125, (y - o[1]) / 0.165, (z - o[2]) / 0.115];
+                const q = Math.sqrt(a * a + d * d) * (b > 0 ? 1 - b * (1 - b) * 0.35 : 1 - b);
+                return Math.max((Math.sqrt(q * q + Math.max(0, b) ** 2) - 1) * 0.1, o[1] - 0.012 - y) * 0.85;
+              }),
+              (x, y, z) => {
+                const [u, v] = [x - o[0], y - o[1]];
+                if (z > o[2] + 0.03 && Math.hypot(Math.abs(u + 0.01) - 0.042, (v - 0.055) * 0.75) < 0.0145) return "#1f2440";
+                if (Math.hypot(u + 0.045, v - 0.115) < 0.021) return c.shine;
+                return v < 0.022 || Math.hypot(u - 0.05, v - 0.085) < 0.024 ? c.inner : c.slime;
+              },
+            ],
+          ],
+        },
+      ];
+    },
+    straps: (x, y, z, c) => (backSling(x, y, -1) < 0.016 ? c.wood : null),
+  },
+  /* ---- built in a garage, by somebody with too much money ---- */
+  {
+    id: "armor_helmet",
+    slot: "head",
+    name: "Power Armor Helmet",
+    rarity: "epic",
+    hides: -3,
+    slant: 0,
+    noEyes: true,
+    noBrows: true,
+    ways: SET_ARMOR,
+    shape: (kit, c) => {
+      const shell = kit.ball([0, 0.08, -0.03], [1.1, 1.14, 1.16]);
+      const jaw = kit.ball([0, -0.34, 0.14], [0.84, 0.66, 0.94]);
+      const color = (x, y, z) => {
+        const [u, v, w] = [Math.abs(x) / HEAD, y / HEAD, z / HEAD];
+        if (w > 0.2) {
+          // one bent line of light to see through
+          const see = v - 0.06 - u * 0.2;
+          if (u < 0.74 && Math.abs(see) < 0.1) return Math.abs(see) < 0.05 ? c.core : c.glow;
+          if (u < 0.82 && Math.abs(see) < 0.18) return c.deep;
+          if (v < -0.1 && u < 0.5 + v * 0.14) return v < -0.5 && Math.abs(Math.sin(u * 13)) < 0.5 && v > -0.72 ? c.deep : c.steel;
+          if (v > 0.3 && u < 0.13 + (v - 0.3) * 0.16) return c.trim;
+        }
+        if (Math.abs(u - 0.34) < 0.035 && v > 0.5) return c.dark;
+        return w < 0 && Math.abs(v + 0.3) < 0.04 ? c.dark : c.main;
+      };
+      return [
+        { blend: 0.02, parts: [[kit.solid(shell.c, shell.r, (x, y, z) => Math.max(shell.d(x, y, z), -0.62 * HEAD - y) * 0.9), color], [kit.solid(jaw.c, jaw.r, (x, y, z) => Math.max(jaw.d(x, y, z), -0.94 * HEAD - y) * 0.9), color]] },
+        ...[-1, 1].map((s) => ({ parts: [[kit.ball([s * 1.08, 0.04, -0.04], [0.13, 0.3, 0.3]), (x, y, z) => (Math.hypot(y - 0.01, z + 0.01) < 0.03 ? c.glow : c.trim)], [kit.stick([s * 1.12, 0.2, -0.12], [s * 1.2, 0.74, -0.36], 0.08, 0.03), c.trim]] })),
+      ];
+    },
+  },
+  {
+    id: "armor_suit",
+    slot: "top",
+    name: "Power Armor",
+    rarity: "legendary",
+    cut: "long",
+    ways: SET_ARMOR,
+    puff: 0.006,
+    sleevePuff: (t) => (t > 0.56 ? 0.02 : 0.006),
+    hem: 0.02,
+    paint: (x, y, z, c) => (Math.abs(Math.sin(y * 62)) < 0.25 ? c.deep : c.steel),
+    sleeve: (t, out, front, s, c) => {
+      if (t > 0.93) return c.trim;
+      if (t > 0.6) return Math.abs(legsAcross(out, front, 0.6)) < 0.012 ? c.glow : Math.abs(t - 0.62) < 0.02 ? c.trim : null;
+      return t > 0.42 ? (Math.sin(t * 130) > 0 ? c.deep : c.steel) : null;
+    },
+    shape: (kit, c) => {
+      const plate = (x, y, z) => {
+        const r = storyHex(x, y - 0.825);
+        if (z > 0 && r < 0.05) return r < 0.024 ? c.core : r < 0.037 ? c.glow : c.deep;
+        if (z > 0 && r < 0.063) return c.trim;
+        const seam = Math.abs(y - 0.825 - Math.abs(x) * 0.5);
+        return z > 0 && Math.abs(x) > 0.05 && seam < 0.007 ? c.dark : z < 0 && Math.abs(x) < 0.02 ? c.trim : c.main;
+      };
+      return [
+        { blend: 0.03, parts: [...[-1, 1].map((s) => [kit.egg([s * 0.07, 0.835, 0.03], [0.135, 0.11, 0.172]), plate]), [kit.egg([0, 0.82, -0.02], [0.185, 0.14, 0.175]), plate]] },
+        { parts: [-1, 1].map((s) => [kit.egg([s * 0.1, 0.675, 0.05], [0.088, 0.055, 0.135], s * 0.3), c.main]) },
+        { parts: [[kit.hoop([0, 0.585, 0], [0.184, 0.179], 0.018, 0.018), c.trim], [kit.slab([0, 0.585, 0.196], [0.045, 0.03, 0.014], 0.008), c.main]] },
+        ...[-1, 1].map((s) => ({
+          parts: [
+            [kit.egg([s * 0.222, 0.905, 0], [0.108, 0.088, 0.118], s * 0.35), (x, y) => (y < 0.868 ? c.trim : c.main)],
+            [kit.slab([s * 0.235, 0.985, 0], [0.032, 0.014, 0.05], 0.008), c.trim],
+          ],
+        })),
+        { parts: [[kit.hoop([0, 0.97, 0], [0.098, 0.096], 0.02, 0.016), c.steel]] },
+      ];
+    },
+  },
+  {
+    id: "armor_legs",
+    slot: "bottom",
+    name: "Power Armor Legs",
+    rarity: "epic",
+    cut: "pants",
+    ways: SET_ARMOR,
+    waist: (x, y, z, c) => (Math.abs(x) < 0.05 ? c.steel : c.main),
+    paint: (t, out, front, s, c) => (t < 0.08 || (t > 0.4 && t < 0.6) ? (Math.sin(t * 150) > 0 ? c.deep : c.steel) : null),
+    shape: (kit, c, leg) => [
+      { parts: [[legsPlate(leg, 0.25, { half: 0.064, thick: 0.02, round: 0.012 }), (x, y) => (Math.abs(y - 0.455) < 0.007 ? c.dark : c.main)]] },
+      { parts: [[legsPlate(leg, 0.5, { a: 0.1, span: 0.9, half: 0.042, thick: 0.04, round: 0.02, upper: true }), c.trim]] },
+      { parts: [[legsPlate(leg, 0.79, { half: 0.074, thick: 0.034, flare: 0.2, round: 0.014 }), c.main], [legsPlate(leg, 0.94, { half: 0.014, thick: 0.05 }), c.trim]] },
+      { parts: [[legsPlate(leg, 0.78, { a: 0.2, span: 0.3, half: 0.032, thick: 0.044, flare: 0.2 }), c.glow]] },
+    ],
+  },
+  {
+    id: "armor_gauntlets",
+    slot: "hands",
+    name: "Power Armor Gauntlets",
+    rarity: "rare",
+    ways: SET_ARMOR,
+    paint: (x, y, z, c) => c.steel,
+    shape: (kit, c, s) => [
+      { parts: [[kit.slab([0, -0.045, 0.012], [0.07, 0.048, 0.06], 0.026), (x, y, z) => (z > 0.045 && Math.hypot(x, y + 0.045) < 0.032 ? (Math.hypot(x, y + 0.045) < 0.019 ? c.core : c.glow) : c.main)]] },
+      { parts: [-1, 0, 1].map((n) => [kit.bone([n * 0.042, -0.1, 0.012], [n * 0.044, -0.128, 0.018], 0.028, 0.025), c.steel]) },
+      { parts: [[kit.bone([-s * 0.072, -0.04, 0.03], [-s * 0.092, -0.082, 0.05], 0.025), c.steel]] },
+      { parts: [[kit.hoop([0, 0.022, 0], 0.06, 0.017, 0.012), c.trim]] },
+    ],
+  },
+  {
+    id: "armor_jets",
+    slot: "back",
+    name: "Power Armor Jets",
+    rarity: "epic",
+    ways: SET_ARMOR,
+    shape: (kit, c) => [
+      { parts: [[kit.slab([0, 0.82, -0.215], [0.1, 0.11, 0.04], 0.02), (x, y) => (storyHex(x, y - 0.83) < 0.034 ? c.glow : storyHex(x, y - 0.83) < 0.048 ? c.trim : c.main)]] },
+      ...[-1, 1].flatMap((s) => [
+        // flaps that open, and what comes out under them
+        { parts: [[kit.slab(frameAt([s * 0.2, 0.93, -0.25], [-s * 0.55, 1, 0], [0, 0.25, 1]), [0.055, 0.13, 0.018], 0.012), (x, y) => (Math.abs(x) > 0.25 ? c.trim : c.main)], [kit.slab(frameAt([s * 0.2, 0.73, -0.25], [s * 0.5, 1, 0], [0, -0.2, 1]), [0.045, 0.09, 0.016], 0.012), c.dark]] },
+        { parts: [[kit.bone([s * 0.1, 0.73, -0.25], [s * 0.115, 0.665, -0.265], 0.045, 0.055), c.steel]] },
+        { blend: 0.02, parts: [[kit.bone([s * 0.117, 0.63, -0.27], [s * 0.145, 0.38, -0.31], 0.045, 0.006), (x, y) => (y > 0.5 ? c.core : c.glow)]] },
+      ]),
+    ],
+  },
+  /* ---- made of sugar ---- */
+  {
+    id: "critter_hat",
+    slot: "head",
+    name: "Floppy Critter Hat",
+    rarity: "epic",
+    hides: -0.6,
+    slant: 0,
+    ways: SET_CANDY,
+    shape: (kit, c) => [
+      { parts: [setHelm(kit, [1.1, 1.1, 1.13], [0.74, -0.72, 0.44], -0.84, { main: c.main, rim: c.dark, inside: c.dark })] },
+      // one ear up, and one that gave up
+      { blend: 0.015, parts: [[kit.ball([-0.6, 1.3, -0.04], [0.24, 0.5, 0.17], 0.2), (x, y, z) => (z > 0.022 && Math.hypot((x + 0.152) / 0.036, (y - 0.33) / 0.085) < 1 ? c.ear : c.main)]] },
+      { blend: 0.03, parts: [[kit.stick([0.5, 1.0, -0.02], [0.86, 1.36, 0], 0.2, 0.2), c.main], [kit.stick([0.86, 1.36, 0], [1.3, 1.02, 0.05], 0.2, 0.22), c.main], [kit.stick([1.3, 1.02, 0.05], [1.38, 0.66, 0.08], 0.22, 0.15), c.main]] },
+      // its own sleepy face
+      { parts: [-1, 1].map((s) => [kit.ball([s * 0.3, 0.84, 0.82], [0.1, 0.045, 0.06]), "#3a3446"]) },
+      { parts: [[kit.ball([0, 0.72, 0.95], [0.09, 0.06, 0.06]), c.ear]] },
+    ],
+  },
+  {
+    id: "sky_tee",
+    slot: "top",
+    name: "Hero Tee",
+    rarity: "common",
+    cut: "tee",
+    ways: SET_CANDY.map((c) => ({ ...c, main: c.tee })),
+    paint: (x, y, z, c) => (shirtNeck(x, y, z) || y < 0.545 ? c.teeDark : null),
+    sleeve: (t, out, front, s, c) => (shirtCuff(t) ? c.teeDark : null),
+  },
+  {
+    id: "sky_shorts",
+    slot: "bottom",
+    name: "Hero Shorts and Tall Socks",
+    rarity: "common",
+    cut: "shorts",
+    ways: SET_CANDY.map((c) => ({ ...c, main: c.shorts, sock: c.main === "#8f7a6a" ? "#f6f1e6" : c.main })),
+    wide: (t) => legsShort(t, 0.014 + 0.02 * t),
+    waist: (x, y, z, c) => (y > 0.64 ? darker(c.main, 0.75) : null),
+    shape: (kit, c, leg) => [
+      { parts: [[legsPlate(leg, 0.48, { half: 0.03, thick: 0.028, flare: 0.1, upper: true }), c.main]] },
+      { parts: [[legsPlate(leg, 0.85, { half: 0.062, thick: 0.01, round: 0.006 }), (x, y) => (Math.abs(y - 0.25) < 0.008 ? c.tee : c.sock)], [legsPlate(leg, 0.72, { half: 0.014, thick: 0.02 }), c.sock]] },
+    ],
+  },
+  {
+    id: "noodle_pack",
+    slot: "back",
+    name: "Backpack and a Noodle Pal",
+    rarity: "legendary",
+    ways: SET_CANDY.map((c) => ({ ...c, main: c.pack })),
+    shape: (kit, c) => {
+      const o = [0.02, 1.13, -0.34];
+      const face = (x, y, z) => {
+        if (z > o[2]) return Math.hypot(x - o[0], y - o[1] + 0.02) < 0.03 ? c.palB : c.pal;
+        const [u, v] = [Math.abs(x - o[0]), y - o[1]];
+        if (Math.hypot(u - 0.042, v - 0.018) < 0.014) return "#2a1a30";
+        return Math.abs(v + 0.02 - u * 0.25) < 0.0065 && u < 0.03 ? "#2a1a30" : v < -0.005 && u < 0.05 ? c.palB : c.pal;
+      };
+      // long arms over the shoulders
+      const arm = (s) => ({ blend: 0.01, parts: [[kit.bone([s * 0.08, 1.02, -0.32], [s * 0.2, 1.05, -0.2], 0.022), c.pal], [kit.bone([s * 0.2, 1.05, -0.2], [s * 0.19, 1.03, -0.02], 0.022), c.pal], [kit.bone([s * 0.19, 1.03, -0.02], [s * 0.15, 0.91, 0.16], 0.022), c.pal], [kit.egg([s * 0.145, 0.885, 0.175], [0.032, 0.03, 0.024]), c.palB]] });
+      return [
+        { parts: [[kit.slab([0, 0.775, -0.265], [0.155, 0.16, 0.095], 0.07), (x, y) => (y < 0.64 ? c.packDark : c.pack)]], }, { parts: [[kit.slab([0, 0.875, -0.275], [0.162, 0.07, 0.105], 0.05), c.packDark]] },
+        { parts: [[kit.slab([0, 0.705, -0.355], [0.095, 0.055, 0.035], 0.025), (x, y) => (y > 0.728 ? c.packDark : c.pack)], [kit.egg([0, 0.815, -0.378], [0.022, 0.022, 0.014]), c.palB]] },
+        // it grows as long as it likes
+        { blend: 0.02, parts: [[kit.bone([0, 0.92, -0.32], [o[0], o[1] - 0.05, o[2]], 0.062, 0.058), c.pal], [kit.egg(o, [0.09, 0.08, 0.078]), face], [kit.bone([o[0] - 0.065, o[1] + 0.05, o[2]], [o[0] - 0.1, o[1] + 0.13, o[2]], 0.022, 0.018), c.pal], [kit.bone([o[0] + 0.065, o[1] + 0.05, o[2]], [o[0] + 0.1, o[1] + 0.13, o[2]], 0.022, 0.018), c.pal]] },
+        { parts: [-1, 1].map((s) => [kit.egg([o[0] + s * 0.105, o[1] + 0.145, o[2]], [0.026, 0.026, 0.026]), c.palB]) },
+        arm(-1),
+        arm(1),
+      ];
+    },
+    straps: (x, y, z, c) => backStraps(x, y, z, { strap: c.packDark, buckle: c.palB }, 0.02, 0.79),
+  },
+];
+
+const COSMETICS = Object.fromEntries([...WARDROBE_BACK, ...WARDROBE_FACE, ...WARDROBE_HAIR, ...WARDROBE_HATS, ...WARDROBE_JACKETS, ...WARDROBE_LEGS, ...WARDROBE_SHIRTS, ...WARDROBE_SETS, ...WARDROBE_COMPS, ...WARDROBE_STORIES, ...WARDROBE_CLOSER].map((def) => [def.id, def]));
 
 /* What goes together. In their first color the parts match. */
 const OUTFITS = {
@@ -23804,6 +24270,10 @@ const OUTFITS = {
   glow: { name: "Afterglow", parts: ["glow_visor", "glow_jacket", "glow_cargos", "hover_pal"] },
   pirate: { name: "Sea Stack Pirate", parts: ["pirate_hat", "pirate_patch", "pirate_coat", "pirate_breeches", "pirate_parrot"] },
   diver: { name: "Deep Water Solo", parts: ["diver_helmet", "diver_suit", "diver_trousers", "diver_tank"] },
+  power: { name: "Power Up", parts: ["power_hair", "power_gi", "power_trousers", "power_bands", "power_aura"] },
+  ore: { name: "Hot Ore", parts: ["ore_helmet", "ore_plate", "ore_greaves", "slime_pal"] },
+  armor: { name: "Power Armor", parts: ["armor_helmet", "armor_suit", "armor_legs", "armor_gauntlets", "armor_jets"] },
+  candy: { name: "Sugar Rush", parts: ["critter_hat", "sky_tee", "sky_shorts", "noodle_pack"] },
   lightning: { name: "Lightning Kit", parts: ["comp_tank", "comp_shorts", "comp_towel"] },
   podium: { name: "Podium Kit", parts: ["laurel_wreath", "podium_jacket", "podium_pants"] },
   champion: { name: "World Champion", parts: ["gold_jacket", "gold_pants", "golden_cup", "champion_medal", "midas_hands"] },
