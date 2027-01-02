@@ -447,8 +447,9 @@ const WALL_DEFS = {
   beachside: { key: "beachside", label: "BEACHSIDE", unlockLevel: 16 },
   mountaintop: { key: "mountaintop", label: "MOUNTAIN TOP", unlockLevel: 23 },
   space: { key: "space", label: "SPACE", unlockLevel: 30 },
+  hollow: { key: "hollow", label: "DRAGON HOLLOW", unlockLevel: 45 },
 };
-const WALL_ORDER = ["backyard", "basement", "beachside", "mountaintop", "space"];
+const WALL_ORDER = ["backyard", "basement", "beachside", "mountaintop", "space", "hollow"];
 
 /* Personal gear. Pictures are drawn from the 3D models (see ITEMS), each one
    when it's first needed. */
@@ -4683,7 +4684,7 @@ const lootCandidates = (catalog, slot, rarity) => {
 const WEAR_SHARE = 0.25; // of what's in chests
 const rollWear = (rarity, data) => {
   const owned = ownedWear(data);
-  const left = Object.values(COSMETICS).filter((d) => d.rarity === rarity && dropStage(d.id) < 0 && !owned.includes(d.id));
+  const left = Object.values(COSMETICS).filter((d) => d.rarity === rarity && isForSale(d.id) && !owned.includes(d.id));
   if (!left.length) return null;
   const { id, name } = left[Math.floor(Math.random() * left.length)];
   const { w, h, data: pixels } = drawCosmetic(id, { ...climberLook(data.profile), wear: {} });
@@ -7205,7 +7206,7 @@ export default function CrimpQuest() {
     if (delta <= 0) return; // only celebrate gains — imports/edits can lower recomputed XP
 
     if (trainingLevel > prev.level) {
-      setLevelUp({ level: trainingLevel, chestsUnlocked: trainingLevel - prev.level });
+      setLevelUp({ level: trainingLevel, chestsUnlocked: trainingLevel - prev.level, unlocked: levelUnlocks(prev.level, trainingLevel) });
     } else {
       setXpToast({ id: uid(), delta, prevPct: prev.pct, nextPct: trainingPct });
     }
@@ -7217,6 +7218,13 @@ export default function CrimpQuest() {
     // swallowing that account's very first real XP gain.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, trainingXP, trainingLevel]);
+
+  /* -------- clothes that come with a level -------- */
+  const due = data ? wearDue(data, trainingLevel).join() : "";
+  useEffect(() => {
+    if (due) persist((prev) => ({ ...prev, wardrobe: [...new Set([...(prev.wardrobe || []), ...due.split(",")])] }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [due]);
 
   const maxLevel =
     SCALE_ORDER.reduce((s, k) => s + SCALES[k].tiers.length - 1, 0) + 1;
@@ -7252,7 +7260,12 @@ export default function CrimpQuest() {
   const over = (
     <>
       {xpToast && <XPToast toast={xpToast} onDone={() => setXpToast(null)} />}
-      <LevelUpReveal info={levelUp} onClose={() => setLevelUp(null)} />
+      <LevelUpReveal
+        info={levelUp}
+        look={climberLook(data.profile)}
+        onWear={(id) => persist((prev) => ({ ...prev, profile: { ...prev.profile, look: withCosmetic(climberLook(prev.profile), id) } }))}
+        onClose={() => setLevelUp(null)}
+      />
     </>
   );
   // The iris keeps its place in the tree, so it can close on one page and open on another.
@@ -8330,6 +8343,7 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
     skyFill = 0.22, // how much more light upward faces get
     bounce = 0.42, // sunlight bounced off the ground
     lampSkips = [], // materials that cast no lamp shadow
+    sunSkips = [], // materials that cast no sun shadow, and "leaves" for what grows
     lightSteps = LIGHT_STEPS, // more for plain boards, where each step shows
     shades = SHADES, // more for dark grays, which would otherwise pick up a tint
     setUp, // a generator for anything else that takes a while, in steps
@@ -8432,8 +8446,8 @@ const createScene = ({ width: W, height: H, camera: CAM, board: BOARD, holdCells
     sun.b = lookBasis(dir);
     const keep = keepNearest(sun.base);
     const put = (a, b, c) => rasterize(...sunAt(a), ...sunAt(b), ...sunAt(c), SUN_MAP, SUN_MAP, keep);
-    tris.forEach((t) => put(t.a, t.b, t.c));
-    leaves.forEach((l) => {
+    tris.forEach((t) => sunSkips.includes(t.mat) || put(t.a, t.b, t.c));
+    (sunSkips.includes("leaves") ? [] : leaves).forEach((l) => {
       const q = leafQuad(l);
       put(q[0], q[1], q[2]);
       put(q[0], q[2], q[3]);
@@ -13038,9 +13052,10 @@ const FIGURE_LINE = [0.07, 0.05, 0.13];
    something else, `soft` how much edges are rounded off by the light, and for
    `vivid` see figureRamp.
    Without a `light`, shading is skipped, for when only the outline matters.
+   A color with a "*" in front, as in "*#3ff0e0", is a light: it has no shadows and shines on what's next to it.
    `casters` are shapes that only throw shadow. Returns colors (0-1, one
    [r, g, b] or null per pixel), how near each pixel is as `depth`, the `tag`
-   of the group that's there as `tags`, and `spot(point)`: the pixel a point on
+   of the group that's there as `tags`, the plain color as `paint`, and `spot(point)`: the pixel a point on
    the surface lands on, or null if something is in front of it. */
 const FIGURE_REACH = 2; // everything is within this many metres of the origin
 const drawFigure = (groups, { w, h, scale, origin, turn = 0, nod = 0.13, roll = 0, ledge = 0.045, soft = 0.004, vivid, light, casters = [] }) => {
@@ -13168,13 +13183,22 @@ const drawFigure = (groups, { w, h, scale, origin, turn = 0, nod = 0.13, roll = 
     const same = beside(o).filter((n) => n >= 0 && paint[n] === paint[o]);
     if (same.length > 2 && same.every((n) => shade[n] !== shade[o])) shade[o] = shade[same[0]];
   }
+  const isLit = (color) => color?.[0] === "*";
   const pixels = paint.map((color, o) => {
     if (!color) return null;
-    const ramp = figureRamp(color, vivid);
     const around = beside(o);
-    if (around.some((n) => n < 0 || !paint[n])) return mix3(ramp[0], FIGURE_LINE, 0.55);
+    const isEdge = around.some((n) => n < 0 || !paint[n]);
+    if (isLit(color)) return mix3(hexColor(color.slice(1)), isEdge ? FIGURE_LINE : [1, 1, 1], isEdge ? 0.3 : around.every((n) => isLit(paint[n])) ? 0.1 : 0);
+    const ramp = figureRamp(color, vivid);
+    if (isEdge) return mix3(ramp[0], FIGURE_LINE, 0.55);
     // Where something stands in front, what's behind darkens at its edge.
     return ramp[around.some((n) => depth[n] - depth[o] > ledge) ? Math.max(0, shade[o] - 2) : shade[o]];
+  });
+  paint.forEach((color, o) => {
+    if (!isLit(color)) return;
+    const shine = hexColor(color.slice(1));
+    for (const [n, far] of [...beside(o).map((v) => [v, 0]), [o - 2, 1], [o + 2, 1], [o - 2 * w, 1], [o + 2 * w, 1]])
+      if (paint[n] && !isLit(paint[n]) && Math.abs(depth[n] - depth[o]) < 0.1) pixels[n] = mix3(pixels[n], shine, far ? 0.1 : 0.2);
   });
   const spot = (point, slack = 0.05) => {
     const v = toView(point);
@@ -13182,7 +13206,7 @@ const drawFigure = (groups, { w, h, scale, origin, turn = 0, nod = 0.13, roll = 
     const y = Math.floor(origin[1] - v[1] * scale);
     return depth[y * w + x] > v[2] + slack || !paint[y * w + x] ? null : [x, y];
   };
-  return { w, h, pixels, spot, depth, shade, tags };
+  return { w, h, pixels, paint, spot, depth, shade, tags };
 };
 
 /* ------------------------------ BILLY ------------------------------- */
@@ -15766,6 +15790,829 @@ const createClimber = ({ w, h, scale, feet, light, around = 0 }) => {
   };
 };
 
+/* ------------------------ LIVING DRAGON HOLLOW ---------------------- */
+/* A carved stone board on a floating island, grown in between two old trees,
+   with a dragon around it: its chin on the top edge, a wing on the right and
+   its tail in front. Gnomes live in the mushrooms, a hatchling has found a
+   hold to chew on, and the chest isn't a chest. */
+const HOLLOW_VIEW = {
+  width: 344,
+  height: 225,
+  camera: { y: 1.6, z: 7.59, f: 300.4, horizon: 134 },
+  board: { w: 4.88, len: 2.87, y: 0.45, lean: (30 * Math.PI) / 180 },
+};
+const createHollow = () =>
+  createScene(HOLLOW_VIEW, (kit) => {
+    const { W, H, CAM, BOARD, onBoard, project, part, tri, quad, box, boardFace } = kit;
+    const TAU = Math.PI * 2;
+    const HZ = CAM.horizon;
+    const HALF = BOARD.w / 2;
+    const [sin, cos] = [Math.sin(BOARD.lean), Math.cos(BOARD.lean)];
+    const pose = (t, fps) => Math.floor(t * fps) / fps;
+    /* Seconds since the latest of an event that comes every `period`, and its number. */
+    const cycle = (t, period, offset = 0) => {
+      const n = Math.floor((t + offset) / period);
+      return [t + offset - n * period, n];
+    };
+    const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => v / 16 - 0.47);
+    const dither = (x, y) => BAYER[(y & 3) * 4 + (x & 3)];
+
+    /* ---- colors ---- */
+    const P = hexColors({
+      stone: "#74a9aa", stoneB: "#82b7b3", stoneC: "#679b9f", carve: "#477a86", gold: "#e8b04a", goldB: "#ffd98a", goldC: "#a8742f",
+      slab: "#a9a3b8", slabB: "#bcb5c6", slabC: "#8f89a6", gap: "#5f6f66", moss: "#7fb455", mossB: "#9fcf63", mossC: "#5c9450",
+      bark: "#8a644f", barkB: "#a07a5c", barkC: "#6b4a44", grass: "#74b85a", grassB: "#8fd069", grassC: "#57994f", soil: "#8f6a58", path: "#d8bd94",
+      ruby: "#c8324a", rubyB: "#e04a55", rubyC: "#9f2444", rubyD: "#751c40", belly: "#f4c878", bellyB: "#dba35a", web: "#f0785a", webB: "#dd5a50", webC: "#ff9a68", bone: "#ffe9c4",
+      cap: "#8f4fd0", capB: "#7a3fb8", dot: "#ffe6f4", stem: "#f4e2c8", stemB: "#dcc2a8", gill: "#f2b8d8", cyan: "#4fd8d0", cyanB: "#35b0b8", pink: "#ff8fc0", pinkB: "#e0689f",
+      wood: "#a56a44", woodB: "#7f4e38", glass: "#ffe9a8", iron: "#4f4a63", isle: "#9a86b0", isleB: "#b09cc2", isleC: "#8272a0", isleG: "#8fd0a0", tower: "#e6dcec", towerB: "#cbbedb", roof: "#5f7fd8", roofB: "#e8709a",
+      twig: "#9c7048", twigB: "#7a5338", egg: "#bfe8e0", eggB: "#8fcfd0",
+    });
+
+    /* ---- the board: slabs with gold in the seams ---- */
+    const SEAMS = [-1.22, 0, 1.22];
+    const TIERS = [0.98, 1.92];
+    const column = (u, v) => Math.floor(W / 2 + (u * CAM.f) / (CAM.z - v * sin));
+    const rowOf = (v) => Math.floor(project(onBoard(0, v))[1]);
+    const TIER_ROWS = TIERS.map(rowOf);
+    const boardSkin = (x, y, z) => {
+      const v = (y - BOARD.y) / cos;
+      const [px, py] = project([x, y, z]).map(Math.floor);
+      const fromEdge = Math.min(HALF - Math.abs(x), v, BOARD.len - v);
+      if (fromEdge > 0.085 && fromEdge < 0.112) return P.gold;
+      if (fromEdge < 0.085) return P.carve;
+      for (const s of SEAMS)
+        if (px === column(s, v)) return P.carve;
+      if (TIER_ROWS.includes(py)) return P.carve;
+      // a gold stud where the slabs meet
+      for (const s of SEAMS)
+        for (const k of TIERS) {
+          const far = Math.abs(x - s) + Math.abs(v - k);
+          if (far < 0.05) return P.goldB;
+          if (far < 0.1) return P.gold;
+        }
+      // a wide ring carved in the middle, with a smaller one inside
+      const ring = Math.hypot(x, v - 1.45);
+      if (Math.abs(ring - 1.02) < 0.012 || Math.abs(ring - 0.93) < 0.01) return P.carve;
+      const n = quickNoise(x * 1.3 + 20, v * 1.5 + 9) * 0.7 + quickNoise(x * 5 + 3, v * 5) * 0.3 + dither(px, py) * 0.05;
+      return n > 0.6 ? P.stoneB : n < 0.38 ? P.stoneC : P.stone;
+    };
+
+    /* ---- the island ---- */
+    const groundAt = (x, z) => {
+      const side = smoothstep(2.6, 5, Math.abs(x));
+      const y = side * 0.22 + 0.1 * noise(x * 1.1 + 4, z * 1.1) * (0.4 + side) + 0.03 * noise(x * 5, z * 5);
+      return y - 5 * smoothstep(-4.2, -7.5, z + 0.5 * Math.sin(x * 1.3));
+    };
+    const ground = (x, y, z) => {
+      if (y < -0.5) return noise(x * 1.5, y * 3) > 0.5 ? P.soil : P.barkC;
+      const n = noise(x * 2.1 + 7, z * 2.6) * 0.6 + noise(x * 9, z * 9) * 0.4;
+      if (z > 1.8 && Math.abs(x + 0.2 * Math.sin(z * 4)) < 0.5 + 0.12 * noise(x * 4, z * 6)) return n > 0.5 ? P.path : P.soil;
+      return n > 0.6 ? P.grassB : n > 0.4 ? P.grass : P.grassC;
+    };
+
+    /* ---- shapes ----
+       A tube through points [x, y, z, radius]. What it's made of gets how far along, which way around and the radius. */
+    const tubes = [];
+    const tube = (points, steps, skin, sides = 10) => {
+      const rings = [];
+      for (let i = 0; i + 1 < points.length; i++)
+        for (let j = 0; j < steps || (j === steps && i + 2 === points.length); j++) {
+          const u = j / steps;
+          const [a, b, c, d] = [-1, 0, 1, 2].map((k) => points[clamp(i + k, 0, points.length - 1)]);
+          const v = [0, 1, 2, 3].map((k) => 0.5 * (2 * b[k] + (c[k] - a[k]) * u + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * u * u + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * u * u * u));
+          rings.push({ c: v.slice(0, 3), r: v[3] });
+        }
+      let along = 0;
+      rings.forEach((ring, i) => {
+        ring.along = along += i ? Math.hypot(...sub(ring.c, rings[i - 1].c)) : 0;
+        ring.ahead = normalize(sub(rings[Math.min(i + 1, rings.length - 1)].c, rings[Math.max(i - 1, 0)].c));
+        ring.side = normalize(cross(ring.ahead, [0.001, 1, 0.002]));
+        ring.up = cross(ring.side, ring.ahead);
+      });
+      const made = { rings, sides, skin, name: `tube${tubes.length}` };
+      tubes.push(made);
+      return made;
+    };
+    const ringAt = ({ c, r, side, up }, a, off = 0) => c.map((v, k) => v + (r + off) * (up[k] * Math.cos(a) + side[k] * Math.sin(a)));
+    const buildTube = ({ rings, sides, name }) => {
+      part();
+      for (let i = 0; i + 1 < rings.length; i++)
+        for (let j = 0; j < sides; j++) {
+          const [a, b] = [(j / sides) * TAU, ((j + 1) / sides) * TAU];
+          quad(ringAt(rings[i], a), ringAt(rings[i], b), ringAt(rings[i + 1], b), ringAt(rings[i + 1], a), name);
+        }
+    };
+    const tubeSkin = ({ rings, skin }) => (x, y, z) => {
+      let best = 1e9;
+      let n = 0;
+      for (let i = 0; i < rings.length; i++) {
+        const c = rings[i].c;
+        const d = (x - c[0]) ** 2 + (y - c[1]) ** 2 + (z - c[2]) ** 2;
+        if (d < best) [best, n] = [d, i];
+      }
+      const { c, r, side, up, ahead, along } = rings[n];
+      const q = [x - c[0], y - c[1], z - c[2]];
+      return skin(along + dot(q, ahead), Math.atan2(dot(q, side), dot(q, up)), r);
+    };
+    /* Something round around a post at (x, z), from [[radius, height], ...]. */
+    const turned = ([x, z], profile, mat, sides = 18, lean = [0, 0], o) => {
+      part();
+      const at = ([r, y], a) => [x + lean[0] * y + Math.cos(a) * r, y, z + lean[1] * y + Math.sin(a) * r];
+      for (let i = 0; i + 1 < profile.length; i++)
+        for (let j = 0; j < sides; j++) {
+          const [a, b] = [(j / sides) * TAU, ((j + 1) / sides) * TAU];
+          quad(at(profile[i], a), at(profile[i], b), at(profile[i + 1], b), at(profile[i + 1], a), typeof mat === "string" ? mat : mat[i], o);
+        }
+    };
+
+    /* ---- the dragon's skin ---- */
+    const scales = (u, v) => {
+      const row = Math.floor(u);
+      const across = v + (row & 1) * 0.5;
+      const i = Math.floor(across);
+      const b = Math.abs(across - i - 0.5) * 2;
+      const rim = 0.95 - 0.55 * b * b;
+      const a = u - row;
+      if (a > rim) return P.rubyD;
+      if (a > rim - 0.24) return P.rubyB;
+      return hash(i, row, 3) > 0.45 ? P.ruby : P.rubyC;
+    };
+    const dragonSkin = (size) => (u, a, r) => (Math.abs(a) > 2.15 ? ((u / size) % 1.3 < 0.22 ? P.bellyB : P.belly) : scales(u / size + 50, (a * r) / (size * 1.05) + 50));
+    // from behind the board, around the left tree and along the front
+    const TAIL = tube([[-1.9, 0.9, -2.4, 0.62], [-3.1, 0.66, -1.7, 0.5], [-3.95, 0.52, -0.3, 0.37], [-3.75, 0.5, 1.2, 0.27], [-2.95, 0.42, 2.2, 0.19], [-1.95, 0.36, 2.55, 0.12]], 7, dragonSkin(0.17), 14);
+    const BODY = tube([[0.4, 1.5, -2.6, 1.1], [1.9, 1.7, -2.5, 1.2], [3.2, 1.35, -2.3, 1.0], [4.1, 0.75, -1.8, 0.66], [4.5, 0.2, -1.2, 0.5]], 6, dragonSkin(0.24), 18);
+
+    /* ---- its wing: an arm, fingers, and skin that hangs between them ---- */
+    const SHOULDER = [2.5, 2.0, -2.5];
+    const WRIST = [4.35, 5.1, -2.3];
+    const FINGERS = [[8.2, 5.6, -3.4], [7.9, 3.7, -3], [6.9, 2.2, -2.7], [5.5, 1.2, -2.5], [3.3, 1.4, -2.6]];
+    const wingSpot = (n, k) => mix3(WRIST, FINGERS[n], k).map((v, i) => v + (i === 1 ? 0.5 * Math.sin(k * Math.PI) * (1 - n * 0.22) : 0));
+    const buildWing = () => {
+      part();
+      const [rows, cols] = [9, 7];
+      for (let n = 0; n + 1 < FINGERS.length; n++) {
+        const at = (i, j) => {
+          const [k, s] = [i / rows, j / cols];
+          const sag = 1 - 0.3 * k * Math.sin(s * Math.PI); // the edge is cut out in arcs
+          return mix3(wingSpot(n, k * sag), wingSpot(n + 1, k * sag), s).map((v, q) => v + (q === 2 ? 0.55 * Math.sin(s * Math.PI) * k : 0));
+        };
+        for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) quad(at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j), "web");
+      }
+    };
+    const bones = [
+      tube([[...SHOULDER, 0.3], [3.3, 3.2, -2.5, 0.22], [3.6, 4.2, -2.3, 0.17], [...WRIST, 0.17]], 5, dragonSkin(0.14), 9),
+      ...FINGERS.slice(0, 4).map((_, n) => tube([0, 0.33, 0.66, 1].map((k) => [...wingSpot(n, k), 0.1 - k * 0.075]), 4, () => P.rubyC, 6)),
+      tube([[...WRIST, 0.12], [4.2, 5.5, -2.1, 0.09], [4.35, 5.8, -1.9, 0.02]], 3, () => P.bone, 6),
+    ];
+    const web = (x, y, z) => {
+      const far = Math.hypot(x - WRIST[0], y - WRIST[1]);
+      const n = quickNoise(x * 2 + y * 0.7 + 30, y * 2 + 9);
+      const vein = Math.abs(quickNoise(x * 1.1 + 9, y * 1.1 + 40) - 0.5) < 0.025;
+      if (vein) return P.webB;
+      return far * 0.16 + n * 0.35 > 0.72 ? P.webC : n < 0.4 ? P.webB : P.web;
+    };
+
+    /* ---- two old trees that hold the board ---- */
+    const barkSkin = (u, a, r) => {
+      const n = quickNoise(a * 3.2 + 9 + Math.sin(u * 2.5) * 0.5, u * 1.6 + 5);
+      if (Math.cos(a) > 0.75 && quickNoise(u * 4, a * 3 + 8) > 0.5) return P.mossC;
+      return n > 0.62 ? P.barkB : n < 0.36 ? P.barkC : P.bark;
+    };
+    const TREES = [-1, 1].flatMap((s) => [
+      tube([[s * 2.95, -0.1, 0.6, 0.42], [s * 2.72, 0.5, 0.35, 0.27], [s * 2.68, 1.5, 0.62, 0.22], [s * 2.72, 2.5, 1.0, 0.2], [s * 2.64, 3.1, 1.24, 0.17], [s * 2.36, 3.45, 1.2, 0.12], [s * 1.98, 3.6, 1.2, 0.06], [s * 1.75, 3.58, 1.2, 0.02]], 6, barkSkin, 11),
+      tube([[s * 2.66, 2.85, 1.15, 0.14], [s * 3.1, 3.3, 1.0, 0.1], [s * 3.6, 3.55, 0.8, 0.05]], 5, barkSkin, 8),
+      tube([[s * 2.8, 0.3, 0.5, 0.2], [s * 2.5, 0.16, 1.5, 0.16], [s * 2.0, 0.05, 2.1, 0.06]], 6, barkSkin, 8),
+      tube([[s * 2.9, 0.25, 0.6, 0.2], [s * 3.3, 0.2, 1.3, 0.13], [s * 3.5, 0.02, 1.9, 0.05]], 6, barkSkin, 8),
+    ]);
+    const LEAF = ["#6cc06a", "#8fdc6c", "#4fa35f", "#b6ec7a", "#3f8f5f"].map(hexColor);
+    const rnd = seededRandom(77);
+    const leaves = [-1, 1].flatMap((s) => [
+      ...leafBall(rnd, [s * 2.75, 3.55, 1.15], [0.55, 0.3, 0.4], 90, 0.17, 0.5, LEAF),
+      ...leafBall(rnd, [s * 3.5, 3.6, 0.8], [0.5, 0.28, 0.4], 80, 0.17, 0.6, LEAF),
+      ...leafBall(rnd, [s * 2.0, 3.64, 1.2], [0.34, 0.12, 0.22], 26, 0.14, 0.4, LEAF),
+    ]);
+
+    /* ---- mushrooms ---- */
+    const capOf = (r, y, tall) => Array.from({ length: 8 }, (_, i) => [r * Math.cos((i / 7) * 1.5), y + tall * Math.sin((i / 7) * 1.57)]);
+    const HOUSE = { x: -4.15, z: -0.9, r: 1.15, y: 2.5 };
+    const SHROOMS = [
+      [-3.3, 0.3, 0.27, 0.95, "cyan"], [-4.75, 0.5, 0.24, 0.8, "pink"], [-3.25, 1.35, 0.15, 0.5, "pink"], [-3.45, 1.55, 0.1, 0.34, "cyan"],
+      [3.5, -0.35, 0.42, 1.5, "pink"], [4.2, 0.1, 0.3, 1.1, "cyan"], [3.95, 0.5, 0.16, 0.62, "pink"], [0.95, 2.35, 0.08, 0.2, "cyan"], [1.1, 2.45, 0.05, 0.13, "cyan"], [-0.95, 2.3, 0.07, 0.18, "pink"],
+    ].map(([x, z, r, tall, color]) => ({ x, z, r, color, foot: groundAt(x, z) - 0.05, top: groundAt(x, z) + tall }));
+    const houseCap = (x, y, z) => {
+      const a = Math.atan2(z - HOUSE.z, x - HOUSE.x);
+      const up = (y - HOUSE.y) / 0.85;
+      const [i, j] = [Math.round(up * 3.2), Math.round((a / TAU) * 11 + (Math.round(up * 3.2) % 2) * 0.5)];
+      const spot = Math.hypot((up * 3.2 - i) * 0.9, (a / TAU) * 11 + (i % 2) * 0.5 - j);
+      if (spot < 0.3 && up > 0.08) return P.dot;
+      return up < 0.06 ? P.gill : hash(i, j) > 0.5 ? P.cap : P.capB;
+    };
+
+    /* ---- islands in the distance: [x, y, z, half width, depth, what's on it] ---- */
+    const ISLES = [
+      [-6.7, 9.3, -24, 2.7, 2.6, "castle"],
+      [-5.2, 3.3, -31, 1.5, 1.7, "trees"],
+      [6.4, 9.2, -34, 1.7, 1.8, "tower"],
+      [-16.5, 1.0, -36, 2.6, 2.6, "trees"],
+    ];
+    const isleAt = ([x, y, z, r, deep], n) => {
+      const sides = 16;
+      const wide = [1, 0.97, 0.72, 0.42, 0.16, 0];
+      const at = (i, a) => {
+        const k = wide[i] * r * (0.85 + 0.3 * noise(Math.cos(a) * 2 + n * 5, Math.sin(a) * 2 + i));
+        return [x + Math.cos(a) * k, y - (i ? 0.12 + ((i - 1) / 4) ** 0.8 * deep : 0) - (i > 1 ? noise(a * 2, i) * 0.3 : 0), z + Math.sin(a) * k * 0.7];
+      };
+      part();
+      for (let i = 0; i < 5; i++)
+        for (let j = 0; j < sides; j++) {
+          const [a, b] = [(j / sides) * TAU, ((j + 1) / sides) * TAU];
+          quad(at(i, a), at(i, b), at(i + 1, b), at(i + 1, a), i ? "isle" : "isleG");
+        }
+      part();
+      for (let j = 0; j < sides; j++) tri([x, y + 0.25, z], at(0, (j / sides) * TAU), at(0, ((j + 1) / sides) * TAU), "isleG");
+    };
+    const spire = (x, y, z, r, tall, roof, mat = "roof") => {
+      turned([x, z], [[r, y], [r, y + tall], [r * 1.35, y + tall], [0, y + tall + roof]], ["tower", "tower", mat], 8);
+    };
+
+    const materials = {
+      board: boardSkin,
+      slab: (x, y, z) => {
+        const [i, j] = [Math.floor(x / 0.61 + (Math.floor(z / 0.6) % 2) * 0.5), Math.floor(z / 0.6)];
+        const [a, b] = [x / 0.61 + (j % 2) * 0.5 - i, z / 0.6 - j];
+        const edge = Math.min(a, 1 - a, b, 1 - b) + (noise(x * 7, z * 7) - 0.5) * 0.08;
+        if (edge < 0.045) return noise(x * 3, z * 3) > 0.45 ? P.mossC : P.gap;
+        if (edge < 0.16 && noise(x * 2.4 + 8, z * 2.4) > 0.6) return P.moss;
+        return hash(i, j) > 0.66 ? P.slabB : hash(i, j) > 0.3 ? P.slab : P.slabC;
+      },
+      slabFront: (x, y) => (y > 0.36 - 0.12 * noise(x * 5, 2) ? (noise(x * 9, 4) > 0.5 ? P.mossB : P.moss) : Math.abs(((x + 9) % 0.61) - 0.3) > 0.28 ? P.gap : noise(x * 4, y * 9) > 0.5 ? P.slab : P.slabC),
+      rim: (x) => (Math.abs(((x + 9) % 0.5) - 0.25) < 0.05 ? P.goldB : P.gold),
+      side: () => P.carve,
+      ground,
+      web,
+      houseCap,
+      houseStem: (x, y) => (noise(x * 6, y * 2.5) > 0.55 ? P.stemB : P.stem),
+      gill: (x, y, z) => (Math.sin(Math.atan2(z - HOUSE.z, x - HOUSE.x) * 40) > 0 ? P.gill : P.pinkB),
+      cyan: (x, y, z) => (noise(x * 9, z * 9 + y * 5) > 0.66 ? P.dot : P.cyan),
+      pink: (x, y, z) => (noise(x * 9, z * 9 + y * 5) > 0.66 ? P.dot : P.pink),
+      cyanB: () => P.cyanB,
+      pinkB: () => P.pinkB,
+      stem: () => P.stem,
+      wood: (x, y, z) => (Math.abs(((x + y + 9) % 0.12) - 0.06) < 0.012 ? P.woodB : P.wood),
+      woodB: () => P.woodB,
+      glass: () => P.glass,
+      iron: () => P.iron,
+      goldB: () => P.goldB,
+      isle: (x, y, z) => (noise(x * 1.3 + y * 0.8, y * 1.1 + z) > 0.58 ? P.isleB : noise(x * 2, y * 2.5) < 0.36 ? P.isleC : P.isle),
+      isleG: () => P.isleG,
+      tower: (x, y, z) => (hash(Math.floor(x * 4), Math.floor(y * 3), Math.floor(z)) > 0.72 ? P.towerB : P.tower),
+      lit: () => P.glass,
+      roof: () => P.roof,
+      roofB: () => P.roofB,
+      twig: (x, y, z) => (noise(x * 14 + y * 9, z * 14 + y * 12) > 0.5 ? P.twig : P.twigB),
+      egg: (x, y, z) => (noise(x * 15, y * 15 + z * 7) > 0.62 ? P.eggB : P.egg),
+      ...Object.fromEntries(tubes.map((made) => [made.name, tubeSkin(made)])),
+    };
+
+    const LAMPS = [-1, 1].map((s) => ({
+      ...{ p: [s * 2.35, 0.95, 2.05], aim: [-s * 0.5, 1.75, 0.6], color: [1, 0.86, 0.62], power: 0.62, falloff: 0.035, inner: 1.3, outer: 3.2 },
+      on: (T) => T.lamps,
+    }));
+    const NEST = [3.0, 1.6];
+    const build = () => {
+      landscape({ W, CAM, tri, part }, groundAt, [4.2, 3.6, 3.2, 2.9, 2.6, 2.3, 2, 1.7, 1.4, 1, 0.6, 0.1, -0.5, -1.2, -2, -3, -4, -4.6, -5.2, -6, -7, -8.5], "ground", 64);
+      // the floor in front
+      box(-HALF - 0.1, HALF + 0.1, BOARD.y - 0.06, BOARD.y, 0, 1.8, "slab");
+      box(-HALF - 0.04, HALF + 0.04, 0, BOARD.y - 0.06, 0, 1.76, "slabFront");
+      box(-0.75, 0.75, 0, 0.2, 1.76, 2.15, "slabFront");
+      boardFace("board");
+      part();
+      const [low, high, out] = [BOARD.len, BOARD.len + 0.09, HALF + 0.05];
+      quad(onBoard(-out, low), onBoard(out, low), onBoard(out, high), onBoard(-out, high), "rim");
+      for (const s of [-1, 1]) {
+        part();
+        quad(onBoard(s * HALF, 0), onBoard(s * HALF, high), onBoard(s * HALF, high, -0.2), onBoard(s * HALF, 0, -0.2), "side");
+      }
+      tubes.forEach(buildTube);
+      buildWing();
+      // the gnomes' house
+      const { x, z, r, y } = HOUSE;
+      const foot = groundAt(x, z) - 0.1;
+      turned([x, z], [[0.62, foot], [0.5, foot + 0.5], [0.42, foot + 1.3], [0.44, y]], "houseStem", 16);
+      turned([x, z], [[0.44, y - 0.16], [r, y + 0.02]], "gill", 26);
+      turned([x, z], capOf(r, y, 0.95), "houseCap", 26);
+      box(x + 0.14, x + 0.5, foot + 0.05, foot + 0.78, z + 0.42, z + 0.56, "wood");
+      box(x + 0.1, x + 0.54, foot + 0.78, foot + 0.85, z + 0.42, z + 0.66, "woodB");
+      for (const [dx, h, w] of [[0.16, 1.3, 0.13], [-0.27, 0.92, 0.11]]) {
+        const [X, Y, Z] = [x + dx, foot + h, z + 0.47];
+        box(X - w, X + w, Y, Y + w * 2.1, Z - 0.1, Z, "glass", { glow: "window" });
+        for (const [a, b, c, d] of [[-w - 0.03, -w, 0, w * 2.1], [w, w + 0.03, 0, w * 2.1], [-0.015, 0.015, 0, w * 2.1], [-w, w, w, w + 0.03], [-w - 0.05, w + 0.05, -0.05, 0], [-w - 0.05, w + 0.05, w * 2.1, w * 2.1 + 0.05]]) box(X + a, X + b, Y + c, Y + d, Z, Z + 0.02, "woodB");
+      }
+      box(x + 0.5, x + 0.72, y + 0.55, y + 1.15, z + 0.2, z + 0.42, "slabFront");
+      for (const s of SHROOMS) {
+        turned([s.x, s.z], [[s.r * 0.34, s.foot], [s.r * 0.24, s.top]], "stem", 9);
+        turned([s.x, s.z], [[s.r * 0.24, s.top - s.r * 0.1], [s.r, s.top]], `${s.color}B`, 16, [0, 0], { glow: s.color });
+        part();
+        turned([s.x, s.z], capOf(s.r, s.top, s.r * 0.8), s.color, 16, [0, 0], { glow: `${s.color}Cap` });
+      }
+      for (const s of [-1, 1]) turned([s * 2.85, -0.5], [[0.75, -0.2], [0.6, 0.3], [0.35, 0.52], [0, 0.6]], "ground", 12);
+      // lanterns, each with a small star in it
+      for (const s of [-1, 1]) {
+        const [X, Y, Z] = [s * 2.35, 0.95, 1.95];
+        box(X - 0.03, X + 0.03, BOARD.y, Y - 0.14, Z - 0.2, Z - 0.14, "iron");
+        box(X - 0.1, X + 0.1, Y - 0.15, Y - 0.11, Z - 0.27, Z - 0.07, "goldB");
+        box(X - 0.075, X + 0.075, Y - 0.11, Y + 0.1, Z - 0.24, Z - 0.1, "glass", { glow: "lantern" });
+        box(X - 0.1, X + 0.1, Y + 0.1, Y + 0.14, Z - 0.27, Z - 0.07, "goldB");
+      }
+      // the hatchling's nest
+      for (let i = 0; i < 46; i++) {
+        const a = hash(i, 1) * TAU;
+        const b = a + 0.5 + hash(i, 2) * 0.5;
+        const [q, h] = [0.52 + 0.14 * hash(i, 3), 0.08 + hash(i, 4) * 0.26];
+        const base = groundAt(...NEST);
+        kit.beam([NEST[0] + Math.cos(a) * q, base + h, NEST[1] + Math.sin(a) * q * 0.8], [NEST[0] + Math.cos(b) * q, base + h + (hash(i, 5) - 0.4) * 0.14, NEST[1] + Math.sin(b) * q * 0.8], 0.028, "twig", 0.012);
+      }
+      const base = groundAt(...NEST);
+      turned(NEST, [[0.5, base + 0.02], [0.3, base + 0.16], [0, base + 0.17]], "twig", 14);
+      for (const [dx, dz, k] of [[-0.24, 0.12, 1], [0.3, -0.05, 0.9]]) turned([NEST[0] + dx, NEST[1] + dz], Array.from({ length: 9 }, (_, i) => [0.125 * k * Math.sin((i / 8) * Math.PI) * (1.06 - i * 0.02), base + 0.14 + 0.17 * k * (1 - Math.cos((i / 8) * Math.PI))]), "egg", 14);
+      // far away
+      ISLES.forEach(isleAt);
+      const [cx, cy, cz] = [-6.7, 9.5, -24];
+      box(cx - 1.5, cx + 1.3, cy, cy + 1.1, cz - 0.4, cz + 0.4, "tower");
+      for (const [dx, r, tall, roof, mat] of [[-1.7, 0.36, 1.7, 1.1, "roof"], [-0.75, 0.3, 2.5, 1.2, "roofB"], [0.1, 0.46, 3.3, 1.6, "roof"], [0.95, 0.28, 2.1, 1.0, "roofB"], [1.55, 0.36, 1.5, 1.0, "roof"]]) spire(cx + dx, cy, cz + 0.5, r, tall, roof, mat);
+      for (const [dx, h] of [[-1.7, 1.2], [-0.75, 1.9], [0.1, 2.6], [0.1, 1.6], [0.95, 1.4], [-0.3, 0.4], [0.5, 0.5]]) box(cx + dx - 0.07, cx + dx + 0.07, cy + h, cy + h + 0.3, cz + 0.9, cz + 1.02, "lit", { glow: "window" });
+      spire(6.4, 9.3, -34, 0.45, 3.1, 1.7, "roofB");
+      box(6.3, 6.5, 11.4, 11.8, -33.5, -33.4, "lit", { glow: "window" });
+    };
+
+    /* ---- the light's day: hour, sky high and low, the sun's strength, fill, lamps, night ---- */
+    const DAY = [
+      [0, "#17134a", "#4f3a96", 0.9, [0.27, 0.27, 0.46], 1, 1],
+      [4.8, "#1f1b5c", "#6d4599", 0.8, [0.29, 0.27, 0.46], 1, 0.9],
+      [6.2, "#5f55b0", "#ffa58c", 0.62, [0.56, 0.46, 0.58], 0.5, 0.15],
+      [7.5, "#5a8fe0", "#ffdcc4", 0.85, [0.4, 0.4, 0.48], 0, 0],
+      [12, "#3f93e6", "#c2ecf2", 0.9, [0.4, 0.43, 0.5], 0, 0],
+      [16.5, "#4a86d8", "#ffe2b4", 0.9, [0.42, 0.41, 0.47], 0, 0],
+      [18.1, "#5a4fb0", "#ff9070", 0.8, [0.58, 0.46, 0.57], 0.6, 0.05],
+      [19.4, "#2c2474", "#b0519c", 0.55, [0.42, 0.34, 0.53], 1, 0.6],
+      [20.8, "#17134a", "#4f3a96", 0.9, [0.27, 0.27, 0.46], 1, 1],
+      [24, "#17134a", "#4f3a96", 0.9, [0.27, 0.27, 0.46], 1, 1],
+    ].map(([h, a, b, ...rest]) => [h, hexColor(a), hexColor(b), ...rest]);
+    const timeOfDay = (h) => {
+      const sun = daylight(h);
+      const [top, low, strength, amb, lampLevel, night] = atHour(DAY, h);
+      return { ...sun, h, top, low, amb, night, lamps: lampLevel, col: sun.col.map((v) => v * strength), dir: normalize([sun.dir[0] * 0.8, clamp(sun.dir[1], 0.4, 0.62), 1]) };
+    };
+    /* Colored light that fades: from the mushrooms on the left, and from the nest and the pink ones on the right. */
+    const GLOWS = [
+      [[-3.0, 0.9, 1.5], [0.1, 0.55, 0.56]],
+      [[3.0, 0.8, 1.6], [0.6, 0.22, 0.4]],
+      [[0, 3.6, 2.3], [0.5, 0.26, 0.1]],
+    ];
+    const extraLight = (p, n, T, out) => {
+      for (const [at, c] of GLOWS) {
+        const d = sub(at, p);
+        const r = Math.hypot(...d);
+        const k = (Math.max(0, dot(n, d) / r) * 0.75 + 0.25) * (0.25 + 0.75 * T.night) * (1 / (1 + 0.55 * r * r));
+        for (let i = 0; i < 3; i++) out[i] += c[i] * k;
+      }
+    };
+
+    /* ---- creatures ----
+       Each is made of soft shapes, drawn once in every pose it has, and put in the picture as it is. `marks` are pixels that
+       change: { eye } is where its eyes are, and { light } what glows. */
+    const picture = (groups, { w, h, scale, at, ...view }) => {
+      const { pixels, paint } = drawFigure(groups, { w, h, scale, origin: at, light: [-0.4, 0.75, 0.6], vivid: true, ledge: 0.03, ...view });
+      const list = [];
+      pixels.forEach((c, o) => c && list.push({ x: (o % w) - Math.round(at[0]), y: Math.floor(o / w) - Math.round(at[1]), c, eye: paint[o] === EYE_MARK || paint[o] === PUPIL_MARK, light: paint[o][0] === "*" }));
+      return list;
+    };
+    const EYE_MARK = "*#ffd23f";
+    const PUPIL_MARK = "#2a1020";
+    /* `far` is a color it fades into, with how much. */
+    const stamp = (f, list, x, y, tint, { flip = 1, lid, a = 1, far, below = 1e9 } = {}) => {
+      const [X, Y] = [Math.round(x), Math.round(y)];
+      for (const p of list) {
+        if (p.y + Y >= below) continue;
+        let c = p.light ? p.c : [p.c[0] * tint[0], p.c[1] * tint[1], p.c[2] * tint[2]];
+        if (p.eye && lid) c = lid;
+        if (far) c = mix3(c, far[0], far[1]);
+        f.pixel(X + p.x * flip, Y + p.y, c, a);
+      }
+    };
+
+    /* The dragon's head, in its own size: about 1 wide without its frills, and looking at us. */
+    const SKIN = { ruby: "#e0464f", dark: "#a82a4c", light: "#f5806a", belly: "#ffdf9c", horn: "#ffedcc", hornB: "#d8ab84", web: "#ff8f5a", claw: "#fff3dc" };
+    const headSkin = (x, y, z) => {
+      if (y < -0.2 - Math.max(0, z - 0.3) * 0.06) return SKIN.belly;
+      // plates down the nose, and freckles of scales
+      if (Math.abs(x) < 0.09 && y > 0.02 && z < 0.72) return Math.sin(z * 24 + y * 18) > 0.72 ? SKIN.dark : SKIN.light;
+      return z < 0.3 && Math.sin(x * 30 + Math.sin(y * 20)) * Math.sin(y * 26 + z * 20) > 0.66 ? SKIN.dark : SKIN.ruby;
+    };
+    const dragonHead = (open) => {
+      const jaw = -0.27 - open * 0.17;
+      const pair = (fn) => [-1, 1].flatMap((s) => fn(s));
+      const spike = (a, b, c, ra, rb) => [[bone(a, b, ra, rb), (x, y, z) => (Math.sin((x * 0.6 + y + z * 0.4) * 46) > 0.55 ? SKIN.hornB : SKIN.horn)], [bone(b, c, rb, 0.014), SKIN.horn]];
+      return [
+        {
+          blend: 0.12,
+          parts: [
+            [egg([0, 0.06, -0.02], [0.43, 0.33, 0.4]), headSkin],
+            [egg([0, -0.06, 0.42], [0.25, 0.2, 0.42]), headSkin],
+            [egg([0, -0.03, 0.76], [0.215, 0.135, 0.14]), headSkin],
+            ...pair((s) => [[egg([s * 0.12, 0.055, 0.8], [0.075, 0.06, 0.08]), (x, y, z) => (z > 0.84 && Math.abs(y - 0.06) < 0.032 && Math.abs(Math.abs(x) - 0.125) < 0.034 ? "#4a1230" : headSkin(x, y, z))]]),
+            ...pair((s) => [[egg([s * 0.35, -0.1, 0.1], [0.17, 0.17, 0.2]), headSkin]]),
+          ],
+        },
+        // heavy brows over its eyes
+        ...pair((s) => [{ blend: 0.05, parts: [[bone([s * 0.12, 0.235, 0.4], [s * 0.36, 0.33, 0.22], 0.055, 0.075), SKIN.dark], [bone([s * 0.36, 0.33, 0.22], [s * 0.53, 0.46, 0.08], 0.07, 0.015), SKIN.dark]] }]),
+        ...pair((s) => [{
+          parts: [[egg([s * 0.265, 0.15, 0.3], [0.115, 0.105, 0.1]), (x, y) => {
+            const [u, v] = [Math.abs(x) - 0.265, y - 0.15];
+            return Math.abs(u) < 0.027 - Math.abs(v) * 0.16 ? PUPIL_MARK : EYE_MARK;
+          }]],
+        }]),
+        // lower jaw, tongue and teeth
+        { blend: 0.05, parts: [[egg([0, jaw, 0.36], [0.215, 0.085, 0.4]), SKIN.belly], [egg([0, jaw - 0.01, 0.0], [0.3, 0.12, 0.26]), SKIN.belly]] },
+        ...(open ? [{ parts: [[egg([0, jaw + 0.07, 0.38], [0.15, 0.05, 0.36]), (x, y, z) => (Math.abs(x) < 0.02 ? "#c8375f" : "#f0708a")]] }, { parts: [[egg([0, -0.24, 0.3], [0.19, 0.11, 0.3]), "#5a1434"]] }] : []),
+        ...pair((s) => [0.17, 0.1].map((x, i) => ({ parts: [[bone([s * x, -0.18, 0.72 + i * 0.07], [s * x * 1.02, -0.3 + i * 0.03, 0.75 + i * 0.07], 0.032, 0.008), SKIN.claw]] }))),
+        // horns that sweep back and up, and a crest in the middle
+        ...pair((s) => [{ parts: spike([s * 0.22, 0.34, -0.05], [s * 0.46, 0.66, -0.2], [s * 0.42, 1.0, -0.12], 0.1, 0.066) }, { parts: spike([s * 0.37, 0.2, -0.1], [s * 0.66, 0.36, -0.2], [s * 0.82, 0.58, -0.16], 0.07, 0.042) }]),
+        ...[[0.42, 0.14, 0.2], [0.48, -0.08, 0.17]].map(([y, z, long]) => ({ parts: [[bone([0, y - 0.1, z], [0, y + long, z - 0.1], 0.06, 0.012), SKIN.web]] })),
+        // frills at the cheeks: skin between three spikes
+        ...pair((s) => {
+          const tips = [[0.86, 0.16], [0.88, -0.1], [0.72, -0.34]];
+          const fin = solid([s * 0.6, -0.08, -0.06], 0.42, (x, y, z) => {
+            const [u, v] = [x * s - 0.36, y + 0.06];
+            const a = Math.atan2(v, u);
+            const far = Math.sqrt(u * u + v * v);
+            const reach = 0.38 + 0.08 * Math.cos((a - 0.02) * 7.2);
+            return Math.max(far - reach, Math.abs(z + 0.06) - 0.016, a > 0.75 || a < -0.95 ? 0.05 : -1) * 0.7;
+          });
+          return [{ parts: [[fin, (x, y) => (Math.hypot(x * s - 0.36, y + 0.06) > 0.34 ? "#ffc07a" : SKIN.web)]] }, ...tips.map(([x, y]) => ({ parts: [[bone([s * 0.36, -0.05, 0], [s * x, y, -0.05], 0.055, 0.026), SKIN.dark]] }))];
+        }),
+      ];
+    };
+    /* A hand that holds on to the edge: three toes with claws. */
+    const dragonHand = [
+      { blend: 0.06, parts: [[egg([0, 0.02, -0.12], [0.24, 0.13, 0.2]), headSkin], ...[-1, 0, 1].map((n) => [bone([n * 0.13, 0.03, -0.05], [n * 0.17, 0.05, 0.16], 0.075, 0.07), headSkin])] },
+      ...[-1, 0, 1].flatMap((n) => [{ parts: [[bone([n * 0.17, 0.05, 0.16], [n * 0.18, -0.1, 0.23], 0.068, 0.052), headSkin]] }, { parts: [[bone([n * 0.18, -0.1, 0.24], [n * 0.175, -0.24, 0.2], 0.045, 0.01), SKIN.claw]] }]),
+    ];
+    /* ---- small creatures ---- */
+    const eyeDots = (x, y, z, r, color = "#2a1020") => [-1, 1].map((s) => ({ parts: [[egg([s * x, y, z], [r, r * 1.15, r]), (px, py) => (px - s * x < -r * 0.15 && py > y + r * 0.2 ? "#ffffff" : color)]] }));
+    /* The hatchling sits in the nest with a hold in its mouth. `up`: it lifts it to show us. */
+    const hatchling = (up, flap) => {
+      const head = [0, 0.7 - up * 0.02, 0.06];
+      const skin = (x, y, z) => (z > 0.1 && Math.abs(x) < 0.13 && y < 0.44 ? "#ffe9a8" : Math.sin(x * 40) * Math.sin(y * 38) > 0.72 ? "#3f9fb0" : "#57c8c4");
+      const hold = [0, 0.36 + up * 0.62, 0.36 - up * 0.3];
+      const grip = (x, y, z) => (Math.hypot(x, y - hold[1]) < 0.035 && z > hold[2] ? "#7a1f4a" : y > hold[1] + 0.045 ? "#ff8fc0" : "#ff4d8d");
+      return [
+        { blend: 0.09, parts: [[egg([0, 0.26, 0], [0.24, 0.27, 0.22]), skin], [egg(head, [0.27, 0.22, 0.23]), skin], [egg([0, head[1] - 0.07, 0.25], [0.15, 0.1, 0.13]), skin]] },
+        ...[-1, 1].map((s) => ({ parts: [[egg([s * 0.055, head[1] - 0.04, 0.375], [0.022, 0.018, 0.02]), "#1f5f70"]] })),
+        { blend: 0.04, parts: [-1, 1].map((s) => [bone([s * 0.2, 0.38, 0.05], [s * 0.17, hold[1], hold[2]], 0.065, 0.06), skin]) },
+        { parts: [-1, 1].map((s) => [egg([s * 0.17, 0.07, 0.18], [0.1, 0.075, 0.14]), skin]) },
+        { blend: 0.04, parts: [[egg(hold, [0.2, 0.085, 0.075]), grip], [egg([0, hold[1] + 0.05, hold[2] + 0.02], [0.14, 0.06, 0.07]), grip]] },
+        ...eyeDots(0.13, head[1] + 0.05, 0.245, 0.06),
+        ...[-1, 1].map((s) => ({ parts: [[bone([s * 0.14, head[1] + 0.16, 0.0], [s * 0.24, head[1] + 0.36, -0.06], 0.05, 0.012), "#ffedcc"]] })),
+        ...[0.2, 0.1].map((z, i) => ({ parts: [[bone([0, head[1] + 0.15 - i * 0.02, z - 0.1], [0, head[1] + 0.3 - i * 0.03, z - 0.2], 0.05, 0.012), "#ffb36a"]] })),
+        ...[-1, 1].map((s) => {
+          const [x, y] = [0.52, 0.66 + flap * 0.18];
+          const sheet = solid([s * 0.36, 0.5, -0.14], 0.42, (px, py, pz) => {
+            const [u, v] = [(px * s - 0.16) / (x - 0.16), (py - 0.24) / (y - 0.24)];
+            return Math.max(-u, u - 1, v - 0.35 - u * 0.65, u * 0.75 + 0.12 * Math.cos(u * 15) - v - 0.05, Math.abs(pz + 0.14) / 0.3 - 0.06) * 0.2;
+          });
+          return { parts: [[sheet, "#ffb36a"], [bone([s * 0.14, 0.38, -0.12], [s * x, y, -0.14], 0.035, 0.022), "#3f9fb0"]] };
+        }),
+      ];
+    };
+    /* A chest that isn't one. */
+    const mimic = (open, tongue) => {
+      const plank = (x, y, z) => (Math.abs(Math.abs(x) - 0.33) < 0.055 ? "#f0b848" : Math.sin(y * 42 + 1) > 0.9 ? "#7f3f34" : "#b0603f");
+      const lid = [0, 0.4 + open * 0.24, -0.05 - open * 0.06];
+      const teeth = (y, way, xs) => xs.map((x, i) => ({ parts: [[bone([x, y, 0.27], [x, y + way * (i % 2 ? 0.07 : 0.11), 0.29], 0.05, 0.008), "#fff6e0"]] }));
+      const { slab } = WEAR_KIT;
+      return [
+        { parts: [[slab([0, 0.19, 0], [0.46, 0.18, 0.28], 0.04), plank]] },
+        { parts: [[solid(lid, 0.56, (x, y, z) => Math.max(Math.sqrt((y - lid[1]) ** 2 + (z - lid[2]) ** 2) - 0.29, lid[1] - 0.02 - y, Math.abs(x) - 0.47) * 0.8), plank]] },
+        ...(open
+          ? [
+              { parts: [[slab([0, 0.38, -0.02], [0.42, 0.07 + open * 0.13, 0.22], 0.03), "#4a1434"]] },
+              ...teeth(0.37, 1, [-0.24, -0.08, 0.08, 0.24]),
+              ...teeth(lid[1] - 0.01, -1, [-0.33, -0.16, 0, 0.16, 0.33]),
+              ...eyeDots(0.17, lid[1] + 0.33, 0.06, 0.085, "#2a1020"),
+              ...[-1, 1].map((s) => ({ parts: [[egg([s * 0.17, lid[1] + 0.31, 0.0], [0.115, 0.125, 0.1]), "#fff3c8"]] })),
+            ]
+          : [{ parts: [[slab([0, 0.36, 0.29], [0.07, 0.09, 0.03], 0.02), "#ffd873"]] }]),
+        ...(tongue ? [{ blend: 0.04, parts: [[bone([0.05, 0.4, 0.15], [0.1, 0.36, 0.36], 0.09), "#f0607f"], [bone([0.1, 0.36, 0.36], [0.14, 0.12, 0.42], 0.09, 0.075), "#f0607f"]] }] : []),
+      ];
+    };
+    /* A gnome who climbs the mushroom, from behind: one hand and the other foot up. */
+    const gnome = (s) => [
+      { blend: 0.04, parts: [[egg([0, 0.42, 0], [0.19, 0.23, 0.17]), "#3f7fd0"], [bone([s * 0.12, 0.55, -0.02], [s * 0.26, 0.92, -0.12], 0.065, 0.055), "#3f7fd0"], [bone([-s * 0.12, 0.55, -0.02], [-s * 0.33, 0.62, -0.12], 0.065, 0.055), "#3f7fd0"]] },
+      { parts: [[egg([s * 0.27, 0.97, -0.13], [0.065, 0.065, 0.06]), "#f2b78f"], [egg([-s * 0.36, 0.65, -0.13], [0.065, 0.065, 0.06]), "#f2b78f"]] },
+      { blend: 0.03, parts: [[bone([-s * 0.1, 0.28, 0], [-s * 0.24, 0.24, -0.1], 0.075, 0.06), "#6b4a3a"], [bone([s * 0.09, 0.26, 0], [s * 0.12, 0.02, -0.06], 0.075, 0.06), "#6b4a3a"]] },
+      { parts: [[egg([0, 0.74, 0], [0.17, 0.16, 0.16]), "#f2efe6"], [solid([0, 1.02, 0], 0.4, (x, y, z) => Math.max(Math.sqrt(x * x + z * z) - 0.21 * (1.24 - y) * 2.1, 0.78 - y, y - 1.3) * 0.7), "#e5484d"]] },
+    ];
+    /* A griffin with somebody on it, from the side, wings up or down. */
+    const griffin = (lift) => [
+      { blend: 0.08, parts: [[bone([-0.35, 0.02, 0], [0.25, 0.08, 0], 0.17, 0.2), "#c98a4a"], [egg([0.52, 0.28, 0], [0.16, 0.15, 0.14]), "#f7efe0"], [bone([0.3, 0.12, 0], [0.48, 0.24, 0], 0.15, 0.12), "#f7efe0"], [bone([-0.45, 0.04, 0], [-0.85, 0.16, 0], 0.045, 0.03), "#c98a4a"]] },
+      { parts: [[bone([0.62, 0.27, 0], [0.78, 0.2, 0], 0.06, 0.015), "#ffb030"], [egg([-0.88, 0.17, 0], [0.08, 0.06, 0.06]), "#7a4a30"], [egg([0.56, 0.33, 0.12], [0.03, 0.035, 0.03]), "#2a1020"]] },
+      { blend: 0.03, parts: [[bone([-0.35, -0.05, 0.06], [-0.55, -0.24, 0.06], 0.07, 0.045), "#c98a4a"], [bone([0.2, -0.05, 0.06], [0.34, -0.25, 0.06], 0.06, 0.04), "#ffb030"]] },
+      ...[1, -1].map((z) => ({ blend: 0.02, parts: [0, 1, 2].map((i) => [bone([0.12 - i * 0.14, 0.14, z * 0.12], [-0.12 - i * 0.2, 0.14 + lift * (0.72 - i * 0.14), z * (0.5 - i * 0.06)], 0.08, 0.035), i === 1 ? "#e9d6b8" : "#fff4e0"]) })),
+      { parts: [[egg([0.02, 0.38, 0], [0.1, 0.16, 0.1]), "#7a4bc4"], [egg([0.03, 0.6, 0], [0.09, 0.09, 0.09]), "#edb991"], [bone([0.0, 0.66, 0], [-0.1, 0.84, 0], 0.09, 0.015), "#7a4bc4"]] },
+    ];
+    const SMALL = {
+      hatchling: [[0, 0], [1, 0.5], [0.3, 1]].map((args) => [hatchling(...args), { w: 56, h: 48, scale: 40, at: [28, 44], turn: -0.35, nod: 0.16 }]),
+      mimic: [[0, 0], [1, 0], [1, 1]].map((args) => [mimic(...args), { w: 48, h: 48, scale: 36, at: [24, 44], turn: 0.35, nod: 0.24 }]),
+      gnome: [-1, 1].map((s) => [gnome(s), { w: 26, h: 34, scale: 19, at: [13, 30], turn: Math.PI, nod: 0.05 }]),
+      griffin: [1, 0.25, -0.5].map((lift) => [griffin(lift), { w: 48, h: 40, scale: 18, at: [24, 24], turn: -0.3, nod: 0.12 }]),
+    };
+
+    const HEAD_TURNS = [-0.62, -0.32, 0, 0.32, 0.62];
+    const HEAD_PX = 54;
+    const art = {};
+    const setUp = function* () {
+      const head = (turn, open) => picture(dragonHead(open), { w: 116, h: 100, scale: HEAD_PX, at: [58, 66], turn, nod: 0.1 });
+      art.head = [];
+      for (const turn of HEAD_TURNS) {
+        art.head.push(head(turn, 0));
+        yield;
+      }
+      art.yawn = head(0.2, 1);
+      yield;
+      // the little ones, each with a few poses
+      for (const [name, poses] of Object.entries(SMALL)) {
+        art[name] = [];
+        for (const [groups, view] of poses) {
+          art[name].push(picture(groups, view));
+          yield;
+        }
+      }
+      art.hand = picture(dragonHand, { w: 34, h: 30, scale: 42, at: [17, 14], nod: 0.2 });
+      yield;
+    };
+
+    /* ---- sky: clouds above and a sea of them below ---- */
+    const CELL = 2;
+    let open = null;
+    let skyColors = null;
+    let stars = [];
+    const drawSky = (f, T, t) => {
+      if (!open) {
+        open = [];
+        for (let y = 0; y < H; y += CELL)
+          for (let x = 0; x < W; x += CELL) {
+            const seen = [];
+            for (let j = 0; j < CELL; j++) for (let i = 0; i < CELL; i++) if (y + j < H && f.isSky((y + j) * W + x + i)) seen.push((y + j) * W + x + i);
+            if (seen.length) open.push({ x, y, seen });
+          }
+        stars = open.filter(({ x, y }) => y < HZ - 14 && hash(x, y) > 0.93).map(({ x, y, seen }) => ({ o: seen[Math.floor(hash(x, y, 2) * seen.length)], speed: 0.7 + hash(x, y, 3) * 2, big: hash(x, y, 4) > 0.85 }));
+      }
+      const day = 1 - T.night;
+      const bright = mix3(mix3(T.low, [1, 1, 1], 0.72), T.low, T.night);
+      const dim = mix3(T.top, T.low, 0.72);
+      const moon = [72, 17, 14];
+      for (const { x, y, seen } of open) {
+        const up = clamp(y / HZ);
+        let c = mix3(T.top, T.low, Math.round(up ** 1.3 * 14 + dither(x / 2, y / 2)) / 14);
+        // a huge pale moon that's always there
+        const [mx, my] = [x - moon[0], y - moon[1]];
+        const r = Math.sqrt(mx * mx + my * my) / moon[2];
+        if (r < 1) {
+          const dark = quickNoise(mx * 0.18 + 9, my * 0.18 + 4) > 0.58;
+          c = mix3(c, dark ? [0.84, 0.82, 0.95] : [1, 0.97, 0.9], (0.3 + 0.62 * T.night) * (r > 0.9 ? 0.7 : 1));
+        } else if (r < 2) c = mix3(c, [0.95, 0.9, 1], (Math.ceil((2 - r) * 3 + dither(x / 2, y / 2)) / 3) * 0.16 * T.night);
+        const puff = quickNoise((x + t * 1.1) * 0.022, y * 0.06 + 3) * 0.64 + quickNoise((x + t * 1.6) * 0.07 + 7, y * 0.16) * 0.36;
+        if (y < HZ - 8) {
+          if (puff > 0.6) c = mix3(c, puff > 0.67 ? bright : dim, 0.35 + 0.45 * day);
+        } else {
+          // rows of cloud tops
+          const k = (y - HZ + 8) / 40;
+          const wave = quickNoise((x + t * (1 + k * 2)) * (0.05 - k * 0.018), Math.floor(k * 7) * 3.1) * 0.9 - ((k * 7) % 1) * 0.5;
+          c = wave > 0.28 ? bright : wave > 0.1 ? mix3(bright, dim, 0.45) : dim;
+        }
+        for (const o of seen) f.frame.set(c, o * 3);
+      }
+      if (T.night > 0.25)
+        for (const { o, speed, big } of stars) {
+          const k = T.night * (0.55 + 0.4 * Math.sin(pose(t, 5) * speed + o));
+          f.pixel(o % W, Math.floor(o / W), [1, 0.95, 1], k);
+          if (big) for (const [i, j] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (f.isSky(o + i + j * W)) f.pixel((o % W) + i, Math.floor(o / W) + j, [0.8, 0.8, 1], k * 0.4);
+        }
+    };
+
+    /* Where it looks, and when: [seconds, which of its turns]. */
+    const LOOKS = [[0, 2], [5, 1], [8, 0], [13, 1], [14.5, 2], [21, 3], [24, 4], [30, 3], [31.5, 2], [39, 2]];
+    const RIM = project(onBoard(0, BOARD.len + 0.09))[1];
+    const drawDragon = (f, T, t, wind, tint) => {
+      const [a, n] = cycle(t, 43);
+      const isYawning = n % 2 === 1 && a > 33 && a < 37.5;
+      const turn = LOOKS.reduce((now, [from, which]) => (a >= from ? which : now), 2);
+      const breath = wind ? Math.round(Math.sin(pose(t, 6) * 1.25) * 1.3) : 0;
+      const [x, y] = [214, RIM - 18 + breath];
+      for (const s of [-1, 1]) stamp(f, art.hand, x + s * 48, RIM - 4, tint);
+      const isShut = (a % 5.3 < 0.16 && wind) || isYawning || T.h < 5 ? hexColor(SKIN.dark).map((v, i) => v * tint[i]) : null;
+      stamp(f, isYawning ? art.yawn : art.head[turn], x, y, tint, { lid: isShut });
+    };
+
+    /* The left tree is old enough to have a face. It sleeps by day, and wakes up after dark for a look around. */
+    const FACE = project([-2.68, 1.72, 0.9]).map(Math.round);
+    const drawFace = (f, T, t, wind, tint) => {
+      const [x, y] = FACE;
+      const shade = (c) => hexColor(c).map((v, i) => v * tint[i]);
+      const [dark, mid, light] = [shade("#3f262e"), shade("#a87c5a"), shade("#d0a478")];
+      const [a] = cycle(t, 19, 4);
+      const isAwake = T.night > 0.4 ? a < 15 : a > 16 && wind > 0;
+      const look = isAwake && a % 6 > 3 ? 1 : 0;
+      for (const s of [-1, 1])
+        for (let i = -2; i <= 2; i++) {
+          const ex = x + s * 5 + i;
+          const brow = i * s > 0 ? 1 : 0;
+          f.pixel(ex, y - 4 - brow, light);
+          f.pixel(ex, y - 3 - brow, mid);
+          f.pixel(ex, y - 2, dark);
+          if (isAwake && a % 4.3 > 0.15) for (const j of [-1, 0]) f.pixel(ex, y + j, Math.abs(i) === 2 ? dark : i === look ? [0.2, 0.12, 0.12] : [1, 0.86, 0.42]);
+          else if (Math.abs(i) < 2) f.pixel(ex, y - 1, dark);
+          if (isAwake && Math.abs(i) < 2) f.pixel(ex, y + 1, dark);
+        }
+      // a knot for a nose, and a mouth that's open when it snores
+      for (let j = 0; j < 6; j++) for (let i = -1; i <= 1 + (j > 3); i++) f.pixel(x + i - (j > 3), y + j, j === 5 ? dark : i < 0 ? light : i ? dark : mid);
+      const wide = isAwake ? 0 : wind && Math.sin(t * 1.3) > 0.2 ? 2 : 0;
+      for (let i = -4; i <= 4; i++) {
+        f.pixel(x + i, y + 8 - (isAwake && Math.abs(i) > 2 ? 1 : 0), dark);
+        if (Math.abs(i) < 4) f.pixel(x + i, y + 9 + wide, wide ? dark : light);
+        if (wide && Math.abs(i) < 3) for (let j = 1; j < 1 + wide; j++) f.pixel(x + i, y + 8 + j, dark);
+      }
+    };
+    /* The lanterns: a small star floats in each. */
+    const drawLanterns = (f, T, t, wind) => {
+      for (const s of [-1, 1]) {
+        const where = [s * 2.35, 0.945 + 0.015 * Math.sin(t * 1.9 + s) * (wind ? 1 : 0), 1.86];
+        const [x, y] = project(where).map(Math.round);
+        for (const [i, j] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2]]) f.pixel(x + i, y + j, Math.abs(i) + Math.abs(j) === 2 ? [1, 0.72, 0.3] : [1, 1, 0.9]);
+        if (T.lamps > 0) f.halo(where, 20, [1, 0.72, 0.34], 0.26 * T.lamps);
+      }
+      if (T.night > 0) for (const s of SHROOMS) f.halo([s.x, s.top + s.r * 0.2, s.z], 5 + s.r * 40, s.color === "cyan" ? [0.2, 0.9, 0.85] : [1, 0.4, 0.75], 0.16 * T.night);
+    };
+    /* ---- who lives here ---- */
+    const at = (p) => project(p).slice(0, 2);
+    const nestAt = at([NEST[0] - 0.02, groundAt(...NEST) + 0.1, NEST[1]]);
+    const stemAt = at([HOUSE.x - 0.02, groundAt(HOUSE.x, HOUSE.z), HOUSE.z + 0.5]);
+    const TINY_HOLDS = [[-3, 4, "#ffc53d"], [5, 10, "#ff4d8d"], [-5, 17, "#3fd8c8"], [3, 22, "#ffc53d"], [-2, 29, "#ff4d8d"], [6, 34, "#3fd8c8"], [-4, 40, "#ffc53d"], [3, 46, "#ff4d8d"]].map(([x, y, c]) => [x, y, hexColor(c)]);
+    const MIMIC = at([1.55, 0.02, 2.5]);
+    const drawResidents = (f, T, t, wind, tint) => {
+      // a gnome climbs home, sits down at the top for a while, and starts again
+      for (const [x, y, c] of TINY_HOLDS) for (const i of [0, 1]) f.pixel(Math.round(stemAt[0]) + x + i, Math.round(stemAt[1]) - y, c.map((v, k) => v * tint[k]));
+      const [a] = cycle(t, 31, 9);
+      const step = Math.floor(Math.min(a, 20) * 0.9);
+      stamp(f, art.gnome[step % 2], stemAt[0] + (step % 2 ? 1 : 0), stemAt[1] - step * 2 - 1, tint);
+      // the hatchling chews, shows what it has, and flaps when it's happy
+      const [b] = cycle(t, 17, 3);
+      const mood = b > 11 && b < 14 ? 1 + (Math.floor(b * 5) % 2) : 0;
+      const chew = wind && !mood && Math.sin(pose(t, 6) * 5) > 0.2 ? 1 : 0;
+      stamp(f, art.hatchling[mood], nestAt[0], nestAt[1] - chew, tint, { lid: wind && b % 3.7 < 0.14 ? hexColor("#3f9fb0") : null });
+      // the chest looks around when nobody's near
+      const [m] = cycle(t, 26, 21);
+      const state = m > 15 && m < 21 ? (m > 17.2 && m < 19.6 ? 2 : 1) : 0;
+      const shake = wind && m > 14 && m < 15 ? Math.round(Math.sin(t * 40) * 0.8) : 0;
+      stamp(f, art.mimic[state], MIMIC[0] + shake, MIMIC[1], tint);
+    };
+    /* The end of the tail, with a blade on it. It taps now and then. */
+    const drawTailTip = (f, t, wind, tint) => {
+      const end = TAIL.rings[TAIL.rings.length - 1];
+      const lift = 0.05 + 0.24 * (wind ? 0.5 + 0.5 * Math.sin(pose(t, 8) * 0.9) * Math.sin(pose(t, 8) * 0.31 + 1) : 0.5);
+      const [red, dark, pale, web, light] = ["#b02a46", "#7f1e3e", "#cc3f4c", "#e87a50", "#ffae70"].map((c) => hexColor(c).map((v, i) => v * tint[i] * 0.94));
+      const belly = ["#e8b870", "#c98a52"].map((c) => hexColor(c).map((v, i) => v * tint[i] * 0.9));
+      const along = (k, wide = 0) => [end.c[0] + k * 0.55, end.c[1] - 0.06 * k + lift * k * k * 0.5 + wide, end.c[2] + 0.1 * k];
+      for (let i = 0; i < 9; i++) {
+        const [k, q] = [i / 9, (i + 1) / 9];
+        const r = (v) => 0.125 * (1 - v * 0.62);
+        const isEdge = i % 2 === 1; // of a row of scales
+        const halves = [[1, 0.35, isEdge ? red : pale], [0.35, -0.35, isEdge ? dark : red], [-0.35, -1, isEdge ? belly[1] : belly[0]]];
+        for (const [high, low, c] of halves) {
+          f.tri(along(k, r(k) * high), along(q, r(q) * high), along(k, r(k) * low), c);
+          f.tri(along(q, r(q) * high), along(q, r(q) * low), along(k, r(k) * low), c);
+        }
+      }
+      const [root, up, down, tip] = [along(1.06), along(0.92, 0.25), along(0.98, -0.2), along(1.72, 0.03)];
+      f.tri(root, up, tip, light);
+      f.tri(root, down, tip, web);
+      f.tri(along(0.9, 0.035), along(0.9, -0.035), along(1.45, 0.015), dark);
+    };
+
+    /* ---- what's far away: falling water, griffins, and something that burns ---- */
+    const FALLS = [[-7.9, 9.15, -22.6, 46], [-5.5, 9.15, -22.4, 30], [-5.0, 3.2, -30, 26], [6.9, 9.05, -33, 24]];
+    const drawFar = (f, T, t, wind, tint) => {
+      for (const [x, y, z, long] of FALLS) {
+        const [px, py] = at([x, y, z]).map(Math.round);
+        for (let j = 0; j < long; j++) {
+          const thin = j / long;
+          for (let i = -1; i <= (thin > 0.6 ? 0 : 1); i++) {
+            const o = (py + j) * W + px + i;
+            if (py + j >= H || !f.isSky(o)) continue;
+            const c = hash(i, Math.floor((j - t * 14) / 3)) > 0.5 ? [0.96, 1, 1] : [0.68, 0.88, 0.98];
+            f.pixel(px + i, py + j, c.map((v, k) => v * tint[k]), 0.9 * (1 - thin * thin));
+          }
+        }
+      }
+      const fly = (list, x, y, flip, a) => {
+        const seen = list.filter((p) => {
+          const [i, j] = [Math.round(x) + p.x * flip, Math.round(y) + p.y];
+          return i >= 0 && j >= 0 && i < W && j < H && f.isClear(j * W + i);
+        });
+        stamp(f, seen, x, y, tint, { flip, far: [T.low, a] });
+      };
+      // two griffins on their way home, one after the other
+      const [a, n] = cycle(t, 37, 24);
+      const way = n % 2 ? -1 : 1;
+      if (a < 17 && wind) {
+        for (const [late, high] of [[0, 30], [1.6, 41]]) {
+          const k = (a - late) / 14;
+          if (k < 0 || k > 1.1) continue;
+          const beat = Math.floor(t * 5 + late) % 4;
+          fly(art.griffin[beat === 3 ? 1 : beat], way > 0 ? -30 + k * (W + 60) : W + 30 - k * (W + 60), high + Math.sin(k * 7 + late) * 5, way, 0.12);
+        }
+      }
+      // a bird of fire crosses the evening, and leaves sparks
+      const [b] = cycle(t, 53, 12);
+      if (b < 11 && wind && T.night > 0.02) {
+        const k = b / 10;
+        const where = (v) => [W + 20 - v * (W + 60), 46 - 34 * Math.sin(v * 2.6) + Math.sin(v * 21) * 3];
+        const HOT = ["#fff6c0", "#ffd04f", "#ff8f3a", "#f04a4a", "#a8326a"].map(hexColor);
+        for (let i = 46; i >= 0; i--) {
+          const [x, y] = where(k - i * 0.004);
+          const drop = i * i * 0.006 * hash(i, 4);
+          const o = Math.floor(y + drop) * W + Math.floor(x);
+          if (x >= 0 && x < W && y > 0 && f.isClear(o) && hash(i, Math.floor(t * 12)) > i / 60) f.pixel(Math.floor(x), Math.floor(y + drop + (hash(i, 2) - 0.5) * 3), HOT[Math.min(4, Math.floor(i / 9))]);
+        }
+        const [x, y] = where(k);
+        const beat = Math.sin(t * 9);
+        for (let i = -9; i <= 9; i++) {
+          const wing = Math.abs(i);
+          const up = Math.round(y - beat * wing * 0.75 + wing * 0.2);
+          for (let j = 0; j < 4 - wing * 0.3; j++) {
+            const [px, py] = [Math.round(x + i * 0.9), up + j];
+            if (px >= 0 && px < W && py >= 0 && f.isClear(py * W + px)) f.pixel(px, py, HOT[Math.min(3, Math.floor(wing / 3) + (j > 1 ? 1 : 0))]);
+          }
+        }
+        if (x > 0 && x < W) for (let j = -14; j <= 14; j++) for (let i = -14; i <= 14; i++) {
+          const r = Math.hypot(i, j) / 14;
+          const [px, py] = [Math.round(x) + i, Math.round(y) + j];
+          if (r < 1 && px >= 0 && py >= 0 && px < W && f.isClear(py * W + px)) f.pixel(px, py, HOT[2], 0.22 * Math.ceil((1 - r) * 3) / 3);
+        }
+      }
+    };
+    /* Butterflies by day, and by night small lights with wings that leave a trail. */
+    const FAIRIES = [["#8ff0ff", -2.9, 1.9, 1.7], ["#ffb0e0", 2.9, 2.2, 1.6], ["#fff0a0", -1.2, 0.95, 2.1], ["#b8ff9a", 3.6, 1.2, 1.9], ["#ffc890", -3.9, 1.1, 1.5]].map(([c, ...p], i) => ({ c: hexColor(c), p, i }));
+    const drawSparks = (f, T, t, wind) => {
+      if (!wind) return;
+      for (const { c, p, i } of FAIRIES) {
+        const where = (s) => [p[0] + 0.55 * Math.sin(s * 0.53 + i * 2.1) + 0.2 * Math.sin(s * 1.7 + i), p[1] + 0.34 * Math.sin(s * 0.71 + i * 1.3) + 0.1 * Math.sin(s * 2.9), p[2]];
+        const [x, y] = at(where(t)).map(Math.round);
+        if (T.night > 0.3) {
+          for (let k = 9; k > 0; k--) {
+            const [u, v] = at(where(t - k * 0.09)).map(Math.round);
+            if (hash(k, Math.floor(t * 8), i) > 0.35) f.pixel(u, v + Math.floor(k / 4), c, 0.75 - k * 0.07);
+          }
+          f.halo(where(t), 7, c, 0.3);
+          const open = Math.floor(t * 10 + i) % 2;
+          for (const s of [-1, 1]) f.pixel(x + s, y - open, [1, 1, 1], 0.8);
+          f.pixel(x, y, [1, 1, 1]);
+          f.pixel(x, y + 1, c);
+        } else {
+          const open = Math.floor(t * 7 + i * 3) % 3;
+          for (const s of [-1, 1]) for (let j = 0; j < 2; j++) f.pixel(x + s * (1 + (open === 2 && !j ? 1 : 0)), y - 1 + j, open ? c : mix3(c, [0, 0, 0], 0.25), open ? 1 : 0.6);
+          f.pixel(x, y, [0.25, 0.15, 0.25]);
+          f.pixel(x, y - 1, [0.25, 0.15, 0.25]);
+        }
+      }
+    };
+
+    const SWAY = (t, wind) => breeze(t, wind * 0.8);
+    const animate = (f, T, t, wind) => {
+      drawSky(f, T, t);
+      f.drawLeaves(SWAY(t, wind));
+      const tint = outdoorTint(T);
+      drawFar(f, T, t, wind, tint);
+      drawDragon(f, T, t, wind, tint);
+      drawTailTip(f, t, wind, tint);
+      drawFace(f, T, t, wind, tint);
+      drawLanterns(f, T, t, wind);
+      drawResidents(f, T, t, wind, tint);
+      drawSparks(f, T, t, wind);
+    };
+    return {
+      ...{ materials, build, setUp, timeOfDay, animate, leaves, extraLight, lamps: LAMPS, lampSkips: ["iron", "glass", "goldB"], sunSkips: ["leaves", ...[...TREES, TAIL].map((made) => made.name)], lightSteps: 24, bounce: 0.5, skyFill: 0.26 },
+      sunArea: { center: [0, 1.6, -0.5], radius: 7 },
+      glow: (tag, T) => {
+        if (tag === "lantern") return [1, 0.93, 0.66, 0.35 + 0.65 * T.lamps];
+        if (tag === "window") return [1, 0.82, 0.45, 0.1 + 0.9 * T.lamps];
+        const k = T.night * (tag.endsWith("Cap") ? 0.5 : 0.9);
+        return tag.startsWith("cyan") ? [0.42, 1, 0.92, k] : [1, 0.6, 0.86, k];
+      },
+    };
+  });
+
 /* What the rest of the app needs to know about a wall. `meters` is how wide
    the climbable face is, `grid` the scene's size in pixels, and `face` its
    climbable area as 0-1 fractions: the left/right edges at the top and
@@ -15795,6 +16642,7 @@ const LIVING_WALLS = {
   beachside: livingWall("beachside", BEACHSIDE_VIEW, createBeachside),
   mountaintop: livingWall("mountaintop", MOUNTAINTOP_VIEW, createMountaintop),
   space: livingWall("space", SPACE_VIEW, createSpace),
+  hollow: livingWall("hollow", HOLLOW_VIEW, createHollow),
 };
 
 /* Scenes are built when first shown. Each takes a good few megabytes, so
@@ -23018,11 +23866,26 @@ const SET_QUEST = [
   { main: "#f0a45a", dark: "#c97a3a", spot: "#fff0c8", gill: "#f6e6d0", b: "#e57f6a", d: "#8fb8d8", e: "#f2d26a", line: "#7a4632", leaf: "#5fae52" },
   { main: "#6fb4d8", dark: "#4a86ad", spot: "#ffd9ea", gill: "#f2efe6", b: "#b592dc", d: "#f2efe6", e: "#8fd6b0", line: "#34567a", leaf: "#8fc95a" },
 ];
-const SET_GLOW = [
-  { main: "#2f2c44", dark: "#1f1c30", panel: "#45405f", glow: "#3ff0e0", b: "#ff4da6" },
-  { main: "#e8e6f0", dark: "#b8b5cc", panel: "#cfccdf", glow: "#8a5bff", b: "#ff8a3c" },
-  { main: "#4a2340", dark: "#321730", panel: "#67335a", glow: "#ffd23d", b: "#4fe0b0" },
+const HOVER_COLORS = [
+  { main: "#2f2c44", dark: "#1f1c30", panel: "#45405f", glow: "*#3ff0e0", b: "#ff4da6" },
+  { main: "#e8e6f0", dark: "#b8b5cc", panel: "#cfccdf", glow: "*#9a6bff", b: "#ff8a3c" },
+  { main: "#4a2340", dark: "#321730", panel: "#67335a", glow: "*#ffd23d", b: "#4fe0b0" },
 ];
+/* `sky` is the lights, from low to high: a sunset, a cold dawn and northern lights. */
+const SET_GLOW = [
+  { main: "#2b2842", dark: "#1b182c", panel: "#413b60", edge: "#5f5788", sky: ["*#ffd76a", "*#ff9a4a", "*#ff5a7e", "*#d94be0", "*#7a5cff", "*#3fd0ff"] },
+  { main: "#e9e6f2", dark: "#55506e", panel: "#c9c5dc", edge: "#ffffff", sky: ["*#ffb3c8", "*#ff7fb0", "*#c77aff", "*#7f86ff", "*#4fb4ff", "*#5ff0ff"] },
+  { main: "#25363f", dark: "#172329", panel: "#38525c", edge: "#547683", sky: ["*#f2ff8a", "*#a8f56a", "*#4fe8a0", "*#3fd0c8", "*#5f9aff", "*#b07aff"] },
+];
+/* One of its lights, for `v` from 0 (low) to 1. */
+const skyAt = ({ sky }, v) => sky[Math.max(0, Math.min(5, Math.floor(v * 6)))];
+/* A sun going down, in stripes that get thinner: its color at a place from its middle, in its own size, or null. */
+const skySun = (c, x, y) => {
+  if (x * x + y * y > 1) return null;
+  const low = 0.25 - y; // the gaps are below this
+  if (low > 0 && (low * 3.1) % 1 < 0.14 + low * 0.3) return c.dark;
+  return skyAt(c, (y + 1) * 0.42);
+};
 const SET_PIRATE = [
   { main: "#2f4a72", dark: "#1f3352", trim: "#f0bd4a", shirt: "#f2e9d8", stripe: "#c9485a", sash: "#c9485a", boot: "#5a3a30", bird: "#f0524a", wing: "#3a8fe0", tip: "#ffd23d" },
   { main: "#7a3040", dark: "#561f30", trim: "#e8d3a8", shirt: "#f2e9d8", stripe: "#2f6f78", sash: "#2f8f8a", boot: "#3a3040", bird: "#3fb56a", wing: "#ffb13d", tip: "#e5484d" },
@@ -23048,14 +23911,16 @@ const storyCaptainMask = (x, y) => {
   const far = Math.abs(x);
   return Math.max(far - 0.84, y - 0.2 - far * 0.34, -0.2 + Math.abs(far - 0.42) * 0.28 - y, far < 0.1 ? 0.02 - y : -1);
 };
-const storyVisor = faceCut(
+const glowVisor = faceCut(
   [
-    [-0.4, 0.3],
-    [0.94, 0.24],
-    [0.9, -0.1],
-    [0.3, -0.24],
-    [0.1, -0.1],
-    [-0.4, -0.1],
+    [-0.4, 0.42],
+    [0.5, 0.42],
+    [0.98, 0.3],
+    [0.98, 0.0],
+    [0.62, -0.26],
+    [0.2, -0.26],
+    [0.08, -0.14],
+    [-0.4, -0.14],
   ],
   0.03,
 );
@@ -23453,7 +24318,7 @@ const WARDROBE_STORIES = [
     },
     straps: (x, y, z, c) => backStraps(x, y, z, { strap: c.line, buckle: c.d }, 0.02, 0.79),
   },
-  /* ---- a city that never goes dark ---- */
+  /* ---- the sky after the sun has gone ---- */
   {
     id: "glow_visor",
     slot: "face",
@@ -23466,56 +24331,75 @@ const WARDROBE_STORIES = [
       {
         parts: [
           [
-            facePlate(storyVisor, { z: 1.02, bow: 0.4, half: 0.055 }),
+            facePlate(glowVisor, { z: 1.03, bow: 0.4, half: 0.06 }),
+            // the sun goes down in it, below a dark sky
             (x, y) => {
               const [u, v] = [x / HEAD, y / HEAD];
-              if (storyVisor(u, v) > -0.075) return c.dark;
-              // two lines of light that look like eyes
-              const far = Math.abs(u) - 0.4;
-              if (Math.abs(far) < 0.17 && Math.abs(v - 0.1 + Math.abs(far) * 0.3) < 0.045) return c.glow;
-              return Math.abs(far) < 0.1 && Math.abs(v + 0.05) < 0.02 ? c.b : c.panel;
+              if (glowVisor(u, v) > -0.06) return c.dark;
+              return skySun(c, (u - 0.1) / 0.62, (v + 0.06) / 0.42) || (v > 0.28 ? skyAt(c, 0.95) : Math.abs(v + 0.12) < 0.025 ? skyAt(c, 0.7) : c.main);
             },
           ],
         ],
       },
-      faceArms(kit, c.dark, { x: 0.86, y: 0.1, z: 0.66, r: 0.07 }),
-      { parts: [-1, 1].map((s) => [kit.ball([s * 0.97, 0.06, 0.04], [0.1, 0.2, 0.2]), (x, y, z) => (Math.hypot(y - 0.015, z - 0.01) < 0.028 ? c.glow : c.dark)]) },
+      faceArms(kit, c.dark, { x: 0.88, y: 0.12, z: 0.66, r: 0.08 }),
+      // over the ears, with a fin that stands up
+      { parts: [-1, 1].map((s) => [kit.ball([s * 0.99, 0.02, 0.02], [0.13, 0.27, 0.27]), (x, y, z) => (Math.abs(Math.sqrt((y - 0.005) ** 2 + (z - 0.005) ** 2) - 0.04) < 0.011 ? skyAt(c, 0.4) : c.panel)]) },
+      {
+        parts: [-1, 1].map((s) => {
+          const [low, high] = [[s * 1.03, 0.2, -0.04], [s * 1.2, 0.86, -0.26]];
+          return [kit.stick(low, high, 0.1, 0.035), (x, y) => (y > 0.1 ? skyAt(c, y * 4.6) : c.dark)];
+        }),
+      },
     ],
   },
   {
     id: "glow_jacket",
     slot: "top",
     name: "Afterglow Jacket",
-    rarity: "epic",
+    rarity: "legendary",
     cut: "long",
     ways: SET_GLOW,
-    puff: 0.014,
-    sleevePuff: (t) => 0.012 + 0.012 * (t > 0.45 ? 1 : 0),
+    puff: (y) => (y > 0.66 ? 0.026 : 0.012),
+    sleevePuff: (t) => (t < 0.9 ? 0.02 : 0.004),
     hem: 0.0,
     paint: (x, y, z, c) => {
-      const zip = x - 0.05 + (y - 0.75) * 0.18;
-      if (y < 0.57) return c.dark;
-      if (z > 0) {
-        if (Math.abs(zip) < 0.012) return c.glow;
-        if (Math.abs(y - 0.86 + x * 0.35) < 0.011 && zip < -0.01) return c.b;
-        return zip < 0 && y > 0.86 - x * 0.35 ? c.panel : null;
-      }
-      // a ring of light
-      const ring = Math.hypot(x, y - 0.79);
-      if (Math.abs(ring - 0.088) < 0.012 && !(x > 0 && Math.abs(y - 0.79) < 0.02)) return c.glow;
-      if (Math.abs(ring - 0.048) < 0.011 && !(x < 0 && Math.abs(y - 0.79) < 0.02)) return c.b;
-      return y > 0.9 ? c.panel : null;
+      if (y < 0.6) return Math.abs(y - 0.577) < 0.009 ? skyAt(c, 0.3) : c.dark;
+      if (z < 0) return skySun(c, x / 0.135, (y - 0.785) / 0.135) || (y > 0.945 ? c.panel : null);
+      // closed on the side, with a flap over it
+      const zip = x - 0.06 + (y - 0.75) * 0.3;
+      if (Math.abs(zip) < 0.0125) return skyAt(c, (y - 0.6) * 2.9);
+      if (zip < 0 && zip > -0.032) return c.dark;
+      if (zip > 0 && Math.max(Math.abs(x - 0.125) - 0.03, Math.abs(y - 0.7) - 0.02) < 0) return c.dark;
+      const badge = skySun(c, (x + 0.065) / 0.045, (y - 0.8) / 0.045);
+      if (badge) return badge;
+      return zip < 0 && y > 0.84 + x * 0.4 ? c.panel : null;
     },
+    // stripes that point down, closer and closer
     sleeve: (t, out, front, s, c) => {
-      if (t > 0.94) return c.dark;
-      const u = legsAcross(out, front, 1.3);
-      if (Math.abs(u) < 0.014 && t < 0.9) return s > 0 ? c.glow : c.b;
-      return Math.abs(t - 0.46) < 0.02 ? (s > 0 ? c.glow : c.b) : t < 0.2 ? c.panel : null;
+      if (t > 0.9) return c.dark;
+      if (t < 0.25) return c.panel;
+      const v = t + Math.abs(legsAcross(out, front, 1.2)) * 0.9;
+      const n = Math.floor((v - 0.34) / 0.125);
+      return n >= 0 && n < 5 && v - 0.34 - n * 0.125 < 0.068 && out > -0.35 ? skyAt(c, 0.95 - n * 0.19) : null;
     },
     shape: (kit, c) => [
-      { parts: [[kit.hoop([0, 0.985, -0.005], [0.122, 0.12], 0.024, 0.032, -0.16), (x, y, z) => (Math.abs(y + z * 0.16 - 1.006) < 0.012 ? c.glow : c.dark)]] },
-      // something to keep chips in
-      { parts: [[kit.slab([-0.215, 0.925, 0.0], [0.055, 0.026, 0.06], 0.014), (x, y, z) => (Math.abs(z - 0.02) < 0.012 || Math.abs(z + 0.02) < 0.012 ? c.b : c.dark)]] },
+      // a high collar that's open in front, lit from inside
+      {
+        parts: [
+          [
+            kit.solid([0, 1.0, 0], 0.27, (x, y, z) => {
+              const q = Math.sqrt(x * x + z * z);
+              const v = y - 1.0 + z * 0.3;
+              return Math.max(Math.abs(q - 0.135 - v * 0.35) - 0.014, Math.abs(v) - 0.06, z > 0 ? 0.045 - Math.abs(x - 0.01) : -1) * 0.8;
+            }),
+            (x, y, z) => (Math.sqrt(x * x + z * z) < 0.133 + (y - 1.0 + z * 0.3) * 0.35 ? skyAt(c, 0.5) : y + z * 0.3 > 1.042 ? skyAt(c, 0.7) : c.dark),
+          ],
+        ],
+      },
+      // plates on the shoulders
+      ...[-1, 1].map((s) => ({
+        parts: [[kit.egg([s * 0.222, 0.935, 0], [0.098, 0.062, 0.108]), (x, y) => (y < 0.915 ? skyAt(c, 0.2) : Math.abs(x) > 0.27 ? c.edge : c.panel)]],
+      })),
     ],
   },
   {
@@ -23525,24 +24409,67 @@ const WARDROBE_STORIES = [
     rarity: "epic",
     cut: "pants",
     ways: SET_GLOW,
-    wide: (t) => (t < 0.9 ? 0.022 : 0.004),
-    waist: (x, y, z, c) => (y > 0.64 ? c.dark : y > 0.622 ? c.glow : null),
+    wide: (t) => (t < 0.62 ? 0.03 : t < 0.9 ? 0.02 : 0.002),
+    waist: (x, y, z, c) => (y > 0.6 ? (z > 0 && Math.abs(x) < 0.03 ? skyAt(c, 0.5) : c.dark) : null),
     paint: (t, out, front, s, c) => {
-      if (t > 0.9) return c.dark;
-      if (Math.abs(t - 0.64) < 0.018 || Math.abs(t - 0.85) < 0.016) return s > 0 ? c.b : c.glow;
-      return Math.abs(t - 0.5) < 0.1 && front > 0.1 ? c.panel : null;
+      if (t > 0.92) return c.dark;
+      // rings that get further apart on the way down
+      for (let n = 0; n < 4; n++) if (Math.abs(t - 0.66 - n * 0.068) < 0.021) return skyAt(c, 0.8 - n * 0.24);
+      if (t > 0.6) return c.dark;
+      return Math.abs(legsAcross(out, front, 1.5)) < 0.011 && t < 0.56 ? skyAt(c, 0.95 - t * 0.5) : null;
     },
     shape: (kit, c, leg) => [
-      { parts: [[legsPlate(leg, 0.3, { a: 1.15, span: 0.6, half: 0.056, thick: 0.05, round: 0.014 }), (x, y) => (Math.abs(y - 0.5) < 0.008 ? (leg.s > 0 ? c.glow : c.b) : c.dark)]] },
-      { parts: [[legsPlate(leg, 0.14, { half: 0.011, thick: 0.032 }), c.dark]] },
+      // knee pads, pockets and a loose strap
+      { parts: [[legsPlate(leg, 0.5, { a: 0.1, span: 0.85, half: 0.056, thick: 0.05, round: 0.02 }), (x, y) => (Math.abs(y - 0.355) < 0.01 ? skyAt(c, 0.6) : y > 0.355 ? c.edge : c.panel)]] },
+      { parts: [[legsPlate(leg, 0.27, { a: 1.3, span: 0.55, half: 0.05, thick: 0.056, round: 0.014 }), (x, y) => (y > 0.5 ? c.edge : c.panel)]] },
+      { parts: [[legsPlate(leg, 0.2, { half: 0.01, thick: 0.038 }), c.dark]] },
     ],
   },
+  {
+    id: "glow_gloves",
+    slot: "hands",
+    name: "Afterglow Gloves",
+    rarity: "epic",
+    ways: SET_GLOW,
+    paint: (x, y, z, c) => (Math.abs(y + 0.05) < 0.0115 ? skyAt(c, 0.4) : y < -0.06 ? c.panel : c.dark),
+    shape: (kit, c) => [{ parts: [[kit.hoop([0, 0.02, 0], 0.056, 0.016, 0.026), (x, y) => (Math.abs(y - 0.02) < 0.012 ? skyAt(c, 0.05) : c.panel)]] }],
+  },
+  {
+    id: "glow_wings",
+    slot: "back",
+    name: "Afterglow Wings",
+    rarity: "legendary",
+    ways: SET_GLOW,
+    view: { turn: Math.PI, nod: 0 },
+    shape: (kit, c) => {
+      // blades of light that float off a small pack: [angle, from, length, half as wide]
+      const blades = [[1.13, 0.15, 0.62, 0.05], [0.66, 0.16, 0.62, 0.052], [0.2, 0.17, 0.52, 0.047], [-0.27, 0.16, 0.4, 0.04]].map(([a, from, long, wide]) => ({ x: Math.cos(a), y: Math.sin(a), from, long, wide }));
+      const shape = ({ x: ax, y: ay, from, long, wide }, s) => {
+        const mid = from + long / 2;
+        return kit.solid([s * ax * mid, 0.83 + ay * mid, -0.25], long / 2 + 0.07, (x, y, z) => {
+          const [px, py] = [x * s, y - 0.83];
+          const u = (px * ax + py * ay - from) / long;
+          const v = py * ax - px * ay + 0.07 * u * u; // bent a little
+          // straight on top, cut off at a slant where it starts, and a point at the end
+          const edge = wide * Math.min(1, (1 - u) * 1.9);
+          return Math.max(Math.abs(v) - edge, (0.06 - u + v * 1.5) * long, (u - 1) * long, Math.abs(z + 0.25 + px * 0.18) - 0.014) * 0.7;
+        });
+      };
+      const light = ({ x: ax, y: ay, from, long }, s) => (x, y) => skyAt(c, ((x * s * ax + (y - 0.83) * ay - from) / long) * 1.02);
+      return [
+        { parts: [[kit.slab([0, 0.82, -0.215], [0.085, 0.115, 0.045], 0.03), (x, y, z) => (z > -0.245 ? c.dark : skySun(c, x / 0.05, (y - 0.84) / 0.05) || (y < 0.74 ? c.dark : c.panel))]] },
+        ...[-1, 1].flatMap((s) => blades.map((blade) => ({ parts: [[shape(blade, s), light(blade, s)]] }))),
+      ];
+    },
+    straps: (x, y, z, c) => backStraps(x, y, z, { strap: c.dark, buckle: c.edge }, 0.02, 0.79),
+  },
+  /* ---- someone who flies along ---- */
   {
     id: "hover_pal",
     slot: "back",
     name: "Hover Pal",
     rarity: "legendary",
-    ways: SET_GLOW,
+    ways: HOVER_COLORS,
     shape: (kit, c) => {
       const at = [0.47, 1.28, -0.02];
       const k = 1.3;
@@ -24267,7 +25194,7 @@ const OUTFITS = {
   crux: { name: "Captain Crux", parts: ["crux_mask", "crux_suit", "crux_tights", "crux_gauntlets", "crux_cape"] },
   storm: { name: "Storm Palm", parts: ["storm_headband", "storm_jacket", "storm_trousers", "storm_wraps", "storm_cloud"] },
   quest: { name: "Odd Little Quest", parts: ["toadstool_hat", "patchwork_tunic", "stripy_leggings", "house_pack"] },
-  glow: { name: "Afterglow", parts: ["glow_visor", "glow_jacket", "glow_cargos", "hover_pal"] },
+  glow: { name: "Afterglow", parts: ["glow_visor", "glow_jacket", "glow_cargos", "glow_gloves", "glow_wings"] },
   pirate: { name: "Sea Stack Pirate", parts: ["pirate_hat", "pirate_patch", "pirate_coat", "pirate_breeches", "pirate_parrot"] },
   diver: { name: "Deep Water Solo", parts: ["diver_helmet", "diver_suit", "diver_trousers", "diver_tank"] },
   power: { name: "Power Up", parts: ["power_hair", "power_gi", "power_trousers", "power_bands", "power_aura"] },
@@ -24295,6 +25222,20 @@ const COMP_DROPS = [
   { win: ["golden_cup", "champion_medal"], podium: ["gold_jacket", "gold_pants", "midas_hands"] },
 ];
 const dropStage = (id) => COMP_DROPS.findIndex(({ win, podium }) => [...win, ...podium].includes(id));
+/* Six outfits only come from leveling up, a piece at a time: [training level, what it brings]. They're put in the wardrobe
+   as soon as the level is reached. */
+const LEVEL_WEAR = [
+  [3, "pirate_patch"], [6, "pirate_breeches"], [14, "pirate_hat"], [20, "pirate_coat"], [25, "pirate_parrot"],
+  [18, "diver_trousers"], [22, "diver_tank"], [29, "diver_suit"], [32, "diver_helmet"],
+  [36, "glow_cargos"], [38, "glow_gloves"], [40, "glow_visor"], [43, "glow_jacket"], [46, "glow_wings"],
+  [49, "knight_legs"], [51, "knight_gauntlets"], [55, "knight_shield"], [57, "knight_plate"], [59, "knight_helm"],
+  [63, "space_pants"], [66, "suit_space"], [67, "jetpack"], [69, "space_helmet"],
+  [72, "summit_mitts"], [73, "summit_pants"], [74, "suit_8000"],
+];
+const levelOfWear = (id) => LEVEL_WEAR.find(([, piece]) => piece === id)?.[0];
+/* Babs and the chests have everything that isn't for winning or for a level. */
+const isForSale = (id) => dropStage(id) < 0 && !levelOfWear(id);
+const wearDue = (data, level) => LEVEL_WEAR.filter(([from, id]) => from <= level && !(data.wardrobe || []).includes(id)).map(([, id]) => id);
 const ownedWear = (data) => (data.wardrobe || []).filter((id) => COSMETICS[id]);
 /* What a comp brings: two things for winning and one for the rest of the podium, as long as there's something left. Once a
    stage has nothing more, it's from the ones before. */
@@ -24311,25 +25252,25 @@ const compDrops = (data, stage, place, key) => {
   return [first, second].filter(Boolean);
 };
 
-/* Babs's shop: six things a day, and an outfit that stays for the week. Whatever is owned or only to be won isn't there.
+/* Babs's shop: six things a day, and an outfit that stays for the week. Whatever is owned, only to be won or for a level isn't there.
    `data.rail` is { date, ids, week, outfit }, with the outfit by its key. */
 const WEAR_PRICE = { common: 20, rare: 60, epic: 200, legendary: 1000 };
 const RAIL = ["common", "common", "rare", "rare", "epic"]; // and a last one from RAIL_LAST
 const RAIL_LAST = [["rare", 0.45], ["epic", 0.35], ["legendary", 0.2]];
 const outfitMissing = (data, key) => (OUTFITS[key]?.parts || []).filter((id) => !ownedWear(data).includes(id));
 const outfitPrice = (ids) => Math.round((ids.reduce((sum, id) => sum + WEAR_PRICE[COSMETICS[id].rarity], 0) * 0.8) / 5) * 5;
-const railIsFresh = ({ rail }) => rail?.date === today() && rail.week === weekKeyOf(today()) && !!OUTFITS[rail.outfit];
+const railIsFresh = ({ rail }) => rail?.date === today() && rail.week === weekKeyOf(today()) && !!OUTFITS[rail.outfit] && [...rail.ids, OUTFITS[rail.outfit].parts[0]].every((id) => !COSMETICS[id] || isForSale(id));
 const freshRail = (data, random = Math.random) => {
   const { rail } = data;
   const week = weekKeyOf(today());
   let outfit = rail?.outfit;
-  if (rail?.week !== week || !OUTFITS[outfit]) {
-    const keys = Object.keys(OUTFITS).filter((key) => dropStage(OUTFITS[key].parts[0]) < 0);
+  if (rail?.week !== week || !OUTFITS[outfit] || !isForSale(OUTFITS[outfit].parts[0])) {
+    const keys = Object.keys(OUTFITS).filter((key) => isForSale(OUTFITS[key].parts[0]));
     const open = keys.filter((key) => key !== outfit && outfitMissing(data, key).length);
     outfit = shuffled(open.length ? open : keys, random)[0];
   }
   const taken = [...ownedWear(data), ...OUTFITS[outfit].parts];
-  let pool = shuffled(Object.values(COSMETICS).filter(({ id }) => dropStage(id) < 0 && !taken.includes(id)), random);
+  let pool = shuffled(Object.values(COSMETICS).filter(({ id }) => isForSale(id) && !taken.includes(id)), random);
   // Some days, what's missing from outfits that were begun comes first.
   if (random() < 0.35) {
     const begun = Object.values(OUTFITS).filter(({ parts }) => parts.some((id) => ownedWear(data).includes(id))).flatMap(({ parts }) => parts);
@@ -27654,6 +28595,9605 @@ const createCove = () =>
     };
   });
 
+/* ---- the sea floor ---- */
+/* A station under a glass dome, deep down, in front of an arch of living coral
+   as tall as a house. People climb it with a bubble of air round their heads. */
+const REEF = {
+  dome: 3, // its radius
+  mid: 0.6, // z of its center
+  arch: [0.2, 2.6, -41], // the middle of the coral arch
+  bed: -3.5, // the valley floor it stands on
+  pool: { z: 2.05, r: 0.82 }, // the moon pool in the deck, the way out
+};
+/* Hour: the water near the surface, halfway, deep and along the bottom, the
+   shafts of light, the light outside, and how much of it gets in. */
+const REEF_DAY = [
+  [0, "#123a78", "#0c2a66", "#0b2158", "#12406f", "#4f8fd0", [0.2, 0.3, 0.52], 0.62],
+  [4.8, "#16407e", "#0f2f6c", "#0e255e", "#164876", "#5f9ad6", [0.22, 0.32, 0.54], 0.62],
+  [5.8, "#e0a08c", "#5f7fa6", "#2f5790", "#2f6a8e", "#ffc09a", [0.42, 0.44, 0.56], 0.8],
+  [6.8, "#ffe0a4", "#79c3b4", "#3186ac", "#33839c", "#ffe2a6", [0.52, 0.56, 0.58], 0.9],
+  [8.5, "#c6fbe0", "#4fc8d0", "#1f8cc0", "#2f93b4", "#f2ffd8", [0.56, 0.68, 0.72], 1],
+  [11, "#d8fff2", "#52d6e2", "#2092d0", "#35a4cc", "#f6ffea", [0.61, 0.75, 0.81], 1.05],
+  [14.8, "#d8fff2", "#52d6e2", "#2092d0", "#35a4cc", "#f6ffea", [0.61, 0.75, 0.81], 1.05],
+  [16.2, "#e6f6c8", "#4fc0c8", "#1f7fb8", "#2f8cb0", "#fff2c0", [0.57, 0.66, 0.7], 1],
+  [17.6, "#ffb672", "#b58f9c", "#2f68a8", "#2f7aa4", "#ffc27a", [0.56, 0.48, 0.58], 0.88],
+  [18.6, "#d0688a", "#665a9e", "#1f4590", "#236090", "#ff9a9a", [0.42, 0.38, 0.58], 0.74],
+  [20, "#2a4a92", "#173876", "#102c68", "#18507c", "#7aa4e0", [0.25, 0.34, 0.56], 0.62],
+  [24, "#123a78", "#0c2a66", "#0b2158", "#12406f", "#4f8fd0", [0.2, 0.3, 0.52], 0.62],
+].map(([h, top, mid, deep, low, ray, ...rest]) => [h, ...[top, mid, deep, low, ray].map(hexColor), ...rest]);
+/* The middle of the arch's body from the left foot to the right, each [x, y, how thick]. */
+const REEF_ARCH = [
+  [-10.6, -7, 3.6], [-9.5, -3.6, 2.7], [-8.3, 0.6, 1.9], [-7.3, 4.9, 1.75], [-4.5, 8.5, 1.6], [-0.3, 10.3, 1.4],
+  [3.9, 9.5, 1.15], [7.1, 6.4, 1.1], [8.3, 2.2, 1.35], [8.9, -2.4, 2.0], [9.8, -7, 3.1],
+];
+const createReef = () =>
+  createScene(HOME_VIEW, (kit) => {
+    const { W, H, CAM, part, tri, quad, box, beam, project } = kit;
+    const HZ = CAM.horizon;
+    const { arch: C, bed: BED, pool: POOL } = REEF;
+    const TAU = 2 * Math.PI;
+    const P = hexColors({
+      pink: "#ff6a80", rose: "#dd3f70", orange: "#ff8a3e", sun: "#fbc03c", lilac: "#b582f0", violet: "#7b52c4", cream: "#ffe9c4", mint: "#3fc9ac", stone: "#7d5f9c", stoneB: "#66508c", stoneC: "#9672a8", dark: "#4b3b6b",
+      sand: "#efe0bd", sandB: "#dcc79f", sandC: "#fbf1d6", kelp: "#a7ae3d", kelpB: "#748c36", kelpC: "#d8cc5c",
+      deck: "#b0744a", deckB: "#a36943", deckC: "#bd8355", seam: "#6b4234", brass: "#dfa94e", brassB: "#c98a3c", steel: "#3f8792",
+      black: "#262433", suit: "#ff8a3c", white: "#fbf6ea", whale: "#3f6f92", whaleB: "#2b4f75", whaleC: "#6f9fb4", belly: "#e4f1e6", bellyB: "#b7d3d4", octo: "#e0604a", octoB: "#b04a86", sunB: "#d98a2e", lamp: "#ffe7a6", foam: "#e8fffa",
+      glowA: "#38f4e4", glowB: "#ff6fd8", glowC: "#7aa0ff",
+    });
+    const NEON = [P.glowA, P.glowB, P.glowC];
+
+    /* ---- the arch ---- */
+    /* A point on it: `s` goes from the left foot (0) over the top to the right
+       one (1), `b` round its body, from the outside (0) past the front (pi / 2)
+       to the inside (pi). */
+    const spine = (s) => {
+      const at = clamp(s, 0, 0.9999) * (REEF_ARCH.length - 1);
+      const i = Math.floor(at);
+      const u = at - i;
+      const [a, b, c, d] = [-1, 0, 1, 2].map((k) => REEF_ARCH[clamp(i + k, 0, REEF_ARCH.length - 1)]);
+      return [0, 1, 2].map((k) => 0.5 * (2 * b[k] + (c[k] - a[k]) * u + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * u * u + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * u * u * u));
+    };
+    const archAt = (s, b, off = 0) => {
+      const [x, y, thick] = spine(s);
+      const [x2, y2] = spine(s + 0.002);
+      const long = Math.hypot(x2 - x, y2 - y) || 1;
+      const u = s * 26;
+      const bump = 1.5 * (noise(u * 0.55 + 2, b * 0.9 + 4) - 0.5) + 0.8 * (noise(u * 1.4 + 1, b * 2 + 9) - 0.5) + 0.3 * (noise(u * 3.6, b * 5 + 2) - 0.5);
+      const r = thick * (1 + 0.42 * bump) + off;
+      const out = r * Math.cos(b);
+      return [x - ((y2 - y) / long) * out, y + ((x2 - x) / long) * out, C[2] + r * Math.sin(b) * 1.1];
+    };
+    const bedAt = (x, z) => {
+      const far = smoothstep(-5, -24, z);
+      return lerp(-0.75, BED, far) + (0.5 * noise(x * 0.16 + 3, z * 0.13) + 0.1 * noise(x * 0.9, z * 0.7) - 0.3) * (0.4 + 0.9 * far) + 1.5 * smoothstep(9, 24, Math.abs(x)) * far + (1.5 + 0.9 * noise(x * 0.9 + 5, 7)) * Math.exp(-((Math.abs(x) - 9) ** 2) / 7 - (z - C[2] - 2.4) ** 2 / 9);
+    };
+
+    const materials = {
+      ...Object.fromEntries("stone stoneB brass brassB steel suit lamp".split(" ").map((name) => [name, () => P[name]])),
+      // a colony has one color, with lighter polyps
+      ...Object.fromEntries("pink rose orange sun lilac violet cream mint".split(" ").map((name) => {
+        const light = mix3(P[name], P.cream, 0.55);
+        return [name, (x, y, z) => (quickNoise(x * 4.5 + z * 3, y * 4.5 + z * 2) > 0.74 ? light : P[name])];
+      })),
+      // old, quiet rock: the color is in what grows on it
+      arch: (x, y, z) => {
+        const dust = y - bedAt(x, C[2] + 2.5) - 1.7 * quickNoise(x * 1.3, y * 0.5 + 4);
+        if (dust < 0.5) return dust < -0.1 ? P.sandB : mix3(P.stone, P.sandB, 0.5);
+        const n = quickNoise(x * 0.7 + 3, y * 0.7 + z * 0.5) * 0.7 + quickNoise(x * 2.3, y * 2.3 + z) * 0.3;
+        return n > 0.6 ? P.stoneC : n > 0.38 ? P.stone : P.stoneB;
+      },
+      brain: (x, y, z) => (Math.sin(x * 26 + 7 * quickNoise(y * 7, z * 7)) > 0.3 ? P.sun : P.orange),
+      brainB: (x, y, z) => (Math.sin(y * 24 + 8 * quickNoise(x * 6, z * 6)) > 0.35 ? P.lilac : P.violet),
+      // dunes, with ripples where they're near enough to see
+      bed: (x, y, z) => {
+        if (z > -16 && quickNoise(x * 1.3 + 9, z * 1.1) > 0.88) return P.stone;
+        const dune = quickNoise(x * 0.16 + 4, z * 0.1);
+        if (z > -13 && Math.sin(z * 7 + 6 * quickNoise(x * 0.4, z * 0.4)) > 0.75) return P.sandB;
+        return dune > 0.62 ? P.sandC : dune > 0.34 ? P.sand : P.sandB;
+      },
+      deck: (x, y, z) => {
+        const r = Math.hypot(x, z - POOL.z);
+        if (r < POOL.r + 0.075) return r < POOL.r + 0.02 ? P.brassB : P.brass;
+        // boards laid in circles around the pool
+        const lane = Math.floor((r - POOL.r) / 0.27);
+        if ((r - POOL.r) / 0.27 - lane < 0.05) return P.seam;
+        const along = (Math.atan2(x, POOL.z - z) * (lane + 3)) / 3.4 + hash(lane) * 3;
+        if (along - Math.floor(along) < 0.012) return P.seam;
+        const tone = hash(lane, Math.floor(along)) * 0.7 + 0.3 * quickNoise(r * 24, along * 2.5);
+        return tone > 0.6 ? P.deckC : tone > 0.28 ? P.deck : P.deckB;
+      },
+    };
+
+    /* ---- what grows on it ---- */
+    /* Colonies in rows round its body, from rose on the left over orange to
+       violet on the right: { s, b: where, what, size, mat, turn }. */
+    const rnd = seededRandom(41);
+    const SHADES_OF = [["rose", "pink", "pink", "cream"], ["pink", "orange", "orange", "sun"], ["orange", "sun", "pink", "mint"], ["lilac", "pink", "lilac", "violet"], ["violet", "lilac", "rose", "mint"]];
+    const GROWTH = [
+      // the big tables that give it its outline
+      ...[[0.3, 0.35, 2.5, "rose"], [0.24, 0.5, 1.6, "pink"], [0.42, 0.15, 1.9, "orange"], [0.52, 0.1, 2.4, "orange"], [0.66, 0.3, 1.5, "pink"], [0.75, 0.35, 2.1, "lilac"], [0.83, 0.5, 1.5, "violet"], [0.17, 0.6, 1.9, "rose"]].map(([at, b, size, mat]) => ({ at, b, what: "plate", size, mat, turn: 0 })),
+      ...Array.from({ length: 108 }, (_, i) => {
+        const at = 0.1 + ((Math.floor(i / 4) + 0.3 + 0.8 * rnd()) / 27) * 0.8;
+        const row = i % 4;
+        const what = row ? ["dome", "dome", "plate", "dome", "tube", "horn"][Math.floor(rnd() * 6)] : ["horn", "tube", "horn", "plate"][Math.floor(rnd() * 4)];
+        const shades = SHADES_OF[Math.floor(clamp((at - 0.1) / 0.8 + 0.12 * (rnd() - 0.5), 0, 0.99) * 5)];
+        return { at, b: [0.2, 0.85, 1.5, 2.15][row] + 0.35 * (rnd() - 0.5), what, size: 0.55 + 0.6 * rnd() ** 1.5, mat: shades[Math.floor(rnd() * 4)], turn: rnd() * TAU };
+      }),
+    ];
+    /* A ball, a bit lumpy, `tall` for its width. */
+    const dome = ([x, y, z], r, mat, turn, o, tall = 0.85) => {
+      part();
+      const [rows, cols] = [8, 12];
+      const at = (i, j) => {
+        const [a, b] = [(i / rows) * Math.PI, ((j % cols) / cols) * TAU];
+        const k = r * (1 + 0.16 * Math.sin(3 * b + turn) * Math.sin(a));
+        return [x + k * 1.15 * Math.sin(a) * Math.cos(b), y + k * tall * Math.cos(a), z + k * Math.sin(a) * Math.sin(b)];
+      };
+      for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) quad(at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1), mat, o);
+    };
+    const plate = ([x, y, z], r, mat, o) => {
+      part();
+      const n = 14;
+      const rim = (i, k, up) => {
+        const s = (i / n) * TAU;
+        const wave = k * r * (1 + 0.14 * Math.sin(s * 3 + x * 5));
+        return [x + Math.cos(s) * wave, y + up + 0.05 * Math.sin(s * 4 + z), z + Math.sin(s) * wave * 0.8];
+      };
+      for (let i = 0; i < n; i++) {
+        tri([x, y + 0.02, z], rim(i, 1, 0.1), rim(i + 1, 1, 0.1), mat, o);
+        quad(rim(i, 1, 0.1), rim(i + 1, 1, 0.1), rim(i + 1, 0.25, -0.34 * r), rim(i, 0.25, -0.34 * r), mat, o);
+      }
+    };
+    const grow = (p, out, what, size, mat, turn, o) => {
+      if (what === "dome") dome([p[0] + out[0] * 0.15, p[1] + out[1] * 0.15, p[2] + out[2] * 0.15], size, mat, turn, o);
+      else if (what === "plate") plate([p[0] + out[0] * size * 0.5, p[1] + out[1] * size * 0.5, p[2] + out[2] * size * 0.5], size, mat, o);
+      else if (what === "horn")
+        for (let i = 0; i < 7; i++) {
+          const s = turn + i * 0.9;
+          const d = normalize([out[0] + 0.75 * Math.cos(s), out[1] + 0.5 + 0.3 * Math.sin(i * 2.3), out[2] + 0.75 * Math.sin(s)]);
+          const mid = p.map((v, k) => v + d[k] * size * 0.75);
+          beam(p, mid, 0.1 * size, mat, 0.075 * size, o);
+          for (const t of [-0.45, 0.45]) beam(mid, [mid[0] + (d[0] + t) * size * 0.45, mid[1] + (d[1] + 0.35) * size * 0.45, mid[2] + d[2] * size * 0.4], 0.07 * size, mat, 0.035 * size, o);
+        }
+      else
+        for (let i = 0; i < 4; i++) {
+          const q = [p[0] + 0.32 * size * Math.cos(turn + i * 1.7), p[1] - 0.1, p[2] + 0.3 * size * Math.sin(turn + i * 1.7)];
+          const tall = size * (0.8 + 0.5 * hash(i, turn));
+          const tip = [q[0] + out[0] * 0.3, q[1] + tall, q[2]];
+          beam(q, tip, 0.11 * size, mat, 0.16 * size, o);
+          beam([tip[0], tip[1] - 0.02, tip[2]], [tip[0], tip[1] + 0.015, tip[2]], 0.1 * size, "stoneB", 0.1 * size, o);
+        }
+    };
+
+    /* ---- the dome ---- */
+    const onDome = (round, up, r = REEF.dome) => [r * Math.cos(up) * Math.sin(round), r * Math.sin(up), REEF.mid - r * Math.cos(up) * Math.cos(round)];
+    const SILL = 0.2;
+    const LAMPS = [-0.42, -0.2, 0.2, 0.42].map((s) => [Math.sin(s) * (REEF.dome - 0.13), SILL + 0.035, REEF.mid - Math.cos(s) * (REEF.dome - 0.13)]);
+    const HELMET = [-0.83, 0.455, -0.62];
+
+    const build = () => {
+      // the bed of the valley
+      part();
+      const rows = [-2.6, -3.2, -4, -5, -6.2, -7.6, -9.2, -11, -13, -15.5, -18, -21, -24, -28, -32, -36, -40, -44, -49, -55, -62, -70, -82, -96];
+      const cols = 44;
+      const at = (i, j) => {
+        const x = ((j / cols) * 2 - 1) * (CAM.z - rows[i]) * 0.27;
+        return [x, bedAt(x, rows[i]), rows[i]];
+      };
+      for (let i = 0; i + 1 < rows.length; i++) for (let j = 0; j < cols; j++) quad(at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j), "bed", { glow: rows[i] - CAM.z });
+      // the arch and its growth
+      const hazy = { glow: 15 };
+      part();
+      const [across, round] = [120, 26];
+      const grid = Array.from({ length: across + 1 }, (_, i) => Array.from({ length: round + 1 }, (_, j) => archAt(i / across, -Math.PI / 2 + (j / round) * TAU)));
+      for (let i = 0; i < across; i++) for (let j = 0; j < round; j++) quad(grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1], "arch", hazy);
+      for (const { at: s, b, what, size, mat, turn } of GROWTH) {
+        const p = archAt(s, b, -0.1);
+        const q = archAt(s, b, 0.9);
+        grow(p, sub(q, p), what, size, mat, turn, hazy);
+      }
+      // its feet spread out into old rock and drifts of sand
+      for (const [x, r, mat, tall, dz] of [[-6.9, 2.1, "stoneB", 0.72, 1.2], [-5.3, 1.3, "stone", 0.6, 1.9], [-4.1, 0.7, "stoneB", 0.6, 2.4], [6.9, 1.9, "stoneB", 0.75, 1.2], [5.6, 1.2, "stone", 0.55, 1.9], [4.5, 0.6, "stoneB", 0.6, 2.4]])
+        dome([x + C[0], bedAt(x, C[2] + dz) - 0.1, C[2] + dz], r, mat, x, { glow: 32 }, tall);
+      for (const [x, r] of [[-5.6, 2.7], [-9.5, 3.2], [5.9, 2.6], [9.8, 3.2]]) dome([x, bedAt(x, C[2] + 4) - 0.5, C[2] + 4], r, "drift", x, { glow: 60 }, 0.2);
+      // rubble and young coral round them
+      for (let i = 0; i < 16; i++) {
+        const [x, z] = [(i % 2 ? 1 : -1) * (6.2 + 6.5 * hash(i, 11)), C[2] + 2.6 + 3 * hash(i, 12)];
+        grow([x, bedAt(x, z) - 0.1, z], [0, 0.3, 0], ["dome", "tube", "dome", "horn"][i >> 2], 0.45 + 0.5 * hash(i, 13), ["stone", "orange", "pink", "stoneB", "lilac", "rose"][i % 6], i, hazy);
+      }
+      // gardens right outside the glass
+      const near = (x, z, dy = 0) => [x, bedAt(x, z) + dy, z];
+      const garden = [[-3.3, -9, 0.75, 0.6, "brain"], [-2.3, -10.5, 0.5, 0.42, "brainB"], [-4.2, -12, 1, 0.9, "brainB"], [3.1, -9.6, 0.7, 0.55, "brainB"], [4.4, -12, 1, 0.8, "brain"]];
+      garden.forEach(([x, z, r, h, mat], i) => rock(kit, near(x, z, h * 0.3), [r, h, r], i * 3 + 1, mat, 0.25));
+      const leftOut = { glow: 14 };
+      for (const [x, z, what, size, mat, turn] of [[-2.75, -8, "tube", 0.62, "orange", 1], [-3.9, -10, "horn", 0.9, "pink", 2], [-1.7, -9.4, "horn", 0.55, "sun", 4], [2.45, -8.6, "tube", 0.55, "lilac", 2], [3.7, -9.2, "horn", 0.85, "rose", 5], [2.3, -11, "plate", 0.6, "mint", 0]])
+        grow(near(x, z, what === "plate" ? 0.3 : -0.05), [0, 0.3, 0], what, size, mat, turn, leftOut);
+
+      // the deck, the sill the glass stands on, and the ribs
+      part();
+      const arc = 28;
+      const edge = (i, r, y) => onDome(-1.5 + (i / arc) * 3, 0, r).map((v, k) => (k === 1 ? y : v));
+      for (let i = 0; i < arc; i++) {
+        const [a, b] = [edge(i, REEF.dome, 0), edge(i + 1, REEF.dome, 0)];
+        quad(a, b, [b[0], 0, 4.1], [a[0], 0, 4.1], "deck");
+      }
+      const [inner, outer] = [REEF.dome - 0.24, REEF.dome + 0.05];
+      part();
+      for (let i = 0; i < arc; i++) quad(edge(i, inner, 0), edge(i + 1, inner, 0), edge(i + 1, inner, SILL - 0.04), edge(i, inner, SILL - 0.04), "steel");
+      part();
+      for (let i = 0; i < arc; i++) {
+        quad(edge(i, inner - 0.02, SILL - 0.04), edge(i + 1, inner - 0.02, SILL - 0.04), edge(i + 1, inner - 0.02, SILL), edge(i, inner - 0.02, SILL), "brassB");
+        quad(edge(i, inner - 0.02, SILL), edge(i + 1, inner - 0.02, SILL), edge(i + 1, outer, SILL), edge(i, outer, SILL), "brass");
+      }
+      for (const s of [-0.62, 0.62]) {
+        for (let i = 0; i < 16; i++) beam(onDome(s, i * 0.09), onDome(s, (i + 1) * 0.09 + 0.01), 0.045, "steel", 0.045);
+        for (let i = 0; i < 16; i++) beam(onDome(s, i * 0.09, REEF.dome - 0.06), onDome(s, (i + 1) * 0.09 + 0.01, REEF.dome - 0.06), 0.014, "brass", 0.014);
+      }
+      for (const [x, y, z] of LAMPS) {
+        box(x - 0.05, x + 0.05, SILL, SILL + 0.018, z - 0.05, z + 0.05, "brassB");
+        box(x - 0.033, x + 0.033, SILL + 0.018, SILL + 0.075, z - 0.033, z + 0.033, "lamp", { glow: "lamp" });
+      }
+      // a helmet ready to go, on its stand
+      const [hx, , hz] = HELMET;
+      for (const s of [-1, 1]) for (const d of [-1, 1]) beam([hx + s * 0.12, 0, hz + d * 0.1], [hx + s * 0.1, 0.2, hz + d * 0.08], 0.012, "brassB");
+      box(hx - 0.14, hx + 0.14, 0.2, 0.23, hz - 0.12, hz + 0.12, "deckTop");
+      beam([hx, 0.23, hz], [hx, 0.3, hz], 0.1, "suit", 0.085);
+      beam([hx, 0.3, hz], [hx, 0.325, hz], 0.1, "brass");
+    };
+    materials.drift = () => P.sandB;
+    materials.deckTop = (x, y, z) => (quickNoise(x * 4, z * 40) > 0.5 ? P.deckC : P.deck);
+
+    const isInside = (z) => z > -2.9;
+    const lamps = [{ p: [0.5, 2.7, 1.5], aim: [-0.1, 0, -0.5], power: 0.85, inner: 0.6, outer: 1.5, falloff: 0.05, color: [1, 0.74, 0.44], on: (T) => 0.3 + 0.7 * T.lamps }];
+    const extraLight = (p, n, T, out) => {
+      if (!isInside(p[2])) {
+        // light from straight above, and some from the sand below
+        const [up, down] = [Math.max(0, n[1]), Math.max(0, -n[1])];
+        for (let i = 0; i < 3; i++) out[i] += T.ray[i] * (0.2 * up + 0.34 * down + 0.16) * T.shine + T.bio * [0.02, 0.1, 0.13][i] * (0.4 + down);
+        return;
+      }
+      for (let i = 0; i < 3; i++) out[i] *= T.inside;
+      // the water outside shines in
+      const window = Math.max(0.15, -n[2] + 0.35) * smoothstep(3, -2.6, p[2]) * 0.3;
+      const [dx, dz] = [p[0], POOL.z - p[2]];
+      const pool = (0.1 + 0.16 * T.bio) * smoothstep(1.1, 0, Math.hypot(dx, dz) - POOL.r) * Math.max(0.2, n[1]);
+      let warm = 0;
+      if (p[2] < 0.6) for (const [x, y, z] of LAMPS) warm += 0.05 / (0.05 + (x - p[0]) ** 2 + (y + 0.05 - p[1]) ** 2 + (z - p[2]) ** 2);
+      warm *= 0.1 + 0.9 * T.lamps;
+      const c = T.deep;
+      out[0] += c[0] * window + pool * 0.25 + warm * 0.75;
+      out[1] += c[1] * window + pool * 0.62 + warm * 0.45;
+      out[2] += c[2] * window + pool * 1 + warm * 0.18;
+    };
+
+    /* ---- the water ---- */
+    /* Repainted in slices, in squares of two pixels: colors by depth, the
+       surface from below, and what's too far off to have a shape. */
+    const WATER_ROWS = 290;
+    const WATER_PARTS = 10;
+    const water = new Float32Array(WATER_ROWS * W * 3);
+    let waterLit = null;
+    let waterFrame = 0;
+    let outside = null; // the pixels that show what's past the glass
+    // Coral towers, far and farther off, like stacks of plates on a stem.
+    const towers = new Uint8Array(WATER_ROWS * W);
+    for (const [layer, places] of [[1, [[62, 92, 15], [147, 84, 17], [184, 66, 12], [26, 60, 13], [226, 88, 14]]], [2, [[84, 52, 13], [168, 46, 12], [6, 50, 12], [206, 40, 11]]]])
+      for (const [cx, tall, wide] of places)
+        for (let y = 236 - tall; y < WATER_ROWS; y++)
+          for (let x = 0; x < W; x++) {
+            const up = (y - 236 + tall) / tall; // 0 at its top
+            const shelf = up * 4 + 0.3 * hash(cx, layer);
+            const k = shelf - Math.floor(shelf);
+            const half = 2.5 + 5 * up * up + (k < 0.42 ? wide * (0.55 + 0.6 * hash(Math.floor(shelf), cx)) * Math.sqrt(1 - k / 0.42) * (0.75 + 0.35 * up) : 0);
+            if (Math.abs(x - cx - 3 * Math.sin(up * 5 + cx)) < half) towers[y * W + x] = layer;
+          }
+    const drawWater = (f, T, t) => {
+      const all = T !== waterLit;
+      waterLit = T;
+      waterFrame++;
+      const [farther, nearer] = [0.9, 0.78].map((k) => mix3(T.deep, T.low, 0.3).map((v) => v * k));
+      for (let y = 0; y < WATER_ROWS; y += 2) {
+        if (!all && ((y >> 1) + waterFrame) % WATER_PARTS) continue;
+        const k = Math.round(clamp(y / 236) * 22) / 22;
+        const base = k < 0.4 ? mix3(T.top, T.mid, Math.sqrt(k / 0.4)) : k < 0.82 ? mix3(T.mid, T.deep, (k - 0.4) / 0.42) : mix3(T.deep, T.low, (k - 0.82) / 0.18);
+        // the surface is a ceiling: its waves get longer toward us
+        const far = 1 / (0.12 + Math.max(0, 74 - y) / 74);
+        for (let x = 0; x < W; x += 2) {
+          let c = base;
+          if (y < 74) {
+            const wave = quickNoise((x - T.orb) * 0.022 * far + 20 + t * 0.1, far * 2.6 - t * 0.16) * 0.65 + quickNoise((x - T.orb) * 0.06 * far - t * 0.14 + 40, far * 6 + 7) * 0.35;
+            if (wave > 0.56) c = mix3(c, T.ray, (wave > 0.66 ? 0.55 : 0.28) * smoothstep(78, 30, y) * (0.35 + 0.65 * T.shine));
+          }
+          const r = Math.hypot(x - T.orb, (y + 26) * 0.9);
+          if (r < 120) c = mix3(c, T.ray, (r < 50 ? 0.62 : r < 80 ? 0.36 : 0.16) * T.shine);
+          const tower = towers[y * W + x];
+          if (tower) c = tower > 1 ? nearer : farther;
+          if (T.bio > 0 && tower && hash(x, y, 4) > 0.965) c = mix3(c, NEON[(x >> 4) % 3], T.bio * (0.5 + 0.3 * Math.sin(t * 0.9 + x + y * 0.3)));
+          // and the valley goes on into the haze
+          if (y > 180) c = mix3(c, T.low, Math.round(smoothstep(180, 222, y) * 8) / 8);
+          for (const o of [y * W + x, y * W + x + 1, (y + 1) * W + x, (y + 1) * W + x + 1]) {
+            water[o * 3] = c[0];
+            water[o * 3 + 1] = c[1];
+            water[o * 3 + 2] = c[2];
+          }
+        }
+      }
+      for (let o = 0; o < WATER_ROWS * W; o++) {
+        if (!f.isSky(o)) continue;
+        f.frame[o * 3] = water[o * 3];
+        f.frame[o * 3 + 1] = water[o * 3 + 1];
+        f.frame[o * 3 + 2] = water[o * 3 + 2];
+      }
+    };
+    /* Shafts of light, fanning out from where the sun or moon stands. Their
+       strength only depends on the direction, so a short list will do. */
+    const SHAFTS = 300;
+    const shaft = new Float32Array(SHAFTS);
+    const drawShafts = (f, T, t) => {
+      for (let i = 0; i < SHAFTS; i++) {
+        const s = (i / SHAFTS) * 20;
+        const v = quickNoise(s + 3, t * 0.06) * 0.62 + quickNoise(s * 2.7 - t * 0.05, 9 + t * 0.09) * 0.38;
+        shaft[i] = Math.round(smoothstep(0.5, 0.82, v) * 4) / 4;
+      }
+      const [r, g, b] = T.ray.map((v) => v * T.shaft);
+      for (let y = 0; y < 272; y++) {
+        const fade = Math.round(smoothstep(280, 20, y) * 12) / 12;
+        const spread = SHAFTS / 2 / (1.15 * (y + 120));
+        for (let x = 0; x < W; x++) {
+          const o = y * W + x;
+          if (!outside[o]) continue;
+          const v = shaft[((x - T.orb) * spread + SHAFTS / 2) | 0] * fade;
+          if (!v) continue;
+          f.frame[o * 3] += r * v;
+          f.frame[o * 3 + 1] += g * v;
+          f.frame[o * 3 + 2] += b * v;
+        }
+      }
+    };
+    /* The web of light that waves throw on whatever faces up, and the parts of
+       the coral that light up after dark. */
+    const CAUSTIC_PARTS = 4;
+    let faces = null; // [pixel, two places in the pattern, how much it gets]
+    let polyps = null; // [pixel, color, when]
+    let glimmer = null;
+    let causticFrame = 0;
+    const findFaces = (f) => {
+      outside = new Uint8Array(W * H).fill(1);
+      faces = [];
+      polyps = [];
+      f.eachSolid((o, x, y, z, ny) => {
+        if (isInside(z)) {
+          outside[o] = 0;
+          if (o < 372 * W && ny > 0.5) faces.push([o, x * 5, z * 5, 0.34 * smoothstep(372, 300, o / W)]);
+          return;
+        }
+        const far = z < -30 ? 1.5 : 2.6;
+        if (ny > 0.05 && (y > BED + 1.5 || z > -16)) faces.push([o, x * far + y * 0.6, z * far + y * 0.8, (0.4 + 0.6 * ny) * (z < -30 ? 0.8 : 1)]);
+        if (y < bedAt(x, z) + 0.25) return;
+        const n = z < -30 ? quickNoise(x * 2.6 + 5, y * 2.6 + z) : quickNoise(x * 7, y * 8 + z * 4);
+        polyps.push([o, NEON[Math.floor(quickNoise(x * (z < -30 ? 0.13 : 0.5) + 2, y * 0.13 + 7) * 7) % 3], Math.floor((Math.atan2(y - C[1], x - C[0]) / TAU + 1) * 64) & 63, n > 0.8 ? 1 : n > 0.74 ? 0.45 : 0]);
+      });
+      for (let o = WATER_ROWS * W; o < W * H; o++) outside[o] = 0;
+      glimmer = new Float32Array(faces.length);
+    };
+    const drawCaustics = (f, T, t) => {
+      const c = T.ray.map((v) => v * (0.16 + 0.5 * T.shine));
+      const first = causticFrame === 0;
+      causticFrame++;
+      for (let n = first ? 0 : causticFrame % CAUSTIC_PARTS; n < faces.length; n += first ? 1 : CAUSTIC_PARTS) {
+        const [, a, b, k] = faces[n];
+        const web = 1 - Math.abs(Math.sin(a + 1.3 * Math.sin(b * 0.7 + t * 0.6) + t * 0.3) + Math.sin(b + 1.3 * Math.sin(a * 0.7 - t * 0.5) - t * 0.36)) * 1.4;
+        glimmer[n] = web > 0 ? Math.round(web * k * 5) / 5 : 0;
+      }
+      for (let n = 0; n < faces.length; n++) if (glimmer[n]) f.lighten(faces[n][0], c, glimmer[n]);
+    };
+    const drawPolyps = (f, T, t) => {
+      // waves of light run along the arch, one each way
+      const beat = Float32Array.from({ length: 64 }, (_, i) => {
+        const a = (i / 64) * TAU;
+        const wave = Math.max(0, Math.sin(a * 2 - t * 0.8)) ** 3 + 0.7 * Math.max(0, Math.sin(a * 3 + t * 0.5 + 1)) ** 4;
+        return (Math.round((0.34 + 0.66 * Math.min(1, wave)) * 6) / 6) * T.bio * 0.95;
+      });
+      for (const [o, c, when, k] of polyps) {
+        const v = beat[when];
+        if (k) for (let i = 0; i < 3; i++) f.frame[o * 3 + i] = lerp(f.frame[o * 3 + i], c[i], v * k);
+        else f.lighten(o, c, v * 0.5);
+      }
+    };
+
+    /* ---- drawing in the water ---- */
+    /* Paints a pixel `z` metres off, hidden by what stands in front. */
+    const put = (f, x, y, z, c, a) => {
+      const k = (CAM.z - z) / CAM.f;
+      f.point([(x + 0.5 - W / 2) * k, CAM.y - (y + 0.5 - HZ) * k, z], c, a);
+    };
+    /* A color as it looks `d` metres away. */
+    const hazed = (c, d, T, light = T.sea) => {
+      const k = 1 - Math.exp(-d / 80);
+      return [0, 1, 2].map((i) => lerp(c[i] * light[i], T.haze[i], k));
+    };
+    const drawBubble = (f, x, y, size, z, T, a = 0.8) => {
+      const c = mix3(T.ray, P.foam, 0.6);
+      const [x0, y0] = [Math.round(x), Math.round(y)];
+      if (size < 1) return put(f, x0, y0, z, c, a);
+      const n = Math.floor(size);
+      const r = n + 0.2; // these make the roundest pixel circles
+      for (let j = -n; j <= n; j++)
+        for (let i = -n; i <= n; i++) {
+          const d = Math.hypot(i, j);
+          if (d > r + 0.4) continue;
+          if (n === 1 ? d === 1 : d > r - 0.7) put(f, x0 + i, y0 + j, z, c, a);
+          else if (r > 2.6 && (r < 9 ? Math.hypot(i + r * 0.4, j + r * 0.42) < r * 0.24 : Math.abs(d - r * 0.8) < 1 && i < -4 && j < -5)) put(f, x0 + i, y0 + j, z, P.foam, a);
+          else if (r > 4) put(f, x0 + i, y0 + j, z, c, 0.13);
+        }
+    };
+    /* Bubbles that rise from a few places, in bursts. */
+    const VENTS = [[22, 262, -9], [212, 264, -10], [66, 246, -36]];
+    const drawVents = (f, T, t) =>
+      VENTS.forEach(([x, y, z], v) => {
+        for (let i = 0; i < 12; i++) {
+          const go = t * 0.11 + i / 12 + v * 0.3;
+          const age = go % 1;
+          const n = Math.floor(go);
+          if (quickNoise(n * 1.7 + i * 0.4, v * 9) < 0.42) continue;
+          drawBubble(f, x + 5 * Math.sin(age * 14 + i * 2) + 12 * age * (hash(i, v) - 0.5), y - age * (y + 10), (z > -20 ? 1.2 : 0.6) + 2 * hash(i, n, v) * (0.5 + age), z, T, 0.75);
+        }
+      });
+    /* Specks that drift by: by day dust in the light, by night living sparks. */
+    const drawPlankton = (f, T, t) => {
+      for (let i = 0; i < 70; i++) {
+        const night = T.bio > 0.2;
+        if (!night && i > 28) break;
+        const x = (hash(i, 1) * 260 + t * (1.5 + 2 * hash(i, 4)) + 6 * Math.sin(t * 0.3 + i)) % 250;
+        const y = (hash(i, 2) * 280 + 280 + 8 * Math.sin(t * 0.21 + i * 2) - t * 1.2 * hash(i, 5)) % 280;
+        const on = 0.5 + 0.5 * Math.sin(t * (0.6 + hash(i, 3)) + i * 2.3);
+        if (on > 0.35) put(f, Math.floor(x), Math.floor(y), -6 - 20 * hash(i, 6), night ? NEON[i % 3] : P.foam, night ? on * T.bio * 0.9 : on * 0.4);
+      }
+    };
+
+    /* ---- kelp ---- */
+    // [x, z, how tall, lean]
+    const KELP = [[-2.3, -6, 4.8, 0.3], [-2.95, -7.2, 6, 0.15], [-4.5, -11, 8, 0.25], [2.75, -7, 4.6, -0.3], [4.1, -10.5, 6.6, -0.2]];
+    const drawKelp = (f, T, t, wind) => {
+      for (const [n, [x, z, tall, lean]] of KELP.entries()) {
+        const d = CAM.z - z;
+        const colors = [P.kelpB, P.kelp, P.kelpC].map((c) => hazed(c, d, T));
+        if (T.bio > 0) colors[2] = mix3(colors[2], P.glowA, 0.4 * T.bio);
+        const y0 = bedAt(x, z);
+        const at = (k) => [x + lean * k * k + (0.42 * Math.sin(t * 0.5 - k * 2.6 + n * 1.3) + 0.12 * Math.sin(t * 1.2 - k * 5 + n)) * (wind ? 1 : 0.5) * k, y0 + tall * k, z];
+        let low = at(0);
+        const steps = Math.round(tall * 4.6);
+        for (let i = 1; i <= steps; i++) {
+          const high = at(i / steps);
+          const w = 0.02;
+          f.tri([low[0] - w, low[1], z], [low[0] + w, low[1], z], high, colors[0]);
+          f.tri([high[0] - w, high[1], z], [high[0] + w, high[1], z], low, colors[0]);
+          // wavy blades that float up along the stem, on each side in turn
+          const s = i % 2 ? 1 : -1;
+          const long = (0.5 + 0.22 * hash(i, n)) * (1 - 0.3 * (i / steps));
+          const wave = Math.sin(t * 0.9 - i * 0.55 + n) * (wind ? 1 : 0.5);
+          const c = colors[i % 3 ? 1 : 2];
+          const along = (k, side) => [high[0] + s * long * (1.15 * k - 0.25 * k * k * (1 + wave * 0.5)) - s * side * k * 0.6, high[1] + long * (1.25 * k * k + 0.1 * wave * Math.sin(k * 5)) + side * (1 - k * 0.5), z + 0.02];
+          const wide = 0.05;
+          const [a, b, a2, b2] = [along(0.35, wide), along(0.35, -wide), along(0.7, wide), along(0.7, -wide)];
+          f.tri(high, a, b, c);
+          f.tri(a, b, a2, c);
+          f.tri(b, a2, b2, c);
+          f.tri(a2, b2, along(1.05, 0), c);
+          low = high;
+        }
+      }
+    };
+
+    /* Soft corals hang from the arch and wave about: [x, y, how long, color]. */
+    const FRINGE = Array.from({ length: 26 }, (_, i) => {
+      const [x, y] = project(archAt(0.27 + 0.47 * ((i + 0.7 * hash(i, 5)) / 26), 2.9, 0.1));
+      return [x, y - 2, 5 + 12 * hash(i, 6) ** 2, [P.pink, P.cream, P.orange, P.lilac][Math.floor(4 * hash(i, 7))]];
+    });
+    const drawFringe = (f, T, t, wind) =>
+      FRINGE.forEach(([x, y, long, color], n) => {
+        const c = hazed(color, 15, T);
+        for (const s of [-1, 0, 1])
+          for (let j = 0; j < long * (s ? 0.75 : 1); j++) {
+            const sway = (wind ? 1 : 0.5) * (j / 7) * Math.sin(t * 0.9 - j * 0.22 + n * 0.5);
+            const tip = j > long * (s ? 0.75 : 1) - 2;
+            put(f, Math.round(x + s * (1 + j * 0.16) + sway), Math.round(y + j), C[2] + 2, tip ? mix3(mix3(c, P.cream, 0.5), NEON[n % 2], T.bio) : c, 1);
+          }
+      });
+
+    /* ---- creatures ---- */
+    /* Mantas fly out through the arch, bank away and come round again. */
+    const WING = [-1, -0.72, -0.42, -0.16, 0, 0.16, 0.42, 0.72, 1];
+    const drawManta = (f, T, t, n, wind) => {
+      const go = (t * TAU) / [47, 61][n] + n * 2.6;
+      const side = n ? -1 : 1;
+      const where = (g) => [C[0] + side * 12 * (1 - Math.cos(g)), 6.6 + 2.6 * Math.sin(g) + 1.5 * Math.cos(g * 2 + n), C[2] + 17 * Math.sin(g)];
+      const p = where(go);
+      // it leans so that we see its pale belly
+      const eye = normalize(sub([0, CAM.y, CAM.z], p));
+      const up = normalize([-eye[0] - side * 0.4 * Math.sin(go), 0.75 - eye[1], -eye[2]]);
+      const across = normalize(cross(sub(where(go + 0.05), p), up));
+      const ahead = cross(up, across);
+      const size = 2.5;
+      const at = (s, k) => {
+        const reach = Math.abs(s);
+        const flap = (0.42 * Math.sin(t * 1.5 + n * 2 - reach * 1.2) + 0.1) * reach ** 1.5 * (wind ? 1 : 0.6);
+        return p.map((v, i) => v + size * (across[i] * s * 0.95 + ahead[i] * k + up[i] * flap));
+      };
+      const lead = WING.map((s) => at(s, 0.44 * (1 - Math.abs(s) ** 1.5) - 0.36 * Math.abs(s)));
+      const trail = WING.map((s) => at(s, -0.42 + 0.26 * Math.sin(Math.PI * Math.abs(s)) ** 0.8));
+      const below = dot(up, eye) < 0;
+      const d = CAM.z - p[2];
+      const tone = (c, k) => hazed(c, d, T).map((v) => v * k);
+      // pale inside a dark edge, or from above dark with pale shoulders
+      const [dark, pale] = [tone(P.dark, 0.9), tone(P.white, 0.92)];
+      const between = (i, k) => mix3(lead[i], trail[i], k);
+      for (let i = 0; i < WING.length - 1; i++) {
+        const tip = Math.abs(WING[i] + WING[i + 1]) / 2;
+        const inner = below ? (tip > 0.75 ? dark : pale) : tip > 0.1 && tip < 0.35 ? tone(P.cream, 0.8) : dark;
+        for (const [from, to, c] of [[0, 0.16, dark], [0.16, 0.8, inner], [0.8, 1, dark]]) {
+          f.tri(between(i, from), between(i + 1, from), between(i, to), c);
+          f.tri(between(i + 1, from), between(i + 1, to), between(i, to), c);
+        }
+      }
+      // gills, horns and tail
+      if (below) for (const s of [-0.2, -0.16, -0.12, 0.12, 0.16, 0.2]) for (const k of [0.16, 0.08, 0]) f.point(at(s, k), dark);
+      for (const s of [-0.13, 0.13]) f.tri(at(s - 0.05, 0.36), at(s + 0.05, 0.36), at(s * 1.25, 0.6), dark);
+      for (let i = 0; i < 16; i++) f.point(at(0.05 * Math.sin(t * 1.5 - i * 0.2) * (i / 16), -0.42 - i * 0.032), dark);
+      if (T.bio > 0) for (let i = 0; i < WING.length; i++) f.point(trail[i], P.glowA, T.bio);
+    };
+    /* A shoal that wanders about the arch and turns all at once, flashing its
+       silver sides one after the other. */
+    const SHOAL = Array.from({ length: 64 }, (_, i) => {
+      const [a, r] = [hash(i, 1) * TAU, Math.sqrt(hash(i, 2))];
+      return [Math.cos(a) * r * 34, Math.sin(a) * r * 12, 4 * (hash(i, 3) - 0.5)];
+    });
+    const drawShoal = (f, T, t, wind) => {
+      const lap = 17;
+      const swim = (s) => {
+        const u = s / lap + 0.3;
+        return [Math.floor(u) % 2 ? -1 : 1, u % 1];
+      };
+      const silver = hazed(P.foam, 30, T, [1, 1, 1]);
+      const [back, belly] = [hazed([0.2, 0.42, 0.56], 30, T), hazed([0.62, 0.82, 0.86], 30, T)];
+      for (const [i, [dx, dy, dz]] of SHOAL.entries()) {
+        const [dir, u] = swim(t + dx * 0.022); // the turn runs through them
+        const x = 104 + -dir * 0.5 * Math.cos(Math.PI * u) * 132 + dx * (1 - 0.25 * Math.sin(u * 3.14)) + 2 * Math.sin(t * 1.1 + i);
+        const y = 112 + 22 * Math.sin(t * 0.13) + dy * (1 + 0.4 * Math.sin(t * 0.37)) + 2 * Math.sin(t * 0.9 + i * 1.7);
+        const flash = wind && (u < 0.045 || u > 0.985);
+        const z = C[2] + 4 * Math.sin(t * 0.19) + dz;
+        const [px, py] = [Math.round(x), Math.round(y)];
+        for (let k = -2; k <= 2; k++) put(f, px + k * dir, py, z, flash ? silver : k === 2 ? back : k === -2 ? back : belly, k === -2 ? 0.7 : 1);
+        for (let k = -1; k <= 1; k++) put(f, px + k * dir, py - 1, z, flash ? silver : back, 1);
+        if (T.bio > 0) put(f, px + dir, py, z, P.glowC, T.bio);
+      }
+    };
+    /* Jellyfish, like lanterns once it's dark. */
+    const JELLIES = [[34, -9, 9, 0, 97, 1], [206, -14, 11, 1, 121, 0], [58, -20, 6, 2, 83, 0], [188, -24, 6, 0, 107, 1], [12, -16, 7, 1, 73, 0], [150, -30, 4, 2, 91, 0]];
+    const drawJellies = (f, T, t, wind) => {
+      JELLIES.forEach(([x0, z, r, tone, lap, day], n) => {
+        const a = day ? Math.max(0.5, T.bio) : T.bio;
+        if (a < 0.05) return;
+        const beat = Math.sin(t * 1.5 + n * 1.9);
+        const go = (t / lap + hash(n, 3)) % 1;
+        const x = Math.round(x0 + 9 * Math.sin(t * 0.13 + n * 2));
+        const y = Math.round(292 - go * 330 - 2 * beat);
+        const c = mix3(mix3(T.ray, P.foam, 0.4), NEON[tone], 0.35 + 0.65 * T.bio);
+        const rim = mix3(c, [1, 1, 1], 0.45);
+        const wide = r * (1 + 0.12 * beat);
+        const tall = r * (0.95 - 0.12 * beat);
+        for (let j = -Math.ceil(tall); j <= 2; j++)
+          for (let i = -Math.ceil(wide); i <= wide; i++) {
+            const d = Math.hypot(i / wide, j > 0 ? 0.2 + j / 4 : j / tall);
+            if (d > 1) continue;
+            const edge = d > 1 - 1.3 / r;
+            const inner = Math.hypot(i / (wide * 0.5), (j + tall * 0.35) / (tall * 0.4)) < 1;
+            put(f, x + i, y + j, z, edge || inner ? rim : c, a * (edge ? 0.9 : inner ? 0.75 : 0.5));
+          }
+        for (let s = -2; s <= 2; s++)
+          for (let j = 2; j < r * (s % 2 ? 2.1 : 2.9); j++) {
+            const sway = Math.sin(t * 1.1 - j * 0.28 + s + n) * (0.3 + j / 9) * wind;
+            put(f, Math.round(x + s * wide * 0.36 + sway), y + j, z, c, a * (1 - j / (r * 3.2)) * 0.85);
+          }
+        if (T.bio > 0) f.halo([((x + 0.5 - W / 2) * (CAM.z - z)) / CAM.f, CAM.y - ((y - r * 0.3 - HZ) * (CAM.z - z)) / CAM.f, z], r * 3.2, NEON[tone], T.bio * (0.15 + 0.07 * beat));
+      });
+    };
+
+    /* ---- visitors ---- */
+    /* When they come: [every so many seconds, from, to]. */
+    const VISITS = { octopus: [96, 74, 95], whale: [96, 46, 69] };
+    const visit = (who, t) => {
+      const [every, from, to] = VISITS[who];
+      return [(((t % every) - from) / (to - from)), Math.floor(t / every)]; // how far along, and the how manieth
+    };
+    /* A whale shark, bigger than the arch. Seen a bit from below, head to the
+       right, as flat lists: [x, y, color, how much it bends, spot]. */
+    const WHALE_LONG = 300;
+    let whale = null;
+    const paintWhale = () => {
+      const girth = (u) => atHour([[0, 0.34], [0.02, 0.6], [0.07, 0.84], [0.2, 1], [0.38, 0.98], [0.55, 0.74], [0.72, 0.42], [0.86, 0.17], [0.95, 0.1], [1, 0.12], [1.01, 0]], u)[0] * 37;
+      whale = [];
+      const inFin = (x, y, [ax, ay], [bx, by], [cx, cy]) => {
+        const s = (px, py, qx, qy) => (qx - px) * (y - py) - (qy - py) * (x - px);
+        const [p, q, r] = [s(ax, ay, bx, by), s(bx, by, cx, cy), s(cx, cy, ax, ay)];
+        return (p >= 0 && q >= 0 && r >= 0) || (p <= 0 && q <= 0 && r <= 0);
+      };
+      const FINS = [[[150, -28], [182, -16], [186, -50]], [[228, -12], [244, -8], [248, -24]], [[276, -5], [298, 4], [326, -58]], [[280, 4], [298, -4], [314, 36]]];
+      const ARM = [[74, 24], [112, 22], [136, 66]];
+      for (let y = -62; y < 70; y++)
+        for (let x = -2; x < WHALE_LONG + 30; x++) {
+          const u = x / WHALE_LONG;
+          const half = u >= 0 && u <= 1 ? girth(u) : 0;
+          const v = half ? (y + 2) / half : 9; // -1 along its back, 1 along its belly
+          const arm = inFin(x, y, ...ARM);
+          const fin = FINS.some((q) => inFin(x, y, ...q));
+          if (Math.abs(v) > 1 && !arm && !fin) continue;
+          let c = P.whaleB;
+          let spot = 0;
+          if (arm) c = inFin(x, y - 4, ...ARM) ? P.whale : P.whaleC;
+          else if (Math.abs(v) <= 1) {
+            const edge = 0.3 - 0.25 * smoothstep(0.3, 0.9, u) + 0.05 * Math.sin(x * 0.19);
+            c = v > edge + 0.34 ? P.bellyB : v > edge ? P.belly : v > edge - 0.3 ? P.whaleC : v > -0.66 ? P.whale : P.whaleB;
+            // rows of spots between pale bars, smaller toward the head
+            const wide = 6 + 6 * smoothstep(0.02, 0.35, u);
+            const row = Math.floor((y + 60) / (wide * 0.72));
+            const i = x / wide + 0.5 * (row % 2) + 0.24 * Math.sin(row * 2.3);
+            const j = (y + 60) / (wide * 0.72) - row;
+            const own = hash(Math.floor(i), row);
+            if (v < edge) {
+              const d = Math.hypot((i - Math.floor(i) - 0.35 - 0.3 * own) * wide, (j - 0.3 - 0.4 * hash(row, Math.floor(i))) * wide * 0.72);
+              if (d < 0.9 + 1.3 * own * own + 0.5 * smoothstep(0.1, 0.4, u) && v < edge - 0.08) [c, spot] = [P.belly, 1 + Math.floor(3 * hash(Math.floor(i), row, 2))];
+              else if (u > 0.14 && Math.abs(Math.sin(x * 0.16 + 0.5 * Math.sin(y * 0.2))) < 0.09) c = mix3(c, P.belly, 0.24);
+            }
+            // gills, a wide mouth and a small eye
+            if (u > 0.19 && u < 0.27 && v > -0.35 && v < 0.5 && Math.floor(x - 2 * v * v * 3) % 5 === 0) c = P.whaleB;
+            if (u < 0.05 && Math.abs(y + 2 - 5 - x * 0.35) < 1) c = P.whaleB;
+            if (Math.hypot(x - 21, y - 1) < 3.2) [c, spot] = [Math.hypot(x - 20, y) < 1.2 ? P.foam : P.black, 0];
+          }
+          whale.push([x, y, c, 11 * smoothstep(0.25, 1.1, u) ** 1.4, spot, u * 3.4]);
+        }
+    };
+    const drawWhale = (f, T, t, wind) => {
+      const [k, n] = visit("whale", t);
+      if (!wind || k <= 0 || k >= 1) return;
+      // as it goes over, it takes the light with it
+      const shade = 1 - (0.2 - 0.08 * T.bio) * smoothstep(0, 0.3, k) * smoothstep(1, 0.7, k);
+      for (let o = 0; o < f.frame.length; o++) f.frame[o] *= shade;
+      const way = n % 2 ? -1 : 1;
+      const nose = way > 0 ? lerp(-10, W + WHALE_LONG + 40, k) : lerp(W + 10, -WHALE_LONG - 40, k);
+      const y0 = 104 + 9 * Math.sin(k * 5 + n) - 10 * k;
+      const light = T.sea.map((v, i) => lerp(v * 0.95, T.haze[i], 0.1));
+      for (const [x, y, c, bend, spot, phase] of whale) {
+        const px = Math.round(nose - way * x);
+        if (px < 0 || px >= W) continue;
+        const py = Math.round(y0 + y + bend * Math.sin(t * 1.1 - phase));
+        const o = py * W + px;
+        if (py < 0 || !outside[o]) continue;
+        const own = spot ? T.bio * (0.72 + 0.28 * Math.sin(t * 1.3 + x * 0.05 + spot)) : 0;
+        for (let i = 0; i < 3; i++) f.frame[o * 3 + i] = lerp(lerp(c[i] * light[i], T.haze[i], 0.22), NEON[spot === 3 ? 2 : 0][i], own);
+      }
+    };
+    /* An octopus far too big for the dome. Two arms feel their way over the
+       glass, then comes the eye, has a good look at us, and off it goes. */
+    const ARMS = [
+      // where it starts, seen from the eye, which way, how long, how thick, how it curls
+      [-10, -46, 3.3, 150, 13, -0.022, -5.5], [-14, 40, 2.75, 122, 12, 0.02, 6.5], [0, 64, 2.1, 104, 11, 0.012, -6],
+    ];
+    const drawOctopus = (f, T, t, wind) => {
+      const [k, n] = visit("octopus", t);
+      if (!wind || k <= 0 || k >= 1) return;
+      const flip = n % 2 ? -1 : 1; // from the right, and next time from the left
+      const show = (from, to) => smoothstep(from, from + 0.16, k) * smoothstep(to, to - 0.14, k);
+      const light = T.sea.map((v) => Math.max(0.42, v * 1.05));
+      // its skin changes as it thinks
+      const mood = 0.5 + 0.5 * Math.sin(t * 0.7);
+      const skin = mix3(P.octo, P.octoB, mood * 0.6);
+      const tones = [skin.map((v) => v * 0.52), skin.map((v) => v * 0.76), skin, mix3(skin, P.cream, 0.32)].map((c) => c.map((v, i) => v * light[i]));
+      const [pale, hole] = [P.cream.map((v, i) => v * light[i]), mix3(P.rose, P.cream, 0.35).map((v, i) => v * light[i] * 0.8)];
+      const dab = (x, y, c, a = 1) => {
+        const px = flip > 0 ? x : W - 1 - x;
+        if (px >= 0 && px < W && y >= 0 && y < H && outside[y * W + px]) f.pixel(px, y, c, a);
+      };
+      const ball = (cx, cy, r, paint) => {
+        for (let j = -Math.ceil(r); j <= r; j++) for (let i = -Math.ceil(r); i <= r; i++) if (i * i + j * j <= r * r) paint(Math.round(cx) + i, Math.round(cy) + j, i / r, j / r);
+      };
+      const inside = show(0.14, 0.9);
+      const [ex, ey] = [W + 62 - 92 * inside, 176 + 3 * Math.sin(t * 0.5)];
+      const spots = (x, y) => quickNoise(x * 0.19 + mood, y * 0.19);
+      const body = (x, y, u, v) => {
+        const lit = -u * 0.45 - v * 0.6 + 0.35 * Math.sqrt(Math.max(0, 1 - u * u - v * v)) + 0.55 * (spots(x, y) - 0.5);
+        dab(x, y, tones[u * u + v * v > 0.9 ? 0 : lit > 0.5 ? 3 : lit > 0.08 ? 2 : lit > -0.35 ? 1 : 0]);
+      };
+      for (const [a, [dx, dy, dir, long, thick, curl, end]] of ARMS.entries()) {
+        const out = show(a * 0.03, 0.97 - a * 0.03);
+        const steps = Math.floor((long * out) / 2.5);
+        let [x, y, way] = [W + 34 + dx - 62 * inside, ey + dy, dir];
+        const cups = [];
+        for (let i = 0; i < steps; i++) {
+          const u = i / steps;
+          way += curl + 0.022 * Math.sin(t * 0.8 + i * 0.16 + a * 2) + (end / steps) * u ** 5 * 3.2;
+          x += Math.cos(way) * 2.5;
+          y -= Math.sin(way) * 2.5;
+          const r = thick * (1 - u) ** 0.75 + 1.6;
+          ball(x, y, r, body);
+          if (i % 3 === 0 && r > 2.6) cups.push([x, y, r, way]);
+        }
+        // the cups it holds on with, pressed flat against the glass
+        for (const [cx, cy, r, d] of cups)
+          for (const s of [-0.36, 0.36]) {
+            const [px, py] = [cx - Math.sin(d) * r * s, cy - Math.cos(d) * r * s];
+            ball(px, py, r * 0.3 + 0.5, (i, j, u, v) => dab(i, j, r > 5 && u * u + v * v < 0.2 ? hole : pale));
+          }
+        if (T.bio > 0) for (const [cx, cy, r] of cups) if (r > 4) dab(Math.round(cx), Math.round(cy), P.glowA, T.bio);
+      }
+      if (inside <= 0) return;
+      // the head, and its eye
+      for (let j = -86; j <= 104; j++)
+        for (let i = -60; i <= 70; i++) {
+          const [u, v] = [(i - 8) / (54 + 7 * Math.cos(j * 0.05 + 0.6)), j / (j < 0 ? 84 : 150)];
+          if (u * u + v * v < 1) body(Math.round(ex) + i, Math.round(ey) + j, u, v);
+        }
+      const lid = t % 7.3 < 0.5 ? Math.sin(((t % 7.3) / 0.5) * Math.PI) : 0;
+      const open = 17 * (1 - lid) * smoothstep(0.3, 0.38, k) + 0.5;
+      const [gx, gy] = [-6 + 5 * Math.sin(t * 0.45), 4 * Math.sin(t * 0.31) + 2];
+      const [qx, qy] = [Math.round(ex) - 20, Math.round(ey) - 4];
+      for (let j = -24; j <= 24; j++)
+        for (let i = -25; i <= 25; i++) {
+          const d = Math.hypot(i / 24, j / 22);
+          if (d > 1) continue;
+          const eye = Math.hypot(i / 19, j / Math.max(1, open));
+          let c = tones[d > 0.9 ? 1 : j < 0 ? 3 : 2];
+          if (eye < 1) {
+            const [u, v] = [i - gx, j - gy];
+            const iris = Math.hypot(u, v);
+            c = eye > 0.88 ? P.black : iris > 15 ? P.sunB : Math.sin(Math.atan2(v, u) * 13) > 0.5 && iris > 8 ? P.orange : P.sun;
+            if (Math.abs(v + 0.02 * u * u - 1) < 4.2 - 0.02 * u * u && Math.abs(u) < 12) c = P.black;
+            if (Math.hypot(i + 8, j + 8) < 3.3 || Math.hypot(i - 6, j - 7) < 1.5) c = P.foam;
+          }
+          dab(qx + i, qy + j, c);
+        }
+    };
+
+    /* ---- the climbers ---- */
+    const SCALE = 17;
+    const LOOKS = [
+      { topColor: "#ffc53d", bottomColor: "#ff8a3c", hair: "short", skin: SKINS[5], hairColor: HAIR_COLORS[3] },
+      { topColor: "#ff4d8d", bottomColor: "#7a4bc4", hair: "bun", skin: SKINS[2], hairColor: HAIR_COLORS[4] },
+      { topColor: "#f7f1e0", bottomColor: "#2fb5a8", hair: "curly", skin: SKINS[6], hairColor: HAIR_COLORS[2] },
+    ];
+    let crew = null;
+    const POSES = ["reach", "shake", "hang", "fall", "flail", "stand", "cheer"];
+    // Where the head is in each, in pixels from the feet, for the bubble round it.
+    const HEADS = { reach: [-1, -18], shake: [-1, -18], hang: [0, -18], fall: [0, -18], flail: [0, -18], stand: [0, -18], cheer: [0, -18] };
+    const setUp = function* () {
+      paintWhale();
+      yield;
+      const poses = soloPoses();
+      crew = [];
+      for (const look of LOOKS) {
+        const drawn = {};
+        for (const name of POSES) {
+          drawn[name] = tinyClimber({ ...DEFAULT_LOOK, top: "long", bottom: "pants", ...look }, poses[name], SCALE);
+          yield;
+        }
+        crew.push(drawn);
+      }
+    };
+    const PERSON_Z = C[2] + 2.3;
+    const drawDiver = (f, T, t, n, { pose, x, y, flip = 1 }) => {
+      const light = T.sea.map((v) => Math.min(1.25, Math.max(v, 0.62) * 1.25));
+      const k = 1 - Math.exp(-(CAM.z - PERSON_Z) / 230); // less haze than it should be, to keep them clear
+      const [x0, y0] = [Math.round(x), Math.round(y)];
+      const list = crew[n][pose];
+      for (let i = 0; i < list.length; i += 5) put(f, x0 + list[i] * flip, y0 + list[i + 1], PERSON_Z, [0, 1, 2].map((j) => lerp(list[i + 2 + j] * light[j], T.haze[j], k)), 1);
+      const [hx, hy] = HEADS[pose];
+      for (let i = 0; i < 34; i++) {
+        const a = (i / 34) * TAU;
+        put(f, Math.round(x0 + hx * flip + Math.cos(a) * 6.4 - 0.5), Math.round(y0 + hy + Math.sin(a) * 6.4 - 0.5), PERSON_Z + 0.1, P.foam, Math.sin(a) < -0.5 && Math.cos(a) < 0 ? 1 : 0.55);
+      }
+      // breath
+      for (let i = 0; i < 4; i++) {
+        const age = (t * 0.45 + i * 0.13 + n * 0.37) % 1;
+        if (age < 0.75) drawBubble(f, x0 + hx * flip + 5 + 3 * Math.sin(age * 9 + i), y0 + hy - 6 - age * 26, i % 2 ? 1.6 : 0.8, PERSON_Z, T, 0.8 * (1 - age));
+      }
+      if (T.bio > 0) f.halo([((x0 + hx * flip - W / 2) * (CAM.z - PERSON_Z)) / CAM.f, CAM.y - ((y0 + hy - HZ) * (CAM.z - PERSON_Z)) / CAM.f, PERSON_Z], 17, P.lamp, 0.16 * T.bio);
+    };
+    const hold = (s, b) => project(archAt(s, b, 0.15));
+    // Up the left leg and out along the roof; up the front on the right; and a bit of roof.
+    const WAYS = [
+      [0.12, 0.145, 0.17, 0.2, 0.225, 0.25, 0.275, 0.3, 0.325, 0.35, 0.375, 0.4, 0.425].map((s) => hold(s, 2.3)),
+      [0.885, 0.86, 0.835, 0.81, 0.785, 0.76, 0.735, 0.71, 0.685].map((s, i) => hold(s, 1.5 + 0.25 * Math.sin(i * 2))),
+      [0.72, 0.695, 0.67, 0.645, 0.62, 0.595].map((s) => hold(s, 2.5)),
+    ];
+    const MOVE = 1.5;
+    const onWay = (way, at) => {
+      const i = Math.min(way.length - 1, Math.floor(at));
+      const go = smoothstep(0.35, 0.85, at - i);
+      const [p, q] = [way[i], way[Math.min(way.length - 1, i + 1)]];
+      return { x: lerp(p[0], q[0], go), y: lerp(p[1], q[1], go), i, moving: go > 0 && go < 1 };
+    };
+    const FLOOR = project([0, BED + 0.1, PERSON_Z])[1];
+    /* They let go, sink as slowly as everything does down here, and bounce
+       back over the sand to where they began. */
+    const sink = (from, to, now, slow, t) => {
+      const fall = (FLOOR - from[1]) / slow;
+      if (now < fall) {
+        const k = now / fall;
+        return { pose: now < 1 ? "fall" : Math.floor(t * 1.1) % 3 ? "fall" : "flail", x: lerp(from[0], lerp(from[0], to, 0.6), k) + 3 * Math.sin(now * 1.3), y: lerp(from[1], FLOOR, k * k * (1.4 - 0.4 * k)), flip: to < from[0] ? 1 : -1 };
+      }
+      const k = clamp((now - fall) / 4);
+      return { pose: "stand", x: lerp(lerp(from[0], to, 0.6), to, k), y: FLOOR - 7 * Math.abs(Math.sin(k * Math.PI * 3)), flip: 1 };
+    };
+    const diver = (n, t) => {
+      const way = WAYS[n];
+      const last = way.length - 1;
+      if (n === 2) {
+        // the third gets a lift: a big bubble from the vent, up to the roof
+        const now = (t + 4) % 46;
+        const [x0, y0] = [172, FLOOR];
+        const roof = way[0];
+        if (now < 3) return { pose: now < 1.5 ? "stand" : "cheer", x: x0, y: y0, grows: now > 1.5 ? (now - 1.5) / 1.5 : 0 };
+        if (now < 15) {
+          const k = (now - 3) / 12;
+          return { pose: k < 0.15 || k > 0.8 ? "cheer" : "stand", x: lerp(x0, roof[0], smoothstep(0.5, 1, k)) + 3 * Math.sin(now * 0.9), y: lerp(y0, roof[1] + 27, k), grows: 1 };
+        }
+        const at = (now - 16) / MOVE;
+        if (at < 0) return { pose: "hang", x: roof[0], y: roof[1] + 25, burst: now - 15 };
+        if (at < last + 1.4) {
+          const s = onWay(way, at);
+          return at > last ? { pose: "hang", x: s.x, y: s.y + 25 } : { pose: "hang", x: s.x, y: s.y + 25, flip: s.i % 2 ? 1 : -1, at: s };
+        }
+        const end = way[last];
+        return sink([end[0], end[1] + 25], x0, now - 16 - (last + 1.4) * MOVE, 13, t);
+      }
+      const now = (t + [0, 19][n]) % [47, 43][n];
+      const at = now / MOVE;
+      const roofFrom = n ? 99 : 7;
+      if (at < last + 1.6) {
+        const s = onWay(way, at);
+        if (at > last) return n ? { pose: "cheer", x: s.x, y: s.y + 2 } : { pose: "hang", x: s.x, y: s.y + 25 };
+        if (s.i >= roofFrom) return { pose: "hang", x: s.x, y: s.y + 25, flip: s.i % 2 ? 1 : -1, at: s };
+        return { pose: s.i % 5 === 3 && !s.moving ? "shake" : "reach", x: s.x + (n ? 0 : 5), y: s.y + 22, flip: (s.i + (s.moving ? 1 : 0)) % 2 ? -1 : 1, at: s };
+      }
+      const end = way[last];
+      return sink([end[0], end[1] + (n ? 0 : 25)], way[0][0] + (n ? 8 : 8), now - (last + 1.6) * MOVE, 14, t);
+    };
+    const drawDivers = (f, T, t) => {
+      for (let n = 0; n < 3; n++) {
+        const who = diver(n, t);
+        // the coral answers a hand with light
+        if (who.at && T.bio > 0) f.halo([((who.at.x - W / 2) * 43) / CAM.f, CAM.y - ((who.at.y - HZ) * 43) / CAM.f, CAM.z - 43], 13, NEON[n], 0.4 * T.bio);
+        drawDiver(f, T, t, n, who);
+        if (who.grows) drawBubble(f, who.x, who.y - 11, 17 * who.grows, PERSON_Z + 0.5, T, 0.85);
+        if (who.burst < 0.6) for (let i = 0; i < 16; i++) drawBubble(f, who.x + Math.cos(i * 0.4) * (17 + 14 * who.burst), who.y - 12 + Math.sin(i * 0.4) * (17 + 9 * who.burst), 1, PERSON_Z, T, 1 - who.burst);
+      }
+    };
+
+    /* ---- the moon pool ---- */
+    let poolPixels = null;
+    const POOL_PARTS = 4;
+    let poolColors = null;
+    let poolFrame = 0;
+    let poolLit = null;
+    const drawPool = (f, T, t) => {
+      if (!poolPixels) {
+        poolPixels = [];
+        for (let y = HZ + 170; y < H; y += 2)
+          for (let x = 0; x < W; x += 2) {
+            const d = (CAM.f * CAM.y) / (y + 1 - HZ);
+            const [wx, z] = [((x + 1 - W / 2) * d) / CAM.f, CAM.z - d];
+            const r = Math.hypot(wx, z - POOL.z);
+            if (r < POOL.r) poolPixels.push([y * W + x, wx, z, r > POOL.r - 0.05 ? 1 : 0, (y >> 1) % POOL_PARTS]);
+          }
+        poolColors = new Float32Array(poolPixels.length * 3);
+      }
+      const all = T !== poolLit;
+      poolLit = T;
+      poolFrame++;
+      const dark = mix3(T.deep, T.mid, 0.3);
+      const light = mix3(mix3(T.mid, T.top, 0.4), P.glowA, 0.5 * T.bio);
+      for (let n = 0; n < poolPixels.length; n++) {
+        const [, x, z, rim, turn] = poolPixels[n];
+        if (!all && turn !== poolFrame % POOL_PARTS) continue;
+        const a = quickNoise(x * 4 + t * 0.25, z * 4 - t * 0.2);
+        const web = 1 - Math.abs(Math.sin(x * 13 + 3 * a + t * 0.5) + Math.sin(z * 15 + 2.2 * Math.sin(x * 7 - t * 0.4))) * 2.6;
+        const c = rim ? dark.map((v) => v * 0.7) : web > 0.45 ? mix3(dark, light, 0.75) : a > 0.55 ? mix3(dark, light, 0.38) : mix3(dark, light, 0.22);
+        poolColors.set(c, n * 3);
+      }
+      for (let n = 0; n < poolPixels.length; n++) {
+        const at = poolPixels[n][0];
+        for (const o of [at, at + 1, at + W, at + W + 1]) for (let i = 0; i < 3; i++) f.frame[o * 3 + i] = poolColors[n * 3 + i];
+      }
+    };
+    const drawGlass = (f, T) => {
+      // two soft streaks on the panes
+      const c = mix3(T.ray, [1, 1, 1], 0.5);
+      for (let y = 64; y < 262; y++)
+        for (const [x0, wide] of [[30, 9], [44, 3], [214, 5]]) {
+          const x1 = Math.round(x0 - (y - 64) * 0.16);
+          for (let x = x1; x < x1 + wide; x++) if (x >= 0 && x < W && outside[y * W + x]) f.pixel(x, y, c, 0.1 * (0.4 + 0.6 * T.shine));
+        }
+      // the helmet: a clear ball with the sea in it
+      const [hx, hy] = project(HELMET).map(Math.round);
+      const r = 17;
+      for (let j = -r; j <= r; j++)
+        for (let i = -r; i <= r; i++) {
+          const d = Math.hypot(i, j);
+          if (d > r || j > 11) continue;
+          const shine = Math.hypot(i + 6, j + 7) < 4.4 || (Math.abs(Math.hypot(i, j) - 12.5) < 1 && i > 3 && j > 3);
+          f.pixel(hx + i, hy + j, shine ? P.foam : d > r - 1.2 ? mix3(T.ray, P.foam, 0.5) : T.mid, shine ? 0.8 : d > r - 1.2 ? 0.75 : d > r - 4 ? 0.3 : 0.14);
+        }
+    };
+
+    const climber = homeClimber();
+    let shown = false;
+    const animate = (f, T, t, wind, show) => {
+      if (!faces) findFaces(f);
+      drawWater(f, T, t);
+      drawCaustics(f, T, t);
+      if (T.bio > 0) drawPolyps(f, T, t);
+      drawFringe(f, T, t, wind);
+      drawManta(f, T, t, 0, wind);
+      drawManta(f, T, t, 1, wind);
+      drawShoal(f, T, t, wind);
+      drawDivers(f, T, t);
+      drawWhale(f, T, t, wind);
+      drawShafts(f, T, t);
+      drawVents(f, T, t);
+      drawJellies(f, T, t, wind);
+      drawKelp(f, T, t, wind);
+      drawPlankton(f, T, t);
+      drawOctopus(f, T, t, wind);
+      drawPool(f, T, t);
+      drawGlass(f, T);
+      for (const p of LAMPS) f.halo([p[0], p[1] + 0.02, p[2]], 20, [1, 0.62, 0.25], (0.06 + 0.2 * T.lamps) * flicker(t, wind * 0.3));
+      if (!show) return;
+      if (show.chest) drawChest(f, show.chest, HOME_CHEST, t, wind);
+      if (shown) climber(f, show, t, wind, T.skin);
+      shown = true;
+    };
+    return {
+      ...{ materials, build, animate, lamps, extraLight, setUp },
+      timeOfDay: (h) => {
+        const sky = homeTime(h);
+        const [top, mid, deep, low, ray, amb, inside] = atHour(REEF_DAY, h);
+        const height = Math.sin(Math.PI * sky.m);
+        const bio = sky.lamps;
+        return {
+          ...sky,
+          ...{ top, mid, deep, low, ray, amb, inside, bio },
+          col: sky.col.map((v, i) => v * [0.85, 1, 0.95][i]),
+          dir: normalize([-0.9 + 1.5 * sky.m, 1, 0.55]),
+          orb: 30 + 180 * sky.m, // the column where it stands above us
+          shine: sky.day ? 0.55 + 0.45 * height : 0.3,
+          shaft: sky.day ? 0.3 - 0.1 * height : 0.16,
+          haze: mix3(mix3(deep, low, 0.5), mid, 0.25),
+          sea: amb.map((v, i) => Math.min(1, v * 1.1 + sky.col[i] * 0.35)),
+          skin: outdoorTint({ amb: [0.6, 0.64, 0.66], col: [0.5, 0.5, 0.45] }).map((v, i) => v * lerp(1, [0.98, 0.86, 0.84][i], bio)),
+        };
+      },
+      sunArea: { center: [0, 4, -40], radius: 14 },
+      glow: (tag, T) => (tag === "lamp" ? [1, 0.88, 0.58, 0.45 + 0.55 * T.lamps] : tag < 0 ? [...T.low, 1 - Math.exp(tag / 34)] : [...T.haze, 1 - Math.exp(-tag / 80)]),
+      skyFill: 0.3,
+      bounce: 0.25,
+      lightSteps: 14,
+      shades: 60,
+      lampSkips: ["lamp"],
+    };
+  });
+
+/* ---- the old giant ---- */
+/* It's sculpted as a relief, in pixels of the picture: how far each spot
+   stands out towards us. These are its big forms, [x, y, how far out, radius]
+   for both ends of a limb. */
+const GOLEM = {
+  far: 24.2, // metres from the camera to where the relief is 0
+  head: [133, 113, 0.07], // its middle, and how much it's tilted
+  edge: -0.42, // of the meadow we stand on
+};
+const createGolem = () =>
+  createScene(HOME_VIEW, (kit) => {
+    const { W, H, CAM, part, tri, beam, project } = kit;
+    const HZ = CAM.horizon;
+    const [HX, HY, TILT] = GOLEM.head;
+    const EDGE = GOLEM.edge;
+    const P = hexColors({
+      stone: "#b3aba3", stoneB: "#9a939a", stoneC: "#c9c0ae", stoneD: "#827c8c", warm: "#c2a684", crack: "#625a6e", groove: "#6f6474",
+      moss: "#7d9f4c", mossB: "#5f8644", mossC: "#a3bd5c", root: "#9c7a58", rootB: "#7f6250", rootC: "#b8966a",
+      pine: "#3f7350", pineB: "#33614b", pineC: "#55895a", leaf: "#7fa84a", trunk: "#6e5548",
+      grass: "#6fae4a", grassB: "#5b9a43", grassC: "#8cc458", soil: "#8a6a50", rim: "#a5c85f",
+      tent: "#ff7a3c", tentB: "#d95a26", gold: "#ffd27a", goldB: "#fff0c0", ember: "#ff9a3c", dark: "#2c2740",
+      white: "#f6f7f2", water: "#cfe6ee", waterB: "#9cc6dc",
+    });
+
+    /* ---- the sculpture ---- */
+    const OUT = -1e9;
+    const ball = (cx, cy, cz, rx, ry, rz, p = 2) => (x, y) => {
+      if (Math.abs(x - cx) >= rx || Math.abs(y - cy) >= ry) return OUT;
+      const q = (Math.abs(x - cx) / rx) ** p + (Math.abs(y - cy) / ry) ** p;
+      return q < 1 ? cz + rz * (1 - q) ** (1 / p) : OUT;
+    };
+    const limb = ([x0, y0, z0, r0], [x1, y1, z1, r1]) => {
+      const [dx, dy] = [x1 - x0, y1 - y0];
+      const long = dx * dx + dy * dy;
+      const most = Math.max(r0, r1);
+      const [left, right, top, low] = [Math.min(x0, x1) - most, Math.max(x0, x1) + most, Math.min(y0, y1) - most, Math.max(y0, y1) + most];
+      return (x, y) => {
+        if (x < left || x > right || y < top || y > low) return OUT;
+        const s = clamp(((x - x0) * dx + (y - y0) * dy) / long);
+        const r = lerp(r0, r1, s);
+        const d = r * r - (x - x0 - dx * s) ** 2 - (y - y0 - dy * s) ** 2;
+        return d > 0 ? lerp(z0, z1, s) + Math.sqrt(d) : OUT;
+      };
+    };
+    const blend = (k, ...forms) => (x, y) => {
+      let h = OUT;
+      for (const form of forms) {
+        const v = form(x, y);
+        const near = Math.max(0, k - Math.abs(h - v));
+        h = Math.max(h, v) + (near * near) / (4 * k);
+      }
+      return h;
+    };
+    /* Ledges lie in the stone like layers, each in broken lengths: how far
+       through its layer a spot is, 0 to 1, or -1 where there's no ledge. */
+    const layerAt = (x, y) => {
+      const at = (y + 16 * quickNoise(x * 0.03, y * 0.03 + 3) + x * 0.1) / 14;
+      const n = Math.floor(at);
+      return quickNoise(x * 0.055 + n * 5.3, n * 3.7) > 0.66 ? at - n : -1;
+    };
+    /* A form with its ledges and lumps. */
+    const rough = (form, ledge, lump = 1) => (x, y) => {
+      const a = x + 4 * lump * (quickNoise(x * 0.1, y * 0.1 + 7) - 0.5);
+      const b = y + 4 * lump * (quickNoise(x * 0.1 + 20, y * 0.1) - 0.5);
+      const h = form(a, b);
+      if (h < OUT / 2) return OUT;
+      return h + ledge * Math.max(0, layerAt(x, y)) + lump * (6 * (quickNoise(x * 0.07 + 4, y * 0.07) - 0.5) + 2.6 * (quickNoise(x * 0.22, y * 0.22 + 11) - 0.5));
+    };
+    const both = (make) => [make(-1), make(1)];
+    const dent = (u, v, cu, cv, ru, rv) => Math.max(0, 1 - ((u - cu) / ru) ** 2 - ((v - cv) / rv) ** 2);
+    const [COS, SIN] = [Math.cos(TILT), Math.sin(TILT)];
+    const inFace = (x, y) => [(x - HX) * COS + (y - HY) * SIN, -(x - HX) * SIN + (y - HY) * COS];
+    const onFace = (u, v) => [HX + u * COS - v * SIN, HY + u * SIN + v * COS];
+    const EYES = [-20, 20];
+    const EYE_V = -1;
+    const smileAt = (u) => 27 - 0.005 * u * u + 1.3 * (quickNoise(u * 0.24 + 5, 2) - 0.5);
+    /* The head is hewn, not modelled: a block with flat faces, each [out, per
+       pixel sideways, per pixel down], then the heavy slab over its eyes, the
+       wedge of its nose and the slab of its jaw. */
+    const hewn = (...planes) => (a, v) => {
+      let h = Infinity;
+      for (const [c, x, y] of planes) h = Math.min(h, c + x * a + y * v);
+      return h;
+    };
+    const block = hewn([46, 0, 0], [57, -0.55, 0], [170, -3.5, 0], [64, 0, 0.9], [176, 0, 4], [72, -0.75, 0.55], [205, -2.9, 2.2], [66, -0.4, -0.45], [200, -2.2, -2.7], [176, 0, -3.5]);
+    const overEyes = hewn([57, 0, 0.1], [88, 0, 1.3], [26, -0.3, -3], [110, -1.7, 0]);
+    const nose = hewn([63, 0, 0.36], [77, -2.5, 0.75], [132, 0, -5]);
+    const jaw = hewn([52, 0, 0], [60, -0.4, 0], [150, -3.4, 0], [90, 0, -1]);
+    const head = rough((x, y) => {
+      const [u, v] = inFace(x, y);
+      const a = Math.abs(u + 1.5);
+      // its crown is a small mountain: highest left of the middle, and uneven
+      const crown = (13 * Math.abs(u + 9) ** 1.4) / 46 ** 1.4 + 7 * quickNoise(u * 0.11 + 3, 9) - 6;
+      let h = block(a + 1.5 * Math.sin(v * 0.2 + (u < 0 ? 2 : 0)), v - crown * smoothstep(-16, -34, v));
+      if (h < 12) return OUT;
+      const sag = v - a * 0.14; // the slab hangs lower at its ends, which makes it look kind
+      if (sag > -30 && sag < -6) h = Math.max(h, overEyes(a, sag));
+      const eye = dent(u, v, u < 0 ? EYES[0] : EYES[1], EYE_V, 14, 12);
+      if (eye && sag > -9) h -= 15 * Math.sqrt(eye);
+      if (v > -14 && v < 20 && a < 20) h = Math.max(h, nose(a, v));
+      const smile = smileAt(u);
+      if (v > smile && v < 46) h = Math.max(h, jaw(a, v));
+      if (a < 27 && Math.abs(v - smile) < 1.8) h -= 5;
+      return h;
+    }, 0, 0.42);
+    // bushes for eyebrows, and a beard of roots
+    const inHead = (form) => (x, y) => form(...inFace(x, y));
+    const brows = rough(inHead(blend(3, ...both((s) => limb([s * 11, -15, 58, 3.6], [s * 31, -11, 57, 4.8])), ...both((s) => limb([s * 31, -11, 57, 4.8], [s * 41, -4, 46, 3.4])))), 0, 1.3);
+    const ROOTS = [[-38, 24, -50, 66, 4.5], [-33, 30, -42, 88, 5.5], [-26, 36, -35, 100, 5.5], [-19, 40, -24, 90, 5], [-11, 41, -14, 100, 5.5], [-3, 42, -4, 94, 5.5], [5, 42, 6, 100, 5.5], [13, 41, 17, 92, 5.5], [21, 39, 29, 104, 5.5], [28, 35, 39, 92, 5.5], [34, 28, 48, 82, 5], [39, 21, 53, 62, 4.5]].map(([a, b, c, d, r], i) => limb([a, b, 42 - Math.abs(a) * 0.4 + (i % 2) * 4, r], [c + 3 * Math.sin(i * 2.1), d, 28 - Math.abs(a) * 0.1, 1]));
+    const hanging = blend(2, ...ROOTS);
+    const beard = inHead((u, v) => hanging(u + 2.2 * Math.sin(v * 0.13 + u * 0.05), v));
+    const body = rough(
+      blend(16, ball(136, 222, -12, 74, 84, 34, 2.6), ball(134, 148, -12, 72, 50, 32), limb([98, 164, 0, 26], [58, 186, 2, 24]), limb([168, 160, 0, 27], [220, 184, 2, 26])),
+      2.6
+    );
+    const leftArm = rough(blend(8, limb([55, 190, 12, 20], [70, 240, 36, 14]), limb([72, 244, 42, 14], [58, 246, 62, 11])), 2.4, 0.8);
+    const rightArm = rough(blend(8, limb([222, 190, 10, 22], [214, 240, 34, 16]), limb([213, 246, 42, 16], [164, 256, 62, 12])), 2.4, 0.8);
+    // the open hand; its nearest finger moves, so that one is drawn every frame
+    const hand = rough(blend(4, (x, y) => ball(46, 245, 58, 20, 12, 15, 2.3)(x, y) - 8 * dent(x, y, 43, 241, 16, 8), limb([49, 238, 54, 6], [38, 222, 52, 4])), 0, 0.5);
+    const FINGERS = [[32, 237, 17, 229, 10, 217], [29, 242, 12, 238, 4, 227], [28, 247, 10, 247, 3, 238]];
+    const legs = [[72, 272, 62], [206, 270, 216]].map(([x, y, foot]) => rough(blend(9, ball(x, y, 34, 24, 22, 22), limb([x, y + 6, 38, 19], [foot, 365, 30, 15])), 3));
+    const seat = rough(ball(138, 372, -40, 160, 92, 40), 0, 1.5);
+
+    /* What the materials and the light need to know per pixel, filled in as
+       the sheets are made: how far out it is and how much it faces up. */
+    const relief = new Float32Array(W * H).fill(OUT);
+    const upness = new Float32Array(W * H);
+    const hollow = new Float32Array(W * H);
+    const spot = (x, y, h) => {
+      const d = GOLEM.far * (1 - h / CAM.f);
+      return [((x - W / 2) * d) / CAM.f, CAM.y - ((y - HZ) * d) / CAM.f, CAM.z - d];
+    };
+    const pixelOf = (x, y, z) => {
+      const k = CAM.f / (CAM.z - z);
+      return clamp(Math.floor(HZ - (y - CAM.y) * k), 0, H - 1) * W + clamp(Math.floor(W / 2 + x * k), 0, W - 1);
+    };
+    const sheet = (form, [x0, y0, x1, y1], step, mat) => {
+      part();
+      const [nx, ny] = [Math.ceil((x1 - x0) / step), Math.ceil((y1 - y0) / step)];
+      const at = Array.from({ length: ny + 1 }, (_, j) => Array.from({ length: nx + 1 }, (_, i) => form(x0 + i * step, y0 + j * step)));
+      const corner = (i, j, i2, j2) => {
+        let [x, y, h] = [x0 + i * step, y0 + j * step, at[j][i]];
+        if (h > OUT / 2) return spot(x, y, h);
+        // off the edge: go back towards a corner that isn't
+        let [a, b] = [x0 + i2 * step, y0 + j2 * step];
+        h = at[j2][i2];
+        for (let n = 0; n < 4; n++) {
+          const [mx, my] = [(x + a) / 2, (y + b) / 2];
+          const m = form(mx, my);
+          if (m > OUT / 2) [a, b, h] = [mx, my, m];
+          else [x, y] = [mx, my];
+        }
+        return spot(a, b, h);
+      };
+      for (let j = 0; j < ny; j++)
+        for (let i = 0; i < nx; i++) {
+          const ring = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]];
+          const isIn = ring.map(([a, b]) => at[b][a] > OUT / 2);
+          const first = isIn.indexOf(true);
+          if (first < 0) continue;
+          // the corner next to this one that's on the giant, or any
+          const near = (k) => ring[isIn[k] ? k : isIn[(k + 1) % 4] ? (k + 1) % 4 : isIn[(k + 3) % 4] ? (k + 3) % 4 : first];
+          const [a, b, c, d] = ring.map((p, k) => corner(...p, ...near(k)));
+          tri(a, b, c, mat);
+          tri(a, c, d, mat);
+          const [h, above, below] = [at[ring[first][1]][ring[first][0]], at[j][i], at[j + 1][i]];
+          const up = above > OUT / 2 && below > OUT / 2 ? (below - above) / step : above > OUT / 2 ? -2 : 2;
+          for (let y = Math.max(0, y0 + j * step); y < Math.min(H, y0 + (j + 1) * step); y++)
+            for (let x = Math.max(0, x0 + i * step); x < Math.min(W, x0 + (i + 1) * step); x++) {
+              const o = Math.floor(y) * W + Math.floor(x);
+              if (h > relief[o]) [relief[o], upness[o]] = [h, up];
+            }
+        }
+    };
+    /* Soft shade in the hollows: wherever most of what's around stands out
+       further. */
+    const findHollows = function* () {
+      const sums = [new Float64Array((W + 1) * (H + 1)), new Float64Array((W + 1) * (H + 1))];
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) {
+          const v = relief[y * W + x];
+          const o = (y + 1) * (W + 1) + x + 1;
+          [v > OUT / 2 ? v : 0, v > OUT / 2 ? 1 : 0].forEach((w, i) => (sums[i][o] = w + sums[i][o - 1] + sums[i][o - W - 1] - sums[i][o - W - 2]));
+        }
+      yield;
+      const around = (x, y, r) => {
+        const [a, b, c, d] = [Math.max(0, x - r), Math.max(0, y - r), Math.min(W, x + r + 1), Math.min(H, y + r + 1)];
+        const [sum, n] = sums.map((s) => s[d * (W + 1) + c] - s[b * (W + 1) + c] - s[d * (W + 1) + a] + s[b * (W + 1) + a]);
+        return n ? sum / n : 0;
+      };
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) {
+          const o = y * W + x;
+          if (relief[o] > OUT / 2) hollow[o] = clamp(0.6 * clamp((around(x, y, 5) - relief[o]) / 7) + 0.7 * clamp((around(x, y, 14) - relief[o]) / 26));
+        }
+    };
+
+    /* Lines carved into the stone. They glow after dark: per line its dots,
+       [x, y, how far along it]. */
+    const coil = (x, y, r, turns, from, flat = 1) => Array.from({ length: Math.ceil(r * turns * 5) }, (_, i, all = Math.ceil(r * turns * 5)) => {
+      const s = i / all;
+      const a = from + (1 - s) * turns * 2 * Math.PI;
+      return [x + Math.cos(a) * (1.5 + (r - 1.5) * s), y + Math.sin(a) * (1.5 + (r - 1.5) * s) * flat];
+    });
+    const along = (...points) => points.slice(1).flatMap((p, i) => {
+      const q = points[i];
+      const n = Math.ceil(Math.hypot(p[0] - q[0], p[1] - q[1]) * 1.3);
+      return Array.from({ length: n }, (_, k) => mix3([...q, 0], [...p, 0], k / n).slice(0, 2));
+    });
+    const faced = (dots) => dots.map(([u, v]) => onFace(u, v));
+    const CARVED = [
+      faced(coil(0, -31, 7, 2, 0.5 * Math.PI)),
+      ...both((s) => faced(along([s * 9, -31], [s * 17, -32], [s * 25, -29], [s * 31, -24]))),
+      ...both((s) => faced(along([s * 18, 9], [s * 27, 8], [s * 35, 3]))),
+      ...both((s) => faced(along([s * 20, 13], [s * 28, 12], [s * 35, 8]))),
+      coil(57, 184, 12, 2.5, -0.6),
+      along([63, 195], [66, 208], [71, 222], [70, 236]),
+      along([57, 196], [60, 208], [64, 222], [64, 236]),
+      coil(221, 184, 11, 2.5, Math.PI + 0.6),
+      along([216, 194], [216, 208], [215, 224], [214, 238]),
+      along([223, 195], [223, 208], [222, 224], [221, 238]),
+      coil(72, 268, 10, 2, 0),
+      coil(206, 266, 10, 2, 2),
+      along([72, 278], [70, 300], [68, 325]),
+      along([206, 276], [209, 300], [211, 325]),
+    ];
+    const grooves = new Uint8Array(W * H);
+    CARVED.flat().forEach(([x, y]) => (grooves[Math.round(y) * W + Math.round(x)] = 1));
+
+    const stoneAt = (x, y, o, calm) => {
+      if (grooves[o]) return P.groove;
+      const n = quickNoise(x * 0.05 + 3, y * 0.06) * 0.6 + quickNoise(x * 0.19, y * 0.16 + 5) * 0.4;
+      const fine = quickNoise(x * 0.55, y * 0.5);
+      if (!calm) {
+        const layer = layerAt(x, y);
+        // trees and grass grow along the ledges, with a crack under them
+        if (layer > 0.9) return fine > 0.55 ? P.crack : P.stoneD;
+        if (layer >= 0 && layer < 0.04 + 0.16 * fine) return fine > 0.5 ? P.mossB : P.moss;
+        if (quickNoise(x * 0.33, y * 0.035 + 40) > 0.8) return P.stoneD;
+      }
+      return n + (fine - 0.5) * 0.25 > 0.6 ? (n > 0.66 ? P.warm : P.stoneC) : n > 0.45 ? P.stone : n > 0.32 ? P.stoneB : P.stoneD;
+    };
+    const mossAt = (x, y) => {
+      const n = quickNoise(x * 0.35 + 9, y * 0.4);
+      return n > 0.62 ? P.mossC : n > 0.34 ? P.moss : P.mossB;
+    };
+    const inPicture = (paint) => (x, y, z) => {
+      const o = pixelOf(x, y, z);
+      return paint(o % W, Math.floor(o / W), o);
+    };
+    const materials = {
+      limb: inPicture((x, y, o) => (upness[o] * 0.4 + quickNoise(x * 0.1, y * 0.12 + 2) * 1.1 > 1.08 ? mossAt(x, y) : mix3(stoneAt(x, y, o), P.stoneC, 0.3))),
+      // the trunk is darker, and moss grows in the folds of its neck
+      chest: inPicture((x, y, o) => {
+        const [u, v] = inFace(x, y);
+        const fold = smoothstep(1.5, 1.1, Math.hypot(u / 46, v / 45)) * 0.35;
+        return upness[o] * 0.4 + fold + quickNoise(x * 0.1, y * 0.12 + 2) * 1.1 > 1.05 ? mossAt(x, y) : mix3(stoneAt(x, y, o), P.stoneD, 0.3);
+      }),
+      face: inPicture((x, y, o) => {
+        const [u, v] = inFace(x, y);
+        if (v < -26 + 5 * quickNoise(x * 0.14, 3) && quickNoise(x * 0.12, y * 0.14 + 2) > 0.3 + (v + 46) * 0.02) return mossAt(x, y);
+        if (Math.abs(u) < 27 - 3 * quickNoise(y, 3) && Math.abs(v - smileAt(u)) < 1.1) return P.dark;
+        // worn smooth along its nose
+        if (v > -12 && v < 13 && Math.abs(u + 1.5) < 6 + 0.25 * v) return quickNoise(x * 0.3, y * 0.2) > 0.3 ? P.stoneC : P.warm;
+        return stoneAt(x, y, o, true);
+      }),
+      hand: inPicture((x, y, o) => (upness[o] > 0.8 && quickNoise(x * 0.2, y * 0.2 + 2) > 0.6 ? mossAt(x, y) : quickNoise(x * 0.13, y * 0.2) > 0.42 ? P.stoneC : P.stone)),
+      boulder: (x, y, z) => {
+        const n = noise(x * 14, z * 12 + y * 5);
+        if (y > BABY[1] + 0.045 + 0.1 * noise(x * 9, z * 9)) return n > 0.55 ? P.mossC : n > 0.3 ? P.moss : P.mossB;
+        return n > 0.58 ? P.stoneC : n > 0.36 ? P.stone : P.stoneB;
+      },
+      brow: inPicture((x, y) => (quickNoise(x * 0.5, y * 0.35) > 0.5 ? P.mossC : mossAt(x, y))),
+      root: inPicture((x, y) => {
+        const n = quickNoise(x * 0.75, y * 0.09 + 8);
+        return n > 0.62 ? P.rootC : n > 0.36 ? P.root : P.rootB;
+      }),
+      hill: inPicture((x, y) => {
+        const n = quickNoise(x * 0.25, y * 0.4);
+        return n > 0.6 ? P.pineC : n > 0.35 ? P.pine : P.pineB;
+      }),
+      pine: (x, y, z) => (hash(Math.floor(x * 5), Math.floor(z * 3)) > 0.5 ? P.pine : P.pineB),
+      pineC: () => P.pineC,
+      leaf: () => P.leaf,
+      trunk: () => P.trunk,
+      grass: (x, y, z) => {
+        if (y < -0.1) return P.soil;
+        const bloom = hash(Math.floor(x * 50), Math.floor(z * 26), 3);
+        if (bloom > 0.985 - 0.03 * smoothstep(0.45, 0.7, noise(x * 1.5, z * 1.5 + 8))) return bloom > 0.993 ? P.gold : P.white;
+        const n = noise(x * 1.9 + 3, z * 1.7) * 0.6 + noise(x * 9, z * 6) * 0.4 + (hash(Math.floor(x * 74), Math.floor(z * 34)) - 0.5) * 0.24;
+        return n > 0.6 ? P.grassC : n > 0.4 ? P.grass : P.grassB;
+      },
+    };
+    // flat, as light comes in steps and any slope would show as a patch
+    const groundHeight = (x, z) => -2.3 * smoothstep(EDGE - 0.1 * noise(x * 3, 1), EDGE - 0.3 - 0.1 * noise(x * 3, 1), z);
+
+    const PX = GOLEM.far / CAM.f; // metres per pixel, where the giant is
+    /* A tree on the giant, `tall` pixels high. */
+    const treeAt = (x, y, tall, n) => {
+      const o = Math.round(y) * W + Math.round(x);
+      if (!(relief[o] > OUT / 2)) return;
+      const p = spot(x, y, relief[o] + 1);
+      const up = (v) => [p[0], p[1] + v * PX, p[2]];
+      if (n % 5 === 0) {
+        beam(up(0), up(tall * 0.35), tall * 0.2 * PX, "leaf", tall * 0.32 * PX);
+        return beam(up(tall * 0.35), up(tall * 0.7), tall * 0.32 * PX, "leaf", tall * 0.1 * PX);
+      }
+      beam(up(-1), up(tall), tall * 0.24 * PX, n % 3 ? "pine" : "pineC", 0.01);
+    };
+    const build = () => {
+      sheet(seat, [0, 280, 240, 346], 6, "hill");
+      sheet(body, [26, 95, 240, 275], 3, "chest");
+      legs.forEach((leg, i) => sheet(leg, i ? [176, 244, 240, 346] : [42, 246, 102, 346], 2.5, "limb"));
+      sheet(leftArm, [30, 164, 92, 262], 2.5, "limb");
+      sheet(rightArm, [144, 164, 240, 276], 2.5, "limb");
+      FINGERS.forEach(([a, b, c, d, e, g]) => sheet(blend(3, limb([a, b, 50, 5.5], [c, d, 52, 4.6]), limb([c, d, 52, 4.6], [e, g, 54, 3.4])), [0, 210, 40, 256], 2, "hand"));
+      sheet(hand, [22, 214, 68, 260], 2, "hand");
+      sheet(beard, [74, 130, 194, 220], 2.5, "root");
+      sheet(head, [80, 64, 186, 166], 2, "face");
+      sheet(brows, [86, 80, 182, 118], 2, "brow");
+      // forests on its shoulders and its head
+      for (let i = 0; i < 260; i++) {
+        const [x, y] = [30 + 208 * hash(i, 1), 62 + 150 * hash(i, 2)];
+        const o = Math.floor(y) * W + Math.floor(x);
+        const [u, v] = inFace(x, y);
+        if (Math.hypot(u / 48, v / 46) < 1.06 && v > -33) continue; // not on its face
+        if (upness[o] > 0.55 && Math.abs(x - 121) > (y > 140 ? 32 : 0)) treeAt(x, y, 5 + 4 * hash(i, 3), i);
+      }
+      // the wood on its crown
+      for (let i = 0; i < 26; i++) {
+        const x = HX + 2 - 40 + 80 * hash(i, 11);
+        let y = 58;
+        while (y < 90 && relief[y * W + Math.round(x)] < OUT / 2) y++;
+        treeAt(x, y + 1 + 5 * hash(i, 12), 6 + 5 * hash(i, 13), i);
+      }
+      for (let i = 0; i < 40; i++) {
+        const [x, y] = [i % 2 ? 186 + 44 * hash(i, 1) : 52 + 42 * hash(i, 1), 246 + 16 * hash(i, 2)];
+        if (upness[Math.floor(y) * W + Math.floor(x)] > 0.5) treeAt(x, y, 6 + 3 * hash(i, 3), i);
+      }
+      landscape(kit, groundHeight, [...Array.from({ length: 24 }, (_, i) => 3.4 - i * 0.15), -0.15, -0.3, -0.42, -0.5, -0.58, -0.66, -0.74, -0.84, -0.96], "grass", 48);
+      // the tops of trees that grow below our edge
+      for (const [x, y, z, tall] of [[-2.62, -1.3, -7.2, 0.95], [-2.95, -1.5, -7.8, 1.6], [-1.62, -1.75, -7.6, 0.8], [3.0, -1.5, -7.4, 1.3]])
+        for (let n = 0; n < 4; n++) {
+          const at = (v) => [x, y + tall * v, z + n * 0.01];
+          beam(at(n * 0.22 - 0.1), at(n * 0.22 + 0.34), tall * (0.25 - n * 0.05), "pine", 0.015);
+        }
+      rock(kit, BABY, [0.165, 0.165, 0.14], 4, "boulder", 0.28);
+      const [x, y, z] = BABY;
+      beam([x + 0.02, y + 0.13, z], [x + 0.03, y + 0.25, z], 0.006, "trunk");
+      for (const k of [-1, 1]) beam([x + 0.03, y + 0.23, z], [x + 0.03 + k * 0.05, y + 0.27 + 0.01 * k, z + 0.01], 0.008, "leaf", 0.014);
+    };
+    const BABY = [-0.78, 0.1, -0.16]; // a boulder next to us, if that's what it is
+    const lowSun = (T) => (T.day ? smoothstep(0.16, 0.05, Math.min(T.m, 1 - T.m)) * smoothstep(0, 0.02, Math.min(T.m, 1 - T.m)) : 0);
+    const extraLight = (p, n, T, out) => {
+      if (p[2] > -8) {
+        // soft shade around the boulder's foot
+        const near = Math.hypot(p[0] - BABY[0] - 0.05, (p[2] - BABY[2]) * 1.5);
+        if (p[1] < 0.03) for (let i = 0; i < 3; i++) out[i] *= 1 - 0.5 * smoothstep(0.3, 0.12, near);
+        for (let i = 0; i < 3; i++) out[i] += lowSun(T) * [0, 0.08, 0.12][i];
+        return;
+      }
+      const o = pixelOf(...p);
+      const k = 1 - 0.6 * hollow[o];
+      const moon = T.night * (0.4 + Math.max(0, 0.6 * n[1] + 0.4 * n[2] - 0.5 * n[0]));
+      const gold = lowSun(T) * Math.max(0, 0.3 - 0.85 * n[0] + 0.3 * n[2]);
+      for (let i = 0; i < 3; i++) out[i] = out[i] * k + k * (moon * [0.07, 0.1, 0.17][i] + gold * [0.62, 0.36, 0.2][i]);
+      const [u, v] = inFace(o % W, Math.floor(o / W));
+      // light from the valley, so its smile isn't lost in the shadow of its nose
+      if (p[2] > -18.6) for (let i = 0; i < 3; i++) out[i] += (0.3 * T.col[i] + 0.1 * T.amb[i]) * smoothstep(40, 22, Math.abs(u)) * smoothstep(17, 24, v) * smoothstep(52, 36, v);
+      if (T.lamps <= 0) return;
+      // after dark its eyes light up its own face
+      for (const cu of EYES) {
+        const d = ((u - cu) ** 2 + (v - EYE_V) ** 2) / 300;
+        if (d > 4) continue;
+        const glow = (T.lamps * 0.42 * (1 - d / 4) ** 2) / (0.5 + d);
+        out[0] += glow;
+        out[1] += glow * 0.7;
+        out[2] += glow * 0.32;
+      }
+    };
+
+    /* ---- the valley ---- */
+    // Two ranges and the valley floor: the row each starts at, per column.
+    const ridge = (x, seed, y, height) => y - height * (0.66 * noise(x * 0.03 + seed, seed) + 0.34 * noise(x * 0.1, seed + 4));
+    const tips = (x, n) => (hash(Math.floor(x / 4), n) * 4 + 1.5) * (1 - Math.abs((x % 4) - 1.5) / 2);
+    let RIDGES = null;
+    const findRidges = () => Array.from({ length: W }, (_, x) => [ridge(x, 4, 190, 44), ridge(x, 7, 203, 22) - 0.5 * tips(x, 1), ridge(x, 9, 236, 30) - tips(x, 2)].map(Math.round));
+    const riverAt = (y) => 21 + 13 * Math.sin((y - 210) * 0.07) * smoothstep(210, 250, y) + 3 * Math.sin(y * 0.19);
+    const LAND_TOP = 130;
+    const land = new Float32Array((H - LAND_TOP) * W * 4); // own color and haze
+    const paintLand = function* () {
+      RIDGES = findRidges();
+      for (let y = LAND_TOP; y < H; y++) {
+        if (y % 40 === 0) yield;
+        for (let x = 0; x < W; x++) {
+          const [far, mid, near] = RIDGES[x];
+          if (y < Math.min(far, mid)) continue;
+          const n = quickNoise(x * 0.21, y * 0.3);
+          let [c, haze] = [n > 0.5 ? P.stoneB : P.stoneD, 0.72];
+          if (y >= near) {
+            [c, haze] = [n > 0.6 ? P.pineC : n > 0.3 ? P.pine : P.pineB, 0.34];
+            const floor = y - near - 9 - 8 * quickNoise(x * 0.08, 5);
+            if (floor > 0) c = quickNoise(x * 0.09, y * 0.16 + 6) > 0.46 ? P.grassB : n > 0.5 ? P.pineC : P.pine;
+            const w = 0.8 + (y - 205) * 0.05;
+            if (floor > -4 && Math.abs(x - riverAt(y)) < w) [c, haze] = [P.water, 0.25];
+          } else if (y >= mid) [c, haze] = [n > 0.55 ? P.pineC : P.pine, 0.55];
+          land.set([...c, haze], ((y - LAND_TOP) * W + x) * 4);
+        }
+      }
+    };
+    const inAir = (T, c, haze, light) => mix3(c.map((v, i) => v * light[i]), T.air, haze);
+    const sky = createSky(kit, (x, y, T, band) => {
+      if (y < LAND_TOP) return null;
+      const i = ((y - LAND_TOP) * W + x) * 4;
+      return land[i + 3] ? inAir(T, [land[i], land[i + 1], land[i + 2]], land[i + 3], T.land) : null;
+    });
+
+    /* ---- what the giant does ---- */
+    // Its breath, 0 to 1: in, a pause, slowly out again.
+    const breathAt = (t) => {
+      const s = (t / 11.5) % 1;
+      return s < 0.4 ? smoothstep(0, 0.4, s) : 1 - smoothstep(0.48, 0.95, s);
+    };
+    // A bump of `long` seconds every `every` seconds, with soft ends.
+    const now = (t, every, from, long, ends = 0.5) => {
+      const s = ((t % every) + every - from) % every;
+      return smoothstep(0, ends, s) * smoothstep(long, long - ends, s);
+    };
+    const moodAt = (t) => {
+      const toUs = now(t, 23, 8, 6.5, 0.7); // it turns its eyes to us
+      const shut = Math.max(now(t, 9.7, 3, 0.7, 0.3), now(t, 23, 11.2, 0.6, 0.25));
+      const roam = [Math.sin(t * 0.21) + 0.6 * Math.sin(t * 0.13 + 2), Math.sin(t * 0.17 + 1)];
+      const care = now(t, ROUND, SLIP - 2, 7, 0.6); // and to the one on its arm
+      if (care) return { toUs: 0, glad: care, shut: 0, look: [-2.6 * care, lerp(0.4, 1.2, care)] };
+      return { toUs, glad: toUs, shut, look: [lerp(-0.6 + 0.9 * roam[0], -0.4, toUs), lerp(-0.4 + 0.7 * roam[1], 1.6, toUs)] };
+    };
+    const LIFT = 3; // how many pixels its shoulders and head rise
+    const liftAt = (y) => smoothstep(228, 152, y);
+
+    /* The engine draws it once, standing still. That picture, with the air in
+       front of it, is kept and drawn again every frame, each pixel from a
+       bit lower down as it breathes in. */
+    let solid = null; // 1 for the giant and its hill
+    let skin = null;
+    let skinLit = null;
+    let brow = null;
+    const BREATHES = 232; // everything below this row keeps still
+    const learnGiant = (f, T) => {
+      if (!solid) {
+        solid = new Uint8Array(W * H);
+        f.eachSolid((o, x, y, z) => z < -14 && (solid[o] = 1));
+        skin = new Float32Array(W * H * 3);
+        brow = new Float32Array(W * BREATHES);
+        for (let o = 0; o < brow.length; o++) {
+          const [u, v] = inFace(o % W, Math.floor(o / W));
+          const side = Math.abs(u);
+          brow[o] = 2.6 * smoothstep(-44, -16, v) * smoothstep(-3, -8, v - side * 0.15) * smoothstep(46, 36, side);
+          if (v > 4) brow[o] += 1.6 * Math.max(0, 1 - ((side - 21) / 13) ** 2 - ((v - 17) / 12) ** 2);
+        }
+      }
+      skinLit = T;
+      for (let o = 0; o < W * H; o++) {
+        if (!solid[o]) continue;
+        const haze = clamp(0.36 - relief[o] * 0.0042, 0.08, 0.5) + 0.25 * smoothstep(225, 340, o / W);
+        for (let i = 0; i < 3; i++) skin[o * 3 + i] = lerp(f.frame[o * 3 + i], T.air[i], haze);
+      }
+    };
+    const drawGiant = (f, t, breath, glad) => {
+      for (let y = 40; y < BREATHES; y++) {
+        const rise = breath * LIFT * liftAt(y);
+        for (let x = 0; x < W; x++) {
+          const o = y * W + x;
+          const from = o + W * Math.round(rise + (brow[o] ? glad * brow[o] : 0));
+          const s = solid[from] ? from : solid[o] ? o : -1;
+          if (s < 0) continue;
+          f.frame[o * 3] = skin[s * 3];
+          f.frame[o * 3 + 1] = skin[s * 3 + 1];
+          f.frame[o * 3 + 2] = skin[s * 3 + 2];
+        }
+      }
+      for (let o = BREATHES * W; o < W * H; o++) if (solid[o]) for (let i = 0; i < 3; i++) f.frame[o * 3 + i] = skin[o * 3 + i];
+    };
+    const drawEyes = (f, T, { shut, look, glad }, rise, breath) => {
+      const lid = mix3(skinAt(...onFace(-12, -30)), skinAt(...onFace(24, 14)), 0.5);
+      const dark = mix3(P.dark, T.air, 0.12);
+      // calm amber by day, and lit from inside after dark
+      const [core, inner, outer] = [[P.goldB, [1, 0.99, 0.9]], [P.gold, P.goldB], [P.ember, P.gold]].map(([day, night]) => mix3(day, night, 0.12 + 0.88 * T.lamps));
+      const bright = 0.66 + 0.24 * T.lamps;
+      for (const cu of EYES) {
+        const [ex, ey] = onFace(cu + look[0], EYE_V + 1);
+        f.halo(pointAt(ex, ey - rise), 19, P.ember, (0.04 + T.lamps * (0.07 + 0.07 * breath)) * (1 - 0.8 * shut));
+        for (let y = -10; y <= 10; y++)
+          for (let x = -12; x <= 12; x++) {
+            if ((x / 11.6) ** 2 + (y / 9.6) ** 2 > 1 || EYE_V + y < -11.5 + 0.17 * Math.abs(cu + x)) continue; // the brow hangs over them
+            const r = Math.hypot(x - look[0], y - 0.8 - look[1]);
+            const ring = r < 3.4 ? core : r < 5.6 ? inner : r < 7.3 ? outer : null;
+            // a lid of stone comes down, and a smile pushes up from below
+            const upper = lerp(-9, 7, shut);
+            let c = ring ? mix3(dark, ring, bright) : r < 8.5 ? mix3(dark, P.ember, 0.35) : dark;
+            if (y < upper) c = y > upper - 1.5 ? mix3(lid, dark, 0.6) : mix3(lid, dark, 0.25);
+            else if (y > 8 - 2.2 * glad * (1 - (x / 12) ** 2)) c = mix3(lid, dark, 0.12);
+            const [px, py] = onFace(cu + x, EYE_V + y).map(Math.round);
+            f.pixel(px, py - rise, c);
+          }
+      }
+    };
+    const skinAt = (x, y) => [0, 1, 2].map((i) => skin[(Math.round(y) * W + Math.round(x)) * 3 + i]);
+    // A point that lands on that pixel, for what wants one in the scene.
+    const pointAt = (x, y) => [((x - W / 2) * 10) / CAM.f, CAM.y - ((y - HZ) * 10) / CAM.f, CAM.z - 10];
+
+    /* The carved lines: light runs along them from its heart with each breath. */
+    const HEART = [136, 200];
+    let LINES = null;
+    const findLines = () => {
+      const glows = new Map();
+      for (const [x, y] of CARVED.flat())
+        for (let j = -2; j <= 2; j++)
+          for (let i = -2; i <= 2; i++) {
+            const k = [1, 0.3, 0.12, 0, 0][i * i + j * j > 4 ? 4 : Math.round(Math.hypot(i, j))] || 0;
+            const o = (Math.round(y) + j) * W + Math.round(x) + i;
+            if (k > (glows.get(o)?.[2] || 0)) glows.set(o, [Math.round(x) + i, Math.round(y) + j, k, Math.hypot(x - HEART[0], y - HEART[1]) / 150]);
+          }
+      return [...glows.values()];
+    };
+    const drawLines = (f, T, t, breath) => {
+      if (T.lamps <= 0) return;
+      const beat = (t / 11.5) % 1;
+      for (const [x, y, k, far] of LINES) {
+        const wave = Math.max(0, 1 - Math.abs(((beat - 0.35 - far * 0.45 + 1) % 1) - 0.12) * 5);
+        const level = T.lamps * k * (0.5 + 0.12 * breath + 0.45 * wave);
+        const o = ((y - Math.round(breath * LIFT * liftAt(y))) * W + x) * 3;
+        f.frame[o] += level * 1;
+        f.frame[o + 1] += level * 0.72;
+        f.frame[o + 2] += level * 0.3;
+      }
+    };
+
+    /* ---- fog in the valley, and wisps across its chest ---- */
+    const FOG_TOP = 140;
+    const FOG_PARTS = 4;
+    const fog = new Float32Array((340 - FOG_TOP) * W);
+    let fogFrame = 0;
+    let fogLit = null;
+    const drawFog = (f, T, t) => {
+      const all = fogLit !== T;
+      fogLit = T;
+      fogFrame++;
+      for (let y = FOG_TOP; y < 340; y++) {
+        const low = smoothstep(226, 322, y);
+        const wisp = 1 - Math.abs(y - 186 - 6 * Math.sin(t * 0.03)) / 30;
+        const row = (y - FOG_TOP) * W;
+        if (all || (y + fogFrame) % FOG_PARTS === 0)
+          for (let x = 0; x < W; x++) {
+            const bank = 0.7 * quickNoise(x * 0.018 - t * 0.035, y * 0.06 + t * 0.008) + 0.3 * quickNoise(x * 0.07 - t * 0.06, y * 0.16);
+            let a = T.fog * low * (0.55 + 0.9 * bank);
+            if (wisp > 0) a = Math.max(a, (0.3 + 0.35 * T.fog) * clamp((bank - 0.56) * 6) * Math.min(1, wisp * 2));
+            fog[row + x] = Math.round(clamp(a, 0, 0.92) * 7) / 7;
+          }
+        for (let x = 0; x < W; x++) {
+          const a = fog[row + x];
+          const o = (y * W + x) * 3;
+          if (!a || !(solid[o / 3] || f.isSky(o / 3))) continue;
+          for (let i = 0; i < 3; i++) f.frame[o + i] += (T.mist[i] - f.frame[o + i]) * a;
+        }
+      }
+    };
+
+    /* ---- the waterfall, from its collarbone down its arm ---- */
+    const STREAM = [[178, 152, 2], [185, 161, 3], [196, 170, 3.5], [203, 181, 4], [203, 196, 4], [200, 212, 4], [202, 228, 4.5], [196, 241, 5], [187, 251, 4], [181, 259, 4], [179, 275, 5], [178, 300, 7], [178, 330, 9]];
+    const streamAt = (y) => {
+      let i = 0;
+      while (i < STREAM.length - 2 && STREAM[i + 1][1] < y) i++;
+      const [a, b] = [STREAM[i], STREAM[i + 1]];
+      return mix3(a, b, clamp((y - a[1]) / (b[1] - a[1])));
+    };
+    const drawStream = (f, T, t, breath) => {
+      const light = T.land.map((v) => Math.min(1, v * 1.15 + 0.06));
+      const [white, pale, blue] = [P.white, P.water, P.waterB].map((c) => mix3(c.map((v, i) => v * light[i]), T.air, 0.1));
+      for (let y = 152; y < 330; y++) {
+        const [x, , wide] = streamAt(y);
+        const half = wide / 2 + (quickNoise(y * 0.3, t * 0.9) - 0.5);
+        const falls = y > 256;
+        // spray where it lands
+        if (y > 286 && y < 324) for (let i = -17; i <= 17; i++) if (quickNoise(i * 0.24 + 7, y * 0.2 - t * 0.8) > 0.42 + Math.hypot(i / 17, (y - 306) / 18) * 0.45) f.pixel(Math.round(x) + i, y, white, 0.4);
+        for (let i = Math.round(x - half); i <= x + half; i++) {
+          const n = quickNoise(i * (falls ? 0.9 : 0.6) + 3, y * (falls ? 0.09 : 0.2) - t * (falls ? 3.4 : 2.6));
+          f.pixel(i, y - Math.round(breath * LIFT * liftAt(y)), n > 0.58 ? white : n > 0.32 ? pale : blue, falls ? (0.5 + 0.4 * n) * smoothstep(322, 292, y) : 0.95);
+        }
+      }
+    };
+
+    /* ---- its free finger ----
+       The nearest finger of the open hand bends, so it's shaded here the way
+       the engine does the rest. */
+    const ROUND = 52; // seconds: in each, it catches a climber and a bird rests on it
+    const [SLIP, CAUGHT, FLOWN] = [23.5, 24.8, 47];
+    const fingerAt = (t) => {
+      const s = t % ROUND;
+      const since = s - CAUGHT;
+      const give = since > 0 && since < 2 ? 0.3 * Math.sin(since * 5) * Math.exp(-since * 2.2) : 0;
+      const up = Math.max(now(t, ROUND, SLIP - 0.9, 4.6, 1), now(t, ROUND, 39.5, 8.5, 1.2)) - give;
+      const bend = (from, angle, long) => [from[0] - Math.cos(angle) * long, from[1] - Math.sin(angle) * long];
+      const root = [32, 251];
+      const mid = bend(root, -0.2 + 0.75 * up, 15);
+      return [root, mid, bend(mid, 0.25 + 0.55 * up, 12)];
+    };
+    const drawFinger = (f, T, [a, b, c]) => {
+      const form = blend(3, limb([...a, 62, 6], [...b, 64, 4.8]), limb([...b, 64, 4.8], [...c, 65, 3.4]));
+      for (let y = Math.floor(c[1]) - 8; y < 262; y++)
+        for (let x = 0; x < 40; x++) {
+          const h = form(x + 0.5, y + 0.5);
+          if (h < OUT / 2) continue;
+          const slope = (dx, dy) => {
+            const [p, q] = [form(x + 0.5 + dx, y + 0.5 + dy), form(x + 0.5 - dx, y + 0.5 - dy)];
+            return p < OUT / 2 ? -2 : q < OUT / 2 ? 2 : p - q;
+          };
+          const n = normalize([-slope(0.5, 0), slope(0, 0.5), 1]);
+          const sun = Math.max(0, dot(n, T.dir));
+          const under = 1 - 0.3 * smoothstep(0.2, -0.8, n[1]);
+          const l = stepLight([0, 1, 2].map((i) => (T.amb[i] * (0.78 + 0.22 * n[1]) + T.col[i] * (0.2 + sun) + T.night * [0.05, 0.07, 0.12][i]) * under), 14);
+          const mark = quickNoise((x - c[0]) * 0.16 + 3, (y - c[1] + (x - c[0]) * 0.3) * 0.3);
+          const own = n[1] > 0.55 && mark > 0.5 ? P.moss : mark > 0.42 ? P.stoneC : P.stone;
+          f.pixel(x, y, mix3(own.map((v, i) => v * l[i]), T.air, 0.1));
+        }
+    };
+
+    /* ---- little people, about eight pixels tall ---- */
+    const PEOPLE = Object.fromEntries(Object.entries({
+      reach: ["s.hh..", "s.hh.s", ".tttt.", "..tt..", "..pp..", ".p..p.", ".p...p"],
+      stand: [".hh.", ".ss.", "tttt", "sTTs", ".pp.", ".pp.", ".pp."],
+      step: [".hh.", ".ss.", "tttt", "sTTs", ".pp.", "p.p.", "p..p"],
+      wave: [".hh.s", ".ss.s", "tttt.", "sTT..", ".pp..", ".pp..", ".pp.."],
+      joy: ["s.hh.s", "s.ss.s", ".tttt.", "..TT..", "..pp..", "..pp..", ".p..p."],
+      sit: [".hh..", ".ss..", "tttt.", "sTTs.", ".pppp", "....p"],
+      fall: ["s....s", ".shhs.", "..tt..", "..tt.p", "..ppp.", ".p....", "p....."],
+    }).map(([pose, rows]) => [pose, rows.flatMap((row, j) => [...row].flatMap((key, i) => (key === "." ? [] : [[i - (row.length >> 1), j - rows.length + 1, key]])))]));
+    const WHO = [["#ff4d8d", "#2b2747", "#5b3426", "#e8b48c"], ["#ffc53d", "#1f6fb0", "#241c28", "#8a5638"], ["#3fd0c4", "#3a2a66", "#c8763a", "#f0c6a0"], ["#f6f1e6", "#d2483f", "#241c28", "#b57a50"]].map((colors) => {
+      const [t, p, h, skinTone] = colors.map(hexColor);
+      return { t, p, h, s: skinTone, T: t.map((v) => v * 0.8) };
+    });
+    const drawOne = (f, n, pose, x, y, light, flip = 1) => {
+      for (const [i, j, key] of PEOPLE[pose]) f.pixel(Math.round(x) + i * flip, Math.round(y) + j, WHO[n][key].map((v, k) => v * light[k]));
+    };
+    const pathAt = (path, s) => {
+      const at = clamp(s) * (path.length - 1);
+      const i = Math.min(path.length - 2, Math.floor(at));
+      return mix3([...path[i], 0], [...path[i + 1], 0], at - i);
+    };
+    /* One climbs the giant's arm, comes off, and it catches her. */
+    const ARM_WAY = [[57, 236], [53, 227], [51, 217], [48, 207], [44, 198], [42, 190]];
+    const catchling = (t, finger) => {
+      const s = t % ROUND;
+      const [x0, y0] = ARM_WAY[5];
+      const rest = mix3([...finger[1], 0], [...finger[2], 0], 0.45);
+      rest[1] -= 5;
+      if (s < 20) {
+        const hop = Math.floor(s / 1.1) + smoothstep(0.3, 0.9, (s / 1.1) % 1); // from hold to hold
+        const [x, y] = pathAt(ARM_WAY, hop / 18);
+        return { pose: "reach", x, y, flip: Math.floor(s / 1.1) % 2 ? 1 : -1 };
+      }
+      if (s < SLIP) return { pose: Math.floor(s * 2) % 2 ? "reach" : "wave", x: x0, y: y0, flip: 1 };
+      if (s < CAUGHT) {
+        const k = (s - SLIP) / (CAUGHT - SLIP);
+        return { pose: "fall", x: lerp(x0, rest[0], k), y: lerp(y0, rest[1], k * k * 1.25 - 0.25 * k), flip: Math.floor(s * 5) % 2 ? 1 : -1 };
+      }
+      if (s < 28.5) return { pose: s < 26 ? "sit" : "joy", x: rest[0], y: rest[1] + (s < 26 ? 1 : 0), flip: 1 };
+      if (s < 34) {
+        const k = (s - 28.5) / 5.5;
+        return { pose: Math.floor(s * 3) % 2 ? "step" : "stand", x: lerp(rest[0], 34, k), y: lerp(rest[1], 245, k), flip: 1 };
+      }
+      if (s < 48) return { pose: s > 42 && s < 46 ? "wave" : "sit", x: 34, y: 245, flip: 1 };
+      return { pose: Math.floor(s * 3) % 2 ? "step" : "stand", x: lerp(34, 57, (s - 48) / 4), y: lerp(245, 236, (s - 48) / 4), flip: 1 };
+    };
+    const drawBird = (f, x, y, up, color, behind) => {
+      for (const [dx, dy] of [[0, 0], [1, 0], [-1, -up], [2, -up], [-2, -up * 2], [3, -up * 2]]) {
+        const [px, py] = [Math.round(x) + dx, Math.round(y) + dy];
+        if (px >= 0 && px < W && !(behind && solid[py * W + px])) f.pixel(px, py, color);
+      }
+    };
+    const drawPeople = (f, T, t, wind, finger, breath, tint) => {
+      const light = tint.map((v, i) => Math.min(1, v + T.lamps * [0.3, 0.2, 0.08][i]));
+      const lift = (y) => Math.round(breath * LIFT * liftAt(y));
+      // those who camp on its palm
+      const tent = [[0, 0, 11], [1, 1, 9], [2, 1, 9], [3, 2, 7], [4, 3, 5], [5, 4, 3], [6, 5, 1]];
+      for (const [row, from, wide] of tent)
+        for (let i = 0; i < wide; i++) {
+          const open = row < 5 && Math.abs(from + i - 3) < (5 - row) * 0.4;
+          const c = open ? mix3(P.dark, P.gold, 0.75 * T.lamps) : from + i > 6 ? P.tentB : P.tent;
+          f.pixel(44 + from + i, 246 - row, mix3(c.map((v, k) => v * light[k]), c, open ? T.lamps : 0.35 * T.lamps));
+        }
+      drawOne(f, 1, now(t, 31, 12, 4) > 0.5 ? "wave" : "sit", 41, 248, light, -1);
+      if (T.lamps > 0) {
+        for (let j = 0; j < 4; j++) for (let i = -1; i < 2; i++) if (j < 3.4 - Math.abs(i) * 1.8 + Math.sin(t * 7 + i * 2)) f.pixel(37 + i, 249 - j, j < 2 ? P.goldB : P.ember, T.lamps);
+        f.halo(pointAt(37, 247), 20, P.ember, 0.22 * T.lamps * flicker(t, wind));
+      }
+      // two on its shoulder with their legs over the edge
+      const [sx, sy] = [72, SEAT_ROW];
+      drawOne(f, 2, "sit", sx, sy - lift(sy), light);
+      drawOne(f, 3, now(t, 41, 20, 5) > 0.5 ? "wave" : "sit", sx - 7, sy + 3 - lift(sy), light);
+      // one goes up and down a long root of its beard
+      const s = (t / 46) % 1;
+      const high = s < 0.5 ? s * 2 : s < 0.62 ? 1 : 1 - smoothstep(0.62, 0.72, s);
+      const swing = wind * (2.4 * Math.sin(t * 0.9) + (s > 0.6 && s < 0.8 ? 3 * Math.sin(t * 2.1) : 0));
+      const [rx, top] = [166, 138 - lift(150)];
+      const rootX = (y) => rx + swing * ((y - top) / 70) ** 2;
+      for (let y = top; y < 214; y++) f.pixel(Math.round(rootX(y)), y, mix3(P.rootC.map((v, i) => v * tint[i]), T.air, 0.15));
+      const cy = lerp(208, 160, high);
+      drawOne(f, 0, "reach", rootX(cy), cy, light, Math.floor(t * 1.2) % 2 ? 1 : -1);
+      // and the one who falls
+      const her = catchling(t, finger);
+      drawOne(f, 2, her.pose, her.x, her.y - (her.y < 228 ? lift(her.y) : 0), light, her.flip);
+      if (T.lamps > 0) for (const [x, y] of [[her.x, her.y - 5], [rootX(cy), cy - 5]]) f.halo(pointAt(x, y), 7, P.goldB, 0.22 * T.lamps);
+    };
+    const SEAT_ROW = 158;
+    const drawBirds = (f, T, t, finger, tint) => {
+      const white = P.white.map((v, i) => v * Math.max(tint[i], 0.7));
+      // a flock that circles its head, behind it and in front again
+      if (T.day)
+        for (let i = 0; i < 7; i++) {
+          const a = -t * 0.3 + i * 0.16 + 0.12 * Math.sin(t * 0.7 + i * 2);
+          const [x, y] = [HX + Math.cos(a) * (98 + 6 * Math.sin(i * 3)), 142 + 22 * Math.sin(a) - 5 * Math.cos(i * 2.4) - i];
+          drawBird(f, x, y, Math.sin(t * 7 + i * 2) > 0 ? 1 : 0, white, Math.sin(a) < 0);
+        }
+      // one that comes to sit on the finger
+      const s = t % ROUND;
+      if (s < 40 || s > FLOWN + 3) return;
+      const [tx, ty] = [finger[2][0], finger[2][1] - 5];
+      if (s < 43) {
+        const k = smoothstep(40, 43, s);
+        drawBird(f, lerp(-12, tx, k), lerp(170, ty, k) - 14 * Math.sin(k * 3.1), Math.sin(t * 11) > 0 ? 1 : 0, white);
+      } else if (s < FLOWN) {
+        const turn = Math.floor(s * 0.9) % 2 ? 1 : -1;
+        for (const [i, j, c] of [[0, 0, white], [1, 0, white], [-1, 0, white], [0, -1, white], [1, -1, white], [1, -2, white], [2, -2, P.ember], [-2, -1, white], [0, 1, P.ember]]) f.pixel(Math.round(tx) + i * turn, Math.round(ty) + j, c);
+      } else drawBird(f, lerp(tx, -14, (s - FLOWN) / 3), lerp(ty, 150, smoothstep(0, 3, s - FLOWN)), Math.sin(t * 11) > 0 ? 1 : 0, white);
+    };
+
+    /* ---- the other giant ----
+       Far off, it sits on the hills like one of them. Now and then it gets up,
+       walks a bit, and sits down again. */
+    const WALK = 84;
+    const STEPS = [10, 30]; // the columns it goes between
+    const drawOther = (f, T, t) => {
+      const s = (t + 10) % WALK;
+      const back = Math.floor((t + 10) / WALK) % 2;
+      const go = smoothstep(57, 73, s);
+      const x0 = lerp(STEPS[back], STEPS[1 - back], go);
+      const up = smoothstep(52, 57, s) * smoothstep(79, 74, s);
+      const stride = smoothstep(56, 58, s) * smoothstep(74, 72, s);
+      const pace = Math.sin(go * 5 * Math.PI);
+      const ground = 192;
+      const hip = ground - lerp(7, 31, up);
+      const bob = stride * Math.abs(pace);
+      const neck = hip - 14 - bob;
+      const way = back ? -1 : 1;
+      const limbs = [
+        [x0, hip - 1, lerp(6.5, 4.6, up), x0 + way * up, neck, 6.6],
+        [x0 + way * 1.5, neck - 8.5, 4, x0 + way * 1.5, neck - 7, 4.4],
+        ...[-1, 1].flatMap((side) => {
+          const foot = x0 + side * lerp(9, 5, up) + side * pace * 7 * stride;
+          const knee = [x0 + side * lerp(9, 4.6, up) + side * pace * 4 * stride, lerp(hip - 3, (hip + ground) / 2, up)];
+          const hand = [x0 + side * lerp(9, 10.5, up) - side * pace * 3 * stride, lerp(hip - 4, hip + 5, up)];
+          return [[x0 + side * 3, hip, 3.4, ...knee, 2.9], [...knee, 2.9, foot, ground + 2, 2.9], [x0 + side * 7.5, neck + 1, 2.8, ...hand, 2.2]];
+        }),
+      ];
+      const [lit, shade, green] = [P.stoneC, P.stoneD, P.pineC].map((c) => inAir(T, c, 0.58, T.land));
+      for (let y = Math.floor(neck - 13); y < ground + 3; y++)
+        for (let x = Math.max(0, Math.floor(x0 - 20)); x < x0 + 20; x++) {
+          const o = y * W + x;
+          if (y >= RIDGES[x][1] || !f.isSky(o)) continue;
+          let best = 1;
+          let side = 0;
+          for (const [ax, ay, ar, bx, by, br] of limbs) {
+            const [dx, dy] = [bx - ax, by - ay];
+            const k = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy + 0.001));
+            const [ox, oy, r] = [x - ax - dx * k, y - ay - dy * k, lerp(ar, br, k)];
+            const d = Math.hypot(ox, oy) / r;
+            if (d < best) [best, side] = [d, (ox * 0.8 + oy * 0.6) / r];
+          }
+          if (best < 1) f.pixel(x, y, side < -0.55 && y < neck + 4 ? green : side < 0.15 ? lit : shade);
+        }
+      if (T.lamps > 0) for (const e of [-1.5, 1.5]) f.pixel(Math.round(x0 + way * 2.5 + e), Math.round(neck - 7), P.gold, T.lamps);
+    };
+
+    /* ---- near us ---- */
+    // The boulder in the grass is a young one. It peeks when it thinks nobody looks.
+    const drawBaby = (f, T, t, tint) => {
+      const open = now(t, 37, 14, 5.5, 0.35) * (1 - now(t, 37, 16.6, 0.5, 0.2));
+      const look = Math.round(lerp(0, 1.4, now(t, 37, 15.2, 3.6)));
+      const [cx, cy] = project([BABY[0], BABY[1] + 0.01, BABY[2] + 0.14]).map(Math.round);
+      const line = P.crack.map((v, i) => v * tint[i]);
+      for (const e of [-7, 7]) {
+        // round lights like the old one's, or just a line when they're shut
+        const tall = Math.round(open * 3);
+        for (let j = -3; j <= 3; j++)
+          for (let i = -3; i <= 3; i++) {
+            if (!tall) {
+              if (j === (Math.abs(i) > 1 ? 0 : 1) && Math.abs(i) < 3) f.pixel(cx + e + i, cy + j, line);
+            } else if (Math.hypot(i, j) < 3.5 && Math.abs(j) <= tall) {
+              const r = Math.hypot(i - look * 0.7, j);
+              f.pixel(cx + e + i, cy + j, r < 1.2 ? [1, 0.99, 0.9] : r < 2.5 ? P.gold : P.dark);
+            }
+          }
+        if (open > 0) f.halo(pointAt(cx + e, cy), 9, P.ember, (0.05 + 0.2 * T.lamps) * open);
+      }
+      for (const i of [-3, -2, -1, 0, 1, 2, 3]) f.pixel(cx + i, cy + 6 - (Math.abs(i) > 2 ? 1 : 0), line);
+    };
+    const BLADES = Array.from({ length: 70 }, (_, i) => ({ x: Math.floor(54 + hash(i, 5) * (W - 54)), y: 325 + Math.floor(5 * hash(i, 6)), tall: 3 + 6 * hash(i, 7) ** 2, c: [P.grass, P.grassC, P.grassB, P.rim][i % 4], bloom: i % 9 === 0 }));
+    const drawMeadow = (f, T, t, wind) => {
+      const gust = wind * (1 + Math.sin(t * 0.5) * Math.sin(t * 0.19 + 1));
+      for (const { x, y, tall, c, bloom } of BLADES) {
+        const lean = gust * Math.sin(t * 1.7 - x * 0.06);
+        for (let j = 0; j < tall; j++) f.pixel(x + Math.round((lean * j * j) / 30), y - j, c.map((v, i) => v * T.land[i]));
+        if (bloom) for (const [i, j] of [[0, 0], [1, 0], [0, -1], [1, -1]]) f.pixel(x + i + Math.round((lean * tall * tall) / 30), Math.round(y - tall) + j, (x % 2 ? P.white : P.gold).map((v, k) => v * Math.max(0.5, T.land[k])));
+      }
+      if (T.lamps > 0)
+        for (let i = 0; i < 16; i++) {
+          const on = Math.sin(t * (0.5 + 0.3 * hash(i, 1)) + i * 2.3);
+          if (on < 0.1) continue;
+          const [x, y] = [hash(i, 2) * W + 12 * Math.sin(t * 0.3 + i), 268 + 68 * hash(i, 3) + 7 * Math.sin(t * 0.5 + i * 1.7)];
+          f.pixel(Math.round(x), Math.round(y), P.goldB, T.lamps * on);
+          f.halo(pointAt(x, y), 4, P.gold, 0.3 * T.lamps * on);
+        }
+    };
+
+    const climber = homeClimber();
+    let shown = false;
+    const animate = (f, T, t, wind, show) => {
+      if (skinLit !== T) learnGiant(f, T);
+      const breath = wind ? breathAt(t) : 0.5;
+      const mood = moodAt(t);
+      const finger = fingerAt(t);
+      const tint = outdoorTint(T);
+      const headUp = Math.round(breath * LIFT);
+      sky(f, T, t, T.orb);
+      drawOther(f, T, t);
+      drawGiant(f, t, breath, mood.glad);
+      drawLines(f, T, t, breath);
+      drawEyes(f, T, mood, headUp, breath);
+      drawStream(f, T, t, breath);
+      drawFog(f, T, t);
+      drawFinger(f, T, finger);
+      drawPeople(f, T, t, wind, finger, breath, tint);
+      drawBirds(f, T, t, finger, tint);
+      drawMeadow(f, T, t, wind);
+      drawBaby(f, T, t, tint);
+      if (!show) return;
+      if (show.chest) drawChest(f, show.chest, HOME_CHEST, t, wind);
+      if (shown) climber(f, show, t, wind, tint);
+      shown = true;
+    };
+    return {
+      ...{ materials, build, animate, extraLight },
+      setUp: function* () {
+        LINES = findLines();
+        yield* findHollows();
+        yield* paintLand();
+      },
+      timeOfDay: (h) => {
+        const T = homeTime(h);
+        const land = T.amb.map((v, i) => clamp(v * 1.05 + T.col[i] * 0.5));
+        const air = mix3(mix3(T.low, T.top, 0.35), land, 0.25);
+        const mist = mix3(T.low, [1, 1, 1], T.day ? 0.4 : 0.08);
+        const morning = smoothstep(4, 6, h) * smoothstep(10.5, 7, h);
+        const fog = 0.34 + 0.5 * morning + 0.18 * T.night;
+        return { ...T, land, air, mist, fog, amb: T.amb.map((v, i) => v + T.night * [0.05, 0.07, 0.1][i]), orb: [lerp(34, 14, T.m), HZ - 6 - Math.sin(Math.PI * T.m) * 150] };
+      },
+      sunArea: { center: [0.4, 1.6, -19.5], radius: 7.5 },
+      lightSteps: 14,
+      shades: 60,
+    };
+  });
+
+/* ---- the city of the needle ---- */
+const NEON_CITY = {
+  axis: 66 / 504, // the canyon between the towers runs off a bit to the right
+  edge: -1.25, // where our roof ends
+  hero: 78, // metres to the climbing tower
+  eye: [72, 109], // the hole in its top, in pixels
+  ring: 25.5, // and the ring around it: to the middle of its tube,
+  tube: 8.5, // and how thick that is
+  rows: [70, 308], // of the picture that the city moves in
+};
+/* Hour, sky at the top and low down, light, the haze between the towers, and
+   the mist they stand in. */
+const NEON_DAY = [
+  [0, "#0b0c30", "#2c2a66", [0.27, 0.28, 0.5], "#2e2c70", "#6a3a90"],
+  [4.8, "#10113a", "#40356f", [0.28, 0.29, 0.5], "#36326f", "#6b3d8c"],
+  [5.8, "#4b58a4", "#f59a86", [0.44, 0.39, 0.5], "#b0809c", "#e2938f"],
+  [6.7, "#5aa4d8", "#ffd596", [0.56, 0.49, 0.48], "#f0bf9c", "#ffd9a6"],
+  [8, "#4db2dc", "#ffeec4", [0.6, 0.58, 0.56], "#dbe3d2", "#ead9bd"],
+  [10, "#3fabe0", "#d2f2ea", [0.6, 0.63, 0.65], "#bfe3e0", "#c9e8e2"],
+  [15.5, "#45a9dc", "#dcf2e4", [0.6, 0.62, 0.63], "#c6e4dc", "#d3ebdd"],
+  [16.8, "#5a95d4", "#ffe0a0", [0.57, 0.52, 0.5], "#ecc7a2", "#ffe0ae"],
+  [17.9, "#5d54ac", "#ff9a62", [0.49, 0.39, 0.46], "#c9767f", "#ff9f76"],
+  [18.8, "#2f2a72", "#d65f86", [0.36, 0.31, 0.47], "#74427f", "#b04c86"],
+  [20, "#11123e", "#3c327a", [0.28, 0.29, 0.5], "#35307a", "#763f98"],
+  [24, "#0b0c30", "#2c2a66", [0.27, 0.28, 0.5], "#2e2c70", "#6a3a90"],
+].map(([h, top, low, amb, haze, mist]) => [h, hexColor(top), hexColor(low), amb, hexColor(haze), hexColor(mist)]);
+/* The towers, near to far, as they look from here: `col` is their middle at
+   `s` metres away, and `line` runs down their side as [row, half as wide].
+   `sides` of their plan, and `turn`ed. */
+const NEON_TOWERS = [
+  { name: "garden", every: 4, lit: 0.5, col: 262, s: 190, sides: 4, line: [[-60, 40], [340, 40]] },
+  { name: "slab", every: 7, lit: 0.3, col: 127, s: 330, sides: 4, line: [[120, 24], [340, 24]], slant: 12 },
+  { name: "saucers", every: 6, lit: 0.5, cool: true, col: 214, s: 450, sides: 16, line: [[78, 1], [92, 2], [93, 13], [98, 14], [101, 6], [112, 6], [114, 16], [119, 17], [123, 7], [138, 7], [140, 15], [145, 16], [149, 8], [340, 9]] },
+  { name: "tree", every: 9, lit: 0.5, cool: true, col: 148, s: 600, sides: 16, line: [[97, 14], [100, 14], [110, 8], [122, 6], [150, 6], [340, 8]] },
+  { name: "twist", every: 8, lit: 0.4, col: 97, s: 800, sides: 4, line: [[146, 9], [340, 11]], twist: 0.011 },
+  { name: "obelisk", every: 11, lit: 0.4, col: 169, s: 1000, sides: 4, line: [[128, 1], [136, 5], [340, 7]] },
+  { name: "obeliskB", every: 9, lit: 0.4, col: 200, s: 1300, sides: 4, line: [[140, 3], [150, 5], [340, 5]] },
+];
+/* Who climbs the tower: in colors that stand out from their route. */
+const NEON_FOLK = [
+  { topColor: "#7a5cff", hair: "short", hairColor: 2, skin: 3, top: "tank", bottomColor: "#ff8a3c" },
+  { topColor: "#2f96ff", hair: "bun", hairColor: 3, skin: 1, top: "tank", bottomColor: "#3a50b0" },
+  { topColor: "#ffffff", hair: "curly", hairColor: 1, skin: 6, top: "tank", bottomColor: "#3a50b0" },
+];
+const NEON_FOLK_SCALE = 13; // pixels per unit: they're about 19 tall
+/* And one who sits up in the eye, feet over the edge. */
+const NEON_SITTER = {
+  rows: ["..hh...", "..hh...", ".attta.", ".attta.", "..bbbb.", "..b..b.", "..b..b.", "..f..f."],
+  colors: hexColors({ h: "#6a3a2a", t: "#7a4bc4", a: "#e0a880", b: "#2b2747", f: "#f4ead9" }),
+};
+/* The cat who lives on our roof: looking over the city, its head apart. */
+const NEON_CAT = {
+  body: ["......oooooo....", ".....ooddooo....", "....oooooooww...", "...ooodddooww...", "...oooooooowww..", "..ooodddooowww..", "..ooooooooooww..", ".ooooddooooooo..", ".oooooooooooooo.", ".oooodooo.ooooo.", ".oooooooo.ooo.o.", "ooooooooo.ooo.o.", "oooooooowwowwow."],
+  head: ["..o......o..", "..oo....oo..", "..opo..opo..", "..oooddooo..", ".ooododooo..", ".oogooooogo.", ".ooowwwwooo.", "..oowwnwwo..", "...owwwwo..."],
+  colors: hexColors({ o: "#4a4568", d: "#39345a", w: "#fff3e2", p: "#f08f9a", g: "#ffc94a", n: "#f08f9a" }),
+};
+/* What the signs show: a shoe, a bowl of soup, a leaf. */
+const NEON_SIGNS = [
+  ["......#..", ".....##..", "....###..", "...####..", "..######.", ".#######.", "########.", "#######.."],
+  ["..#..#...", "...#..#..", "..#..#...", ".........", "#########", "#######.#", ".#######.", "..#####.."],
+  ["......###", "...#####.", "..######.", ".####.##.", ".###.###.", ".##.###..", "..####...", ".#......."],
+];
+
+const createNeon = () =>
+  createScene(HOME_VIEW, (kit) => {
+    const { W, H, CAM, part, tri, quad, box, beam, project } = kit;
+    const HZ = CAM.horizon;
+    const P = hexColors({
+      cream: "#f4ead9", creamB: "#e6d8c4", shell: "#fff8ec", coral: "#ff7d5c", teal: "#2fb3a6", tealB: "#1f8f8c", glass: "#7cc6cf", glassB: "#5aa9bd",
+      terra: "#e39a73", terraB: "#cf8160", mint: "#bfe3cf", peach: "#f0c4a0", peachB: "#e2b08e", leaf: "#56a24c", leafB: "#3f8544", leafC: "#86c058", dark: "#3a4560",
+      tile: "#b9b4b4", tileB: "#aaa6a9", tileC: "#c8c2bd", joint: "#7f8287", moss: "#7c9a58", deck: "#c08d63", deckB: "#ad7b55", curb: "#dcd4c8", curbB: "#cfc5b8",
+      pot: "#3f6f86", potB: "#345d73", steel: "#6d7286", pool: "#4fb3bf", poolB: "#9fe0da", slate: "#7f9fae", white: "#ffffff",
+      cyan: "#3ff2e6", pink: "#ff4fa0", amber: "#ffc25a", cyanDay: "#0fa9b4", pinkDay: "#ee3f86", amberDay: "#f59a1f", gecko: "#2aa98f", geckoB: "#1d7f78", geckoC: "#ff9a5c", hull: "#fff2df", hullB: "#ef7f62",
+    });
+    const GLOWS = [P.cyan, P.pink, P.amber];
+    const PAINTS = [P.cyanDay, P.pinkDay, P.amberDay];
+
+    /* ---- places ---- */
+    /* The world point `d` metres away that shows at a pixel. */
+    const through = (col, row, d) => [((col - W / 2) * d) / CAM.f, CAM.y - ((row - HZ) * d) / CAM.f, CAM.z - d];
+    const pixelOf = (x, y, z) => {
+      const k = CAM.f / (CAM.z - z);
+      return [W / 2 + x * k, HZ - (y - CAM.y) * k];
+    };
+    const along = (line, row) => {
+      let i = 0;
+      while (i < line.length - 2 && line[i + 1][0] < row) i++;
+      const [a, b] = [line[i], line[i + 1]];
+      const s = clamp((row - a[0]) / (b[0] - a[0]));
+      return a.slice(1).map((v, k) => lerp(v, b[k + 1], s));
+    };
+
+    /* ---- the climbing tower ----
+       It sweeps up from the lower left to a ring, and is all facets. By row:
+       its middle, half its width, and where its ridge is, -1 to 1. */
+    const SWEEP = [[132, 71, 15, 0], [146, 68, 25, -0.15], [165, 60, 28, -0.25], [190, 51, 33, -0.3], [220, 45, 39, -0.25], [260, 41, 47, -0.15], [310, 40, 58, -0.1], [350, 40, 66, -0.1]];
+    const heroAt = (u, row) => {
+      const [mid, half, ridge] = along(SWEEP, row);
+      const back = Math.abs(u - ridge) / (u < ridge ? 1 + ridge : 1 - ridge);
+      return through(mid + u * half, row, NEON_CITY.hero + back * half * 0.1);
+    };
+    const acrossHero = (col, row) => {
+      const [mid, half] = along(SWEEP, row);
+      return (col - mid) / half;
+    };
+    const facets = (() => {
+      const [cols, rows] = [6, 13];
+      return Array.from({ length: rows + 1 }, (_, j) =>
+        Array.from({ length: cols + 1 }, (_, i) => {
+          const edge = i === 0 || i === cols;
+          const row = 132 + j * 16.8 + (edge || !j ? 0 : 9 * (hash(i, j) - 0.5)) + (i % 2 ? 7 : 0);
+          const u = (i / cols) * 2 - 1 + (edge ? 0 : 0.14 * (hash(j, i, 2) - 0.5));
+          const p = heroAt(u, row);
+          return edge ? p : through(...pixelOf(...p), CAM.z - p[2] - 1.7 * (hash(i, j, 5) - 0.4));
+        })
+      );
+    })();
+    const VOLUMES = [[0.36, 212, 9, 0.3, "teal"], [0.28, 262, 10, 1.1, "coral"], [0.42, 168, 6, 0.9, "coral"], [-0.78, 222, 6, 0.5, "teal"]];
+    const onRing = (a, b) => {
+      const r = NEON_CITY.ring + NEON_CITY.tube * Math.cos(b);
+      return through(NEON_CITY.eye[0] + Math.cos(a) * r, NEON_CITY.eye[1] + Math.sin(a) * r, NEON_CITY.hero - 0.8 - Math.sin(b) * 1.3);
+    };
+    /* The ways up it, as pixels from the bottom to the top. */
+    const ROUTES = [
+      [[0.62, 300], [0.45, 232], [0.6, 180], [0.55, 146]],
+      [[-0.05, 306], [0.1, 250], [-0.12, 196], [0.02, 146]],
+      [[-0.55, 300], [-0.72, 240], [-0.5, 196], [-0.62, 160]],
+    ].map((line, n) => {
+      const holds = [];
+      for (let row = line[0][1]; row > line[line.length - 1][1]; row -= 7.5) {
+        const i = line.findIndex(([, r], k) => k && r <= row);
+        const s = (row - line[i - 1][1]) / (line[i][1] - line[i - 1][1]);
+        const [mid, half] = along(SWEEP, row);
+        holds.push([Math.round(mid + half * lerp(line[i - 1][0], line[i][0], s) + 3.4 * (holds.length % 2 ? 1 : -1) * (0.5 + hash(holds.length, n))), Math.round(row)]);
+      }
+      return holds;
+    });
+
+    /* ---- the other towers ---- */
+    const TOWERS = NEON_TOWERS.map((tower) => {
+      const m = tower.s / CAM.f; // metres per pixel there
+      const mid = through(tower.col, HZ, tower.s);
+      const floor = Math.max(3.6, 3.4 * m);
+      return { ...tower, m, mid, floor, reach: Math.max(...tower.line.map(([, half]) => half)) * m * 1.5 };
+    });
+    const TURN = Math.atan(NEON_CITY.axis);
+    const cornerOf = (tower, i, row, half) => {
+      const a = ((i + 0.5) / tower.sides) * 2 * Math.PI + TURN + (tower.twist || 0) * (row - 146);
+      const r = (half * tower.m) / Math.cos(Math.PI / tower.sides);
+      const x = Math.cos(a) * r;
+      return [tower.mid[0] + x, CAM.y - (row - HZ) * tower.m + (tower.slant && row < 130 ? (-x / r) * tower.slant * tower.m : 0), tower.mid[2] - Math.sin(a) * r];
+    };
+    /* Which window of a tower a point is at: [across, floor] and where in it. */
+    const windowAt = (tower, x, y, z) => {
+      const [dx, dz] = [x - tower.mid[0], z - tower.mid[2]];
+      const a = Math.atan2(-dz, dx) - TURN;
+      const side = Math.abs(Math.cos(a)) > 0.72;
+      const across = tower.sides > 4 ? a * tower.reach * 0.4 : side ? dz : dx;
+      const wide = tower.floor * (side && tower.sides === 4 ? 3.4 : 1.15);
+      const [i, j] = [Math.floor(across / wide), Math.floor(y / tower.floor)];
+      return [i, j, across / wide - i, y / tower.floor - j, side];
+    };
+    const skin = (wall, wallB, glass) => (tower) => (x, y, z) => {
+      const [i, j, u, v, side] = windowAt(tower, x, y, z);
+      if (j % tower.every === 0) return v > 0.2 + 0.5 * hash(Math.floor(x / tower.m), j) ? (hash(i, j, 3) > 0.5 ? P.leaf : P.leafC) : wallB;
+      if (v > 0.3 && v < 0.94 && (side || (u > 0.14 && u < 0.86))) return hash(i, j) > 0.5 ? glass : mix3(glass, P.glassB, 0.6);
+      return side ? wallB : wall;
+    };
+    const SKINS_OF = {
+      garden: skin(P.cream, P.creamB, P.glass),
+      slab: skin(P.peach, P.peachB, P.mint),
+      saucers: skin(P.shell, P.creamB, P.glassB),
+      tree: skin(P.mint, P.glass, P.tealB),
+      twist: skin(P.cream, P.creamB, P.glassB),
+      obelisk: skin(P.shell, P.cream, P.glassB),
+      obeliskB: skin(P.terra, P.terraB, P.glassB),
+    };
+
+    /* Puddles, in pixels: [col, row, half as wide, half as tall]. */
+    const PUDDLES = [[132, 357, 62, 12], [22, 338, 30, 5], [165, 317, 26, 3.5], [40, 426, 74, 26], [214, 402, 44, 16], [150, 492, 84, 20]];
+    const LAMP = [-1.1, 0.72, -0.9]; // by the plant
+    const CROWN = [[0, 0, 13, 11], [-12, 5, 9, 8], [12, 5, 10, 8], [-5, -8, 9, 7], [7, -7, 8, 7]]; // of the tree
+    const puddleAt = (x, z) => {
+      const [col, row] = pixelOf(x, 0, z);
+      const wave = 0.5 * (noise(x * 3.1 + 5, z * 3.6) - 0.5) + 0.16 * (noise(x * 11, z * 11) - 0.5);
+      return Math.max(...PUDDLES.map(([a, b, w, h]) => 1 - Math.hypot((col - a) / w, (row - b) / h))) + wave; // above 0: wet
+    };
+    const materials = {
+      ...Object.fromEntries("pot potB coral teal cream".split(" ").map((name) => [name, () => P[name]])),
+      ...Object.fromEntries(TOWERS.map((tower) => [tower.name, SKINS_OF[tower.name](tower)])),
+      curb: (x, y) => (Math.abs(((x + 9.2) / 0.8) % 1) < 0.02 ? P.joint : y > 0.14 ? P.shell : noise(x * 9, y * 20) > 0.6 ? P.curbB : P.curb),
+      crown: (x, y, z) => {
+        const n = noise(x * 0.28, y * 0.34 + z * 0.1);
+        return n > 0.6 ? P.leafC : n > 0.34 ? P.leaf : P.leafB;
+      },
+      hero: (x, y, z) => {
+        const [col, row] = pixelOf(x, y, z);
+        const u = acrossHero(col, row);
+        // a broad ribbon of color runs up it
+        const ribbon = u - 0.55 * Math.sin(row * 0.021 + 0.6);
+        if (ribbon > -0.2 && ribbon < 0.16) return P.coral;
+        if (ribbon >= 0.16 && ribbon < 0.26) return P.teal;
+        return Math.floor(col) % 6 === 0 && Math.floor(row) % 6 === 0 ? P.creamB : P.cream; // bolt holes
+      },
+      ring: (x, y, z) => {
+        const [col, row] = pixelOf(x, y, z);
+        const r = Math.hypot(col - NEON_CITY.eye[0], row - NEON_CITY.eye[1]);
+        const a = (Math.atan2(row - NEON_CITY.eye[1], col - NEON_CITY.eye[0]) / (2 * Math.PI) + 1) * 12;
+        if (r < NEON_CITY.ring - 5.5) return P.teal;
+        if (a % 1 < 0.06) return P.creamB;
+        // a deck with windows runs around it
+        return Math.abs(r - NEON_CITY.ring - 1.5) < 1.4 && (a * 4) % 1 > 0.35 ? P.glassB : P.shell;
+      },
+      tile: (x, y, z) => {
+        const wet = puddleAt(x, z);
+        if (wet > -0.06) return P.joint;
+        const [i, j] = [Math.floor(x / 0.62 + 40.5), Math.floor(z / 0.5 + 40)];
+        const [u, v] = [x / 0.62 + 40.5 - i, z / 0.5 + 40 - j];
+        if (u < 0.022 || v < 0.03) return noise(x * 3, z * 3) > 0.56 ? P.moss : P.joint;
+        const n = hash(i, j) * 0.5 + noise(x * 5, z * 5) * 0.3 + hash(Math.floor(x * 74), Math.floor(z * 34)) * 0.2;
+        return n > 0.62 ? P.tileC : n > 0.36 ? P.tile : P.tileB;
+      },
+    };
+
+    const rnd = seededRandom(41);
+    const green = [P.leaf, P.leafB, P.leafC];
+    const garden = TOWERS[0];
+    const BALCONIES = [88, 126, 164, 202, 240, 278].map((row, i) => ({ row, out: 7 + 5 * (i % 2) }));
+    const leaves = [
+      ...BALCONIES.flatMap(({ row, out }) => [
+        ...leafBall(rnd, through(224 - out * 0.4, row - 2, garden.s - 20), [6.5, 2.8, 4], 46, 2.3, 1.4, green),
+        // and it trails down
+        ...[0, 1].flatMap((n) => leafBall(rnd, through(224 - out + n * 12, row + 7 + 5 * hash(n, row), garden.s - 25), [0.8, 2 + 2.6 * hash(row, n), 0.5], 12, 1.7, 2, green)),
+      ]),
+      ...leafBall(rnd, [-1.2, 0.5, -0.95], [0.2, 0.24, 0.16], 90, 0.1, 0.5, green),
+      ...leafBall(rnd, [-1.05, 0.36, -0.9], [0.18, 0.12, 0.14], 50, 0.08, 0.5, green),
+    ];
+
+    const build = () => {
+      for (const tower of TOWERS) {
+        part();
+        for (let n = 0; n + 1 < tower.line.length; n++) {
+          const [[r0, h0], [r1, h1]] = [tower.line[n], tower.line[n + 1]];
+          const steps = tower.twist ? 24 : 1;
+          for (let k = 0; k < steps; k++) {
+            const [a, b] = [k / steps, (k + 1) / steps];
+            for (let i = 0; i < tower.sides; i++) {
+              const at = (j, s) => cornerOf(tower, j, lerp(r0, r1, s), lerp(h0, h1, s));
+              quad(at(i, a), at(i + 1, a), at(i + 1, b), at(i, b), tower.name);
+            }
+          }
+        }
+      }
+      // gardens hang from the nearest one
+      for (const [dx, dy, rx, ry] of CROWN) rock(kit, through(148 + dx, 84 + dy, 590 - dy), [rx * 1.19, ry * 1.19, rx], dx + 9, "crown", 0.5);
+      // a garden bridge over the canyon
+      const plank = (col) => 224 - 5 * Math.sin((clamp(col, 148, 216) - 148) / 68 * Math.PI);
+      for (let col = 140; col < 222; col += 4) {
+        const [a, b, c] = [through(col, plank(col), 400), through(col + 4, plank(col + 4), 400), through(col, plank(col) + 3, 400)];
+        part();
+        quad(a, b, [b[0], b[1] - 2.4, b[2]], [c[0], c[1], c[2]], "cream");
+        if (hash(col, 2) > 0.3) rock(kit, through(col + 1, plank(col) - 2, 399), [2.2 + 1.8 * hash(col), 1.8 + 1.8 * hash(col, 1), 2], col, "crown", 0.5);
+      }
+      for (const { row, out } of BALCONIES) {
+        const [a, b] = [through(222 - out, row, garden.s - 24), through(262, row + 4, garden.s + 10)];
+        box(a[0], b[0], b[1], a[1], b[2], a[2], "cream");
+      }
+      // the climbing tower
+      part();
+      facets.slice(1).forEach((line, j) =>
+        line.slice(1).forEach((p, i) => {
+          const [a, b, c] = [facets[j][i], facets[j][i + 1], line[i]];
+          if ((i + j) % 2) {
+            tri(a, b, p, "hero");
+            tri(a, p, c, "hero");
+          } else {
+            tri(a, b, c, "hero");
+            tri(b, p, c, "hero");
+          }
+        })
+      );
+      // big volumes screwed to it
+      for (const [u, row, r, turn, mat] of VOLUMES) {
+        const rim = Array.from({ length: 4 }, (_, i) => heroAt(u + (Math.cos(turn + i * 1.571) * r) / along(SWEEP, row)[1], row + Math.sin(turn + i * 1.571) * r)).map(([x, y, z]) => [x, y, z + 1.1]);
+        const tip = heroAt(u, row);
+        part();
+        for (let i = 0; i < 4; i++) tri(rim[i], rim[(i + 1) % 4], [tip[0], tip[1], tip[2] + 2.4], mat);
+      }
+      part();
+      const [around, across] = [36, 10];
+      const at = (i, j) => onRing((i / around) * 2 * Math.PI, (j / across) * 2 * Math.PI);
+      for (let i = 0; i < around; i++) for (let j = 0; j < across; j++) quad(at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1), "ring");
+      // our roof
+      part();
+      quad([-3, 0, 3.4], [3, 0, 3.4], [3, 0, NEON_CITY.edge], [-3, 0, NEON_CITY.edge], "tile");
+      box(-3, 3, -0.5, 0.15, NEON_CITY.edge - 0.16, NEON_CITY.edge, "curb");
+      box(-1.5, -0.98, 0, 0.3, -1.12, -0.74, "pot");
+      box(-1.52, -0.96, 0.3, 0.34, -1.14, -0.72, "potB");
+    };
+
+    /* After dark the tower is lit from its foot and by its own holds, and the
+       city glows up at everything from below. */
+    const DITHER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+    const extraLight = (p, n, T, out) => {
+      const d = CAM.z - p[2];
+      // the bright mist lights the towers' shady sides
+      if (T.day && d > 20) {
+        const k = 0.34 * (0.5 + 0.5 * n[0]) + 0.1 * Math.max(0, -n[1]);
+        for (let i = 0; i < 3; i++) out[i] += T.mist[i] * k * (T.amb[i] + T.col[i]);
+      }
+      if (!T.lamps) return;
+      const add = (c, k) => {
+        for (let i = 0; i < 3; i++) out[i] += c[i] * k * T.lamps;
+      };
+      if (d < 20) {
+        // on our roof: the tower on the left, the signs on the right, the lamp by the cat
+        add([0.1, 0.5, 0.55], 0.3 * smoothstep(1.2, -1.6, p[0]) * (0.4 + 0.6 * Math.max(0, n[1])));
+        add([0.7, 0.16, 0.45], 0.34 * smoothstep(-0.6, 1.4, p[0]) * smoothstep(1.6, -1, p[2]));
+        const [a, b, c] = [LAMP[0] - p[0], LAMP[1] - p[1], LAMP[2] + 0.1 - p[2]];
+        add([1, 0.62, 0.28], 0.2 / (0.14 + a * a + b * b + c * c));
+        // light comes in steps; a pattern of pixels hides where one ends
+        const [col, row] = pixelOf(...p).map(Math.floor);
+        const grain = 1 + 0.014 * (DITHER[(row & 3) * 4 + (col & 3)] - 7.5);
+        for (let i = 0; i < 3; i++) out[i] *= grain;
+      } else if (d < 100) {
+        const [col, row] = pixelOf(...p);
+        add([0.16, 0.62, 0.74], 0.52 * smoothstep(120, 300, row) * (0.5 + 0.5 * n[0] + 0.3 * n[2]));
+        add([0.95, 0.28, 0.66], 0.42 * (0.35 - 0.65 * n[0]) * smoothstep(330, 150, row));
+        const r = Math.hypot(col - NEON_CITY.eye[0], row - NEON_CITY.eye[1]);
+        add([0.3, 0.95, 0.95], 1.3 * smoothstep(NEON_CITY.ring, NEON_CITY.ring - 9, r));
+      } else {
+        add([0.75, 0.25, 0.6], 0.3 * smoothstep(40, -60, p[1]) * (0.7 - 0.3 * n[1]));
+        add([0.16, 0.4, 0.6], 0.14);
+        if (d < 230) add([1, 0.7, 0.4], 0.16 + 0.12 * Math.max(0, n[1]));
+      }
+    };
+
+    /* ---- what stands still, and the haze before it ---- */
+    const ROOF = 1; // how far away things are, per pixel, where it isn't the city
+    const SKY = 1e9;
+    let dist = null;
+    let haze = null; // how much haze is before it
+    let low = null; // and how much of that is mist from below
+    const picture = new Float32Array(W * H * 3);
+    const glow = new Float32Array(W * H * 3); // what shines after dark
+    const windows = []; // [pixel, color, distance]
+    const wetFloor = []; // [pixel, col, row]
+    const pools = []; // [pixel, col, row, how deep]
+    const BOTTOM = HZ + 130; // no city below this row
+    const study = (f) => {
+      dist = new Float32Array(W * H).fill(SKY);
+      haze = new Float32Array(W * H);
+      low = new Float32Array(W * H);
+      f.eachSolid((o, x, y, z, ny) => {
+        const d = CAM.z - z;
+        const [col, row] = [o % W, Math.floor(o / W)];
+        dist[o] = d < 20 ? ROOF : d;
+        if (d < 20) {
+          if (y > 0.005 || ny < 0.9) return;
+          const wet = puddleAt(x, z);
+          if (wet > 0) pools.push([o, col, row, wet]);
+          else if (wet < -0.06 && row < 375) wetFloor.push([o, col, row]);
+          return;
+        }
+        const near = d < 100;
+        low[o] = near ? smoothstep(222, 318, row) : 0.8 * smoothstep(-2, -120, y);
+        const far = 1 - Math.exp(-d / 1150);
+        haze[o] = Math.round(clamp(far + (1 - far) * low[o] * (near ? 0.85 : 1)) * 18) / 18;
+        const tower = !near && TOWERS.find((w) => row > w.line[0][0] && Math.abs(x - w.mid[0]) < w.reach && Math.abs(z - w.mid[2]) < w.reach);
+        if (!tower) return;
+        const [i, j, u, v, side] = windowAt(tower, x, y, z);
+        if (!(v > 0.3 && v < 0.94 && (side || (u > 0.14 && u < 0.86))) || j % tower.every === 0) return;
+        const c = tower.cool ? P.cyan : P.amber;
+        windows.push([o, c, d]);
+        if (hash(i, j, 7) < 1 - tower.lit) return;
+        const k = 0.8 * (1 - haze[o]) * (0.45 + 0.55 * hash(i, j, 9));
+        for (let n = 0; n < 3; n++) glow[o * 3 + n] = c[n] * k;
+      });
+    };
+    const PARTS = 16; // frames to repaint it all
+    let cityLit = null;
+    let cityFrame = 0;
+    const drawCity = (f, T, rain) => {
+      if (!dist) study(f);
+      const all = T !== cityLit;
+      cityLit = T;
+      cityFrame++;
+      const thick = 0.16 * rain;
+      for (let y = 0; y < BOTTOM; y++) {
+        if (!all && (y + cityFrame) % PARTS) continue;
+        for (let x = 0; x < W; x++) {
+          const o = y * W + x;
+          if (dist[o] === ROOF || dist[o] === SKY) continue;
+          const [k, m] = [haze[o] + (1 - haze[o]) * thick, low[o]];
+          for (let i = o * 3, n = 0; n < 3; n++, i++) picture[i] = lerp(f.frame[i], lerp(T.haze[n], T.mist[n], m), k) + glow[i] * T.lamps;
+        }
+      }
+      for (let o = 0; o < BOTTOM * W; o++)
+        if (dist[o] !== ROOF && dist[o] !== SKY) {
+          const i = o * 3;
+          f.frame[i] = picture[i];
+          f.frame[i + 1] = picture[i + 1];
+          f.frame[i + 2] = picture[i + 2];
+        }
+    };
+    /* Giants far off: [col, half as wide, and at the top, top row, how clear].
+       Below the horizon there's nothing but mist. */
+    const GIANTS = [[30, 16, 9, 30, 0.2], [112, 30, 17, 0, 0.3], [8, 8, 8, 104, 0.45], [58, 12, 12, 138, 0.5], [132, 9, 9, 130, 0.5], [176, 12, 12, 182, 0.5], [232, 14, 9, 70, 0.4]];
+    const sky = createSky(kit, (x, y, T, band, t) => {
+      if (y >= HZ + 4) {
+        // it rolls slowly over a street far below, that runs off into it
+        const puff = quickNoise(x * 0.03 + t * 0.02, y * 0.11 - t * 0.012) - 0.5;
+        const mist = mix3(T.haze, T.mist, Math.round(clamp(smoothstep(HZ, HZ + 60, y) + 0.5 * puff) * 12) / 12);
+        const clear = clamp((0.62 - 0.9 * Math.max(0, puff)) * smoothstep(HZ + 14, HZ + 80, y)) * (1 - 0.72 * T.night);
+        const [side, away] = [(x - 186) / (y - HZ), 900 / (y - HZ)];
+        const bank = Math.abs(side + 0.05) + 0.05 * (noise(away * 1.7, side > 0 ? 3 : 8) - 0.5);
+        const ground = bank < 0.17 ? (noise(side * 9, away * 2.4 - t * 0.15) > 0.6 ? P.poolB : P.pool) : bank < 0.2 ? P.curb : bank < 0.33 ? (noise(side * 30, away * 3) > 0.5 ? P.leaf : P.leafB) : away % 1.6 < 0.16 ? P.tileB : P.slate;
+        return mix3(mist, times(ground, outdoorTint(T)), Math.round(clear * 10) / 10);
+      }
+      let found = null;
+      for (const [col, half, halfTop, top, k] of GIANTS) {
+        const w = lerp(halfTop, half, clamp((y - top) / 120));
+        if (y > top + Math.max(0, Math.abs(x - col) - w * 0.4) * 0.6 && Math.abs(x - col) < w) {
+          found = mix3(band, T.haze, Math.round((k + 0.4 * smoothstep(top, HZ, y)) * 14) / 14);
+          // a few lights, as small as stars
+          if (T.night && y % 4 === 0 && x % 2 && hash(x, y, 5) > 0.86) found = mix3(found, P.amber, 0.3 * T.night);
+        }
+      }
+      return found;
+    });
+
+    /* ---- drawing among the towers ---- */
+    /* Paints a pixel `d` metres away, behind whatever is nearer. */
+    const put = (f, x, y, c, a, d) => {
+      if (x >= 0 && y >= 0 && x < W && y < BOTTOM && dist[y * W + x] > d) f.pixel(x, y, c, a);
+    };
+    /* The same, but light that's added. */
+    const shine = (f, x, y, c, a, d) => {
+      if (x < 0 || y < 0 || x >= W || y >= BOTTOM || dist[y * W + x] <= d) return;
+      const i = (y * W + x) * 3;
+      for (let n = 0; n < 3; n++) f.frame[i + n] += c[n] * a;
+    };
+    const times = (c, l) => [c[0] * l[0], c[1] * l[1], c[2] * l[2]];
+    /* A picture of letters, each a color. */
+    const drawArt = (f, rows, colors, x0, y0, light, { flip = 1, d = ROOF - 0.5, rim = null } = {}) => {
+      if (rim)
+        rows.forEach((row, j) => {
+          for (let i = 0; i < row.length; i++) if (colors[row[i]]) for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (!colors[rows[j + b]?.[i + a]]) put(f, x0 + (flip > 0 ? i + a : row.length - 1 - i - a), y0 + j + b, rim, 0.6, d);
+        });
+      rows.forEach((row, j) => {
+        for (let i = 0; i < row.length; i++) if (colors[row[i]]) put(f, x0 + (flip > 0 ? i : row.length - 1 - i), y0 + j, times(colors[row[i]], light), 1, d);
+      });
+    };
+    /* Where something is that goes past points at even speed, `k` from 0 to 1. */
+    const onPath = (points, k) => {
+      const at = clamp(k) * (points.length - 1);
+      const i = Math.min(points.length - 2, Math.floor(at));
+      const u = at - i;
+      const [a, b, c, d] = [-1, 0, 1, 2].map((n) => points[clamp(i + n, 0, points.length - 1)]);
+      return b.map((v, n) => 0.5 * (2 * v + (c[n] - a[n]) * u + (2 * a[n] - 5 * v + 4 * c[n] - d[n]) * u * u + (3 * v - a[n] - 3 * c[n] + d[n]) * u * u * u));
+    };
+
+    /* It rains for a minute or two, then clears up. Never into a sunrise. */
+    const rainAt = (T, t) => smoothstep(0.35, 0.9, Math.sin(t / 41 - 2.3) + 0.3 * Math.sin(t / 17)) * (1 - smoothstep(4.9, 5.5, T.h) * smoothstep(8, 7.4, T.h));
+    const drawRain = (f, T, t, rain) => {
+      const c = mix3(T.haze, [1, 1, 1], 0.7 - 0.25 * T.night);
+      for (let i = 0; i < 130 * rain; i++) {
+        const near = i % 3 === 0;
+        const speed = near ? 430 : 300;
+        const fall = (t * speed + hash(i, 1) * 900) % 400;
+        const n = Math.floor((t * speed + hash(i, 1) * 900) / 400);
+        const x = Math.floor(hash(i, n) * (W + 30)) - 15 - Math.floor(fall * 0.05);
+        for (let j = 0; j < (near ? 11 : 6); j++) f.pixel(x - (j > 5 ? 0 : 1), Math.floor(fall) - 20 + j, c, near ? 0.6 : 0.36);
+      }
+      // where it lands on our roof
+      for (let i = 0; i < 26 * rain; i++) {
+        const age = (t * 2.3 + hash(i, 2)) % 1;
+        const n = Math.floor(t * 2.3 + hash(i, 2));
+        const [x, y] = [Math.floor(hash(i, n, 3) * W), 311 + Math.floor(hash(i, n, 4) ** 1.5 * 200)];
+        const r = 1 + age * (3 + (y - 300) * 0.03);
+        for (let a = 0; a < 10; a++) f.pixel(Math.round(x + Math.cos(a * 0.628) * r), Math.round(y + Math.sin(a * 0.628) * r * 0.35), c, 0.5 * (1 - age));
+      }
+    };
+    /* By day a rainbow stands over the city once it's over. */
+    const BOW = ["#ff6f6f", "#ffb04f", "#fff07a", "#6fdc8c", "#6fa8ff"].map(hexColor);
+    let bow = null; // [pixel, color, how clear]
+    const drawBow = (f, T, t, rain) => {
+      const a = T.day ? 0.42 * smoothstep(0.1, 0.6, rainAt(T, t - 34)) * (1 - rain) : 0;
+      if (a < 0.02) return;
+      if (!bow) {
+        bow = [];
+        for (let y = 70; y < 215; y++)
+          for (let x = 0; x < W; x++) {
+            const band = Math.floor((156 - Math.hypot(x - 142, y - 240)) / 3);
+            if (BOW[band] && dist[y * W + x] > 700) bow.push([x, y, BOW[band], smoothstep(215, 150, y)]);
+          }
+      }
+      for (const [x, y, c, k] of bow) f.pixel(x, y, c, a * k);
+    };
+
+    /* The sun, before the clouds, and bigger when it's low in the canyon. */
+    const drawSun = (f, T) => {
+      if (!T.day) return;
+      const low = smoothstep(0.62, 0.4, Math.sin(Math.PI * T.m));
+      const [cx, cy] = T.orb.map(Math.round);
+      const [size, reach] = [12 + 2 * low, low ? 40 : 12];
+      for (let j = -reach; j <= reach; j++)
+        for (let i = -reach; i <= reach; i++) {
+          const r = Math.hypot(i, j);
+          if (r < size) put(f, cx + i, cy + j, [1, 0.98, 0.82], 1, 1400);
+          else if (r < reach) put(f, cx + i, cy + j, [1, 0.86, 0.56], low * (r < 25 ? 0.4 : 0.18), 1400);
+        }
+    };
+
+    /* ---- traffic: it flies in lanes, down the canyon and across it ---- */
+    const LANES = [
+      { side: 9, high: -34, count: 13, speed: 30, to: 1 },
+      { side: -9, high: -34, count: 13, speed: 26, to: -1 },
+      { side: -11, high: -62, count: 14, speed: 38, to: -1 },
+      { side: 8, high: 22, count: 6, speed: 24, to: 1 },
+    ];
+    const PODS = [P.hull, P.coral, P.teal, P.amber];
+    const drawPod = (f, T, x, y, size, c, d, to) => {
+      const light = outdoorTint(T);
+      const k = 1 - Math.exp(-d / 1150);
+      const [w, h] = [Math.max(1, Math.round(size)), Math.max(1, Math.round(size * 0.42))];
+      const [body, shade, glass] = [c, mix3(c, P.dark, 0.35), P.glass].map((v) => mix3(times(v, light), T.haze, k));
+      for (let j = 0; j < h; j++)
+        for (let i = 0; i < w; i++) {
+          if (h > 2 && (j === 0 || j === h - 1) && (i === 0 || i === w - 1)) continue;
+          put(f, x + i - (w >> 1), y + j - h, j >= h * 0.6 ? shade : j < h * 0.45 && i > w * 0.25 && i < w * 0.75 && h > 2 ? glass : body, 1, d);
+        }
+      if (!T.lamps) return;
+      // white lights coming, pink ones going
+      const lamp = to > 0 ? P.pink : [1, 0.9, 0.66];
+      const a = (1 - k) * T.lamps;
+      const row = y - Math.ceil(h / 2);
+      for (const i of [-(w >> 1), (w - 1) >> 1]) {
+        put(f, x + i, row, lamp, 0.95, d);
+        for (let n = -2; n <= 2; n++) for (let m = -1; m <= 1; m++) shine(f, x + i + n, row + m, lamp, 0.16 * a, d);
+      }
+    };
+    const drawTraffic = (f, T, t) => {
+      const cars = [];
+      LANES.forEach((lane, n) => {
+        for (let i = 0; i < lane.count; i++) {
+          const k = (((t * lane.speed * lane.to) / 2400 + (i + 0.6 * hash(i, n)) / lane.count) % 1 + 1) % 1;
+          cars.push([130 + 2400 * k * k, lane, hash(i, n, 2)]);
+        }
+      });
+      cars.sort((a, b) => b[0] - a[0]);
+      for (const [s, { side, high, to }, n] of cars) {
+        const m = CAM.f / s;
+        drawPod(f, T, Math.round(186 + side * m), Math.round(HZ - (high + 1.5 * Math.sin(t * 0.7 + n * 9)) * m), 3.4 * m, PODS[Math.floor(n * 4)], s, to);
+      }
+      // and some go straight across, before the towers and behind ours
+      for (let i = 0; i < 7; i++) {
+        const to = i % 2 ? 1 : -1;
+        const x = Math.round((((t * (9 + 3 * hash(i)) * to + hash(i, 4) * 420) % 420) + 420) % 420) - 60;
+        const y = to > 0 ? 246 : 233;
+        drawPod(f, T, x, y + Math.round(Math.sin(t + i) * 0.7) + Math.round(x * 0.03), 8, PODS[i % 4], 290 + i, 0);
+        if (T.lamps) for (let j = 1; j < 14; j++) shine(f, x - to * (4 + j), y - 2 + Math.round(x * 0.03), P.pink, 0.3 * (1 - j / 14) * T.lamps, 290);
+      }
+    };
+
+    /* ---- the giant airship, behind the towers ---- */
+    const AIRSHIP = { every: 113, first: 34, takes: 46, d: 700 };
+    const drawAirship = (f, T, t) => {
+      const now = (((t - AIRSHIP.first) % AIRSHIP.every) + AIRSHIP.every) % AIRSHIP.every;
+      if (now > AIRSHIP.takes) return;
+      const light = outdoorTint(T);
+      const on = (c, k = 0.3) => mix3(times(c, light).map((v) => v * (1 - 0.42 * T.lamps)), T.haze, k);
+      const cx = Math.round(lerp(-95, W + 60, now / AIRSHIP.takes));
+      const cy = 101 + Math.round(1.5 * Math.sin(t * 0.5));
+      const [hull, shade, deep, stripe, tree, treeB, cabin] = [P.hull, P.creamB, mix3(P.creamB, P.dark, 0.3), P.hullB, P.leaf, P.leafC, P.dark].map((c) => on(c));
+      const under = mix3(deep, P.pink, 0.3 * T.lamps);
+      // a garden along its back
+      for (let i = -44; i <= 34; i++) {
+        const top = 15.5 * Math.sqrt(1 - ((i + 4) / 78) ** 2);
+        const tall = 2 + 7 * quickNoise(i * 0.22 + 4, 2);
+        for (let j = 0; j < tall; j++) put(f, cx + i, cy - Math.round(top) - j, j > tall * 0.55 ? treeB : tree, 1, AIRSHIP.d);
+      }
+      for (let i = -78; i <= 78; i++) {
+        const half = 17 * Math.pow(1 - Math.pow(Math.abs(i / 78), 2.4), 0.62);
+        for (let j = -Math.round(half); j <= half; j++) {
+          const v = j / 17;
+          const seam = (i + 100) % 19 === 0;
+          const c = Math.abs(j - 3 - half * 0.08) < 2.6 ? stripe : v > 0.62 ? under : v > 0.2 || seam ? shade : hull;
+          put(f, cx + i, cy + j, c, 1, AIRSHIP.d);
+        }
+      }
+      // its tail, its cabin and its propellers
+      for (let i = 0; i < 20; i++) for (let j = -9 - i * 0.6; j <= 9 + i * 0.6; j++) if (Math.abs(j) > 5 + i * 0.2) put(f, cx - 62 - i, cy + Math.round(j), i < 3 ? stripe : shade, 1, AIRSHIP.d);
+      for (let i = -24; i <= 26; i++) for (let j = 0; j < 7; j++) if (j < 5 || Math.abs(i) < 22) put(f, cx + i, cy + 17 + j, j === 2 || j === 3 ? (i % 5 ? (T.lamps ? mix3(cabin, P.amber, 0.9 * T.lamps) : on(P.glassB)) : deep) : deep, 1, AIRSHIP.d);
+      for (const x of [-46, 48]) {
+        for (let i = -4; i <= 4; i++) put(f, cx + x + i, cy + 17, deep, 1, AIRSHIP.d);
+        const blade = Math.round(5 * Math.abs(Math.sin(t * 7 + x)));
+        for (let j = -blade; j <= blade; j++) put(f, cx + x + 5, cy + 17 + j, hull, 0.8, AIRSHIP.d);
+      }
+      if (T.lamps)
+        for (let i = -66; i <= 66; i += 12) {
+          const b = 0.5 + 0.5 * Math.sin(t * 1.6 - i * 0.09);
+          for (const [x, y, a] of [[0, 0, 0.9], [1, 0, 0.4], [-1, 0, 0.4], [0, 1, 0.4], [0, -1, 0.4]]) shine(f, cx + i + x, cy + 4 + y, P.pink, a * b * T.lamps, AIRSHIP.d);
+        }
+    };
+
+    /* ---- the hologram: a jellyfish, a hand, and a fish that swims off ---- */
+    const HOLO = { x: 184, y: 130, d: 260 };
+    const SHOWS = { all: 118, hand: 46, fish: 80, gone: 106 }; // seconds
+    const capsule = (x, y, [ax, ay, bx, by, r]) => {
+      const [dx, dy] = [bx - ax, by - ay];
+      const k = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy));
+      return r - Math.hypot(x - ax - dx * k, y - ay - dy * k);
+    };
+    /* Each says for a place in the picture how bright it is, 0 to 1, and
+       which of two colors. */
+    const jelly = (t) => {
+      const pulse = Math.sin(t * 1.7);
+      const [wide, tall] = [25 + 3 * pulse, 27 - 3 * pulse];
+      return (i, j) => {
+        if (j < 2 && j > -tall) {
+          const half = wide * Math.sqrt(1 - Math.min(1, (j / tall) ** 2));
+          const u = Math.abs(i) / half;
+          if (u > 1 || j > 1.5 * Math.cos(i * 0.55)) return null;
+          if (u > 0.9 || j < -tall + 3) return [1, 0];
+          if (j > -3) return [0.95, 1];
+          if (Math.hypot(i / 9, (j + 11) / 6) < 1) return [0.9, 1];
+          return [Math.abs(Math.sin(Math.asin(u) * 5)) > 0.8 ? 0.62 : 0.34, 0];
+        }
+        if (j < 2 || j > 50) return null;
+        for (let n = -3; n <= 3; n++) {
+          const long = 34 + 14 * hash(n, 3);
+          if (j < long && Math.abs(i - n * 6.3 * (wide / 26) - Math.sin(j * 0.13 - t * 1.9 + n) * (1 + j * 0.1)) < 0.8) return [0.85 * (1 - j / long) + 0.2, 0];
+        }
+        const arm = Math.sin(j * 0.17 - t * 1.5) * (1 + j * 0.07);
+        return j < 30 && Math.abs(Math.abs(i - arm) - 4) < 2.6 - j * 0.06 ? [0.75, 1] : null;
+      };
+    };
+    const hand = (t) => {
+      // it reaches up, takes the hold, pulls, and lets go again
+      const grip = smoothstep(0.1, 0.5, Math.sin(t * 0.75));
+      const y = 5 - 7 * grip + 3 * smoothstep(0.75, 1, Math.sin(t * 0.75));
+      const fingers = [-13, -4.5, 4, 12].map((x, n) => [x * 0.9, y + 8 - (n % 3 ? 2 : 0), x * (1.12 - 0.12 * grip), y - 13 - (n % 3 ? 5 : 0) - 5 * (1 - grip), 4.1]);
+      fingers.push([12, y + 27, 22 - 3 * grip, y + 9, 4.2]); // the thumb
+      const palm = [[-8, y + 14, -4, y + 27, 7.5], [7, y + 14, 4, y + 27, 7.5], [0, y + 14, 0, y + 27, 9], [0, y + 30, 1, 62, 8.5]];
+      return (i, j) => {
+        let most = -9;
+        for (const c of fingers) {
+          const k = capsule(i, j, c);
+          if (k > 0 && j < c[1] - 1) return [k < 1.3 ? 1 : 0.4, 0];
+          most = Math.max(most, k);
+        }
+        for (const c of palm) most = Math.max(most, capsule(i, j, c));
+        if (most > 0) return [most < 1.3 ? 1 : Math.floor(most + j * 0.5) % 4 === 0 ? 0.55 : 0.36, 0];
+        const lump = 1 - Math.hypot(i / (25 + 2 * Math.sin(j)), (j + 16) / (j < -16 ? 8 : 11));
+        return lump > 0 ? [lump < 0.1 ? 1 : Math.floor(i - j) % 6 ? 0.5 : 0.75, 1] : null;
+      };
+    };
+    const fish = (t) => (i, j) => {
+      const u = i / 38; // head at -1, tail at 1
+      if (u < -1 || u > 1.05) return null;
+      const bend = Math.sin(u * 2.6 - t * 4.2) * 5 * (u + 1.1) * 0.5;
+      const v = j - bend;
+      if (u > 0.55) {
+        const fin = (u - 0.55) * 34;
+        const k = Math.abs(v);
+        return k < fin + 1.5 && k > fin * 0.45 - 2.5 ? [k > fin - 0.5 ? 1 : Math.floor(k + i) % 3 ? 0.45 : 0.75, 1] : null;
+      }
+      const half = 12.5 * Math.pow(Math.max(0, 1 - ((u + 0.35) / (u < -0.35 ? 0.66 : 0.95)) ** 2), 0.7) + 1;
+      if (Math.abs(v) > half) {
+        // fins on its back and below
+        const fin = 9 * Math.max(0, 1 - Math.abs((u + 0.1) / 0.38));
+        return v < 0 && -v < half + fin ? [Math.floor(i + v) % 3 ? 0.5 : 0.9, 1] : v > 0 && v < half + fin * 0.7 && u > -0.2 ? [0.6, 1] : null;
+      }
+      if (Math.hypot(i + 30, v + 2.5) < 1.9) return [1, 1];
+      if (Math.abs(v) > half - 1.4) return [1, 0];
+      if (Math.abs(u + 0.62) < 0.03) return [0.9, 0];
+      return [u > -0.58 && (Math.floor(i / 3) + Math.floor(v / 3)) % 2 === 0 ? 0.66 : 0.34, 0];
+    };
+    const SWIM = [[184, 128], [158, 104], [118, 96], [72, 108], [26, 122], [-50, 116]];
+    const drawHologram = (f, T, t, wind) => {
+      const now = t % SHOWS.all;
+      const colors = [mix3(P.cyanDay, P.cyan, T.lamps), mix3(P.pinkDay, P.pink, T.lamps)];
+      const bob = Math.round(2 * Math.sin(t * 0.6));
+      let [x, y, what, since, left] = [HOLO.x, HOLO.y + bob, null, 0, 0];
+      if (now < SHOWS.hand) [what, since, left, y] = [jelly(t), now, SHOWS.hand - now, y - 6];
+      else if (now < SHOWS.fish) [what, since, left, y] = [hand(now - SHOWS.hand + 2.6), now - SHOWS.hand, SHOWS.fish - now, y - 4];
+      else if (now < SHOWS.gone) {
+        [what, since, left] = [fish(t), now - SHOWS.fish, 9];
+        const swum = clamp((since - 6) / (SHOWS.gone - SHOWS.fish - 6));
+        [x, y] = onPath(SWIM, swum * (0.6 + 0.4 * swum)).map(Math.round);
+        y += bob;
+      }
+      if (what) {
+        // it comes and goes line by line
+        const there = smoothstep(0, 1.6, since) * smoothstep(0, 1.4, left);
+        const sweep = (t * 26) % 150;
+        for (let j = -42; j <= 56; j++) {
+          const row = y + j;
+          if (row % 2 || hash(row, 9) > there + 0.001) continue;
+          const slip = there < 1 ? Math.round((1 - there) * 10 * (hash(row, Math.floor(t * 9 * wind)) - 0.5)) : 0;
+          const line = 1 + 0.5 * smoothstep(5, 0, Math.abs(j + 50 - sweep));
+          for (let i = -44; i <= 44; i++) {
+            const c = what(i, j);
+            if (!c) continue;
+            // the fish goes through the needle's eye: in from behind, out in front
+            const d = x + i < NEON_CITY.eye[0] ? NEON_CITY.hero - 8 : HOLO.d;
+            const k = Math.min(1, c[0] * line);
+            for (const thin of [0, 1]) {
+              if (T.lamps < 1) put(f, x + i + slip, row + thin, colors[c[1]], (thin ? 0.3 : 0.8) * k * (1 - 0.7 * T.lamps), d);
+              if (T.lamps > 0) shine(f, x + i + slip, row + thin, colors[c[1]], (thin ? 0.26 : 0.72) * k * T.lamps, d);
+            }
+          }
+        }
+      }
+      // two little drones carry it
+      for (const s of [-1, 1]) {
+        const [a, b] = [HOLO.x + s * 13 + Math.round(1.4 * Math.sin(t * 0.9 + s)), HOLO.y + 58 + Math.round(1.4 * Math.sin(t * 1.3 + s))];
+        for (let i = -3; i <= 3; i++) put(f, a + i, b, times(Math.abs(i) < 2 ? P.hull : P.steel, outdoorTint(T)), 1, HOLO.d);
+        for (let i = -1; i <= 1; i++) put(f, a + i, b + 1, times(P.steel, outdoorTint(T)), 1, HOLO.d);
+        for (let i = -1; i <= 1; i++) put(f, a + i, b - 1, colors[0], 1, HOLO.d);
+      }
+    };
+
+    /* ---- the sign on the nearest tower ---- */
+    const drawSigns = (f, T, t) => {
+      const [x0, y0, w, h] = [200, 196, 13, 43];
+      const d = 150;
+      const light = outdoorTint(T);
+      const on = 0.8 + 0.2 * Math.sin(t * 0.9);
+      for (let j = 0; j < h; j++)
+        for (let i = 0; i < w; i++) {
+          const rim = i === 0 || j === 0 || i === w - 1 || j === h - 1;
+          put(f, x0 + i, y0 + j, rim ? mix3(times(P.pinkDay, light), P.pink, T.lamps) : mix3(times(P.cream, light), [0.16, 0.08, 0.26], T.lamps), 1, d);
+        }
+      for (const j of [5, 36]) for (let i = 0; i < 12; i++) put(f, x0 + w + i, y0 + j, times(P.steel, light), 1, d);
+      NEON_SIGNS.forEach((art, n) =>
+        art.forEach((row, j) => {
+          for (let i = 0; i < 9; i++) if (row[i] === "#") put(f, x0 + 2 + i, y0 + 4 + n * 13 + j, mix3(times([P.pinkDay, P.amberDay, P.cyanDay][n], light), mix3([P.pink, P.amber, P.cyan][n], [1, 1, 1], 0.25 * on), T.lamps), 1, d);
+        })
+      );
+      if (T.lamps) f.halo(through(x0 + 6, y0 + 21, d), 38, P.pink, 0.14 * on * T.lamps);
+    };
+
+    /* ---- the wave: every window in the city, near ones first ---- */
+    const WAVE = { every: 71, first: 63, takes: 7 };
+    const waveAt = (t) => (((t - WAVE.first) % WAVE.every) + WAVE.every) % WAVE.every;
+    const drawWave = (f, T, t) => {
+      const now = waveAt(t);
+      if (now > WAVE.takes) return;
+      const front = 150 * Math.pow(12, (now - 0.8) / (WAVE.takes - 2));
+      for (const [o, , d] of windows) {
+        const k = Math.log(front / (d + 0.45 * (HZ - Math.floor(o / W)))) / 0.5; // it climbs them too
+        if (k < 0 || k > 1) continue;
+        const c = T.lamps > 0.5 ? P.cyan : P.shell;
+        const a = Math.round(Math.sin(k * Math.PI) * 5) / 5;
+        for (let n = 0; n < 3; n++) f.frame[o * 3 + n] = lerp(f.frame[o * 3 + n], c[n], a * (T.lamps > 0.5 ? 0.85 : 0.9) * (1 - 0.6 * haze[o]));
+      }
+    };
+
+    /* ---- on the climbing tower ---- */
+    const holdColor = (T, n) => mix3(PAINTS[n], GLOWS[n], T.lamps);
+    const drawHolds = (f, T, t, reached) => {
+      const now = waveAt(t);
+      ROUTES.forEach((holds, n) => {
+        const c = holdColor(T, n);
+        const light = mix3(outdoorTint(T), [1, 1, 1], T.lamps);
+        holds.forEach(([x, y], i) => {
+          const o = y * W + x;
+          const k = haze[o];
+          const color = mix3(times(c, light), T.mist, k * 0.9);
+          const big = hash(i, n, 6) > 0.5;
+          const wide = big ? 5 : 3;
+          for (let b = 0; b < (big ? 3 : 2); b++)
+            for (let a = 0; a < wide; a++) if (!big || b < 2 || (a && a < 4)) put(f, x - (big ? 2 : 1) + a, y + b, b === 0 && a < 2 ? mix3(color, [1, 1, 1], 0.35) : b ? mix3(color, P.dark, 0.22 * (1 - T.lamps)) : color, 1, NEON_CITY.hero - 8);
+          // brighter when somebody has it, and as the wave goes by
+          const wave = now < WAVE.takes ? smoothstep(26, 0, Math.abs(310 - now * 75 - y)) : 0;
+          const lit = Math.max(reached[n] === i ? 0.25 + 0.65 * T.lamps : 0, wave, 0.34 * T.lamps) * (1 - k);
+          if (lit > 0.03) for (let b = -3; b <= 4; b++) for (let a = -4; a <= 4; a++) {
+            const r = Math.hypot(a, b - 0.5);
+            if (r < 4.4) shine(f, x + a, y + b, c, lit * (r < 2.4 ? 0.5 : 0.22), NEON_CITY.hero - 8);
+          }
+        });
+      });
+    };
+    /* They climb with a drone over them that holds the rope, and it lowers
+       them from the top, or from wherever they let go. */
+    const folk = []; // each as { pose: a list of pixels }
+    const drawFolk = function* () {
+      const poses = soloPoses();
+      for (const { skin: tone, hairColor, ...clothes } of NEON_FOLK) {
+        const look = { ...DEFAULT_LOOK, ...clothes, skin: SKINS[tone], hairColor: HAIR_COLORS[hairColor], bottom: "shorts" };
+        folk.push(Object.fromEntries(["reach", "shake", "hang"].map((name) => [name, tinyClimber(look, poses[name], NEON_FOLK_SCALE)])));
+        yield;
+      }
+    };
+    const MOVE = [1.5, 1.9, 1.7];
+    const HAND = [0.36, 1.62].map((v) => v * NEON_FOLK_SCALE); // from their feet to the hand on the hold
+    const climberAt = (n, t) => {
+      const holds = ROUTES[n];
+      const all = holds.length * MOVE[n] + 13;
+      const clock = t + all + [-12, -3, -32][n];
+      const go = Math.floor(clock / all);
+      const last = holds.length - 2 - Math.floor(hash(n, go) * 1.99) * Math.floor(4 + 5 * hash(n, go, 2));
+      const now = clock % all;
+      const at = Math.min(last, now / MOVE[n]);
+      const i = Math.floor(at);
+      const step = smoothstep(0.45, 0.9, at - i);
+      // where their hand is, on one side and then the other
+      const [from, to] = [holds[i], holds[Math.min(last, i + 1)]];
+      const side = (k) => (k % 2 ? -1 : 1) * HAND[0];
+      const x = lerp(from[0] + side(i), to[0] + side(Math.min(last, i + 1)), step);
+      const y = lerp(from[1], to[1], step) + HAND[1];
+      const top = last * MOVE[n];
+      if (now < top + 1.6) return { x, y, pose: i % 5 === 4 && step === 0 ? "shake" : "reach", flip: (step > 0.5 ? i + 1 : i) % 2 ? -1 : 1, hold: step > 0.5 ? i + 1 : i };
+      const down = now - top - 1.6;
+      const drop = 9 * Math.min(1, down * down * 2.2) + Math.max(0, down - 1.2) * 24;
+      return { x: x + 2 * Math.sin(down * 1.7) * Math.exp(-down * 0.15), y: Math.min(345, y + drop), pose: "hang", flip: Math.sin(down * 1.1) > 0 ? 1 : -1, hold: -1 };
+    };
+    const drawClimbers = (f, T, t, people) => {
+      const light = outdoorTint(T).map((v, i) => Math.min(1.1, v + T.lamps * [0.34, 0.32, 0.24][i]));
+      const d = NEON_CITY.hero - 8;
+      people.forEach(({ x, y, pose, flip }, n) => {
+        const [cx, feet] = [Math.round(x), Math.round(y)];
+        const middle = feet - 11;
+        const mist = 0.6 * smoothstep(262, 318, feet);
+        const shade = (c) => mix3(times(c, light), T.mist, mist);
+        // the light of their drone
+        for (let j = -14; j <= 14; j++)
+          for (let i = -14; i <= 14; i++) {
+            const r = Math.hypot(i, j);
+            if (r < 14) shine(f, cx + i, middle + j, [1, 0.9, 0.75], (r < 9 ? 0.2 : 0.1) * T.lamps, d);
+          }
+        const [dx, dy] = [cx + Math.round(2 * Math.sin(t * 0.8 + n)), feet - 35 + Math.round(Math.sin(t * 1.3 + n))];
+        for (let j = 1; j < 24; j++) put(f, Math.round(lerp(dx, cx, j / 24)), dy + j, shade(mix3(P.dark, P.shell, T.lamps)), 0.55, d);
+        for (let i = -3; i <= 3; i++) put(f, dx + i, dy, shade(Math.abs(i) < 2 ? P.hull : P.dark), 1, d);
+        for (let i = -1; i <= 1; i++) put(f, dx + i, dy + 1, shade(P.dark), 1, d);
+        put(f, dx, dy - 1, mix3(shade(P.dark), GLOWS[n], 0.5 + 0.5 * T.lamps), 1, d);
+        const list = folk[n][pose];
+        for (let i = 0; i < list.length; i += 5) put(f, cx + list[i] * flip, feet + list[i + 1], shade([list[i + 2] * 1.25 + 0.04, list[i + 3] * 1.25 + 0.04, list[i + 4] * 1.25 + 0.06]), 1, d);
+      });
+      // somebody has made it and sits in the eye
+      const kick = Math.sin(t * 2.1) > 0.3 ? 1 : 0;
+      const { rows, colors } = NEON_SITTER;
+      drawArt(f, [...rows.slice(0, 7), kick ? ".f...f." : rows[7]], colors, NEON_CITY.eye[0] - 7, NEON_CITY.eye[1] + 10, light, { d, rim: times(SHADE, light) });
+    };
+
+    /* ---- the gecko, as long as a bus ---- */
+    const GECKO = { every: 127, first: 103, takes: 36 };
+    const CRAWL = [[0, 330], [6, 296], [14, 262], [20, 228], [30, 194], [40, 164], [42, 138], [39, 112], [46, 88], [66, 76], [90, 79], [103, 96], [103, 116], [92, 130], [80, 146], [72, 176]];
+    const drawGecko = (f, T, t) => {
+      const now = (((t - GECKO.first) % GECKO.every) + GECKO.every) % GECKO.every;
+      if (now > GECKO.takes) return;
+      const light = outdoorTint(T).map((v, i) => Math.min(1, v + T.lamps * [0.1, 0.2, 0.2][i]));
+      const at = (k) => onPath(CRAWL, k);
+      // it goes a few steps, stops, and goes on
+      const k = now / GECKO.takes - 0.006 * Math.sin(now * 2.2);
+      const [skinC, back, spot] = [P.gecko, P.geckoB, P.geckoC].map((c) => times(c, light));
+      const d = k > 0.76 ? NEON_CITY.hero + 4 : NEON_CITY.hero - 8;
+      const spine = Array.from({ length: 25 }, (_, n) => {
+        const s = k - 0.006 * n;
+        const [[x, y], [x2, y2]] = [at(s), at(s + 0.01)];
+        const long = Math.hypot(x2 - x, y2 - y) || 1;
+        const side = [-(y2 - y) / long, (x2 - x) / long];
+        const sway = Math.sin(now * 5 - n * 0.42) * (0.8 + n * 0.1);
+        return { x: x + side[0] * sway, y: y + side[1] * sway, side, ahead: [(x2 - x) / long, (y2 - y) / long] };
+      });
+      const blob = (x, y, r, c) => {
+        for (let j = -Math.ceil(r); j <= r; j++) for (let i = -Math.ceil(r); i <= r; i++) if (Math.hypot(i, j) <= r) put(f, Math.round(x + i), Math.round(y + j), c, 1, d);
+      };
+      for (const [n, turn] of [[5, 0], [12, Math.PI]])
+        for (const s of [-1, 1]) {
+          const { x, y, side, ahead } = spine[n];
+          const step = Math.sin(now * 5 + turn + (s > 0 ? Math.PI : 0)) * 3.4;
+          const foot = [x + side[0] * s * 8.5 + ahead[0] * step, y + side[1] * s * 8.5 + ahead[1] * step];
+          for (let i = 0; i <= 6; i++) blob(lerp(x, foot[0], i / 6), lerp(y, foot[1], i / 6), 1.2, back);
+          for (const [a, b] of [[0, 0], [2, 0], [-2, 0], [0, 2], [0, -2]]) {
+            put(f, Math.round(foot[0]) + a, Math.round(foot[1]) + b, mix3(spot, P.cyan, T.lamps), 1, d);
+            if (T.lamps) for (let j = -2; j <= 2; j++) shine(f, Math.round(foot[0]) + a + j, Math.round(foot[1]) + b, P.cyan, 0.16 * T.lamps, d);
+          }
+        }
+      const thick = (n) => (n < 1 ? 2.6 : n < 4 ? 3.9 : n < 6 ? 2.8 : n < 14 ? 4.1 : Math.max(0.6, 3.6 - (n - 14) * 0.32));
+      for (let n = spine.length - 1; n >= 0; n--) blob(spine[n].x, spine[n].y, thick(n) + 0.5, back);
+      for (let n = spine.length - 1; n >= 0; n--) blob(spine[n].x, spine[n].y, thick(n) - 0.6, skinC);
+      for (const n of [7, 10, 13, 17]) blob(spine[n].x, spine[n].y, n < 14 ? 1.3 : 0.8, spot);
+      for (const s of [-1, 1]) blob(spine[2].x + spine[2].side[0] * s * 3, spine[2].y + spine[2].side[1] * s * 3, 0.9, times(P.dark, light));
+    };
+
+    /* Little lights in the crown of the great tree. */
+    const drawTree = (f, T, t) => {
+      if (!T.lamps) return;
+      for (let i = 0; i < 26; i++) {
+        const [dx, dy, rx, ry] = CROWN[i % CROWN.length];
+        const [x, y] = [148 + dx + (hash(i, 1) * 2 - 1) * rx * 0.8, 84 + dy + (hash(i, 2) * 2 - 1) * ry * 0.8].map(Math.round);
+        const a = (0.55 + 0.45 * Math.sin(t * 0.9 + i * 2.4)) * T.lamps;
+        put(f, x, y, P.amber, a, 560);
+        for (const [n, m] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) shine(f, x + n, y + m, P.amber, 0.22 * a, 560);
+      }
+    };
+
+    /* ---- steam, and the cat ---- */
+    const drawSteam = (f, T, t) => {
+      const c = mix3(mix3(T.mist, [1, 1, 1], 0.45 * (1 - T.night)), P.pink, 0.1 * T.lamps);
+      for (const [x0, y0, tall, wide, d] of [[204, 290, 74, 9, 185], [8, 282, 60, 8, 60]])
+        for (let j = 0; j < tall; j++)
+          for (let i = -wide * 2; i <= wide * 2; i++) {
+            const up = j / tall;
+            const a = quickNoise(i * 0.16 + 3 * up + x0, j * 0.09 - t * 0.85) - 0.34 - 0.4 * up - 0.4 * (i / (wide * (0.5 + 1.3 * up))) ** 2 * 0.5;
+            if (a > 0) put(f, Math.round(x0 + i + 9 * up * up), y0 - j, c, a > 0.16 ? 0.5 : 0.28, d);
+          }
+    };
+    const drawLamp = (f, T) => {
+      const [x, y] = project(LAMP).map(Math.round);
+      const light = outdoorTint(T);
+      for (let j = 0; j < 26; j++) f.pixel(x, y + 7 + j, times(P.dark, light));
+      for (let j = -8; j <= 8; j++)
+        for (let i = -8; i <= 8; i++) {
+          const r = Math.hypot(i, j);
+          if (r > 8.2) continue;
+          const c = r > 7 || j % 4 === 0 ? P.terra : i + j < -3 ? P.shell : P.peach;
+          f.pixel(x + i, y + j, mix3(times(c, light), r > 7 ? P.amber : j % 4 === 0 ? [1, 0.84, 0.5] : [1, 0.93, 0.7], T.lamps));
+        }
+      if (T.lamps) f.halo(LAMP, 30, [1, 0.6, 0.25], 0.2 * T.lamps);
+    };
+    const CAT = [38, 276];
+    const drawCat = (f, T, t, wind) => {
+      const light = outdoorTint(T).map((v, i) => Math.min(1, v + T.lamps * [0.2, 0.12, 0.06][i]));
+      const { body, head, colors } = NEON_CAT;
+      const [x0, y0] = CAT;
+      // its tail hangs over the edge of the wall and swings
+      const swing = Math.sin(t * 1.3) * (0.6 + 0.4 * Math.sin(t * 0.37)) * wind;
+      for (let j = 0; j < 17; j++) {
+        const x = Math.round(x0 + 1 - 5 * Math.sin((j / 17) * 2.2) + swing * 7 * (j / 17) ** 2);
+        for (let i = 0; i < 3; i++) f.pixel(x + i, y0 + 21 + j, times(j > 13 ? colors.w : j % 5 > 2 ? colors.d : colors.o, light));
+      }
+      const rim = mix3(times(P.dark, light), [0.5, 0.42, 0.78], T.lamps); // the city's light on its fur
+      drawArt(f, body, colors, x0 - 2, y0 + 9, light, { rim });
+      // it looks at us, and now and then up at the sky
+      const up = Math.sin(t * 0.31 + 2) > 0.5 ? 1 : 0;
+      const blink = wind > 0 && (t % 5.3 < 0.18 || Math.sin(t * 0.17) > 0.9);
+      const ear = wind > 0 && t % 7.1 < 0.25;
+      const art = head.slice(ear ? 1 : 0);
+      drawArt(f, art, blink ? { ...colors, g: colors.d } : colors, x0 + 1, y0 + (ear ? 1 : 0) - up, light, { rim });
+    };
+
+    /* ---- our roof is wet: it holds the city upside down ----
+       The row a place on it shows: steeper than in a real mirror, which would
+       only have the sky. */
+    const mirrored = (row) => Math.round(292 - (row - 308) * 1.12);
+    const ripple = (x, y, t, rain) => {
+      const size = 1 + (y - 308) * 0.02;
+      return quickNoise((x * 0.09) / size, (y * 0.5) / size - t * (0.5 + rain)) - 0.5;
+    };
+    const drawWet = (f, T, t, rain) => {
+      const copy = (o, from, k) => {
+        for (let i = 0; i < 3; i++) f.frame[o * 3 + i] = lerp(f.frame[o * 3 + i], f.frame[from * 3 + i], k);
+      };
+      const sheen = 0.07 + 0.16 * T.lamps + 0.12 * rain;
+      for (const [o, x, y] of wetFloor) copy(o, mirrored(y) * W + x, sheen);
+      const light = mix3(T.low, [1, 1, 1], 0.5 * (1 - T.night));
+      for (const [o, x, y, deep] of pools) {
+        const wave = ripple(x, y, t, rain);
+        copy(o, mirrored(y) * W + clamp(x + Math.round(wave * (5 + 9 * rain)), 0, W - 1), deep < 0.05 ? 0.5 : 0.84);
+        if (wave > 0.36) f.pixel(x, y, light, 0.3);
+      }
+    };
+    /* The puddle at our feet shows us too: whatever is new in this part of
+       the picture once the climber is drawn. */
+    const SELF = { x: 64, y: 140, w: 116, h: 202 };
+    const before = new Float32Array(SELF.w * SELF.h * 3);
+    const remember = (f) => {
+      for (let j = 0; j < SELF.h; j++) {
+        const from = ((SELF.y + j) * W + SELF.x) * 3;
+        before.set(f.frame.subarray(from, from + SELF.w * 3), j * SELF.w * 3);
+      }
+    };
+    const drawSelf = (f, t, rain) => {
+      for (const [o, x, y, deep] of pools) {
+        if (y < 346) continue;
+        const wave = ripple(x, y, t, rain);
+        const [i, j] = [x + Math.round(wave * (4 + 7 * rain)) - SELF.x, 686 - y + Math.round(wave * 2) - SELF.y];
+        if (i < 0 || j < 0 || i >= SELF.w || j >= SELF.h) continue;
+        const [a, b] = [((SELF.y + j) * W + SELF.x + i) * 3, (j * SELF.w + i) * 3];
+        if (f.frame[a] === before[b] && f.frame[a + 2] === before[b + 2]) continue;
+        for (let n = 0; n < 3; n++) f.frame[o * 3 + n] = lerp(f.frame[o * 3 + n], f.frame[a + n], (deep < 0.05 ? 0.35 : 0.66) * (1 - 0.6 * smoothstep(380, 490, y)));
+      }
+    };
+
+    const AWAY = [0, -1e4, 0]; // for leaves that aren't their turn
+    const climber = homeClimber();
+    let shown = false;
+    const animate = (f, T, t, wind, show) => {
+      const rain = rainAt(T, t) * (wind ? 1 : 0);
+      drawCity(f, T, rain);
+      sky(f, T, t, T.orb);
+      drawSun(f, T);
+      drawBow(f, T, t, rain);
+      drawAirship(f, T, t);
+      if (wind) drawWave(f, T, t);
+      drawTree(f, T, t);
+      drawTraffic(f, T, t);
+      drawHologram(f, T, t, wind);
+      const sway = breeze(t, wind);
+      f.drawLeaves((l) => (l.p[2] < -20 ? sway(l) : AWAY));
+      drawSigns(f, T, t);
+      const people = ROUTES.map((_, n) => climberAt(n, t));
+      drawHolds(f, T, t, people.map(({ hold }) => hold));
+      drawClimbers(f, T, t, people);
+      drawGecko(f, T, t);
+      if (T.lamps) f.halo(through(...NEON_CITY.eye, NEON_CITY.hero), 46, P.cyan, 0.12 * T.lamps);
+      drawSteam(f, T, t);
+      drawLamp(f, T);
+      f.drawLeaves((l) => (l.p[2] < -20 ? AWAY : sway(l)));
+      drawCat(f, T, t, wind);
+      const tint = outdoorTint(T);
+      drawWet(f, T, t, rain);
+      if (show) {
+        if (show.chest) drawChest(f, show.chest, HOME_CHEST, t, wind);
+        if (shown) {
+          remember(f);
+          climber(f, show, t, wind, tint.map((v, i) => Math.min(1, v + T.lamps * [0.24, 0.16, 0.14][i])));
+          drawSelf(f, t, rain);
+        }
+        shown = true;
+      }
+      if (rain > 0) drawRain(f, T, t, rain);
+    };
+    return {
+      ...{ materials, build, animate, leaves, extraLight },
+      setUp: drawFolk,
+      timeOfDay: (h) => {
+        const [top, low, amb, haze, mist] = atHour(NEON_DAY, h);
+        const T = { ...homeTime(h), top, low, amb, haze, mist };
+        // the sun rises and sets down the canyon; the moon stays in the needle's eye for two hours
+        const arc = Math.sin(Math.PI * T.m);
+        const orb = T.day ? [lerp(189, 183, T.m), HZ - 8 - arc * 165] : [210 - 138 * smoothstep(0, 0.34, T.m) - 210 * smoothstep(0.5, 1, T.m), 188 - 84 * Math.min(1, arc * 1.04)];
+        return { ...T, orb };
+      },
+      sunArea: { center: through(60, 190, NEON_CITY.hero), radius: 24 },
+      glow: (tag, T) => [1, 0.84, 0.5, 0.2 + 0.8 * T.lamps],
+      lightSteps: 14,
+      shades: 60,
+    };
+  });
+
+/* ---- the sky whale ---- */
+/* An island on the back of a whale that swims through the clouds. It bends
+   round in front of us: at the right, where the village is, its back is near,
+   and at the left its tail comes up out of the clouds. Its middle line, from
+   right to left and up into the tail:
+   [column, row, distance, half its height in pixels, how far it bulges to us]. */
+const WHALE_BODY = [
+  [330, 292, 14, 124, 0.95],
+  [262, 288, 15.5, 114, 0.95],
+  [212, 282, 17, 106, 0.95],
+  [170, 274, 19, 89, 0.95],
+  [128, 263, 21, 66, 0.95],
+  [94, 247, 23, 47, 0.95],
+  [67, 230, 24.6, 34, 0.95],
+  [51, 208, 25.6, 24, 0.9],
+  [47, 186, 26, 17, 0.85],
+  [52, 166, 26.2, 13, 0.8],
+  [61, 149, 26.3, 11, 0.7],
+  [71, 135, 26.3, 11, 0.5],
+  [79, 120, 26.2, 9, 0.3],
+];
+const WHALE_TAIL = { at: [82, 124], turn: 0.2, half: 80, far: 26.1 }; // its middle, how it's tilted, half its width
+const WHALE_BEAT = 13; // seconds from one stroke of the tail to the next
+/* The constellations its tail lights up in at night, as lines of stars:
+   [across, from its front edge to its back one]. */
+const WHALE_STARS = [
+  [[-0.86, 0.5], [-0.66, 0.4], [-0.5, 0.78], [-0.3, 0.5], [-0.12, 0.72], [0, 0.35], [0.14, 0.7], [0.3, 0.42], [0.5, 0.74], [0.66, 0.36], [0.86, 0.5]],
+  [[-0.5, 0.78], [-0.44, 0.25], [-0.3, 0.5]],
+  [[0.5, 0.74], [0.46, 0.22], [0.3, 0.42]],
+];
+/* And those on its side: [s, a]. */
+const WHALE_SIDE_STARS = [
+  [[0.9, 0.5], [0.83, 0.1], [0.77, 0.6], [0.7, 0.2], [0.63, 0.7], [0.575, 0.3], [0.52, 0.6], [0.47, 0.2]],
+  [[0.63, 0.7], [0.57, 1.0], [0.52, 0.6]],
+  [[0.22, 0.52], [0.17, 0.38], [0.13, 0.52], [0.09, 0.38], [0.05, 0.5]],
+];
+/* Who climbs here: one up the tail, one up its side and one below the village. */
+const WHALE_LOOKS = [
+  { topColor: "#ff4d8d", hair: "bun", hairColor: 2, skin: 2, top: "tank", bottomColor: "#ffe9c4" },
+  { topColor: "#ffc53d", hair: "short", hairColor: 0, skin: 5, top: "tank", bottomColor: "#e8503a" },
+  { topColor: "#ff8a3c", hair: "long", hairColor: 3, skin: 1, top: "tank", bottomColor: "#f2e6cf" },
+];
+const WHALE_FOLK = 12.5; // pixels per unit of their figures
+
+const createWhale = () =>
+  createScene(HOME_VIEW, (kit) => {
+    const { W, H, CAM, part, tri, quad, box, beam, project } = kit;
+    const HZ = CAM.horizon;
+    const P = hexColors({
+      skin: "#3b5680", skinB: "#2f4569", skinC: "#4d6f9c", skinD: "#6f93b8", belly: "#d3dfe2", bellyB: "#b4c8d2", pleat: "#7f9db3", scar: "#9db9cc",
+      shell: "#efe6d2", shellB: "#cdbfa6", shellC: "#6d6270", moss: "#6fa043", mossB: "#548a3f", mossC: "#93b94e", mossD: "#3f7340", rock: "#a79f9c", rockB: "#89828a", rockC: "#c4bbb0",
+      leaf: "#4c9550", leafB: "#367a49", leafC: "#7cb653", bloom: "#f59ab4", bloomB: "#e67399", bloomC: "#ffc4cf", trunk: "#7a5645", wall: "#f6e8cf", wallB: "#e3cda9", roof: "#e0664a", roofB: "#c64f43", roofC: "#f08a5a",
+      wood: "#9a6a4a", pane: "#ffdd92", black: "#2b2740", flower: "#fff3d6", flowerB: "#ff7aa0", star: "#8ffcf0", lamp: "#ffc46b", foam: "#ffffff",
+    });
+    /* A point of the picture, `far` metres away, out in the world. */
+    const at = (x, y, far) => [((x - W / 2) * far) / CAM.f, CAM.y - ((y - HZ) * far) / CAM.f, CAM.z - far];
+
+    /* ---- the body: rings round its middle line ---- */
+    const RINGS = 150;
+    const spine = Array.from({ length: RINGS + 1 }, (_, n) => {
+      const all = WHALE_BODY.length - 1;
+      const i = Math.min(all - 1, Math.floor((n / RINGS) * all));
+      const u = (n / RINGS) * all - i;
+      const [a, b, c, d] = [-1, 0, 1, 2].map((k) => WHALE_BODY[clamp(i + k, 0, all)]);
+      const [x, y, far, r, deep] = b.map((_, k) => 0.5 * (2 * b[k] + (c[k] - a[k]) * u + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * u * u + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * u * u * u));
+      return { c: at(x, y, far), r: (r * far) / CAM.f, deep };
+    });
+    spine.forEach((ring, n) => {
+      const along = normalize(sub(spine[Math.min(RINGS, n + 1)].c, spine[Math.max(0, n - 1)].c));
+      // `out` points at us, `up` over the back
+      const k = along[2];
+      ring.along = along;
+      ring.step = Math.hypot(...sub(spine[Math.min(RINGS, n + 1)].c, spine[Math.max(0, n - 1)].c)) / (n && n < RINGS ? 2 : 1);
+      ring.out = normalize([-along[0] * k, -along[1] * k, 1 - along[2] * k]);
+      ring.up = cross(along, ring.out);
+    });
+    /* A point on the body: `s` from 0 at the right to 1 at the tail, `a` the
+       angle up its side: 0 faces us, a quarter turn is the top of the back. */
+    const bodyAt = (s, a, off = 0) => {
+      const ring = spine[Math.round(clamp(s) * RINGS)];
+      const [u, o] = [Math.sin(a) * (ring.r + off), Math.cos(a) * (ring.r * ring.deep + off)];
+      return [0, 1, 2].map((i) => ring.c[i] + ring.up[i] * u + ring.out[i] * o);
+    };
+    /* And back: where on the body a point is. */
+    const onBody = (x, y, z) => {
+      let best = 0;
+      let least = Infinity;
+      for (let n = 0; n <= RINGS; n += 2) {
+        const c = spine[n].c;
+        const d = (x - c[0]) ** 2 + (y - c[1]) ** 2 + (z - c[2]) ** 2;
+        if (d < least) [least, best] = [d, n];
+      }
+      const ring = spine[best];
+      const d = [x - ring.c[0], y - ring.c[1], z - ring.c[2]];
+      return [(best + clamp(dot(d, ring.along) / ring.step, -4, 4)) / RINGS, Math.atan2(dot(d, ring.up), dot(d, ring.out) / ring.deep)];
+    };
+    /* Where the land on its back ends and the skin begins. */
+    const shoreAt = (s) => lerp(0.62, 1.15, smoothstep(0.15, 0.5, s)) + lerp(0.1, 0.24, smoothstep(0.2, 0.4, s)) * (noise(s * 34, 4) - 0.5) + 0.07 * (noise(s * 120, 7) - 0.5) + smoothstep(0.46, 0.56, s) * 2;
+    /* And where its pale belly begins. */
+    const bellyAt = (s) => 0.38 + 0.05 * Math.sin(s * 21) - 0.6 * smoothstep(0.25, 0.7, s) + 0.03 * noise(s * 24, 1);
+    /* How far apart its grooves are. */
+    const foldAt = (s) => lerp(0.075, 0.15, smoothstep(0.15, 0.42, s));
+    const landAt = (s, a) => {
+      const k = smoothstep(0, 0.22, a - shoreAt(Math.min(s, 0.44)));
+      return k * (0.1 + 0.34 * noise(s * 30, a * 5) + 0.12 * noise(s * 90, a * 14)) * smoothstep(0.47, 0.3, s);
+    };
+
+    /* ---- the tail ---- */
+    const TAIL = (() => {
+      const { at: [x, y], turn, half, far } = WHALE_TAIL;
+      const up = normalize([Math.sin(turn), Math.cos(turn), -0.25]);
+      const side = normalize([Math.cos(turn), -Math.sin(turn), 0.1]);
+      return { c: at(x, y, far), up, side, out: normalize(cross(side, up)), half: (half * far) / CAM.f };
+    })();
+    // its front and back edge, `u` from -1 to 1 across
+    const leadAt = (u) => -0.17 + 0.5 * Math.abs(u) ** 1.35 - 0.06 * Math.abs(u) ** 6;
+    const trailAt = (u) => {
+      const k = Math.abs(u);
+      const ripple = 0.01 * Math.sin(k * 40) * smoothstep(0.1, 0.3, k) * smoothstep(1, 0.8, k);
+      return lerp(0.24 + 0.21 * smoothstep(-0.05, 0.17, k) + 0.05 * k, leadAt(1), smoothstep(0.42, 1.02, k) ** 1.25) + ripple;
+    };
+    const tailAt = (u, v, off = 0) => {
+      const [a, b] = [leadAt(u), trailAt(u)];
+      const up = lerp(a, b, v);
+      const out = 0.1 * Math.sin(Math.PI * Math.sqrt(v)) * (1 - 0.75 * Math.abs(u)) - 0.3 * u * u + 0.1 * Math.exp(-((u * 9) ** 2)) * (1 - v) + off;
+      return [0, 1, 2].map((i) => TAIL.c[i] + TAIL.half * (TAIL.side[i] * u + TAIL.up[i] * up + TAIL.out[i] * out));
+    };
+    const onTail = (x, y, z) => {
+      const d = [x - TAIL.c[0], y - TAIL.c[1], z - TAIL.c[2]];
+      return [dot(d, TAIL.side) / TAIL.half, dot(d, TAIL.up) / TAIL.half];
+    };
+
+    /* ---- the ground we stand on ---- */
+    const EDGE = -0.5;
+    const rimAt = (x) => EDGE - 0.2 * noise(x * 1.9 + 1, 4) - 0.09 * noise(x * 7, 9) + 0.1 * Math.abs(x);
+    const groundAt = (x, z) => {
+      const far = smoothstep(0.2, 0.8, Math.hypot(x * 0.8, z));
+      return 0.07 * (noise(x * 1.7 + 4, z * 1.9 + 3) - 0.5) * far - 1.9 * smoothstep(rimAt(x), rimAt(x) - 0.25, z);
+    };
+    // Bare skin shows where the moss has worn away.
+    const bareAt = (x, z) => noise(x * 1.25 + 2.7, z * 1.1 + 6.1) * 0.66 + noise(x * 5, z * 4) * 0.2 + noise(x * 17, z * 12) * 0.14;
+    const BARE = 0.57;
+
+    const skinTone = (n, fine) => (n > 0.7 ? P.skinC : n < 0.3 ? P.skinB : fine > 0.84 ? P.skinC : P.skin);
+    const materials = {
+      ...Object.fromEntries("shellC trunk wood pane black wall wallB".split(" ").map((name) => [name, () => P[name]])),
+      body: (x, y, z) => {
+        const [s, a] = onBody(x, y, z);
+        const shore = shoreAt(s);
+        if (a > shore) {
+          const n = noise(x * 2.1, y * 3 + z) * 0.6 + noise(x * 7, y * 9 + z * 2) * 0.4;
+          if (a < shore + 0.03 + 0.09 * noise(s * 60, 2)) return n > 0.5 ? P.rockB : P.rock;
+          return n > 0.62 ? P.mossC : n > 0.42 ? P.moss : n > 0.27 ? P.mossB : P.mossD;
+        }
+        // moss hangs down over the skin in places
+        const hang = noise(s * 130, 3);
+        if (s < 0.5 && hang > 0.58 && a > shore - Math.min(0.11, 0.5 * (hang - 0.58))) return hang > 0.72 ? P.mossB : P.mossD;
+        const line = bellyAt(s);
+        if (a < line) {
+          // the grooves along its throat and belly
+          const groove = ((line - a) / foldAt(s) + 0.3) % 1;
+          if (s < 0.56 && groove < 0.28) return P.pleat;
+          return a > line - 0.07 || noise(s * 40, a * 9) > 0.66 ? P.bellyB : P.belly;
+        }
+        if (a < line + 0.06) return P.skinD;
+        const n = noise(s * 34 + 5, a * 4.2) * 0.65 + noise(s * 90, a * 9) * 0.35;
+        if (noise(s * 20 + a * 3, a * 30 - s * 40) > 0.93) return P.scar;
+        return skinTone(lerp(0.5, n, smoothstep(0.1, 0.45, s)), noise(s * 150, a * 24));
+      },
+      tail: (x, y, z) => {
+        const [u, up] = onTail(x, y, z);
+        const k = Math.abs(u);
+        const v = (up - leadAt(u)) / (trailAt(u) - leadAt(u) || 1);
+        if (v > 0.94 && k > 0.05) return P.scar;
+        // streaks fan out from its root
+        const fan = Math.atan2(k, up + 0.3) * 9;
+        const streak = noise(fan * 1.1, Math.hypot(k, up) * 2) * 0.7 + noise(fan * 4 + 7, Math.hypot(k, up) * 5) * 0.3;
+        if (streak > 0.86 - 0.1 * v) return P.skinD;
+        if (v > 0.5 + 0.5 * streak || streak > 0.72) return P.skinC;
+        return v < 0.22 + 0.2 * streak ? P.skinB : P.skin;
+      },
+      moss: (x, y, z) => {
+        if (y < -0.2) return noise(x * 7, y * 5) > 0.5 ? P.rock : P.rockB;
+        const bare = bareAt(x, z);
+        if (bare > BARE && Math.hypot(x, z * 1.3) > 0.42) {
+          if (bare < BARE + 0.02) return P.mossD;
+          // old scratches, and specks where barnacles sat
+          if (noise(x * 2.2 + z * 3, (x - z * 1.6) * 26) > 0.9) return P.scar;
+          const speck = Math.hypot((x * 7) % 1 - 0.5, (z * 5) % 1 - 0.5);
+          if (hash(Math.floor(x * 7), Math.floor(z * 5)) > 0.72 && speck < 0.3) return speck > 0.17 ? P.shellB : P.skinB;
+          return skinTone(noise(x * 2 + z * 2, z * 9 + x * 3), noise(x * 16, z * 11));
+        }
+        const n = noise(x * 2.6, z * 2.4) * 0.5 + noise(x * 11, z * 7) * 0.3 + hash(Math.floor(x * 70), Math.floor(z * 30)) * 0.2;
+        return n > 0.6 ? P.mossC : n > 0.43 ? P.moss : n > 0.3 ? P.mossB : P.mossD;
+      },
+      rock: (x, y, z) => {
+        const n = noise(x * 6 + z * 4, y * 9);
+        return n > 0.62 ? P.rockC : n > 0.34 ? P.rock : P.rockB;
+      },
+      shell: (x, y, z) => (Math.sin(Math.atan2(z, x) * 30 + x * 90) > 0.3 && noise(x * 30, y * 12) > 0.35 ? P.shellB : P.shell),
+      leaf: (x, y, z) => {
+        const n = noise(x * 6.5 + z * 3, y * 8);
+        return n > 0.62 ? P.leafC : n > 0.36 ? P.leaf : P.leafB;
+      },
+      bloom: (x, y, z) => {
+        const n = noise(x * 8 + z * 3, y * 9);
+        return n > 0.62 ? P.bloomC : n > 0.34 ? P.bloom : P.bloomB;
+      },
+      roof: (x, y) => ((y * 11) % 1 < 0.3 ? P.roofB : noise(x * 9, y * 9) > 0.66 ? P.roofC : P.roof),
+      tower: (x, y) => (Math.floor(y / 0.42) % 2 ? P.wall : P.roof),
+    };
+
+    /* ---- what stands on its back ---- */
+    // Houses: [s, a, half as wide, high]
+    const HOUSES = [
+      [0.072, 0.78, 0.27, 0.26], [0.108, 0.98, 0.26, 0.24], [0.13, 0.72, 0.28, 0.3], [0.172, 0.92, 0.25, 0.24], [0.205, 0.78, 0.24, 0.24], [0.235, 1.03, 0.2, 0.22],
+      [0.405, 1.24, 0.2, 0.2],
+    ];
+    const TOWER = bodyAt(0.128, 1.35, -0.1);
+    const LAMPS = [[0.1, 0.72], [0.155, 0.74], [0.222, 0.85], [0.39, 1.2]].map(([s, a]) => bodyAt(s, a, 0.25));
+    const TREES = [[0.06, 1.1, 0.55, "leaf"], [0.17, 1.28, 0.42, "bloom"], [0.262, 1.16, 0.5, "leaf"], [0.3, 1.0, 0.36, "bloom"], [0.345, 1.3, 0.5, "leaf"], [0.43, 1.3, 0.3, "leaf"]];
+    /* A bush or the crown of a tree: a lumpy ball, coarser than rock()'s, as
+       there are so many. */
+    const crown = ([x, y, z], [rx, ry, rz], seed, mat) => {
+      part();
+      const spot = (i, j) => {
+        const [a, b] = [(i / 7) * Math.PI, ((j % 11) / 11) * 2 * Math.PI];
+        const r = 0.82 + 0.5 * noise(a * 1.9 + seed, (j % 11) * 0.9 + seed * 3);
+        return [x + Math.sin(a) * Math.cos(b) * rx * r, y + Math.cos(a) * ry * r, z + Math.sin(a) * Math.sin(b) * rz * r];
+      };
+      for (let i = 0; i < 7; i++) for (let j = 0; j < 11; j++) quad(spot(i, j), spot(i + 1, j), spot(i + 1, j + 1), spot(i, j + 1), mat);
+    };
+    const buildHouse = ([s, a, half, tall], n) => {
+      const deep = half * 0.75;
+      const [x, y, z] = bodyAt(s, a, landAt(s, a) + 0.04);
+      const front = z + deep * 0.9;
+      const back = front - 2 * deep;
+      const y1 = y + tall;
+      box(x - half - 0.03, x + half + 0.03, y - 0.9, y, back, front + 0.04, "rock");
+      for (const k of [-0.7, 0.1, 0.8]) crown([x + k * half, y - 0.2 - 0.06 * hash(n, k), front + 0.02], [0.15, 0.11, 0.1], n + k, "leaf");
+      box(x - half, x + half, y, y1, back, front, "wall");
+      // the roof: one side of it slopes to us
+      const [w, ridge, mid] = [half + 0.05, y1 + half * 0.95, (front + back) / 2];
+      for (const [z1, low] of [[front + 0.06, y1 - 0.05], [back - 0.06, y1 - 0.05]]) {
+        part();
+        quad([x - w + 0.03, ridge, mid], [x + w - 0.03, ridge, mid], [x + w, low, z1], [x - w, low, z1], "roof");
+      }
+      for (const k of [-1, 1]) tri([x + k * half, y1, front], [x + k * half, y1, back], [x + k * half, ridge, mid], "wall");
+      box(x + half * 0.35, x + half * 0.35 + 0.09, y1 + 0.1, ridge + 0.12, mid - 0.05, mid + 0.05, "wallB");
+      const door = n % 2 ? -1 : 1;
+      box(x + door * half * 0.45 - 0.05, x + door * half * 0.45 + 0.05, y, y + tall * 0.7, front, front + 0.02, "wood");
+      box(x - door * half * 0.35 - 0.075, x - door * half * 0.35 + 0.075, y + tall * 0.28, y + tall * 0.72, front, front + 0.02, "pane", { glow: "pane" });
+    };
+    /* A barnacle as big as a hut: a ribbed cone with a hole on top. */
+    const barnacle = (p, n, r, tall) => {
+      const s = normalize(cross(n, Math.abs(n[1]) > 0.8 ? [1, 0, 0] : [0, 1, 0]));
+      const q = cross(n, s);
+      const ring = (i, k, h) => {
+        const b = (i / 12) * 2 * Math.PI;
+        const w = r * k * (i % 2 ? 1 : 0.86);
+        return [0, 1, 2].map((j) => p[j] + w * (Math.cos(b) * s[j] + Math.sin(b) * q[j]) + n[j] * h);
+      };
+      part();
+      const steps = [[1.1, -0.1], [1, 0.1], [0.78, 0.55], [0.56, 1], [0.42, 1.02]];
+      for (let m = 0; m + 1 < steps.length; m++)
+        for (let i = 0; i < 12; i++) quad(ring(i, steps[m][0], steps[m][1] * tall), ring(i + 1, steps[m][0], steps[m][1] * tall), ring(i + 1, steps[m + 1][0], steps[m + 1][1] * tall), ring(i, steps[m + 1][0], steps[m + 1][1] * tall), "shell");
+      part();
+      for (let i = 0; i < 12; i++) tri(ring(i, 0.43, tall * 0.9), ring(i + 1, 0.43, tall * 0.9), p.map((v, j) => v + n[j] * tall * 0.8), "shellC");
+    };
+    const normalAt = (s, a) => {
+      const ring = spine[Math.round(clamp(s) * RINGS)];
+      return normalize([0, 1, 2].map((i) => ring.up[i] * Math.sin(a) * ring.deep + ring.out[i] * Math.cos(a)));
+    };
+    const SHELLS = [[-0.74, 0.0, -0.1, 0.15, 0.2], [-0.94, 0.0, 0.1, 0.11, 0.13], [-0.96, 0, -0.26, 0.13, 0.25]]; // next to us
+    // Barnacles are the holds up its side and along the tail: [s, a].
+    const ROUTES = [
+      [[0.5, -0.4], [0.508, -0.2], [0.497, 0], [0.51, 0.22], [0.5, 0.45], [0.512, 0.68], [0.505, 0.95]],
+      [[0.6, -0.3], [0.63, 0.2], [0.655, -0.15], [0.68, 0.3], [0.71, -0.2], [0.74, 0.25], [0.77, -0.25], [0.8, 0.2], [0.83, -0.2], [0.86, 0.2], [0.89, -0.1], [0.925, 0.1]],
+      [[0.082, 0.1], [0.074, 0.2], [0.086, 0.3], [0.076, 0.4], [0.088, 0.5], [0.078, 0.6], [0.086, 0.72]],
+    ];
+    const LANTERN = [-0.53, 0, -0.18];
+
+    const build = () => {
+      part();
+      const AROUND = 44;
+      const ring = (n) => Array.from({ length: AROUND + 1 }, (_, j) => {
+        const a = lerp(-1.7, 2.1, j / AROUND);
+        return bodyAt(n / RINGS, a, landAt(n / RINGS, a));
+      });
+      let last = ring(0);
+      for (let n = 1; n <= RINGS; n++) {
+        const next = ring(n);
+        for (let j = 0; j < AROUND; j++) quad(last[j], next[j], next[j + 1], last[j + 1], "body");
+        last = next;
+      }
+      const [across, down] = [90, 14];
+      const sheet = Array.from({ length: across + 1 }, (_, i) => Array.from({ length: down + 1 }, (_, j) => tailAt((i / across) * 2 - 1, j / down)));
+      for (let i = 0; i < across; i++) for (let j = 0; j < down; j++) quad(sheet[i][j], sheet[i + 1][j], sheet[i + 1][j + 1], sheet[i][j + 1], "tail");
+      // the little fin on its back
+      part();
+      const fin = [0.5, 0.57].map((s) => bodyAt(s, 1.4, -0.08));
+      const tip = bodyAt(0.575, 1.4, 0.55);
+      const mid = mix3(mix3(fin[0], tip, 0.55), bodyAt(0.53, 1.4, 0.6), 0.35);
+      quad(fin[0], mid, tip, fin[1], "skinfin");
+
+      HOUSES.forEach(buildHouse);
+      const [x, y, z] = TOWER;
+      beam([x, y, z], [x, y + 1.9, z], 0.2, "tower", 0.14);
+      box(x - 0.2, x + 0.2, y + 1.9, y + 1.95, z - 0.2, z + 0.2, "wallB");
+      box(x - 0.12, x + 0.12, y + 1.95, y + 2.18, z - 0.12, z + 0.12, "pane", { glow: "pane" });
+      beam([x, y + 2.18, z], [x, y + 2.42, z], 0.19, "roof", 0.01);
+      for (const [s, a, r, mat] of TREES) {
+        const p = bodyAt(s, a, -0.05);
+        beam(p, [p[0], p[1] + r * 1.1, p[2]], 0.05, "trunk", 0.04);
+        crown([p[0], p[1] + r * 1.5, p[2]], [r * 1.05, r * 0.9, r * 0.8], s * 90, mat);
+        crown([p[0] - r * 0.6, p[1] + r * 1.15, p[2] + 0.1], [r * 0.7, r * 0.52, r * 0.5], s * 70, mat);
+      }
+      for (const [s, a, r] of [[0.37, 0.98, 0.26], [0.455, 1.2, 0.2]]) rock(kit, bodyAt(s, a), [r * 1.2, r * 0.8, r], s * 50, "rock", 0.5);
+      for (const [b, holds] of ROUTES.entries()) for (const [n, [s, a]] of holds.entries()) if (b === 0 || n % 4 === 1) barnacle(bodyAt(s, a), normalAt(s, a), 0.06 + 0.035 * hash(n, b), 0.08);
+      // and others sit in clusters
+      for (const [n, [s0, a0, count]] of [[0.452, 0.34, 9], [0.57, 0.8, 7], [0.7, -0.05, 4], [0.87, 0.35, 5]].entries())
+        for (let i = 0; i < count; i++) {
+          const [b, r] = [i * 2.4, 0.009 * Math.sqrt(i)];
+          const [s, a] = [s0 + r * Math.cos(b), a0 + 5.5 * r * Math.sin(b)];
+          barnacle(bodyAt(s, a), normalAt(s, a), (0.15 - 0.012 * i) * (0.7 + 0.3 * hash(i, n)), 0.1);
+        }
+
+      // where we stand
+      landscape(kit, groundAt, [...Array.from({ length: 24 }, (_, i) => 3.4 - i * 0.15), -0.15, -0.3, -0.4, -0.48, -0.55, -0.62, -0.7, -0.78, -0.88, -1], "moss", 64);
+      for (const [x, y, z, r, tall] of SHELLS) barnacle([x, y - 0.01, z], [0, 1, 0], r, tall);
+      for (const [x, z, r] of [[-0.3, -0.5, 0.08], [-0.42, -0.46, 0.05], [0.5, -0.5, 0.09], [1.05, -0.48, 0.14], [0.62, -0.47, 0.05]]) rock(kit, [x, groundAt(x, z) + r * 0.2, z], [r * 1.3, r * 0.75, r], x * 9, "rock", 0.4);
+      const [lx, ly, lz] = LANTERN;
+      box(lx - 0.045, lx + 0.045, ly, ly + 0.025, lz - 0.045, lz + 0.045, "black");
+      box(lx - 0.032, lx + 0.032, ly + 0.025, ly + 0.11, lz - 0.032, lz + 0.032, "pane", { glow: "pane" });
+      box(lx - 0.045, lx + 0.045, ly + 0.11, ly + 0.13, lz - 0.045, lz + 0.045, "black");
+      for (const k of [-1, 1]) beam([lx + k * 0.03, ly + 0.13, lz], [lx, ly + 0.18, lz], 0.006, "black");
+    };
+    materials.skinfin = (x, y) => (noise(x * 9, y * 9) > 0.6 ? P.skinC : P.skinB);
+
+    const lowSun = (T) => (T.day ? smoothstep(0.17, 0.05, Math.min(T.m, 1 - T.m)) * smoothstep(0, 0.02, Math.min(T.m, 1 - T.m)) : 0);
+    const glows = [...LAMPS.map((p) => [p, 0.3, 0.16]), [[LANTERN[0], 0.2, LANTERN[2]], 0.15, 0.1]];
+    const extraLight = (p, n, T, out) => {
+      if (T.lamps > 0)
+        for (const [q, power, soft] of glows) {
+          const [dx, dy, dz] = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+          const r2 = dx * dx + dy * dy + dz * dz;
+          if (r2 > 9) continue;
+          const k = (T.lamps * power * (0.4 + 0.6 * Math.max(0, (dx * n[0] + dy * n[1] + dz * n[2]) / Math.sqrt(r2)))) / (soft + r2);
+          out[0] += k;
+          out[1] += k * 0.56;
+          out[2] += k * 0.34;
+        }
+      if (p[2] > -6) return;
+      // its skin glows a little of its own
+      out[1] += 0.05 * T.night;
+      out[2] += 0.1 * T.night;
+      // the low sun shines through the thin tail
+      if (p[1] > 4 && p[0] < 2.2) {
+        const [u, up] = onTail(...p);
+        const through = 0.95 * lowSun(T) * smoothstep(0.25, 1, (up - leadAt(u)) / (trailAt(u) - leadAt(u) + 0.02));
+        out[0] += through;
+        out[1] += through * 0.44;
+        out[2] += through * 0.2;
+      }
+      // the clouds throw light up from below, and the low sun skims its side
+      const under = Math.max(0, 0.35 - n[1]) * (T.day ? 0.3 : 0.22);
+      for (let i = 0; i < 3; i++) out[i] += under * T.low[i];
+      const gold = lowSun(T) * Math.max(0, 0.15 - 0.8 * n[0] + 0.2 * n[1]);
+      out[0] += gold * 0.5;
+      out[1] += gold * 0.27;
+      out[2] += gold * 0.16;
+    };
+
+    /* ---- the clouds below ----
+       Rows of puffs, furthest first: [row, biggest puff, drift in pixels a
+       second]. Each is drawn once as a strip that says which way the cloud
+       faces; the colors come with the light. */
+    const STRIP = 512;
+    const BACK = [[197, 5, 0.5], [203, 7, 0.7], [212, 10, 1], [224, 13, 1.4], [240, 17, 1.9], [260, 21, 2.5], [284, 24, 3]];
+    const FRONT = [[297, 13, 3.2], [311, 18, 4.2], [330, 24, 5.6]];
+    const ROWS = [...BACK, ...FRONT];
+    const FACES = 24; // ways to face, across and up
+    const makeStrip = (row, big, seed) => {
+      const tall = Math.round(big * 2.1);
+      const cells = new Uint16Array(STRIP * tall);
+      const count = Math.round((STRIP / big) * 5);
+      for (let i = 0; i < count; i++) {
+        const late = i / count; // later ones are lower and in front
+        const r = big * (0.3 + 0.7 * hash(i, seed, 1)) * (1 - 0.25 * late);
+        const cx = hash(i, seed, 2) * STRIP;
+        const heap = 0.35 + 0.65 * noise(((cx / STRIP) * 8) % 8, seed * 3.7); // some places pile up higher
+        const cy = tall - (1 - late) * tall * 0.62 * heap - r * 0.1;
+        for (let y = Math.max(0, Math.floor(cy - r)); y < Math.min(tall, cy + r); y++)
+          for (let x = Math.floor(cx - r); x <= cx + r; x++) {
+            const [nx, ny] = [(x + 0.5 - cx) / r, (y + 0.5 - cy) / r];
+            if (nx * nx + ny * ny > 1) continue;
+            cells[y * STRIP + ((x + STRIP) % STRIP)] = 1 + Math.round(((ny + 1) / 2) * (FACES - 1)) * FACES + Math.round(((nx + 1) / 2) * (FACES - 1));
+          }
+      }
+      return { row, top: row - tall, tall, cells };
+    };
+    let strips = null;
+    let people = null; // each as { pose: the picture }
+    const setUp = function* () {
+      strips = [];
+      for (const [i, [row, big]] of ROWS.entries()) {
+        strips.push(makeStrip(row, big, i + 1));
+        yield;
+      }
+      const poses = soloPoses();
+      people = [];
+      for (const [n, { skin, hairColor, ...clothes }] of WHALE_LOOKS.entries()) {
+        const look = { ...DEFAULT_LOOK, ...clothes, skin: SKINS[skin], hairColor: HAIR_COLORS[hairColor], bottom: "shorts" };
+        people.push({});
+        for (const pose of ["reach", "shake", "stand", "cheer", n ? "fall" : "hang"]) {
+          people[n][pose] = tinyClimber(look, poses[pose], WHALE_FOLK);
+          yield;
+        }
+      }
+    };
+    const paintStrips = (T) =>
+      strips.forEach((s, n) => {
+        const far = clamp(1 - (s.row - HZ) / 90);
+        const sunSide = (T.orb[0] - W / 2) / W;
+        const white = mix3(T.low, [1, 1, 1], T.day ? 0.8 - 0.45 * lowSun(T) : 0.1).map((v, i) => v * (T.day ? 1 : [0.85, 1, 1.15][i]));
+        const dim = mix3(T.top, T.low, T.day ? 0.5 : 0.12).map((v, i) => v * (T.day ? [1, 0.93, 1][i] : 1));
+        const tones = Array.from({ length: 7 }, (_, k) => mix3(mix3(dim, white, k / 6), T.low, 0.5 * far));
+        s.colors = new Float32Array((FACES * FACES + 1) * 3);
+        for (let b = 0; b < FACES; b++)
+          for (let a = 0; a < FACES; a++) {
+            const [nx, ny] = [(a / (FACES - 1)) * 2 - 1, (b / (FACES - 1)) * 2 - 1];
+            s.colors.set(tones[Math.round(clamp(0.45 - 0.68 * ny + sunSide * nx * 1.1) * 6)], (1 + b * FACES + a) * 3);
+          }
+        s.colors.set(tones[1], 0); // below the puffs
+        s.tones = tones;
+      });
+    const drawStrips = (f, from, to, t) => {
+      for (let n = from; n < to; n++) {
+        const { row, top, cells, colors } = strips[n];
+        const shift = Math.floor(t * ROWS[n][2] + n * 137);
+        const bottom = n + 1 < to ? ROWS[n + 1][0] : n + 1 < strips.length ? 300 : H;
+        for (let y = top; y < bottom; y++)
+          for (let x = 0; x < W; x++) {
+            const o = y * W + x;
+            if (near[o]) continue;
+            const cell = y < row ? cells[(y - top) * STRIP + ((x + shift) & (STRIP - 1))] : 0;
+            if (!cell && y < row) continue;
+            f.frame[o * 3] = colors[cell * 3];
+            f.frame[o * 3 + 1] = colors[cell * 3 + 1];
+            f.frame[o * 3 + 2] = colors[cell * 3 + 2];
+          }
+      }
+    };
+
+    /* ---- how it moves ----
+       The whale is part of the still picture. Every frame it's taken out and
+       put back a little shifted: waves run along its back, and the tail beats. */
+    let near = null; // 1 where the ground we stand on is, which keeps still
+    let solid = null; // 1 where the whale is, at rest
+    let skin = null; // its colors
+    let floor = null; // per column: the first row of our ground
+    let taken = null;
+    const takeWhale = (f, T) => {
+      if (!near) {
+        [near, solid, floor] = [new Uint8Array(W * H), new Uint8Array(W * H), new Int16Array(W).fill(H)];
+        f.eachSolid((o, x, y, z) => {
+          if (z > -6) {
+            near[o] = 1;
+            floor[o % W] = Math.min(floor[o % W], Math.floor(o / W));
+          } else solid[o] = 1;
+        });
+        skin = new Float32Array(W * H * 3);
+      }
+      skin.set(f.frame);
+      taken = T;
+    };
+    const beat = (t) => {
+      const big = 0.75 + 0.25 * Math.sin(t * 0.083 + 1); // some strokes are stronger
+      const k = (t / WHALE_BEAT) * 2 * Math.PI;
+      return { k, big, swing: 0.05 * big * Math.sin(k), flex: Math.sin(k - 0.9) * big };
+    };
+    /* How far a place in the still picture is shifted, into `moved`. */
+    const moved = [0, 0];
+    const findShift = (x, y, { k, big, swing, flex }) => {
+      const along = clamp((215 - x) / 170);
+      moved[0] = 0;
+      moved[1] = along ? 3.2 * big * along * Math.sin(k + 1.4 - along * 1.5) : 0;
+      if (y > 214 || x > 190) return;
+      const tail = smoothstep(214, 160, y) * smoothstep(190, 172, x);
+      const u = (x - 82) / 80;
+      moved[0] = -swing * (y - 205) * 0.9 * tail;
+      moved[1] += tail * (swing * (x - 46) * 0.8 + flex * (6.5 * u * u - 2 + 0.05 * (124 - y)));
+    };
+    const drawWhaleBody = (f, now) => {
+      for (let x = 0; x < W; x++)
+        for (let y = 62; y < floor[x]; y++) {
+          findShift(x, y, now);
+          const sx = Math.round(x - moved[0]);
+          if (sx < 0 || sx >= W) continue;
+          const o = Math.min(floor[sx] - 1, Math.round(y - moved[1])) * W + sx;
+          if (!solid[o]) continue;
+          const i = (y * W + x) * 3;
+          f.frame[i] = skin[o * 3];
+          f.frame[i + 1] = skin[o * 3 + 1];
+          f.frame[i + 2] = skin[o * 3 + 2];
+        }
+    };
+    /* Where a spot of the whale is now. */
+    const nowAt = ([x, y], now) => {
+      findShift(x, y, now);
+      return [Math.round(x + moved[0]), Math.round(y + moved[1])];
+    };
+    /* ---- the light in its skin ---- */
+    let stars = null; // [x, y, when it twinkles]
+    let threads = null; // the dots between them
+    let specks = null; // small ones all over, and along the grooves of its belly
+    const findStars = () => {
+      const lines = [
+        ...WHALE_STARS.map((line) => line.map(([u, v]) => project(tailAt(u, v)))),
+        ...WHALE_SIDE_STARS.map((line) => line.map(([s, a]) => project(bodyAt(s, a)))),
+      ];
+      stars = lines.flat().map(([x, y], i) => [x, y, i * 1.7]);
+      threads = lines.flatMap((line) =>
+        line.slice(1).flatMap(([x1, y1], i) => {
+          const [x0, y0] = line[i];
+          const long = Math.hypot(x1 - x0, y1 - y0);
+          return Array.from({ length: Math.floor(long / 2) }, (_, n) => [lerp(x0, x1, (n * 2) / long), lerp(y0, y1, (n * 2) / long)]);
+        })
+      );
+      specks = [];
+      for (let i = 0; i < 90; i++) {
+        specks.push(project(bodyAt(0.45 + 0.5 * hash(i, 1), 1.4 * hash(i, 2))));
+        if (i % 2) specks.push(project(tailAt(hash(i, 3) * 1.8 - 0.9, 0.1 + 0.8 * hash(i, 4))));
+      }
+      for (let m = 1; m < 18; m++)
+        for (let s = 0.02; s < 0.56; s += 0.004) {
+          const a = bellyAt(s) - (m - 0.16) * foldAt(s);
+          if (a > -1.3) specks.push(project(bodyAt(s, a)));
+        }
+      const onSkin = ([x, y]) => x >= 0 && x < W && solid[Math.floor(y) * W + Math.floor(x)];
+      [threads, specks, stars] = [threads, specks, stars].map((list) => list.filter(onSkin));
+    };
+    /* `extra` lights them up more while it breathes out. */
+    const drawStars = (f, on, t, now, extra) => {
+      // a pulse runs from its head out to the tail's tips
+      const pulse = (x, y) => Math.max(0, Math.sin(t * 0.55 + x * 0.018 + y * 0.012)) ** 6;
+      for (const [list, level] of [[specks, 0.1], [threads, 0.42]])
+        for (const p of list) {
+          const [x, y] = nowAt(p, now);
+          f.pixel(x, y, P.star, on * (level + 0.5 * pulse(...p) + 0.2 * extra));
+        }
+      for (const [px, py, late] of stars) {
+        const [x, y] = nowAt([px, py], now);
+        const k = on * clamp(0.72 + 0.18 * Math.sin(t * 1.3 + late) + 0.4 * pulse(px, py) + 0.3 * extra);
+        for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) if (Math.hypot(i, j) < 3.3) f.pixel(x + i, y + j, P.star, k * 0.17);
+        for (const [i, j] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) f.pixel(x + i, y + j, P.star, k * 0.65);
+        f.pixel(x, y, P.foam, k);
+      }
+    };
+
+    /* ---- other whales ----
+       Painted from the side, head to the right: for every pixel, how far along
+       the whale it is (0 the nose, 1 the tail) and how far up from its middle. */
+    const TOP = [[0, 0], [0.05, 0.05], [0.18, 0.082], [0.4, 0.098], [0.58, 0.08], [0.64, 0.1], [0.67, 0.064], [0.8, 0.03], [0.9, 0.016], [1, 0.14]];
+    const BOTTOM = [[0, 0.012], [0.04, 0.05], [0.16, 0.098], [0.3, 0.112], [0.5, 0.086], [0.7, 0.046], [0.88, 0.014], [0.92, 0.03], [1, 0.14]];
+    const along = (list, s) => {
+      let i = 0;
+      while (i < list.length - 2 && list[i + 1][0] < s) i++;
+      const [[a, v], [b, w]] = [list[i], list[i + 1]];
+      return lerp(v, w, clamp((s - a) / (b - a)));
+    };
+    const SIDE = 64;
+    const [TOPS, BOTTOMS] = [TOP, BOTTOM].map((list) => Float32Array.from({ length: SIDE + 1 }, (_, i) => along(list, i / SIDE)));
+    const WHALE_TONES = ["skinB", "skin", "skinC", "skinD", "belly", "bellyB", "pleat", "black"];
+    /* `who`: { x, y, long, angle, bend, k }, with `k` where it is in its stroke. */
+    const drawOther = (f, { x, y, long, angle = 0, bend = 0, k, fat = 1.25 }, tones) => {
+      const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+      const r = Math.ceil(long * 0.62);
+      for (let j = -r; j <= r; j++)
+        for (let i = -r; i <= r; i++) {
+          const [px, py] = [Math.round(x) + i, Math.round(y) + j];
+          if (px < 0 || px >= W || py < 0 || py >= H || near[py * W + px]) continue;
+          const s = 0.45 - (i * cos + j * sin) / long;
+          if (s < 0 || s > 1) continue;
+          const bent = (i * sin - j * cos) / long + bend * (s - 0.4) ** 2 - 0.1 * s * s * Math.sin(k - s * 2.5);
+          const h = s < 0.9 ? bent / fat : bent;
+          const up = h > 0 ? h / TOPS[Math.round(s * SIDE)] : h / BOTTOMS[Math.round(s * SIDE)];
+          // the long front fin, swept back
+          const fin = s > 0.27 && s < 0.54 && h < -0.03 && Math.abs(s - 0.29 + (h + 0.03) * (0.85 + 0.25 * Math.sin(k * 0.5))) < 0.045 * (1 + (h + 0.03) * 3.4) && h > -0.25;
+          if (fin) f.pixel(px, py, tones[h < -0.21 ? 4 : 1]);
+          if (fin || up > 1 || up < -1 || s > 1 - 0.05 * (1 - Math.min(1, Math.abs(h) * 9))) continue;
+          let tone = up > 0.72 ? 2 : up > -0.1 ? 1 : 0;
+          if (s > 0.9) tone = up > 0 ? 1 : 0;
+          else if (up < -0.28 - 0.5 * Math.max(0, s - 0.35)) tone = s < 0.55 && long > 36 && Math.floor(-up * (long > 60 ? 12 : 7)) % 2 ? 6 : up < -0.8 ? 5 : 4;
+          if (long > 36 && Math.abs(s - 0.15) * long < 1 && Math.abs(h - 0.004) * long < 1) tone = 7;
+          f.pixel(px, py, tones[tone]);
+        }
+    };
+    const tonesFor = (T, far) => {
+      const light = outdoorTint(T).map((v) => v * (far ? 1 : 1.2));
+      return WHALE_TONES.map((name) => mix3(P[name].map((v, i) => v * light[i]), mix3(T.top, T.low, 0.7), far));
+    };
+    /* A family far off crosses the sky, now one, now the other. */
+    const HERD = [
+      { late: 0, every: 170, y: 124, long: 56, far: 0.3, calf: true },
+      { late: 85, every: 170, y: 152, long: 44, far: 0.42 },
+    ];
+    const drawHerd = (f, tones, t) =>
+      HERD.forEach(({ late, every, y, long, calf }, n) => {
+        const x = ((t + late + 112) % every) * 2 - 50;
+        const k = t * (0.9 - n * 0.1) + n * 2;
+        drawOther(f, { x, y: y + 4 * Math.sin(t * 0.21 + n), long, angle: 0.06 * Math.sin(t * 0.21 + n + 1.6), k }, tones[n]);
+        if (calf) drawOther(f, { x: x - 22 + 5 * Math.sin(t * 0.13), y: y + 24 + 4 * Math.sin(t * 0.34), long: 22, angle: 0.14 * Math.sin(t * 0.34 + 1.6), k: t * 1.9 }, tones[n]);
+      });
+
+    /* ---- the calf ----
+       It swims beside its mother, just under the clouds. Every now and then it
+       comes up for air, and once a round it leaps. */
+    const ROUND = 47;
+    const LEAP = { at: 6, lasts: 4.2, x0: -24, x1: 94, high: 122 };
+    const UNDER = 326; // the row it swims at
+    const calfAt = (t) => {
+      const now = t % ROUND;
+      const leap = (now - LEAP.at) / LEAP.lasts;
+      if (leap > 0 && leap < 1) {
+        const rise = LEAP.high * 4 * leap * (1 - leap);
+        const slope = (LEAP.high * 4 * (1 - 2 * leap)) / (LEAP.x1 - LEAP.x0);
+        return { x: lerp(LEAP.x0, LEAP.x1, leap), y: UNDER - rise, angle: -Math.atan(slope) * 0.9, bend: 0.5, leap };
+      }
+      const roll = (now - 24) / 9;
+      if (roll > 0 && roll < 1) return { x: lerp(-20, 62, roll), y: UNDER - 27 * Math.sin(Math.PI * roll), angle: -0.5 * Math.cos(Math.PI * roll), bend: 0.5, roll };
+      return null;
+    };
+    /* A puff of cloud: `r` pixels wide, lit from above. */
+    const puff = (f, x, y, r, [white, dim], a = 1) => {
+      const [cx, cy] = [Math.round(x), Math.round(y)];
+      for (let j = -Math.floor(r); j <= r; j++)
+        for (let i = -Math.floor(r); i <= r; i++) {
+          const [px, py] = [cx + i, cy + j];
+          if (i * i + j * j > r * r || px < 0 || px >= W || py < 0 || py >= H || near[py * W + px]) continue;
+          f.pixel(px, py, j > r * 0.25 ? dim : white, a);
+        }
+    };
+    /* What the calf throws up where it comes out at `x`, `age` seconds ago. */
+    const drawBurst = (f, x, age, cloud) => {
+      if (age < 0 || age > 3) return;
+      for (let i = 0; i < 16; i++) {
+        const b = (i / 15) * Math.PI;
+        const go = (1 - Math.exp(-age * 2.2)) * (12 + 16 * hash(i, 5));
+        const r = (2 + 4 * hash(i, 6)) * (1 - age / 3);
+        if (r > 0.6) puff(f, x + Math.cos(b) * go * 1.4, 292 - Math.sin(b) * go * 1.5 + age * age * 4, r, cloud);
+      }
+    };
+    const drawCalf = (f, t, tones, cloud) => {
+      const calf = calfAt(t);
+      if (calf) drawOther(f, { ...calf, long: 74, fat: 1.55, k: t * 3.2 }, tones);
+      const now = t % ROUND;
+      drawBurst(f, 8, now - LEAP.at - 0.55, cloud);
+      drawBurst(f, 70, now - LEAP.at - LEAP.lasts + 0.55, cloud);
+      // it breathes out as it comes up
+      const age = now - 26.4;
+      if (age > 0 && age < 2.6)
+        for (let i = 0; i < 9; i++) puff(f, 20 + age * 5 + (i - 4) * (0.6 + age) * 0.7, 283 - 24 * (1 - Math.exp(-age * 3)) * (0.3 + (i % 5) * 0.2), (1 + (i % 3)) * (1 - age / 2.6) + 0.5, cloud, 0.8);
+    };
+
+    /* ---- its breath ----
+       The head is out of sight on the right. When it breathes out, a plume goes
+       up there and drifts back over us: a rainbow by day, stardust at night. */
+    const BREATH = { every: 67, at: 18, lasts: 15 };
+    const breath = (t) => {
+      const age = (t % BREATH.every) - BREATH.at;
+      return { age, strength: smoothstep(0, 3, age) * smoothstep(BREATH.lasts, BREATH.lasts - 5, age) };
+    };
+    const RAINBOW = ["#ff7d8a", "#ffb169", "#ffe98a", "#8fe39a", "#79c9f2", "#b79af0"].map(hexColor);
+    const drawRainbow = (f, on) => {
+      for (let x = 0; x < W; x++)
+        for (let y = 80; y < 250; y++) {
+          const band = (132 - Math.hypot(x - 128, y - 240)) / 3;
+          if (band >= 0 && band < 6) f.pixel(x, y, RAINBOW[Math.floor(band)], on * 0.5);
+        }
+    };
+    const DUST = ["#8ffcf0", "#fff3c4", "#c9b2ff"].map(hexColor);
+    const drawBreath = (f, { age }, T, t, cloud) => {
+      if (age < 0 || age > BREATH.lasts) return;
+      const mist = [];
+      for (let i = 0; i < 170; i++) {
+        const own = age - 3.4 * hash(i, 1) ** 1.3; // they don't all leave at once
+        const life = 5 + 5 * hash(i, 2);
+        if (own < 0 || own > life) continue;
+        const go = 1 - Math.exp(-own * 1.5);
+        const x = 246 - 16 * go + (hash(i, 3) - 0.62) * 54 * go * hash(i, 4) - own * own * (0.9 + 1.4 * hash(i, 5)) - own * 2;
+        const y = 232 - go * (70 + 84 * hash(i, 4)) + own * own * 0.9;
+        const fade = 1 - own / life;
+        if (T.day) mist.push([x, y, (2 + 5.5 * hash(i, 6) ** 2) * fade ** 0.7, 0.35 + 0.6 * fade]);
+        else {
+          const shine = fade * (0.6 + 0.4 * Math.sin(t * 2 + i * 2.3));
+          f.pixel(Math.round(x), Math.round(y), DUST[i % 3], shine);
+          if (i % 3 === 0) for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) f.pixel(Math.round(x) + a, Math.round(y) + b, DUST[i % 3], shine * 0.5);
+        }
+      }
+      // all the shady sides first, so it hangs together as one cloud
+      const [white, dim] = cloud;
+      for (const [x, y, r, a] of mist) puff(f, x, y + 1, r, [dim, dim], a);
+      for (const [x, y, r, a] of mist) if (r > 1) puff(f, x - r * 0.15, y - r * 0.2, r * 0.75, [white, white], a);
+    };
+
+    /* ---- its people ---- */
+    /* With their feet at x, y. */
+    const drawFolk = (f, n, pose, [x, y], tint, flip = 1) => {
+      const list = people[n][pose];
+      for (let i = 0; i < list.length; i += 5) f.pixel(x + list[i] * flip, y + list[i + 1], [list[i + 2] * tint[0], list[i + 3] * tint[1], list[i + 4] * tint[2]]);
+    };
+    const WAYS = ROUTES.map((holds) => holds.map(([s, a]) => project(bodyAt(s, a, 0.08))));
+    /* Going up `way` from `since`: where, and what they're doing. */
+    const climbUp = (way, since, pace) => {
+      const i = Math.min(way.length - 2, Math.floor(since / pace));
+      const go = smoothstep(0.3, 0.85, since / pace - i);
+      const rests = i % 4 === 2 && go === 0;
+      return { p: [lerp(way[i][0], way[i + 1][0], go), lerp(way[i][1], way[i + 1][1], go) + 9], pose: rests ? "shake" : "reach", flip: (i + (go > 0.5 ? 1 : 0)) % 2 ? -1 : 1 };
+    };
+    // One climbs the tail itself, stands on its edge and flies back.
+    const PERCH = project(tailAt(0.42, 0.98));
+    const FLIGHT = [PERCH, [128, 99], [150, 116], [184, 106], [222, 112], [226, 134], [196, 146], [180, 160], [188, 172]];
+    const FLY = { every: 84, pace: 3, there: 43, off: 55, lasts: 17 };
+    const flyer = (f, t, now, tint) => {
+      const clock = (t + 30) % FLY.every;
+      const way = WAYS[1];
+      const top = FLY.pace * (way.length - 1);
+      if (clock < top) {
+        const { p, pose, flip } = climbUp(way, clock, FLY.pace);
+        return drawFolk(f, 0, pose, nowAt(p, now), tint, flip);
+      }
+      if (clock < FLY.off) {
+        // up over the tail and out along its edge
+        const k = clamp((clock - top) / (FLY.there - top));
+        const last = way[way.length - 1];
+        const p = k < 0.5 ? [lerp(last[0], 84, k * 2), lerp(last[1] + 9, 104, k * 2)] : [lerp(84, PERCH[0], k * 2 - 1), lerp(104, PERCH[1] + 2, k * 2 - 1)];
+        return drawFolk(f, 0, k < 0.5 ? "reach" : clock > FLY.off - 2.5 ? "cheer" : "stand", nowAt(p, now), tint, k < 0.5 && Math.floor(clock * 1.4) % 2 ? -1 : 1);
+      }
+      const k = (clock - FLY.off) / FLY.lasts;
+      if (k > 1.25) return;
+      const at = clamp(k) * (FLIGHT.length - 1);
+      const i = Math.min(FLIGHT.length - 2, Math.floor(at));
+      const u = at - i;
+      const [a, b, c, d] = [-1, 0, 1, 2].map((n) => FLIGHT[clamp(i + n, 0, FLIGHT.length - 1)]);
+      const [x, y] = [0, 1].map((n) => 0.5 * (2 * b[n] + (c[n] - a[n]) * u + (2 * a[n] - 5 * b[n] + 4 * c[n] - d[n]) * u * u + (3 * b[n] - a[n] - 3 * c[n] + d[n]) * u * u * u));
+      const [px, py] = [Math.round(x), Math.round(y)];
+      if (k > 1) return drawFolk(f, 0, "cheer", [px, py + 8], tint);
+      const flip = c[0] >= b[0] ? 1 : -1;
+      // the wing: a striped arc over their head
+      for (let i = -12; i <= 12; i++) {
+        const drop = Math.round((i * i) / 26);
+        const color = (Math.floor((i + 13) / 5) % 2 ? P.wall : P.roofC).map((v, n) => v * tint[n]);
+        for (let j = 0; j < (Math.abs(i) > 9 ? 2 : 3); j++) f.pixel(px + i, py - 22 + drop + j, color.map((v) => v * (j ? 1 : 1.12)));
+        if (Math.abs(i) === 9 || Math.abs(i) === 4) for (let j = 1; j < 8; j++) f.pixel(px + Math.round(i * (1 - j / 9)), py - 18 + j, P.black, 0.4);
+      }
+      drawFolk(f, 0, "hang", [px, py + 8], tint, flip);
+    };
+    // The other two climb its side, and slide back down the smooth skin.
+    const slider = (f, n, t, now, tint) => {
+      const way = WAYS[n === 1 ? 0 : 2];
+      const pace = n === 1 ? 2.6 : 2.9;
+      const top = pace * (way.length - 1);
+      const clock = (t + n * 11) % (top + 9);
+      const last = way[way.length - 1];
+      if (clock < top) {
+        const { p, pose, flip } = climbUp(way, clock, pace);
+        return drawFolk(f, n, pose, nowAt(p, now), tint, flip);
+      }
+      const rest = clock - top;
+      if (rest < 4) return drawFolk(f, n, rest > 1 && rest < 3 ? "cheer" : "stand", nowAt([last[0] + 2, last[1] + 3], now), tint);
+      const k = (rest - 4) / 1.8;
+      if (k < 1) drawFolk(f, n, "fall", nowAt([last[0] + 2 + 5 * k, lerp(last[1] + 3, way[0][1] + 26, k * k)], now), tint);
+    };
+
+    /* ---- small things ---- */
+    const TOP_LAMP = project([TOWER[0], TOWER[1] + 2.06, TOWER[2] + 0.1]);
+    const drawBeam = (f, on, t) => {
+      const turn = t * 0.45;
+      for (const half of [0, Math.PI]) {
+        const [c, s] = [Math.cos(turn + half), Math.sin(turn + half)];
+        const reach = 30 + 130 * Math.abs(c);
+        const dir = c > 0 ? 1 : -1;
+        const bright = on * (0.07 + 0.13 * Math.max(0, s + 0.4));
+        for (let i = 4; i < reach; i++) {
+          const x = Math.round(TOP_LAMP[0]) + i * dir;
+          if (x < 0 || x >= W) break;
+          const wide = 1 + i * (0.09 + 0.1 * (1 - Math.abs(c)));
+          const a = bright * Math.ceil((1 - i / reach) * 5) * 0.34;
+          for (let j = -Math.round(wide); j <= wide; j++) f.pixel(x, Math.round(TOP_LAMP[1] - i * 0.06) + j, P.lamp, a * (Math.abs(j) < wide * 0.5 ? 1 : 0.5));
+        }
+      }
+    };
+    const CHIMNEYS = [HOUSES[1], HOUSES[4]].map(([s, a, half, tall]) => {
+      const [x, y, z] = bodyAt(s, a, landAt(s, a) + 0.04);
+      return project([x + half * 0.35 + 0.045, y + tall + half * 0.95 + 0.12, z]);
+    });
+    const drawSmoke = (f, t, cloud) => {
+      for (const [n, [x, y]] of CHIMNEYS.entries())
+        for (let i = 0; i < 6; i++) {
+          const age = (t * 0.16 + i / 6 + n * 0.4) % 1;
+          puff(f, x - age * 13 + 1.5 * Math.sin(age * 7 + n), y - 1 - age * 20, 0.6 + age * 2.4, cloud, 0.55 * (1 - age));
+        }
+    };
+    /* The big barnacles next to us are alive: they comb the wind with a fan
+       of feathers, and pull it in now and then. */
+    const drawFeathers = (f, t, tint) => {
+      for (const [n, [x, , z, r, tall]] of SHELLS.entries()) {
+        const open = smoothstep(-0.55, 0.2, Math.sin(t * (0.5 + n * 0.13) + n * 2));
+        if (open < 0.05) continue;
+        const [cx, cy, near1] = project([x, tall, z]);
+        const long = r * 1.5 * CAM.f * near1 * open;
+        for (let i = 0; i < 7; i++) {
+          const lean = (i - 3) * 0.3 + 0.16 * Math.sin(t * 1.9 + i * 0.5 + n);
+          for (let j = 0; j < long; j += 0.5) {
+            const b = lean + 0.9 * (j / long) ** 2;
+            const [px, py] = [Math.round(cx + Math.sin(b) * j), Math.round(cy - Math.cos(b) * j)];
+            const c = (i % 2 ? P.bloomB : P.bloom).map((v, k) => v * tint[k]);
+            f.pixel(px, py, c);
+            if (j % 3 === 2) f.pixel(px + (i < 3 ? -1 : 1), py, P.bloomC.map((v, k) => v * tint[k]), 0.8);
+          }
+        }
+      }
+    };
+    const PETALS = [1, 3].map((i) => project(bodyAt(TREES[i][0], TREES[i][1], TREES[i][2] * 1.4)));
+    const drawPetals = (f, t, tint) => {
+      const c = P.bloomC.map((v, i) => v * tint[i]);
+      for (let i = 0; i < 12; i++) {
+        const age = (t / (9 + 5 * hash(i, 2)) + hash(i, 1)) % 1;
+        const [x, y] = PETALS[i % 2];
+        f.pixel(Math.round(x + 8 - age * 90 + 4 * Math.sin(age * 20 + i)), Math.round(y + age * 46 + 3 * Math.sin(age * 31 + i)), c, age > 0.85 ? 0.5 : 1);
+      }
+    };
+
+    const sky = createSky(kit);
+    const skyOnly = { frame: null, isSky: (o) => !near[o] };
+    const climber = homeClimber();
+    let shown = false;
+    let tones = null; // the other whales' colors: the calf's, then the herd's
+    let cloud = null;
+    const animate = (f, T, t, wind, show) => {
+      if (T !== taken) {
+        takeWhale(f, T);
+        if (!stars) findStars();
+        paintStrips(T);
+        tones = [0, ...HERD.map(({ far }) => far)].map((far) => tonesFor(T, far));
+        cloud = [5, 2].map((k) => strips[strips.length - 1].tones[k]);
+      }
+      const now = beat(t);
+      const tint = outdoorTint(T);
+      const breathing = breath(t);
+      skyOnly.frame = f.frame;
+      sky(skyOnly, T, t, T.orb);
+      if (T.day && breathing.strength) drawRainbow(f, breathing.strength);
+      drawHerd(f, tones.slice(1), t);
+      drawStrips(f, 0, BACK.length, t);
+      drawWhaleBody(f, now);
+      if (T.night > 0) drawStars(f, T.night, t, now, breathing.strength);
+      drawSmoke(f, t, cloud);
+      // the glow of the skin and the village lights them up
+      const onWhale = tint.map((v, i) => v + T.lamps * [0.42, 0.34, 0.2][i]);
+      slider(f, 1, t, now, onWhale);
+      slider(f, 2, t, now, onWhale);
+      flyer(f, t, now, onWhale);
+      if (T.lamps > 0) {
+        drawBeam(f, T.lamps, t);
+        for (const [i, p] of LAMPS.entries()) {
+          const [x, y] = project(p).map(Math.round);
+          f.pixel(x, y, P.pane, T.lamps);
+          f.halo(p, 11, P.lamp, 0.16 * T.lamps * flicker(t, wind, i));
+        }
+        f.halo([TOWER[0], TOWER[1] + 2.06, TOWER[2]], 16, P.lamp, 0.22 * T.lamps);
+      }
+      drawCalf(f, t, tones[0], cloud);
+      drawStrips(f, BACK.length, strips.length, t);
+      drawBreath(f, breathing, T, t, cloud);
+      drawPetals(f, t, tint);
+      const byLamp = tint.map((v, i) => Math.min(1, v + T.lamps * [0.3, 0.15, 0.02][i]));
+      drawFeathers(f, t, byLamp);
+      if (T.lamps > 0) f.halo([LANTERN[0], 0.07, LANTERN[2]], 36, P.lamp, 0.2 * T.lamps * flicker(t, wind));
+      if (!show) return;
+      if (show.chest) drawChest(f, show.chest, HOME_CHEST, t, wind);
+      if (shown) climber(f, show, t, wind, byLamp);
+      shown = true;
+    };
+    return {
+      ...{ materials, build, animate, extraLight, setUp },
+      // the sun goes down between the tail and the climber
+      timeOfDay: (h) => {
+        const T = homeTime(h);
+        return { ...T, orb: [lerp(12, 74, T.m), HZ - 12 - Math.sin(Math.PI * T.m) * 145] };
+      },
+      sunArea: { center: [0, 2, -14], radius: 15 },
+      glow: (tag, T) => [1, 0.84, 0.5, 0.2 + 0.8 * T.lamps],
+      lightSteps: 14,
+      shades: 60,
+      lampSkips: ["pane", "black"],
+    };
+  });
+
+/* ---- the dragon asleep on its holds ---- */
+const DRAGON = {
+  lava: -5.9, // the lake's level, far below our ledge
+  turn: 0.78, // how far its head is turned to us
+  eye: [3.95, 3.6, 3.15], // on its head: forward, up, to the side
+  nose: [9.0, 3.25, 1.25],
+  people: 14, // pixels per unit of the little climbers
+  hex: 0.21, // size of the basalt columns we stand on
+};
+const createDragon = () =>
+  createScene(HOME_VIEW, (kit) => {
+    const { W, H, CAM, part, tri, quad, beam, project } = kit;
+    const HZ = CAM.horizon;
+    const P = hexColors({
+      jade: "#37b39c", jadeB: "#2a9c8e", jadeC: "#56cdb0", jadeD: "#1f7f80", pale: "#8fe3c4", cream: "#f7e6ba", creamB: "#e6cb98", lip: "#5b3350", baby: "#7cc0fa", babyB: "#a9dcff", blush: "#f08a72",
+      horn: "#fbeccb", hornB: "#d9b48a", crest: "#ff7f5a", crestB: "#ffb765", trunk: "#8a5f4e", petal: "#ffe3ec", mossC: "#b4da62", moss: "#8fc24e", mossB: "#64a044",
+      gold: "#f2bd4a", goldB: "#e2a640", goldC: "#a86c30", pinkC: "#a33a62", milkC: "#c9a88a", pink: "#ec6690", milk: "#fff3d6", bolt: "#6b3a4a", under: "#c08842", underB: "#b27a3e", underC: "#cb9447",
+      wall: "#7d72b4", wallB: "#6b60a3", wallC: "#9085c2", far: "#9d93cc", basalt: "#736b88", basaltB: "#675f7e", basaltC: "#847b96", crack: "#4a4262",
+      near: "#8a7fb0", nearB: "#9c92c0", nearC: "#7b709f", nearD: "#5f5585", hot: "#fff2a0", lava: "#ffb13a", lavaB: "#ff7a2c", lavaC: "#dc4a35", crust: "#7a3350", ember: "#ffce6a", crystal: "#6fe9ff", crystalB: "#ff86d8", black: "#2b2440",
+    });
+    /* World point at a place in the picture, `z` deep. */
+    const spot = (x, y, z) => [((x - W / 2) * (CAM.z - z)) / CAM.f, CAM.y - ((y - HZ) * (CAM.z - z)) / CAM.f, z];
+
+    /* ---- tubes: its neck, its body, its tail ----
+       Each goes through points given as [column, row, z, half its height in pixels]. */
+    const spine = (points, steps) => curve(points.map(([x, y, z, r]) => [...spot(x, y, z), (r * (CAM.z - z)) / CAM.f]), steps);
+    const curve = (at, steps) => {
+      const rings = [];
+      for (let i = 0; i + 1 < at.length; i++)
+        for (let j = 0; j < steps || (j === steps && i + 2 === at.length); j++) {
+          const u = j / steps;
+          const [a, b, c, d] = [-1, 0, 1, 2].map((k) => at[clamp(i + k, 0, at.length - 1)]);
+          const v = [0, 1, 2, 3].map((k) => 0.5 * (2 * b[k] + (c[k] - a[k]) * u + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * u * u + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * u * u * u));
+          rings.push({ c: v.slice(0, 3), r: v[3] });
+        }
+      let along = 0;
+      rings.forEach((ring, i) => {
+        ring.along = along += i ? Math.hypot(...sub(ring.c, rings[i - 1].c)) : 0;
+        const ahead = normalize(sub(rings[Math.min(i + 1, rings.length - 1)].c, rings[Math.max(i - 1, 0)].c));
+        ring.side = normalize(cross(ahead, [0, 1, 0.001]));
+        ring.up = cross(ring.side, ahead);
+        ring.ahead = ahead;
+      });
+      return rings;
+    };
+    const ringAt = ({ c, r, side, up }, a, off = 0) => c.map((v, k) => v + (r + off) * (up[k] * Math.cos(a) + side[k] * Math.sin(a)));
+    const NECK = spine([[112, 150, -46, 18], [142, 148, -44.5, 23], [172, 152, -42.5, 26], [204, 170, -41.5, 29], [236, 202, -42, 33], [262, 246, -45, 36]], 7);
+    const BODY = spine([[290, 214, -46, 46], [252, 168, -50, 62], [196, 152, -53, 64], [132, 158, -55, 60], [66, 176, -54, 52], [6, 204, -50, 42], [-34, 238, -46, 30]], 7);
+    const TAIL = spine([[-40, 222, -43, 26], [-6, 248, -38, 21], [44, 267, -35.6, 17], [100, 275, -34.6, 14], [156, 275, -34.2, 11], [204, 265, -34.4, 8]], 7);
+    /* Where a point is on a tube: how far along it, which way around, and how near. */
+    const onTube = (rings, x, y, z) => {
+      let best = 1e9;
+      let n = 0;
+      for (let i = 0; i < rings.length; i++) {
+        const c = rings[i].c;
+        const d = (x - c[0]) ** 2 + (y - c[1]) ** 2 + (z - c[2]) ** 2;
+        if (d < best) [best, n] = [d, i];
+      }
+      const { c, r, side, up, ahead, along } = rings[n];
+      const q = [x - c[0], y - c[1], z - c[2]];
+      return { u: along + dot(q, ahead), a: Math.atan2(dot(q, side), dot(q, up)), r, d: Math.sqrt(best) / r };
+    };
+    /* Scales like roof tiles: `u` along and `v` across, in scales. */
+    const scale = (u, v) => {
+      const row = Math.floor(u);
+      const across = v + (row % 2) * 0.5;
+      const i = Math.floor(across);
+      const [a, b] = [u - row, Math.abs(across - i - 0.5) * 2];
+      const rim = 0.95 - 0.62 * b * b;
+      if (a > rim) return 0;
+      if (a > rim - 0.2) return 3;
+      return hash(i, row, 3) > 0.5 ? 1 : 2;
+    };
+    const tubeSkin = (rings, size) => (x, y, z) => {
+      const { u, a, r } = onTube(rings, x, y, z);
+      const belly = Math.abs(a) / Math.PI;
+      if (belly > 0.72) return (u / (size * 1.25)) % 1 < 0.16 ? P.creamB : P.cream;
+      const s = scale(u / size + 40, (a * r) / (size * 1.1) + 60);
+      const c = [P.jadeD, P.jade, P.jadeB, P.jadeC][s];
+      if (belly > 0.6) return mix3(c, P.pale, 0.45);
+      return belly < 0.16 ? mix3(c, P.jadeD, 0.3) : c;
+    };
+
+    /* ---- its head ---- */
+    const [COS, SIN] = [Math.cos(DRAGON.turn), Math.sin(DRAGON.turn)];
+    const JAW = spot(126, 180, -40);
+    const head = (f, u, s) => [JAW[0] - COS * f + SIN * s, JAW[1] + u, JAW[2] + SIN * f + COS * s];
+    const toHead = (x, y, z) => {
+      const [a, b, c] = [x - JAW[0], y - JAW[1], z - JAW[2]];
+      return [-COS * a + SIN * c, b, SIN * a + COS * c];
+    };
+    // Its outline, back to front: [forward, top, bottom, half its width].
+    const SKULL = [[-1.2, 4.4, 0.9, 2.1], [0.4, 5.4, 0.3, 2.9], [1.9, 6.0, 0, 3.3], [3.2, 6.05, -0.05, 3.25], [4.4, 5.45, 0, 2.95], [5.5, 4.5, 0, 2.6], [6.6, 4.0, 0, 2.5], [7.8, 4.05, 0.05, 2.65], [8.7, 3.95, 0.25, 2.5], [9.4, 3.3, 0.6, 1.95], [9.8, 2.4, 1.2, 1.1], [9.9, 1.8, 1.7, 0.05]];
+    const mouth = (f) => 1.45 + 0.14 * Math.sin(f * 1.15 + 0.6) + 1.15 * smoothstep(4.1, 2.3, f) ** 1.5;
+    const skin = (x, y, z) => {
+      const [f, u, s] = toHead(x, y, z);
+      const m = mouth(f);
+      if (f > 2.3 && Math.abs(u - m) < 0.1) return P.lip;
+      const [nf, nu, ns] = [f - DRAGON.nose[0], u - DRAGON.nose[1], Math.abs(s) - DRAGON.nose[2]];
+      const nostril = (nf * 0.9 + nu * 0.5) ** 2 * 4 + (nu - nf * 0.5) ** 2 * 9 + ns * ns * 2.2;
+      if (nostril < 0.42) return P.lip;
+      if (nostril < 1) return P.jadeB;
+      if (u < (f > 2.3 ? m : lerp(1, 2.6, clamp(f / 2.3)))) return Math.abs(((f + 20) / 1.25) % 1) < 0.1 && u < m - 0.35 ? P.creamB : P.cream;
+      if (Math.hypot((f - 2.9) * 0.8, u - 2.45) < 0.5 && s > 0) return P.blush;
+      const top = u - lerp(5.0, 3.2, smoothstep(4.0, 6.2, f));
+      if (top > 0.25 && f < 8.4) {
+        const k = scale(f / 0.8 + 30, s / 0.85 + 30);
+        return [P.jadeD, P.jade, P.jadeB, P.jadeC][k];
+      }
+      if (f < 2.4) return [P.jadeB, P.jade, P.jadeC, P.jadeC][scale(20 - f / 0.85, u / 0.85 + 30)];
+      return noise(f * 1.7 + 4, u * 2 + s) > 0.7 ? P.pale : P.jadeC;
+    };
+    const lid = (x, y, z) => {
+      const [f, u] = toHead(x, y, z);
+      const k = (f - DRAGON.eye[0]) / 1.3;
+      const line = u - (DRAGON.eye[1] - 0.42 + 0.42 * k * k);
+      if (Math.abs(line) < 0.1) return P.lip;
+      return line < 0 ? P.jadeC : P.pale;
+    };
+
+    /* ---- the hoard ---- */
+    const heap = (x, z) => {
+      const foot = -33 - 1.3 * noise(x * 0.3 + 3, 2);
+      const up = clamp((foot - z) / 6.4);
+      const peak = 1.9 - 1.3 * smoothstep(1, 5, x) + 0.9 * (noise(x * 0.5, 7) - 0.5);
+      return lerp(DRAGON.lava - 0.5, peak, Math.sin((up * Math.PI) / 2) ** 0.9) + 0.9 * (noise(x * 0.8, z * 0.8) - 0.5) * smoothstep(0, 0.2, up);
+    };
+    /* Mostly gold, in wide patches of two tones. The cream and pink ones lie in
+       drifts at the sides, as it has to be quiet behind the climber. */
+    const LUMPS = Array.from({ length: 290 }, (_, i) => {
+      const z = -33.2 - 6.5 * hash(i, 1) ** 1.2;
+      const x = (hash(i, 2) - 0.5) * 19;
+      const r = 0.42 + 0.4 * hash(i, 3) ** 2;
+      const aside = smoothstep(3.4, 5, Math.abs(x + 0.2));
+      const drift = noise(x * 0.5 + 31, z * 0.5) + 0.16 * (hash(i, 5) - 0.5);
+      const mat = aside * drift > 0.68 ? "pink" : aside * (1 - drift) > 0.72 ? "milk" : noise(x * 0.35 + 8, z * 0.4) > 0.5 ? "gold" : "goldB";
+      return { c: [x, heap(x, z) + r * 0.3, z], r: [r * (0.85 + 0.6 * hash(i, 4)), r * 0.85, r], mat };
+    }).filter(({ c, r }) => onTube(TAIL, ...c).d > 1.15 + r[0] * 0.3); // none sticking out of its tail
+    /* And some big enough to see what they are: jugs with a deep pocket, flat
+       edges, and round slopers, each with the hole for its bolt. */
+    for (const [x, z, r, mat, kind] of [[-7.4, -36.4, 1.15, "pink", "jug"], [-5.0, -35.9, 0.95, "gold", "edge"], [-8.2, -34.9, 0.8, "milk", "ball"], [-4.5, -33.9, 0.85, "gold", "jug"], [5.2, -36.4, 1.1, "gold", "jug"], [8.2, -36.5, 1.15, "pink", "ball"], [4.3, -33.9, 0.9, "milk", "jug"], [6.3, -33.8, 0.9, "gold", "edge"], [8.3, -33.9, 1.0, "pink", "jug"]])
+      LUMPS.push({ c: [x, heap(x, z) + r * 0.5, z], r: [r * (kind === "edge" ? 1.5 : 1.2), r * (kind === "edge" ? 0.5 : 0.85), r], mat, kind });
+    /* Whether the side of something round, seen from its middle, faces away from us.
+       Leaving those sides out saves half the triangles. */
+    const away = (p, middle) => {
+      const [a, b] = [normalize(sub(p, middle)), normalize(sub([0, CAM.y, CAM.z], p))];
+      return dot(a, b) < -0.3;
+    };
+    /* One hold: a ball with a few flat faces. */
+    const lump = ([x, y, z], [rx, ry, rz], seed, mat, rows = 4, cols = 7, rough = 0.26) => {
+      part();
+      const at = (i, j) => {
+        const [a, b] = [(i / rows) * Math.PI, ((j % cols) / cols) * 2 * Math.PI + seed];
+        const k = 1 - rough / 2 + rough * (i % 1 ? 0.5 : hash(i % rows ? i : 0, i % rows ? j % cols : 0, seed));
+        return [x + rx * k * Math.sin(a) * Math.cos(b), y + ry * k * Math.cos(a), z + rz * k * Math.sin(a) * Math.sin(b)];
+      };
+      for (let i = 0; i < rows; i++)
+        for (let j = 0; j < cols; j++) {
+          if (away(at(i + 0.5, j + 0.5), [x, y, z])) continue;
+          if (i) tri(at(i, j), at(i, j + 1), at(i + 1, j), mat);
+          if (i < rows - 1) tri(at(i, j + 1), at(i + 1, j + 1), at(i + 1, j), mat);
+        }
+    };
+
+    /* ---- the basalt we stand on ---- */
+    const R = DRAGON.hex;
+    const WIDE = R * Math.sqrt(3);
+    const tileAt = (x, z) => {
+      let best = null;
+      const j0 = Math.round(z / (1.5 * R));
+      for (let j = j0 - 1; j <= j0 + 1; j++) {
+        const shift = (j & 1) * 0.5;
+        const i = Math.round(x / WIDE - shift);
+        const [cx, cz] = [(i + shift) * WIDE, j * 1.5 * R];
+        const d = Math.hypot(x - cx, z - cz);
+        if (!best || d < best.d) best = { i, j, cx, cz, d };
+      }
+      return best;
+    };
+    // A few of them stand higher, on the left: [x, z, height].
+    const STEPS = [[-1.27, -0.315, 0.62], [-0.91, -0.315, 0.44], [-1.09, 0, 0.14], [-0.73, 0, 0.27], [-0.91, 0.315, 0.07]];
+    // The last row before the drop is a low curb, so the edge is clear.
+    const RIM = -0.63 + R;
+    const rimTop = (cx) => 0.055 + 0.05 * hash(Math.round(cx * 11), 4);
+    const tileTop = (cx, cz) => {
+      if (cz < -0.5) return rimTop(cx);
+      if (Math.hypot(cx, cz) < 0.5 || (cx > 0.3 && cz < 0.2)) return 0;
+      const step = STEPS.find(([x, z]) => Math.hypot(x - cx, z - cz) < 0.1);
+      return (step ? step[2] : 0) + 0.022 * (hash(cx * 7, cz * 7, 2) - 0.5);
+    };
+    /* A hatchling sleeps on one, curled around a hold of its own. */
+    const NEST = [-0.73, 0.27, 0.01];
+    const BABY = curve(
+      [[0.2, 0.04, 0.02, 0.008], [0.17, 0.03, 0.1, 0.018], [0.06, 0.04, 0.15, 0.03], [-0.09, 0.055, 0.11, 0.05], [-0.15, 0.075, -0.01, 0.07], [-0.08, 0.09, -0.11, 0.08], [0.05, 0.09, -0.1, 0.068], [0.12, 0.09, -0.02, 0.048], [0.11, 0.1, 0.04, 0.045]].map(([x, y, z, r]) => [NEST[0] + x, NEST[1] + y, NEST[2] + z, r]),
+      4
+    );
+    const BABY_HEAD = [NEST[0] + 0.075, NEST[1] + 0.115, NEST[2] + 0.1];
+    const ground = (x, y, z) => {
+      const { i, j, cx, cz } = tileAt(x, z);
+      // the sides of the ones that stand higher
+      const high = Math.max(...STEPS.map(([a, b, h]) => (Math.hypot(x - a, z - b) < R * 1.03 ? h : 0)), z < RIM ? rimTop(cx) : 0);
+      if (y < high - 0.03) return noise(x * 30, y * 3) > 0.5 ? P.basalt : P.basaltB;
+      const [dx, dz] = [Math.abs(x - cx), Math.abs(z - cz)];
+      const edge = Math.max(dx, dx * 0.5 + dz * 0.866) / (WIDE / 2);
+      if (edge > 0.96) return high > 0.05 ? P.basaltC : P.crack;
+      const n = noise(x * 9 + i, z * 9) * 0.5 + hash(i, j) * 0.5;
+      if (edge > 0.88 && n > 0.3) return P.basaltC;
+      return n > 0.66 ? P.basaltC : n > 0.36 ? P.basalt : P.basaltB;
+    };
+    const prism = (cx, cz, r, y0, y1, mat) => {
+      part();
+      const at = (k, y) => [cx + r * Math.sin((k * Math.PI) / 3), y, cz + r * Math.cos((k * Math.PI) / 3)];
+      for (let k = 0; k < 6; k++) {
+        if (!away(at(k + 0.5, y1), [cx, y1, cz])) quad(at(k, y0), at(k + 1, y0), at(k + 1, y1), at(k, y1), mat);
+        if (y1 < 1) tri([cx, y1, cz], at(k, y1), at(k + 1, y1), mat);
+        if (y0 > 1) tri([cx, y0, cz], at(k, y0), at(k + 1, y0), mat);
+      }
+    };
+    const columns = (tones, width, depth) => (x, y, z) => {
+      const k = (x + 90 + z * 0.15) / width;
+      const col = Math.floor(k);
+      // each column is broken off somewhere else
+      const cut = Math.floor((y + 60 * hash(col)) / (width * 5));
+      if (k - col < 0.12) return tones[0];
+      const n = hash(col, 5 + cut) * 0.65 + noise(x * depth, y * depth * 0.4) * 0.35;
+      return n > 0.62 ? tones[3] : n > 0.36 ? tones[2] : tones[1];
+    };
+
+    const bodySkin = tubeSkin(BODY, 1.25);
+    const materials = {
+      ...Object.fromEntries("gold goldB goldC pink pinkC milk milkC bolt lip baby babyB crystal crystalB black trunk".split(" ").map((name) => [name, () => P[name]])),
+      neck: tubeSkin(NECK, 0.95),
+      body: (x, y, z) => {
+        // moss on its back, hanging down in tongues
+        const { u, a } = onTube(BODY, x, y, z);
+        if (u > 4 && u < 27 && Math.abs(a) < (0.3 + 0.55 * noise(u * 0.9, 4)) * smoothstep(27, 20, u)) return noise(x * 2.2, y * 2.2) > 0.55 ? P.mossC : noise(x * 1.5, y * 3 + 9) > 0.42 ? P.moss : P.mossB;
+        return bodySkin(x, y, z);
+      },
+      tail: tubeSkin(TAIL, 0.75),
+      skin,
+      lid,
+      brow: () => P.jade,
+      horn: (x, y, z) => (((toHead(x, y, z)[0] + 30) / 0.55) % 1 < 0.28 ? P.hornB : P.horn),
+      crest: () => P.crest,
+      crestB: () => P.crestB,
+      heap: (x, y, z) => {
+        const k = hash(Math.floor(x * 2.6 + 0.5 * Math.floor(y * 3)), Math.floor(y * 3), 2);
+        return k > 0.6 ? P.under : k > 0.3 ? P.underB : P.underC;
+      },
+      ground,
+      near: columns([P.nearD, P.nearC, P.near, P.nearB], 0.47, 1.5),
+      wall: columns([P.wallB, P.wallB, P.wall, P.wallC], 1.3, 0.2),
+      rim: (x, y, z) => (noise(x * 0.3, y * 0.5) > 0.55 ? P.far : P.wallC),
+    };
+
+    /* ---- the crater ---- */
+    const HOLE = { x: 138, y: 22, rx: 76, ry: 36 };
+    const rimAt = (a, k = 1) => {
+      const bump = 1 + 0.22 * (noise(Math.cos(a) * 2 + 5, Math.sin(a) * 2 + 5) - 0.5) + 0.12 * (noise(Math.cos(a) * 7 + 9, Math.sin(a) * 7 + 9) - 0.5);
+      return [HOLE.x + Math.cos(a) * HOLE.rx * bump * k, HOLE.y + Math.sin(a) * HOLE.ry * bump * k];
+    };
+
+    const loft = (rings, sides, mat, max = Infinity) => {
+      part();
+      for (let i = 0; i + 1 < Math.min(rings.length, max); i++)
+        for (let j = 0; j < sides; j++) {
+          const [a, b] = [(j / sides) * 2 * Math.PI, ((j + 1) / sides) * 2 * Math.PI];
+          const [p, q, r, s] = [ringAt(rings[i], a), ringAt(rings[i], b), ringAt(rings[i + 1], b), ringAt(rings[i + 1], a)];
+          if (away(p, rings[i].c) && away(r, rings[i + 1].c)) continue;
+          tri(p, q, r, mat);
+          tri(p, r, s, mat);
+        }
+    };
+    /* A row of leaf-shaped plates down its back. */
+    const plates = (rings, from, to, step, tall) => {
+      for (let i = from; i < to; i += step) {
+        const ring = rings[i];
+        const size = tall * (0.75 + 0.25 * Math.sin(((i - from) / (to - from)) * Math.PI));
+        const foot = ringAt(ring, 0, -0.15);
+        const at = (along, up) => foot.map((v, k) => v + ring.ahead[k] * along * size + ring.up[k] * up * size);
+        part();
+        quad(at(-0.5, 0), at(-0.42, 0.5), at(0.3, 0.55), at(0.42, 0), "crest");
+        quad(at(-0.42, 0.5), at(0.16, 1.1), at(0.16, 1.1), at(0.3, 0.55), "crestB");
+      }
+    };
+    /* It has slept for so long that a tree grows on its back. */
+    const GARDEN = ringAt(BODY[13], 0.02, -0.2);
+    const CROWN = [GARDEN[0] + 0.5, GARDEN[1] + 3.3, GARDEN[2]];
+    const rnd = seededRandom(41);
+    const leaves = [[0, 0.2, 1.5, 0.85], [-1.25, -0.35, 1.0, 0.6], [1.35, -0.3, 1.1, 0.62], [0.2, 0.85, 0.9, 0.5]].flatMap(([dx, dy, rx, ry]) =>
+      leafBall(rnd, [CROWN[0] + dx, CROWN[1] + dy, CROWN[2]], [rx, ry, 0.9], 62, 0.5, 0.8, [P.moss, P.moss, P.mossB, P.mossC, P.petal])
+    );
+
+    const build = () => {
+      // the cavern: a dome around the hole, nearer to us further down
+      const [around, out] = [72, 16];
+      const dome = (i, j) => {
+        const a = (i / around) * 2 * Math.PI;
+        const k = 1 + 7 * (j / out) ** 2;
+        const [x, y] = rimAt(a, k);
+        return spot(x, y, -84 + 20 * Math.min(1, (k - 1) / 3) + 2.5 * noise(x * 0.07, y * 0.03));
+      };
+      part();
+      for (let i = 0; i < around; i++) {
+        for (let j = 0; j < out; j++) {
+          // most of it is behind the dragon or beside the picture
+          const q = [dome(i, j), dome(i + 1, j), dome(i + 1, j + 1), dome(i, j + 1)];
+          const seen = q.map(project);
+          if (seen.some(([x]) => x > 0) && seen.some(([x]) => x < W) && seen.some(([, y]) => y > 0) && seen.some(([, y]) => y < 190)) quad(...q, "wall");
+        }
+      }
+      part();
+      for (let i = 0; i < around; i++) {
+        const lip = (n) => spot(...rimAt((n / around) * 2 * Math.PI, 0.93), -90);
+        quad(dome(i, 0), dome(i + 1, 0), lip(i + 1), lip(i), "rim");
+      }
+      loft(BODY, 22, "body");
+      plates(BODY, 17, 37, 2, 1.9);
+      const [gx, gy, gz] = GARDEN;
+      const fork = [gx - 0.15, gy + 1.5, gz];
+      beam(GARDEN, fork, 0.3, "trunk", 0.2);
+      for (const [dx, dy] of [[-1.2, -0.4], [0.2, 0.3], [1.3, -0.3]]) beam(fork, [CROWN[0] + dx, CROWN[1] + dy, gz], 0.15, "trunk", 0.06);
+      loft(NECK, 22, "neck");
+      plates(NECK, 9, 32, 2, 1.5);
+      // the hoard, with its tail around it
+      part();
+      const [across, deep] = [60, 16];
+      const top = (i, j) => {
+        const [x, z] = [-11 + (22 * i) / across, -32 - (9 * j) / deep];
+        return [x, heap(x, z), z];
+      };
+      for (let i = 0; i < across; i++) for (let j = 0; j < deep; j++) quad(top(i, j), top(i + 1, j), top(i + 1, j + 1), top(i, j + 1), "heap");
+      LUMPS.forEach(({ c, r, mat, kind }, i) => {
+        if (!kind) return lump(c, r, i, mat);
+        lump(c, r, i, mat, 9, 14, 0.06);
+        const [x, y, z] = c;
+        if (kind === "jug") lump([x, y + r[1] * 0.5, z + r[2] * 0.62], [r[0] * 0.62, r[1] * 0.3, r[2] * 0.42], 1, `${mat}C`, 6, 12, 0);
+        if (kind === "edge") lump([x, y + r[1] * 0.75, z + r[2] * 0.5], [r[0] * 0.8, r[1] * 0.28, r[2] * 0.4], 1, `${mat}C`, 6, 12, 0);
+        const [low, k] = [y - r[1] * (kind === "ball" ? 0 : 0.3), 0.11];
+        quad([x - k, low - k, z + r[2] * 1.02], [x + k, low - k, z + r[2] * 1.02], [x + k, low + k, z + r[2] * 1.02], [x - k, low + k, z + r[2] * 1.02], "bolt");
+      });
+      loft(TAIL, 18, "tail");
+      plates(TAIL, 8, 34, 3, 0.9);
+      // its head
+      part();
+      const ring = (i, j) => {
+        const [n, u] = [Math.min(SKULL.length - 2, Math.floor(i)), i - Math.min(SKULL.length - 2, Math.floor(i))];
+        const [a, b, c, d] = [-1, 0, 1, 2].map((k) => SKULL[clamp(n + k, 0, SKULL.length - 1)]);
+        const [f, hi, lo, wide] = [0, 1, 2, 3].map((k) => 0.5 * (2 * b[k] + (c[k] - a[k]) * u + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * u * u + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * u * u * u));
+        const angle = (j / 28) * 2 * Math.PI;
+        const round = (v) => Math.sign(v) * Math.abs(v) ** 0.78;
+        return head(f, (hi + lo) / 2 + ((hi - lo) / 2) * round(Math.sin(angle)), wide * round(Math.cos(angle)));
+      };
+      const last = (SKULL.length - 1) * 4;
+      const middle = head(5, 2.5, 0);
+      for (let i = 0; i < last; i++) for (let j = 0; j < 28; j++) if (!away(ring(i / 4, j), middle)) quad(ring(i / 4, j), ring((i + 1) / 4, j), ring((i + 1) / 4, j + 1), ring(i / 4, j + 1), "skin");
+      const ball = (at, r, mat, rows = 10, cols = 16) => {
+        part();
+        const p = (i, j) => {
+          const [a, b] = [(i / rows) * Math.PI, (j / cols) * 2 * Math.PI];
+          return head(at[0] + r[0] * Math.sin(a) * Math.cos(b), at[1] + r[1] * Math.cos(a), at[2] + r[2] * Math.sin(a) * Math.sin(b));
+        };
+        for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) quad(p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1), mat);
+      };
+      const [ef, eu, es] = DRAGON.eye;
+      ball([ef, eu, es - 0.55], [1.4, 1.1, 0.66], "lid");
+      for (const s of [-1, 1]) {
+        ball([ef + 0.15, eu + 1.3, s * (es - 0.55)], [1.75, 0.45, 0.65], "brow");
+        ball([8.7, 3.6, s * 1.25], [0.95, 0.7, 0.85], "skin");
+        ball([9.25, 3.95, s * 1.45], [0.5, 0.24, 0.34], "lip", 8, 10);
+        // horns, and leafy ears behind its cheeks
+        const horn = [[2.2, 5.3, 1.8, 0.85], [1.1, 6.9, 2.1, 0.75], [-0.6, 8, 2.5, 0.62], [-2.4, 8.3, 2.9, 0.48], [-3.8, 8.9, 2.9, 0.3], [-4.4, 10, 2.7, 0.06]];
+        loft(curve(horn.map(([f, u, side, r]) => [...head(f, u, s * side), r]), 4), 10, "horn");
+        const ear = [[1.2, 4.6], [-1.2, 6.3], [-3.9, 6.1], [-2.4, 5], [-4, 4], [-2, 3.7], [-2.6, 2.4], [0.7, 3]].map(([f, u], i) => head(f, u, s * (3.0 + (i % 2 ? 0.9 : 0.5) * (i && i < 7 ? 1 : 0))));
+        part();
+        for (let i = 1; i + 1 < ear.length; i++) tri(ear[0], ear[i], ear[i + 1], i % 2 ? "crest" : "crestB");
+      }
+      // our ledge
+      for (let j = -2; j < 12; j++)
+        for (let i = -6; i <= 6; i++) {
+          const [cx, cz] = [(i + (j & 1) * 0.5) * WIDE, j * 1.5 * R];
+          if (Math.abs(cx) - 0.2 > (CAM.z - cz + 0.2) * 0.245) continue;
+          prism(cx, cz, R, j < -1 ? -0.6 : -0.04, tileTop(cx, cz), "ground");
+        }
+      loft(BABY, 10, "baby");
+      for (let i = 6; i < 30; i += 3) lump(ringAt(BABY[i], 0, 0.006), [0.012, 0.02, 0.012], i, "crest", 3, 4);
+      const [bx, by, bz] = BABY_HEAD;
+      lump([bx, by, bz], [0.088, 0.074, 0.075], 1, "baby", 10, 16, 0);
+      lump([bx, by - 0.022, bz + 0.055], [0.062, 0.04, 0.05], 1, "babyB", 8, 14, 0);
+      for (const side of [-1, 1]) {
+        beam([bx + side * 0.04, by + 0.06, bz], [bx + side * 0.07, by + 0.125, bz - 0.03], 0.015, "milk", 0.004);
+        part();
+        tri([bx + side * 0.075, by + 0.03, bz], [bx + side * 0.15, by + 0.06, bz - 0.02], [bx + side * 0.085, by - 0.03, bz], "crest");
+      }
+      lump([NEST[0] - 0.02, NEST[1] + 0.07, NEST[2] + 0.02], [0.08, 0.07, 0.07], 5, "gold", 8, 12, 0.1);
+      // two holds that rolled this far
+      for (const [x, y, z, r, mat] of [[-0.92, 0.515, -0.3, 0.095, "pink"], [-0.93, 0.125, 0.36, 0.07, "milk"]]) {
+        lump([x, y, z], [r * 1.25, r * 0.85, r], x, mat, 9, 14, 0.14);
+        lump([x + 0.01, y + 0.02, z + r * 0.96], [0.016, 0.016, 0.01], 1, "bolt", 4, 8, 0);
+      }
+      // columns hanging over us, left and right
+      for (let i = 0; i < 26; i++) {
+        const side = i % 2 ? 1 : -1;
+        const k = hash(i, 9);
+        const x = side * (1.75 + 1.4 * k);
+        prism(x, -9 - 2 * hash(i, 8), 0.27, 7.1 - 2.2 * k - 1.1 * hash(i, 7) + (side > 0 ? 1.4 : 0), 12, "near");
+      }
+    };
+
+    /* ---- light ---- */
+    const shaftAt = (p, T) => {
+      const q = sub(p, T.land);
+      const along = dot(q, T.dir);
+      const off = Math.hypot(q[0] - T.dir[0] * along, q[1] - T.dir[1] * along, q[2] - T.dir[2] * along);
+      return smoothstep(11.5, 3.5, off);
+    };
+    const WARM = [1, 0.5, 0.26];
+    const extraLight = (p, n, T, out) => {
+      const add = (c, k) => {
+        for (let i = 0; i < 3; i++) out[i] += c[i] * k;
+      };
+      if (p[2] > -6) {
+        // on the ledge: the lava glows up over its edge
+        for (let i = 0; i < 3; i++) out[i] *= 0.55;
+        add(T.fill, 0.5 + 0.2 * n[1]);
+        add(WARM, (0.1 + 0.42 * smoothstep(1.1, -0.5, p[2])) * (0.45 - 0.3 * n[2] + 0.35 * n[1]) * T.fire);
+        return;
+      }
+      const k = shaftAt(p, T);
+      for (let i = 0; i < 3; i++) out[i] *= 0.12 + 0.88 * k;
+      // from the sky in the crater, from the lava below, and from the falls
+      add(T.fill, 0.62 + 0.38 * n[1]);
+      add(T.dawn, (0.35 + 0.65 * k) * Math.max(0, 0.35 + 0.65 * n[1] + 0.25 * n[2]));
+      const high = p[1] - DRAGON.lava;
+      add(WARM, T.fire * (0.16 + 0.62 * clamp(0.3 - 0.75 * n[1] + 0.3 * n[2])) * Math.exp(-high / T.reach));
+    };
+
+    /* ---- what moves ---- */
+    const BREATH = 6.6; // seconds
+    const breath = (t) => 0.5 - 0.5 * Math.cos((t / BREATH) * 2 * Math.PI); // 0 empty, 1 full
+    /* Now and then it opens an eye and looks around. Nobody climbs on then. */
+    const LOOKS = { every: 47, at: 30, long: 7 };
+    const looking = (t) => ((t % LOOKS.every) + LOOKS.every) % LOOKS.every - LOOKS.at;
+    const eyeOpen = (t) => {
+      const s = looking(t);
+      if (s < 0 || s > LOOKS.long) return 0;
+      const blink = 1 - smoothstep(0.16, 0.04, Math.abs(s - 4.1));
+      return smoothstep(0, 1.5, s) * smoothstep(LOOKS.long, LOOKS.long - 1.3, s) * blink;
+    };
+    // The climbers' own clock, which stands still while they're being watched.
+    const quiet = (t) => Math.floor(t / LOOKS.every) * (LOOKS.every - LOOKS.long) + Math.min(looking(t), 0) + LOOKS.at + Math.max(0, looking(t) - LOOKS.long);
+
+    /* What each pixel shows: 0 the cavern or the sky, 1 the dragon's body, 2 its
+       neck, 3 its head, 4 what's in front of those, 5 our ledge. */
+    let zone = null;
+    let spots = null; // the scales that glow at night: [pixel, how far along]
+    let wall = null; // the cavern around the falls: [pixel, how near]
+    let hot = null; // what the lake lights from below: [pixel, how much]
+    const FALLS = [{ x: 33, top: 70, half: 8 }, { x: 74, top: 62, half: 3.5 }];
+    const look = (f) => {
+      zone = new Uint8Array(W * H);
+      [spots, wall, hot] = [[], [], []];
+      const near = (rings, x, y, z) => onTube(rings, x, y, z);
+      f.eachSolid((o, x, y, z, ny) => {
+        if (z < -58) {
+          const [px, py] = [o % W, Math.floor(o / W)];
+          const k = Math.max(...FALLS.map(({ x: at, top, half }) => (half / 8) * (1 - Math.hypot((px - at) / 44, (py - top - 26) / 52))));
+          if (k > 0) wall.push([o, Math.ceil(k * 5) / 5]);
+          return;
+        }
+        if (z > -6) return void (zone[o] = 5);
+        const [fw, u, s] = toHead(x, y, z);
+        if (z < -46.5) zone[o] = 1;
+        else if (fw > -5 && u > -0.3 && u < 10.4 && Math.abs(s) < 4.3 && (fw > 0 || u > 3.4 + s * 0.2)) zone[o] = 3;
+        else {
+          const on = near(NECK, x, y, z);
+          zone[o] = on.d < 1.3 && z < -36.5 ? 2 : 4;
+        }
+        for (const [rings, size] of [[BODY, 1.25], [NECK, 0.95], [TAIL, 0.75]]) {
+          const on = near(rings, x, y, z);
+          if (on.d > 1.04 || on.d < 0.9) continue;
+          const [a, b] = [on.u / size + 40, (on.a * on.r) / (size * 1.1) + 60];
+          const belly = Math.abs(on.a) / Math.PI;
+          const row = Math.floor(a);
+          const i = Math.floor(b + (row % 2) * 0.5);
+          if (zone[o] !== 3 && belly > 0.2 && belly < 0.6 && scale(a, b) && hash(i, row, 8) > 0.7) {
+            const off = Math.hypot((a - row - 0.42) * 1.5, (b + (row % 2) * 0.5 - i - 0.5) * 2);
+            spots.push([o, on.u, off < 0.45 ? 0.95 : off < 0.72 ? 0.5 : 0.2]);
+          }
+          break;
+        }
+        if (y < 0) hot.push([o, Math.round(clamp(-y / 6) * (0.75 - 0.4 * ny) * 8) / 8]);
+      });
+    };
+    /* Breathing in lifts the top of a part of it by a few pixels, and stretches
+       what's below. `lift` says how far, by column. */
+    const SWELLS = [null, null, null, null];
+    const swell = (f, part, lift) => {
+      if (!SWELLS[part])
+        SWELLS[part] = Array.from({ length: W }, (_, x) => {
+          let [top, bottom] = [-1, -1];
+          for (let y = 0; y < 330; y++)
+            if (zone[y * W + x] === part) {
+              if (top < 0) top = y;
+              bottom = y;
+            }
+          return [top, bottom];
+        });
+      for (let x = 0; x < W; x++) {
+        const [top, bottom] = SWELLS[part][x];
+        const up = Math.round(lift(x));
+        if (top < 0 || !up || bottom - top < 6) continue;
+        for (let y = Math.max(0, top - up); y < bottom; y++) {
+          const from = (y + Math.round((up * (bottom - y)) / (bottom - top + up))) * W + x;
+          const to = y * W + x;
+          if (from === to || zone[to] > part || zone[from] !== part) continue;
+          for (let i = 0; i < 3; i++) f.frame[to * 3 + i] = f.frame[from * 3 + i];
+        }
+      }
+    };
+
+    const LAVA = [P.crust, P.lavaC, P.lavaB, P.lava, P.hot];
+    const drawFalls = (f, T, t, wind) => {
+      const glow = 0.55 + 0.45 * T.fire;
+      const flicker = glow * (0.9 + 0.1 * wind * Math.sin(t * 1.7) * Math.sin(t * 2.9));
+      for (const [o, k] of wall) f.lighten(o, WARM, k * 0.9 * flicker);
+      for (const { x, top, half } of FALLS)
+        for (let y = top; y < top + 130; y++) {
+          const wide = half * (0.8 + 0.25 * smoothstep(top, top + 60, y)) + 1.2 * (quickNoise(y * 0.16, x) - 0.5);
+          for (let i = -Math.ceil(wide); i <= wide; i++) {
+            const o = y * W + x + i;
+            if (zone[o] || f.isSky(o)) continue;
+            const edge = Math.abs(i) / wide;
+            const n = quickNoise(i * 0.45 + x, y * 0.07 - t * 1.1) * 0.7 + quickNoise(i * 1.1, y * 0.2 - t * 2.3) * 0.3;
+            const heat = n + 0.35 * (1 - edge);
+            f.pixel(x + i, y, LAVA[y < top + 2 ? 1 : edge > 0.86 ? 1 : heat > 0.82 ? 4 : heat > 0.55 ? 3 : 2]);
+          }
+        }
+    };
+    /* The lake, of which only the near shore shows. */
+    let lake = null;
+    const drawLake = (f, t) => {
+      if (!lake) {
+        lake = [];
+        for (let y = HZ + 90; y < HZ + 150; y++)
+          for (let x = 0; x < W; x++) {
+            const d = (CAM.f * (CAM.y - DRAGON.lava)) / (y + 0.5 - HZ);
+            const p = [((x + 0.5 - W / 2) * d) / CAM.f, DRAGON.lava, CAM.z - d];
+            if (f.visible(p)) lake.push([x, y, p[0], p[2]]);
+          }
+      }
+      for (const [x, y, wx, z] of lake) {
+        // dark plates of crust that drift, and bright seams between them
+        const a = quickNoise(wx * 0.34 + t * 0.06, z * 0.5 + 3);
+        const b = quickNoise(wx * 0.9 - t * 0.05, z * 1.1 + 8 + t * 0.03);
+        const seam = Math.abs(a * 0.65 + b * 0.35 - 0.5) + 0.06 * smoothstep(-31, -27.5, z);
+        f.pixel(x, y, LAVA[seam < 0.012 ? 4 : seam < 0.045 ? 3 : seam < 0.11 ? 2 : seam < 0.18 ? 1 : 0]);
+      }
+    };
+    /* The light falling in through the crater, and the dust in it. */
+    let beamLit = null;
+    let beamPixels = null;
+    const drawShaft = (f, T, t) => {
+      const land = project(T.land);
+      const from = [HOLE.x + (T.orb[0] - HOLE.x) * 0.25, HOLE.y];
+      const line = [land[0] - from[0], land[1] + 50 - from[1]];
+      const long = Math.hypot(...line);
+      if (beamLit !== T) {
+        beamLit = T;
+        beamPixels = [];
+        for (let y = 48; y < 290; y++)
+          for (let x = 0; x < W; x++) {
+            const o = y * W + x;
+            if (zone[o] > 3 || f.isSky(o)) continue;
+            const along = ((x - from[0]) * line[0] + (y - from[1]) * line[1]) / long;
+            const off = ((x - from[0]) * line[1] - (y - from[1]) * line[0]) / long;
+            const k = (1 - Math.abs(off) / (36 + along * 0.16)) * smoothstep(1.1, 0.35, along / long) * [1, 0.7, 0.3, 0.25][zone[o]];
+            if (k > 0) beamPixels.push([o, Math.min(0.75, Math.ceil(k * 5) / 5), off / (36 + along * 0.16)]);
+          }
+      }
+      const c = T.beam;
+      for (const [o, k, off] of beamPixels) {
+        const a = k * (quickNoise(off * 5 + 20 + t * 0.05, 3) > 0.55 ? 1.25 : 0.9);
+        for (let i = 0; i < 3; i++) f.frame[o * 3 + i] += c[i] * a;
+      }
+      for (let i = 0; i < 22; i++) {
+        const along = ((hash(i, 1) + t * (0.006 + 0.008 * hash(i, 2))) % 1) * 0.9;
+        const off = (hash(i, 3) - 0.5) * (50 + along * 30) + 4 * Math.sin(t * 0.4 + i);
+        const [x, y] = [from[0] + line[0] * along + off, from[1] + line[1] * along];
+        if (y > 58) f.pixel(Math.round(x), Math.round(y), T.mote, 0.35 + 0.3 * Math.sin(t * 0.9 + i * 2));
+      }
+    };
+    /* Crystals in the cavern's wall: dull by day, lit at night. */
+    const CRYSTALS = [[12, 92, 1], [18, 97, 0], [56, 98, 0], [98, 72, 1], [104, 76, 0], [6, 128, 0], [88, 92, 0], [150, 70, 0], [232, 66, 1]];
+    const drawCrystals = (f, T, t) => {
+      CRYSTALS.forEach(([x, y, pink], i) => {
+        const c = pink ? P.crystalB : P.crystal;
+        const on = T.lamps * (0.75 + 0.25 * Math.sin(t * 0.7 + i * 2.2));
+        if (on > 0) for (let j = -11; j <= 11; j++) for (let k = -11; k <= 11; k++) {
+          const r = Math.hypot(j, k);
+          if (r < 11 && y + j > 0 && !zone[(y + j) * W + x + k]) f.pixel(x + k, y + j, c, (r < 5 ? 0.22 : 0.1) * on);
+        }
+        for (const [dx, tall] of [[-2, 2], [-1, 5], [0, 7], [1, 4], [2, 5], [3, 2]])
+          for (let j = 0; j < tall; j++) if (!zone[(y - j) * W + x + dx]) f.pixel(x + dx, y - j, j === tall - 1 || dx === 0 ? mix3(c, [1, 1, 1], 0.5) : c, 0.35 + 0.6 * on);
+      });
+    };
+
+    const NOSTRILS = [1, -1].map((s) => project(head(DRAGON.nose[0] + 0.5, DRAGON.nose[1] + 0.2, s * DRAGON.nose[2])));
+    const drawSmoke = (f, T, t) => {
+      const c = mix3(P.milk, T.fill, 0.35).map((v, i) => v * (0.55 + 0.45 * T.fill[i]) * 1.15);
+      for (let n = 0; n < 2; n++) {
+        // it breathes out from the middle of each breath on
+        const turn = Math.floor(t / BREATH) - n;
+        for (const [side, [x0, y0]] of NOSTRILS.entries())
+          for (let i = 0; i < 4; i++) {
+            const age = t - (turn + 0.52) * BREATH - i * 0.42;
+            if (age < 0 || age > 7) continue;
+            const r = 1.6 + 1.5 * Math.sqrt(age) * (0.8 + 0.4 * hash(i, turn, side));
+            const x = x0 - 9 * (1 - Math.exp(-age)) - 1.2 * age + 2.5 * Math.sin(age * 0.9 + i + turn);
+            const y = y0 - 7.5 * age + 2;
+            const a = 0.7 * (1 - age / 7);
+            for (let j = -Math.ceil(r); j <= r; j++) for (let k = -Math.ceil(r); k <= r; k++) if (Math.hypot(j, k) <= r) f.pixel(Math.round(x) + k, Math.round(y) + j, c, j < -r * 0.2 ? a : a * 0.65);
+          }
+      }
+      // and once in a while, a ring
+      const age = ((t + 27) % 67) - 2;
+      if (age < 0 || age > 11) return;
+      const [x0, y0] = NOSTRILS[0];
+      const [x, y, r] = [x0 - 6 + age * 7.5, y0 - 4 - age * 6.2, 4 + age * 1.35];
+      for (let j = -Math.ceil(r); j <= r; j++)
+        for (let k = -Math.ceil(r) - 2; k <= r + 2; k++) {
+          const at = Math.hypot(k / 1.15, j / 0.62) / r + 0.07 * Math.sin(Math.atan2(j, k) * 3 + t * 2);
+          if (at < 1 && at > 0.68) f.pixel(Math.round(x) + k, Math.round(y) + j, mix3(c, [1, 1, 1], 0.4), 0.85 * smoothstep(11, 7, age));
+        }
+    };
+    const drawEmbers = (f, T, t) => {
+      for (let i = 0; i < 16; i++) {
+        const life = (t * (0.07 + 0.05 * hash(i, 2)) + hash(i, 1)) % 1;
+        const x = hash(i, Math.floor(t * (0.07 + 0.05 * hash(i, 2)) + hash(i, 1)), 4) * W + 7 * Math.sin(t * 0.8 + i * 2);
+        f.pixel(Math.round(x), Math.round(318 - life * 170), life < 0.5 ? P.ember : P.lavaB, (1 - life) * 0.9);
+      }
+    };
+
+    /* The eye, over its closed lid. */
+    const drawEye = (f, T, t, up) => {
+      const open = eyeOpen(t);
+      if (open < 0.06) return;
+      const s = looking(t);
+      const [ex, ey] = project(head(DRAGON.eye[0], DRAGON.eye[1] + 0.1, DRAGON.eye[2] - 0.15)).map(Math.round);
+      const [rx, ry] = [13, 11];
+      // first at the climber, then at you, and round the cave
+      const aim = s < 3 ? [2.5, 3] : s < 5 ? [3.5, 0.5] : [-3, -1];
+      const was = s < 3 ? [2.5, 3] : s < 5 ? [2.5, 3] : [3.5, 0.5];
+      const go = smoothstep(0, 0.35, s < 3 ? 1 : s < 5 ? s - 3 : s - 5);
+      const [gx, gy] = [0, 1].map((i) => lerp(was[i], aim[i], go));
+      const light = Math.max(0.85, T.fill[0] + 0.3);
+      for (let j = -ry - 1; j <= ry + 1; j++)
+        for (let i = -rx - 1; i <= rx + 1; i++) {
+          const span = 1 - (i / rx) ** 2;
+          // the upper lid goes up, the lower one just a little down
+          const [hi, lo] = [-ry * Math.sqrt(Math.max(0, span)) * (open * 1.5 - 0.5), ry * 0.72 * Math.sqrt(Math.max(0, span))];
+          if (span <= 0 || j < hi - 1 || j > lo + 1) continue;
+          const [x, y] = [ex + i, ey + j - up];
+          if (j < hi + 0.5 || j > lo) {
+            f.pixel(x, y, P.lip);
+            continue;
+          }
+          const d = Math.hypot(i - gx, j - gy);
+          const slit = Math.hypot((i - gx) / 3.1, (j - gy) / 6.2);
+          const c = slit < 1 ? P.black : d < 5 ? P.hot : d < 7.8 ? P.gold : d < 9.2 ? P.lavaB : P.milk;
+          f.pixel(x, y, c.map((v) => v * light));
+        }
+      for (const [i, j] of [[-3, -3], [-2, -3], [-3, -2], [-2, -2], [2, 3]]) if (gy + j > -ry * (open * 1.5 - 0.5) + 1) f.pixel(Math.round(ex + gx + i), Math.round(ey + gy + j - up), [1, 1, 1]);
+      f.halo(head(...DRAGON.eye), 26, P.gold, 0.16 * open * (0.4 + 0.6 * T.night));
+    };
+
+    /* The end of its tail, which is never quite still. Its colors come from the
+       part that is. */
+    const DREAM = { every: 31, at: 18 };
+    const dreaming = (t) => ((t % DREAM.every) + DREAM.every) % DREAM.every - DREAM.at;
+    let tailTones = null;
+    const drawTailTip = (f, T, t, wind) => {
+      const since = dreaming(t);
+      const flick = since > 0 && since < 2.6 ? Math.sin(since * 9) * Math.exp(-since * 0.9) : 0;
+      const sway = wind ? 0.16 * Math.sin(t * 0.9) + 0.07 * Math.sin(t * 0.37 + 1) + 0.5 * flick : 0;
+      const end = project(TAIL[TAIL.length - 1].c);
+      if (!tailTones || tailTones.T !== T) {
+        const at = (dx, dy) => [0, 1, 2].map((i) => f.frame[(Math.round(end[1] + dy) * W + Math.round(end[0] + dx)) * 3 + i]);
+        const mean = (...list) => [0, 1, 2].map((i) => list.reduce((sum, c) => sum + c[i] / list.length, 0));
+        const body = mean(at(-4, -4), at(-5, -2), at(-3, -3), at(-6, -4), at(-4, -1), at(-7, -3));
+        tailTones = { T, body, light: mix3(body, P.pale, 0.35), dark: body.map((v) => v * 0.62), belly: mix3(body, P.cream, 0.6).map((v, i) => v * (0.6 + 0.4 * T.fill[i])) };
+      }
+      let [x, y] = end;
+      let a = -0.25; // which way it goes: 0 is right, and it curls up and back
+      const steps = 26;
+      const discs = [];
+      for (let i = 0; i < steps; i++) {
+        const k = i / steps;
+        discs.push([x, y, lerp(8, 2.2, k ** 0.8), a]);
+        a -= 0.085 + 0.1 * k + sway * 0.16 * (0.3 + k);
+        x += Math.cos(a) * 2.5;
+        y += Math.sin(a) * 2.5;
+      }
+      // a fin at the end, like a leaf
+      const [cx, cy, , turn] = discs[steps - 1];
+      const fin = [P.pale, P.jadeC].map((c) => c.map((v, i) => v * clamp(0.45 + 0.6 * T.fill[i])));
+      for (let j = -11; j <= 11; j++)
+        for (let i = -11; i <= 11; i++) {
+          const along = (i * Math.cos(turn) + j * Math.sin(turn)) / 13;
+          const off = Math.abs(-i * Math.sin(turn) + j * Math.cos(turn)) / 7;
+          if (along > -0.1 && along < 1 && off < Math.sin(clamp(along + 0.1) ** 0.8 * Math.PI) * 0.95) f.pixel(Math.round(cx) + i, Math.round(cy) + j, off < 0.14 ? tailTones.dark : fin[along * 6 % 2 < 1 ? 0 : 1]);
+        }
+      for (const pass of [1, 0])
+        for (const [px, py, r, way] of discs)
+          for (let j = -9; j <= 9; j++)
+            for (let i = -9; i <= 9; i++) {
+              const d = Math.hypot(i, j);
+              // no outline where it grows out of the rest
+              if (d > r + pass * 0.9 || (pass && px + i < end[0] + 4)) continue;
+              const side = (-i * Math.sin(way) + j * Math.cos(way)) / r; // -1 outside of the curl, 1 inside
+              f.pixel(Math.round(px) + i, Math.round(py) + j, pass ? tailTones.dark : side > 0.45 && px > end[0] + 6 ? tailTones.belly : side < -0.45 ? tailTones.dark : Math.floor(px + py) % 9 < 3 ? tailTones.light : tailTones.body);
+            }
+    };
+    /* A dream: it twitches, and some holds roll off the heap into the lava. */
+    const ROLLS = [["pink", 62, 190, 0], ["gold", 30, 196, 0.5], ["milk", 46, 186, 0.9], ["gold", 14, 200, 1.5], ["gold", 190, 212, 0.3], ["pink", 214, 216, 1.1]];
+    const drawRolls = (f, T, t) => {
+      const since = dreaming(t);
+      if (since < 0 || since > 8) return;
+      const put = (x, y, c) => x >= 0 && x < W && zone[y * W + x] !== 5 && f.pixel(x, y, c);
+      ROLLS.forEach(([name, x0, y0, late], i) => {
+        const age = since - late - 0.3;
+        if (age < 0) return;
+        const k = age / 3.1;
+        const floor = 308;
+        const x = x0 + (i % 2 ? 1 : -1) * 13 * Math.sin(k * 2.3) - 5 * k;
+        if (k < 1) {
+          const y = lerp(y0, floor, k ** 1.5) - Math.abs(Math.sin(k * 15)) * 9 * (1 - k * 0.6);
+          const c = P[name].map((v, n) => v * clamp(0.5 + 0.55 * T.fill[n]));
+          for (let b = -3; b <= 3; b++)
+            for (let a = -4; a <= 4; a++) {
+              const r = Math.hypot(a, b * 1.25);
+              if (r < 4.6) put(Math.round(x) + a, Math.round(y) + b, r > 3.5 ? c.map((v) => v * 0.45) : b < -1 ? mix3(c, [1, 1, 1], 0.35) : a === Math.round(2 * Math.sin(age * 9)) && b === 0 ? P.bolt : c);
+            }
+        } else if (age < 4.3)
+          for (let n = 0; n < 9; n++) {
+            const s = age - 3.1;
+            const high = (20 + 22 * hash(n, i)) * s - 42 * s * s;
+            if (high > 0) put(Math.round(x + (hash(n, i, 2) - 0.5) * 30 * s), Math.round(floor - high), n % 2 ? P.hot : P.lava);
+          }
+      });
+    };
+
+    /* The hatchling's face. Sometimes it has the hiccups, and looks surprised. */
+    const HICCUP = { every: 23, at: 9 };
+    const drawHatchling = (f, T, t, wind) => {
+      const [x, y] = project([BABY_HEAD[0], BABY_HEAD[1], BABY_HEAD[2] + 0.07]).map(Math.round);
+      const since = (((t % HICCUP.every) + HICCUP.every) % HICCUP.every) - HICCUP.at;
+      const awake = wind && since > 0 && since < 3.4;
+      for (const side of [-1, 1]) {
+        const at = x + side * 5;
+        if (awake) {
+          for (let j = -2; j <= 1; j++) for (let i = -1; i <= 0; i++) f.pixel(at + i, y - 2 + j, P.black);
+          f.pixel(at - 1, y - 4, [1, 1, 1]);
+        } else for (const [i, j] of [[-2, 0], [-1, 1], [0, 1], [1, 0]]) f.pixel(at + i, y - 2 + j, P.black);
+        f.pixel(x + side * 2, y + 2, P.lip);
+      }
+      if (!awake) return;
+      for (const late of [0.25, 1.5]) {
+        const age = since - late;
+        if (age < 0 || age > 1.8) continue;
+        // a spark, and a very small cloud
+        if (age < 0.5) for (const [i, j] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1]]) f.pixel(x + i + Math.round(age * 5), y + 6 + j + Math.round(age * 8), i || j ? P.lavaB : P.hot);
+        const r = 1.5 + age * 2.2;
+        for (let j = -5; j <= 5; j++) for (let i = -5; i <= 5; i++) if (Math.hypot(i, j) < r) f.pixel(x + 3 + i + Math.round(age * 5), y + 4 + j - Math.round(age * 12), P.milk, 0.55 * (1 - age / 1.8));
+      }
+    };
+
+    /* ---- the climbers ---- */
+    const LOOKS_OF = [{ topColor: "#ffc53d", hair: "short", hairColor: 0, skin: 5, bottomColor: "#3b3f8f" }, { topColor: "#ff4d8d", hair: "bun", hairColor: 2, skin: 2, bottomColor: "#2b2747" }, { topColor: "#f6efe0", hair: "curly", hairColor: 1, skin: 6, bottomColor: "#c9402f" }, { topColor: "#7a4bc4", hair: "long", hairColor: 3, skin: 1, bottomColor: "#ffb765" }];
+    let people = null;
+    const makePeople = function* () {
+      const poses = soloPoses();
+      const all = [];
+      for (const { skin: tone, hairColor, ...clothes } of LOOKS_OF) {
+        const look = { ...DEFAULT_LOOK, ...clothes, top: "tank", bottom: "shorts", skin: SKINS[tone], hairColor: HAIR_COLORS[hairColor] };
+        const drawn = {};
+        for (const name of ["reach", "shake", "stand", "cheer", "hang"]) {
+          drawn[name] = tinyClimber(look, poses[name], DRAGON.people);
+          yield;
+        }
+        all.push(drawn);
+      }
+      people = all;
+    };
+    const drawPerson = (f, list, { x, y, flip }, tint) => {
+      const [x0, y0] = [Math.round(x), Math.round(y)];
+      for (let i = 0; i < list.length; i += 5) f.pixel(x0 + list[i] * flip, y0 + list[i + 1], [list[i + 2] * tint[0], list[i + 3] * tint[1], list[i + 4] * tint[2]]);
+    };
+    /* Ways up, as places in the picture where their feet are. The jaw has a lip
+       to stand on, a nostril to hold and a flat nose on top; then the neck,
+       from the heap to the crest; and its flank, up to the tree. */
+    const headSpot = (f, u, s) => project(head(f, u, s)).slice(0, 2);
+    const WAYS = [
+      [headSpot(8.2, -0.6, 2.4), headSpot(8.2, 0.5, 2.6), headSpot(7.9, 1.5, 2.6), headSpot(7.6, 2.5, 2.6), headSpot(7.3, 3.4, 2.1), headSpot(7.0, 4.1, 0.9)],
+      [2.5, 2.1, 1.75, 1.4, 1.05, 0.7, 0.35, 0.02].map((a, i) => project(ringAt(NECK[17 + (i % 2)], a)).slice(0, 2)),
+      [1.25, 1.05, 0.85, 0.65, 0.45, 0.25, 0.08].map((a, i) => project(ringAt(BODY[13 + (i % 2)], a)).slice(0, 2)),
+    ];
+    const MOVE = 1.3; // seconds from one hold to the next
+    const REST = [11, 7, 9]; // seconds at the top
+    /* One of them at their own time `t`: up, a while at the top, and down again on a rope. */
+    const solo = (b, t) => {
+      const way = WAYS[b];
+      const climbs = (way.length - 1) * MOVE + 1;
+      const down = 4.5;
+      const all = climbs + REST[b] + down + 2.5;
+      const now = (t + [4, 13, 22][b]) % all;
+      const top = way[way.length - 1];
+      if (now < climbs) {
+        const at = Math.max(0, now - 1) / MOVE;
+        const i = Math.min(way.length - 2, Math.floor(at));
+        const go = smoothstep(0.35, 0.8, at - i);
+        return { pose: i % 3 === 2 && at - i < 0.3 ? "shake" : "reach", x: lerp(way[i][0], way[i + 1][0], go), y: lerp(way[i][1], way[i + 1][1], go), flip: (i + (go > 0.5 ? 1 : 0)) % 2 ? -1 : 1 };
+      }
+      const rest = now - climbs;
+      if (rest < REST[b]) {
+        // the one on the nose walks up and down it, on tiptoe
+        const walk = b === 0 ? 16 * Math.sin((rest / REST[b]) * Math.PI) : 0;
+        const step = b === 0 && Math.floor(rest * 4) % 2 ? 1 : 0;
+        return { pose: rest < 1.6 ? "cheer" : "stand", x: top[0] + walk, y: top[1] - step + walk * (b === 0 ? -0.1 : 0), flip: rest < REST[b] / 2 ? -1 : 1 };
+      }
+      const k = (rest - REST[b]) / down;
+      if (k < 1) return { pose: "hang", x: lerp(top[0], way[0][0], k), y: lerp(top[1] + 6, way[0][1], k), flip: 1, rope: top };
+      return { pose: "stand", x: way[0][0], y: way[0][1], flip: 1 };
+    };
+
+    const sky = createSky(kit);
+    const climber = homeClimber();
+    let shown = false;
+    const animate = (f, T, t, wind, show) => {
+      if (!zone) look(f);
+      sky(f, T, t, T.orb);
+      const full = wind ? breath(t) : 0;
+      // its scales glow as the breath goes through it
+      if (T.lamps > 0)
+        for (const [o, u, bright] of spots) {
+          const k = T.lamps * (0.18 + 0.82 * smoothstep(0.1, 1, Math.sin(u * 0.16 - t * 0.95)));
+          for (let i = 0; i < 3; i++) f.frame[o * 3 + i] = lerp(f.frame[o * 3 + i], P.crystal[i], bright * k);
+        }
+      const simmer = 0.16 * T.fire * (1 + 0.35 * wind * Math.sin(t * 1.3) * Math.sin(t * 0.61 + 2));
+      for (const [o, k] of hot) f.lighten(o, WARM, k * simmer);
+      drawFalls(f, T, t, wind);
+      drawCrystals(f, T, t);
+      swell(f, 1, (x) => 3.4 * full * smoothstep(0, 90, x));
+      swell(f, 2, (x) => 1.6 * breath(t - 0.7) * (wind ? 1 : 0) * smoothstep(240, 190, x));
+      // the tree goes up and down with the back it stands on
+      const sway = breeze(t, wind);
+      const lift = (Math.round(3.4 * full) * (CAM.z - GARDEN[2])) / CAM.f;
+      f.drawLeaves((l) => {
+        const [x, y, z] = sway(l);
+        return [x * 2, y * 2 + lift, z];
+      });
+      if (T.lamps > 0) {
+        const lamp = [CROWN[0] - 1.5, CROWN[1] - 1.5 + lift, CROWN[2] + 1];
+        f.halo(lamp, 20, WARM, 0.3 * T.lamps * flicker(t, wind));
+        for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1], [0, 2], [1, 2]]) f.pixel(Math.round(project(lamp)[0]) + i, Math.round(project(lamp)[1]) + j, P.hot);
+      }
+      const nod = wind ? Math.round(1.5 * breath(t - 1.1)) : 0;
+      swell(f, 3, () => nod);
+      drawShaft(f, T, t);
+      drawLake(f, t);
+      drawTailTip(f, T, t, wind);
+      drawEye(f, T, t, Math.round(nod * 0.6));
+      drawRolls(f, T, t);
+      if (people) {
+        const own = quiet(t);
+        WAYS.forEach((_, b) => {
+          const who = solo(b, own);
+          if (who.rope) {
+            // from the top to their hands
+            const [dx, dy] = [who.x - who.rope[0], who.y - 20 - who.rope[1]];
+            const long = Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)));
+            if (dy > 0) for (let n = 0; n < long; n++) f.pixel(Math.round(who.rope[0] + (dx * n) / long), Math.round(who.rope[1] + (dy * n) / long), P.milk, 0.8);
+          }
+          drawPerson(f, people[b][who.pose], who, T.small);
+        });
+      }
+      drawSmoke(f, T, t);
+      drawEmbers(f, T, t);
+      drawHatchling(f, T, t, wind);
+      if (!show) return;
+      if (show.chest) drawChest(f, show.chest, HOME_CHEST, t, wind);
+      if (shown) climber(f, show, t, wind, T.tint);
+      shown = true;
+    };
+    return {
+      ...{ materials, build, animate, extraLight, leaves },
+      setUp: makePeople,
+      /* The sun and the moon shine in through the crater, and the spot they
+         light moves over the dragon from right to left. */
+      timeOfDay: (h) => {
+        const T = homeTime(h);
+        const sun = smoothstep(0.55, 1, (T.amb[0] + T.amb[1] + T.amb[2]) / 1.75);
+        const edge = Math.exp(-(((h - (h < 12 ? 6.3 : 17.9)) / 1.1) ** 2)); // sunrise and sunset
+        const near = Math.min(1, 9 * Math.min(T.m, 1 - T.m));
+        return {
+          ...T,
+          dir: normalize([lerp(-0.5, 0.5, T.m), 1, 0.42]),
+          land: spot(lerp(215, 40, T.m), 130, -40),
+          col: T.col.map((v, i) => v * (T.day ? [1.6, 1.4, 1.2][i] : [2.2, 3, 4][i])),
+          top: mix3(T.top, [0.9, 0.5, 0.62], 0.6 * edge),
+          fill: mix3([0.24, 0.26, 0.5], [0.7, 0.67, 0.76], sun),
+          dawn: T.low.map((v) => v * 0.75 * edge),
+          fire: lerp(1.35, 0.75, sun),
+          reach: lerp(6.5, 11, sun), // how high the lava's light goes
+          beam: (T.day ? mix3([0.19, 0.17, 0.12], T.low.map((v) => v * 0.3), edge) : [0.05, 0.09, 0.19]).map((v) => v * near),
+          mote: T.day ? [1, 0.95, 0.8] : [0.7, 0.85, 1],
+          tint: mix3(outdoorTint(T), [1, 0.9, 0.82], 0.35),
+          small: mix3(outdoorTint(T), [1, 0.95, 0.9], 0.45),
+          orb: [lerp(86, 190, T.m), 46 - 22 * Math.sin(Math.PI * T.m)],
+        };
+      },
+      sunArea: { center: [0, 2, -42], radius: 17 },
+      bounce: 0.12,
+      lightSteps: 14,
+      shades: 60,
+    };
+  });
+
+/* ---- the edge of everything ---- */
+const HORIZON_WORLD = {
+  hole: [102, 120], // its middle in the picture
+  shade: 33, // radius of its shadow, in pixels
+  tilt: 0.25, // how far its disk leans, left side down
+  above: 0.16, // how far over the disk's plane we look from, in radians
+  away: 30, // our distance, in radii of the hole, like all lengths around it
+  disk: [2.7, 13.5], // where the disk begins and ends
+  traced: 250, // rows of the picture its light can reach
+  rim: -0.72, // where the piece of moon we stand on breaks off
+  bell: [-0.79, 0, -0.12], // the garden under glass
+  // the ways up the two shards they climb, in pixels from the bottom
+  up: [[213, 248], [201, 241], [212, 234], [200, 227], [211, 219], [198, 212], [209, 204], [196, 197], [207, 189], [193, 181], [203, 174], [194, 167]],
+  down: [[16, 250], [5, 244], [17, 237], [6, 230], [18, 223], [8, 216], [20, 209], [15, 204]],
+};
+/* Hour; the sky at the top and low down; the disk from its cold edge to its
+   hottest part; the light from all around, and that of the small sun. */
+const HORIZON_DAY = [
+  [0, "#150f3c", "#3a1f63", "#3c1458", "#b02458", "#ff6a4e", "#ffdcae", [0.39, 0.33, 0.56], [0.3, 0.2, 0.36]],
+  [5, "#1a1448", "#4a2a74", "#46185f", "#bf2f62", "#ff7a5a", "#ffe2bc", [0.4, 0.34, 0.56], [0.3, 0.22, 0.36]],
+  [6.4, "#33307c", "#c06a92", "#6a3a8c", "#ee6f8f", "#ffb28c", "#fff2d6", [0.56, 0.48, 0.66], [0.62, 0.44, 0.42]],
+  [7.4, "#232c78", "#b078a6", "#5a5cb8", "#e08cc0", "#ffd4cc", "#fffaf0", [0.54, 0.5, 0.66], [0.64, 0.52, 0.48]],
+  [8.5, "#141d62", "#2f8a98", "#3a7ccc", "#7cc4f4", "#d2f0ff", "#ffffff", [0.5, 0.55, 0.68], [0.62, 0.6, 0.56]],
+  [13, "#0f1858", "#1f7f92", "#2f74cc", "#68bbf6", "#c8ecff", "#ffffff", [0.5, 0.56, 0.7], [0.66, 0.64, 0.58]],
+  [16, "#1c1c62", "#7a5f92", "#5a58ac", "#dca488", "#ffdca4", "#fffbe8", [0.52, 0.54, 0.64], [0.68, 0.6, 0.48]],
+  [18, "#3a2a72", "#d0705a", "#7a2f62", "#ee7a34", "#ffc550", "#fff6cc", [0.56, 0.44, 0.54], [0.66, 0.44, 0.3]],
+  [20, "#1e1650", "#6a2f72", "#54206a", "#d2383e", "#ff8440", "#ffe6a8", [0.44, 0.35, 0.56], [0.36, 0.22, 0.3]],
+  [22, "#150f3e", "#402064", "#40145a", "#b62656", "#ff6c4c", "#ffdeb0", [0.39, 0.33, 0.56], [0.3, 0.2, 0.36]],
+  [24, "#150f3c", "#3a1f63", "#3c1458", "#b02458", "#ff6a4e", "#ffdcae", [0.39, 0.33, 0.56], [0.3, 0.2, 0.36]],
+].map((row) => row.map((v) => (typeof v === "string" ? hexColor(v) : v)));
+const createHorizon = () =>
+  createScene(HOME_VIEW, (kit) => {
+    const { W, H, CAM, part, tri, box, beam, project } = kit;
+    const { hole, shade, tilt, above, away, disk, traced, rim, bell } = HORIZON_WORLD;
+    const [HX, HY] = hole;
+    const P = hexColors({
+      dust: "#a094bc", dustB: "#8e81ae", dustC: "#b2a6ca", pit: "#75689a",
+      crust: "#ddd5e8", crustB: "#c2b8d6", stone: "#9887b6", stoneB: "#8272a4", stoneC: "#b3a2c8", deep: "#6a5a90",
+      vein: "#7dffe2", veinB: "#35d6c8", brass: "#d99a4a", brassB: "#a86a3a", soil: "#6a4438", grass: "#6cc457", trunk: "#8a5a44",
+      leaf: "#58b04c", leafB: "#3f9150", leafC: "#9bd65a", bloom: "#ff7fb0", lemon: "#ffd84f", glass: "#dff6ff", hole: "#07040f",
+      suit: "#f4f0f8", suitB: "#b9b2d2", visor: "#ffc24a", ink: "#2a2048", jade: "#5fd0a8", jadeB: "#35a08e", jadeC: "#a8f0c4", band: "#f2e2c0",
+    });
+    const TAU = 2 * Math.PI;
+
+    /* ---- the pieces of moon ----
+       Floating rocks, each of a few broken blocks. All of them stand in the
+       still picture, so the engine lights them; then they are cut out of it and
+       drift over the sky as stamps (see cutOut). The first two are climbed and
+       stay near their place, and the small ones only borrow the empty sky.
+       Everything here is in pixels: where a shard is, and its blocks around that
+       as [x, y, half as wide, half as tall, half as deep]. */
+    const FAR = -5;
+    const SHARD_SCALE = CAM.f / (CAM.z - FAR);
+    const SHARDS = [
+      [212, 222, [[0, -26, 33, 27, 22], [-13, -44, 13, 16, 16], [13, 8, 21, 30, 18], [-7, 14, 12, 27, 14], [16, 38, 11, 25, 11]]],
+      [15, 222, [[0, -9, 33, 13, 20], [-12, 6, 21, 18, 16], [13, 3, 13, 15, 13], [-9, 20, 10, 15, 10]]],
+      [30, 22, [[0, -4, 21, 11, 14], [6, 6, 12, 13, 10], [-9, 4, 8, 9, 8]]],
+      [84, 18, [[0, 0, 13, 9, 9], [3, 7, 7, 10, 7]]],
+      [124, 14, [[0, 0, 9, 8, 8]]],
+      [160, 18, [[0, 0, 12, 7, 8], [-4, 5, 6, 8, 6]]],
+      [206, 24, [[0, -7, 16, 10, 12], [-3, 7, 10, 16, 9], [7, 2, 7, 10, 7]]],
+      [30, 84, [[0, 0, 7, 5, 6]]],
+      [58, 86, [[0, 0, 5, 6, 5]]],
+    ].map(([x, y, blocks], seed) => ({ x, y, blocks, seed, top: Math.min(...blocks.map((b) => b[1] - b[3])), low: Math.max(...blocks.map((b) => b[1] + b[3])) }));
+    const shardPoint = (x, y, z = 0) => [(x - W / 2) / SHARD_SCALE, CAM.y - (y - CAM.horizon) / SHARD_SCALE, FAR + z / SHARD_SCALE];
+    /* A block broken out of something bigger: a ball cut flat from many sides. */
+    const block = (seed, place, mat, [rows, cols]) => {
+      const cuts = Array.from({ length: 17 }, (_, i) => {
+        if (!i) return [0.04, 1, 0.05, 0.8];
+        const [a, b] = [(i * 2.4 + hash(i, seed)) % TAU, lerp(0.55, -0.85, hash(i, seed, 2))];
+        return [Math.cos(a) * Math.sqrt(1 - b * b), b, Math.sin(a) * Math.sqrt(1 - b * b), 0.72 + 0.2 * hash(i, seed, 3)];
+      });
+      const at = (i, j) => {
+        const [a, b] = [(i / rows) * Math.PI, ((j % cols) / cols) * TAU];
+        const d = [Math.sin(a) * Math.cos(b), Math.cos(a), Math.sin(a) * Math.sin(b)];
+        let r = 1.12;
+        for (const [x, y, z, far] of cuts) {
+          const k = d[0] * x + d[1] * y + d[2] * z;
+          if (k > 0) r = Math.min(r, far / k);
+        }
+        r *= 1 - 0.14 * noise(d[0] * 3 + seed, d[1] * 3 + d[2] * 3) ** 2;
+        return place(d[0] * r, d[1] * r, d[2] * r);
+      };
+      const grid = Array.from({ length: rows + 1 }, (_, i) => Array.from({ length: cols + 1 }, (_, j) => at(i, j)));
+      for (let i = 0; i < rows; i++)
+        for (let j = 0; j < cols; j++) {
+          tri(grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], mat);
+          tri(grid[i][j], grid[i + 1][j + 1], grid[i][j + 1], mat);
+        }
+    };
+    /* Which shard a pixel of the still picture belongs to. */
+    const owner = (x, y) => {
+      let [best, least] = [0, Infinity];
+      SHARDS.forEach((s, n) => {
+        for (const [bx, by, w, h] of s.blocks) {
+          const d = Math.max(Math.abs(x - s.x - bx) / w, Math.abs(y - s.y - by) / h);
+          if (d < least) [best, least] = [n, d];
+        }
+      });
+      return best;
+    };
+    /* Seams of light run through the rock; it only shines where it broke. */
+    const veinIn = (x, y, seed) => Math.abs(noise(x * 2.1 + seed, y * 2.1 + 0.6 * noise(x * 5, y * 5) + 3) - 0.5);
+
+    /* ---- our own piece ---- */
+    const CRATERS = [[-0.3, 1.02, 0.2], [0.62, 0.72, 0.13], [0.35, 1.75, 0.3], [-0.72, 0.5, 0.09], [-0.5, 1.9, 0.16], [0.9, 1.3, 0.12], [0.05, 0.62, 0.055], [-0.95, 1.35, 0.14], [0.3, 0.42, 0.04]];
+    const edgeAt = (x) => rim - 0.26 * noise(x * 2.3 + 1, 4) - 0.12 * noise(x * 7, 9) + 0.16 * smoothstep(0.5, 0, Math.abs(x - 0.18));
+    /* Swells and craters. The mesh itself stays flat there: they're only in the
+       light (see extraLight), which has no facets and keeps feet on the ground. */
+    const relief = (x, z) => {
+      let y = 0.016 * Math.sin(x * 4.1 + 1.6 * Math.sin(z * 2.7)) + 0.011 * Math.sin(z * 5.3 + 2.4 * Math.sin(x * 2.3 + 1));
+      for (const [cx, cz, r] of CRATERS) {
+        if (Math.abs(x - cx) > r * 1.8 || Math.abs(z - cz) > r * 1.8) continue;
+        const d = Math.hypot(x - cx, z - cz) / r;
+        if (d < 1.8) y += r * (d < 1 ? 0.34 * d * d - 0.22 : 0.12 * (1 - smoothstep(1, 1.8, d)));
+      }
+      return y;
+    };
+    const groundHeight = (x, z) => {
+      const edge = edgeAt(x);
+      // the broken lip stands up a little before it drops
+      return 0.17 * smoothstep(edge + 0.34, edge + 0.04, z) * (0.25 + 0.75 * noise(x * 3.4 + 2, 1)) * (1 - 0.75 * Math.abs(noise(x * 6.5, z * 5 + 3) * 2 - 1)) * (0.5 + 0.5 * smoothstep(0.25, 0.6, Math.abs(x))) - 1.6 * smoothstep(edge, edge - 0.16, z);
+    };
+    const groundVein = (x, z) => Math.abs(noise(x * 1.25 + 4.4, z * 1.1 + 0.35 * noise(x * 4, z * 4) + 1.3) - 0.5) + 0.05 * smoothstep(0.32, 0.18, z);
+
+    const plain = (...names) => Object.fromEntries(names.map((name) => [name, () => P[name]]));
+    const materials = {
+      ...plain("brass", "brassB", "soil", "trunk", "bloom", "lemon"),
+      grass: (x, y, z) => (noise(x * 40, z * 40) > 0.5 ? P.grass : P.leaf),
+      shard: (x, y, z) => {
+        // the moon's old surface on top, and darker layers where it broke
+        const row = CAM.horizon - (y - CAM.y) * SHARD_SCALE;
+        const s = SHARDS[owner(x * SHARD_SCALE + W / 2, row)];
+        if (row - s.y - s.top < (s.low - s.top) * (0.1 + 0.16 * noise(x * 5 + s.seed, z * 4))) return noise(x * 9, z * 12 + y * 4) > 0.5 ? P.crust : P.crustB;
+        const layer = noise(x * 1.1 + s.seed, y * 6 + x * 2.2);
+        if (noise(x * 9 + s.seed, y * 7) > 0.84) return P.deep;
+        return layer > 0.66 ? P.stoneC : layer > 0.34 ? P.stone : P.stoneB;
+      },
+      ground: (x, y, z) => {
+        if (y < -0.12) return noise(x * 5, y * 9) > 0.5 ? P.stone : P.stoneB;
+        const grain = noise(x * 3, z * 3) * 0.6 + noise(x * 13, z * 9) * 0.28 + hash(Math.floor(x * 74), Math.floor(z * 34)) * 0.12;
+        const hollow = noise(x * 24 + 3, z * 15);
+        if (hollow > 0.9) return P.pit;
+        return grain > 0.6 ? P.dustC : grain > 0.38 ? P.dust : P.dustB;
+      },
+    };
+
+    const [BX, , BZ] = bell;
+    const rnd = seededRandom(91);
+    const leaves = [[0, 0.37, 0.085, 0.055], [-0.07, 0.3, 0.06, 0.04], [0.075, 0.31, 0.06, 0.04]].flatMap(([dx, dy, rx, ry]) => leafBall(rnd, [BX + dx, dy, BZ], [rx, ry, 0.07], 44, 0.035, 0.06, [P.leaf, P.leafB, P.leafC]));
+
+    const build = () => {
+      for (const { x, y, blocks, seed } of SHARDS) {
+        part();
+        blocks.forEach(([bx, by, w, h, d], n) => block(seed * 7 + n + 1, (a, b, c) => shardPoint(x + bx + a * w, y + by - b * h, c * d), "shard", w > 15 ? [24, 36] : [14, 22]));
+      }
+      landscape(kit, groundHeight, [...Array.from({ length: 70 }, (_, i) => 2.5 - i * 0.044), ...Array.from({ length: 13 }, (_, i) => -0.58 - i * 0.045)], "ground", 66);
+      // stones, and the garden
+      rock(kit, [-0.42, 0.01, -0.5], [0.07, 0.05, 0.05], 4, "ground", 0.5);
+      rock(kit, [-1.02, 0.03, -0.6], [0.16, 0.13, 0.1], 9, "ground", 0.5);
+      rock(kit, [0.44, 0.0, -0.42], [0.045, 0.035, 0.04], 14, "ground", 0.5);
+      const disc = (r, y0, y1, mat, r2 = r) => {
+        part();
+        for (let i = 0; i < 26; i++) {
+          const at = (n, k, y) => [BX + Math.cos((n / 26) * TAU) * k, y, BZ + Math.sin((n / 26) * TAU) * k];
+          kit.quad(at(i, r, y0), at(i + 1, r, y0), at(i + 1, r2, y1), at(i, r2, y1), mat);
+          tri([BX, y1, BZ], at(i, r2, y1), at(i + 1, r2, y1), mat);
+        }
+      };
+      disc(0.205, 0, 0.03, "brassB");
+      disc(0.19, 0.03, 0.055, "brass");
+      disc(0.155, 0.055, 0.075, "soil");
+      disc(0.15, 0.07, 0.105, "grass", 0.06);
+      beam([BX, 0.1, BZ], [BX - 0.02, 0.2, BZ], 0.014, "trunk", 0.011);
+      beam([BX - 0.02, 0.2, BZ], [BX + 0.005, 0.34, BZ], 0.011, "trunk", 0.008);
+      beam([BX - 0.02, 0.21, BZ], [BX - 0.07, 0.29, BZ], 0.007, "trunk", 0.005);
+      beam([BX - 0.005, 0.26, BZ], [BX + 0.07, 0.3, BZ], 0.007, "trunk", 0.005);
+      for (const [dx, dz, mat] of [[-0.1, 0.07, "bloom"], [0.085, 0.09, "lemon"], [0.03, 0.12, "bloom"], [-0.045, 0.115, "lemon"], [0.12, 0.02, "bloom"]]) box(BX + dx - 0.009, BX + dx + 0.009, 0.1, 0.12, BZ + dz, BZ + dz + 0.01, mat);
+    };
+
+    /* The disk lights everything from behind, and the seams from below. */
+    const TO_HOLE = normalize([(HX - W / 2) / 90, 0.62, -0.62]);
+    const slopes = new Map(); // per point on the ground, as it's lit again every few minutes
+    const extraLight = (p, n, T, out) => {
+      const facing = dot(n, TO_HOLE);
+      // what leans its way catches more, above all along the broken edge
+      const k = p[2] < -3 ? 0.9 * Math.max(0, facing + 0.15) : Math.max(0, facing - 0.42) * (0.55 + 1.1 * smoothstep(0.3, -0.7, p[2]));
+      const under = Math.max(0, -n[1]) * 0.24;
+      for (let i = 0; i < 3; i++) out[i] += T.ramp[1][i] * k + P.veinB[i] * under * (p[2] < -3 ? 1 : 0);
+      if (p[2] < -3) return;
+      if (n[1] > 0.95 && p[1] < 0.04) {
+        // slopes that face the sun catch more of it, the others less
+        if (!slopes.has(p)) {
+          const here = relief(p[0], p[2]);
+          slopes.set(p, [(here - relief(p[0] + 0.02, p[2])) * 50, (here - relief(p[0], p[2] + 0.02)) * 50]);
+        }
+        const [across, along] = slopes.get(p);
+        const slope = across * T.dir[0] + along * (T.dir[2] - 1.15);
+        for (let i = 0; i < 3; i++) out[i] = Math.max(out[i] * 0.55, out[i] * 0.86 + (T.col[i] + 0.12) * clamp(slope, -0.45, 0.45));
+      }
+      // after dark the cracks light the dust around them, and the garden its corner
+      const seam = T.lamps && T.lamps * 0.3 * smoothstep(0.1, 0, groundVein(p[0], p[2])) * smoothstep(-0.1, 0.25, p[2]);
+      for (let i = 0; i < 3; i++) out[i] += P.veinB[i] * seam;
+      const [dx, dy, dz] = [BX - p[0], 0.3 - p[1], BZ - p[2]];
+      const r2 = dx * dx + dy * dy + dz * dz;
+      const warm = (T.lamps * 0.075) / (0.07 + r2);
+      out[0] += warm;
+      out[1] += warm * 0.75;
+      out[2] += warm * 0.35;
+    };
+
+    /* ---- the black hole ----
+       Every line of sight is followed as it bends around the hole, once. Where
+       it goes through the disk, we keep how far out that was and where along the
+       ring; going through twice or more is what folds the far side up over the
+       top. After that, a frame only has to turn the rings. */
+    const RINGS = 52;
+    const TURN = 512; // steps around a ring
+    const hits = { o: [], ring: [], turn: [], heat: [], cover: [] };
+    let swallowed = null; // which pixels look into the hole
+    const trace = function* () {
+      swallowed = new Uint8Array(W * H);
+      const F = (shade * away) / 2.6;
+      const [sa, ca, st, ct] = [Math.sin(above), Math.cos(above), Math.sin(tilt), Math.cos(tilt)];
+      const found = [];
+      for (let y = 0; y < traced; y++) {
+        if (y % 6 === 0) yield;
+        for (let x = 0; x < W; x++) {
+          const [dx, dy] = [x + 0.5 - HX, HY - y - 0.5];
+          const [u, v] = [dx * ct + dy * st, dy * ct - dx * st];
+          // too far off to meet the disk
+          if (Math.abs(v) > 95) continue;
+          let [px, py, pz] = [0, away * sa, away * ca];
+          let [vx, vy, vz] = [u, v * ca - F * sa, -v * sa - F * ca];
+          const long = Math.hypot(vx, vy, vz);
+          vx /= long; vy /= long; vz /= long;
+          const [hx, hy, hz] = [py * vz - pz * vy, pz * vx - px * vz, px * vy - py * vx];
+          const pull = -1.5 * (hx * hx + hy * hy + hz * hz);
+          found.length = 0;
+          for (let n = 0; n < 190; n++) {
+            const r2 = px * px + py * py + pz * pz;
+            const r = Math.sqrt(r2);
+            if (r < 1.01) { swallowed[y * W + x] = 1; break; }
+            if (r > away * 1.05) break;
+            const step = 0.065 * r;
+            let k = (pull / (r2 * r2 * r)) * step * 0.5;
+            vx += px * k; vy += py * k; vz += pz * k;
+            const [ox, oy, oz] = [px, py, pz];
+            px += vx * step; py += vy * step; pz += vz * step;
+            const q2 = px * px + py * py + pz * pz;
+            k = (pull / (q2 * q2 * Math.sqrt(q2))) * step * 0.5;
+            vx += px * k; vy += py * k; vz += pz * k;
+            if (oy > 0 !== py > 0) {
+              const s = oy / (oy - py);
+              const [cx, cz] = [lerp(ox, px, s), lerp(oz, pz, s)];
+              const out = Math.hypot(cx, cz);
+              if (out > disk[0] && out < disk[1]) {
+                // the side that comes toward us is brighter
+                const fast = Math.sqrt(0.5 / (out - 1));
+                const along = (fast * (cz * vx - cx * vz)) / out / Math.hypot(vx, vy, vz);
+                found.push([out, Math.atan2(cz, cx), Math.sqrt(1 - fast * fast) / (1 + along)]);
+              }
+            }
+          }
+          // furthest first, so that what's in front is painted last
+          for (const [out, turn, shift] of found.reverse()) {
+            const i = (out - disk[0]) / (disk[1] - disk[0]);
+            hits.o.push(y * W + x);
+            hits.ring.push(Math.min(RINGS - 1, Math.floor(Math.pow(i, 0.8) * RINGS)));
+            hits.turn.push(Math.floor((turn / TAU + 1) * TURN) % TURN);
+            hits.heat.push(0.84 * smoothstep(-0.02, 0.05, i) * Math.pow(1 - i, 1.5) * Math.pow(shift, 1.35));
+            hits.cover.push(smoothstep(0, 0.03, i) * smoothstep(1, 0.35, i));
+          }
+        }
+      }
+      for (const k of Object.keys(hits)) hits[k] = (k === "heat" || k === "cover" ? Float32Array : Int32Array).from(hits[k]);
+    };
+    /* Streaks in the gas: for every ring, how bright it is around its length. */
+    let gas = null;
+    const mixGas = () => {
+      gas = new Float32Array(RINGS * TURN);
+      const around = (count, ring, i) => {
+        const at = (i / TURN) * count;
+        const [a, u] = [Math.floor(at), smoothstep(0, 1, at % 1)];
+        const dots = (n) => lerp(hash(n % count, Math.floor(ring), count), hash(n % count, Math.floor(ring) + 1, count), smoothstep(0, 1, ring % 1));
+        return lerp(dots(a), dots(a + 1), u);
+      };
+      for (let k = 0; k < RINGS; k++) for (let i = 0; i < TURN; i++) gas[k * TURN + i] = 0.45 * around(7, k * 0.3, i) + 0.32 * around(19, k * 0.8, i) + 0.34 * hash(k, 5);
+    };
+    const HEATS = 14; // shades of the disk
+    const drawDisk = (f, T, t, flare) => {
+      const { o, ring, turn, heat, cover } = hits;
+      const moved = new Int32Array(RINGS);
+      const gain = new Float32Array(RINGS);
+      const spot = new Int32Array(RINGS);
+      for (let k = 0; k < RINGS; k++) {
+        const r = disk[0] + Math.pow(k / RINGS, 1.25) * (disk[1] - disk[0]);
+        moved[k] = Math.floor(((t * 0.52) / Math.pow(r, 1.5)) * TURN) % TURN;
+        gain[k] = 1 + flare(k / RINGS);
+        // one hot knot goes round with the inner rings, over the top and all
+        spot[k] = k < 15 ? Math.floor((t / 19) * TURN + k * 5) % TURN : -1;
+      }
+      for (let n = 0; n < o.length; n++) {
+        const k = ring[n];
+        const streak = gas[k * TURN + ((turn[n] + moved[k]) & (TURN - 1))];
+        let hot = heat[n] * (1.75 * streak - 0.05) * gain[k];
+        if (spot[k] >= 0) {
+          const d = (turn[n] + spot[k]) & (TURN - 1);
+          if (d < 70) hot += heat[n] * 0.7 * (1 - d / 70);
+        }
+        const c = T.heats[Math.min(HEATS - 1, (hot * HEATS * 1.05) | 0)];
+        const a = Math.min(1, Math.ceil(cover[n] * (0.45 + 1.1 * streak) * 6) / 6);
+        const i = o[n] * 3;
+        f.frame[i] += (c[0] - f.frame[i]) * a;
+        f.frame[i + 1] += (c[1] - f.frame[i + 1]) * a;
+        f.frame[i + 2] += (c[2] - f.frame[i + 2]) * a;
+      }
+    };
+
+    /* ---- the sky behind it ---- */
+    const BEND = 58; // how far around the hole light from right behind it shows
+    const space = new Float32Array(W * H * 3);
+    let open = null; // the pixels where the sky and all that floats in it go
+    const paintSpace = (T) => {
+      // By day a small sun passes behind the hole, by night a galaxy. Each is
+      // drawn where its bent light comes from: twice, and around noon and
+      // midnight as a ring all the way around.
+      const since = T.h - (T.day ? 12.5 : T.h > 12 ? 24.5 : 0.5);
+      const along = since * 14;
+      const bend2 = (BEND * lerp(1, 0.25, smoothstep(2, 5, Math.abs(since)))) ** 2;
+      const [ox, oy] = [along, along * 0.4 + 2];
+      const white = mix3(T.ramp[3], [1, 1, 1], 0.5);
+      const [sin, cos] = [Math.sin(tilt), Math.cos(tilt)];
+      for (const o of open) {
+        const [x, y] = [o % W, Math.floor(o / W)];
+        const low = Math.round(Math.pow(clamp(y / 330), 1.15) * 18) / 18;
+        let c = mix3(T.top, T.low, low);
+        const [dx, dy] = [x - HX, HY - y];
+        const [u, v] = [dx * cos + dy * sin, dy * cos - dx * sin];
+        // the disk's own haze, in steps
+        const near = Math.exp(-Math.max(0, Math.hypot(u * 0.5, v * 1.15) - 26) / 34);
+        c = mix3(c, T.ramp[1], (Math.round(near * 9) / 9) * 0.62);
+        const r = Math.hypot(dx, dy);
+        if (r > shade + 6) {
+          const k = 1 - bend2 / (r * r);
+          const [sx, sy] = [dx * k - ox, -dy * k - oy];
+          if (T.day) {
+            const d = Math.hypot(sx, sy);
+            if (d < 19) c = d < 4.6 ? white : mix3(c, T.ramp[3], d < 6.4 ? 0.7 : d < 11 ? 0.28 : 0.12);
+          } else if (T.night > 0) {
+            const [a, b] = [(sx * 0.9 - sy * 0.44) / 44, (sy * 0.9 + sx * 0.44) / 19];
+            const d = Math.hypot(a, b);
+            if (d < 1) {
+              const arm = 0.5 + 0.5 * Math.sin(2 * Math.atan2(b, a) + d * 9);
+              const glow = Math.round(clamp((1 - d) * (0.45 + 0.6 * arm) + smoothstep(0.25, 0, d)) * 6) / 6;
+              c = mix3(c, mix3([0.42, 0.5, 1], [1, 0.88, 0.94], glow), Math.min(0.9, glow * 1.1) * T.night);
+            }
+          }
+        }
+        if (swallowed[o]) c = P.hole;
+        space.set(c, o * 3);
+      }
+    };
+    /* Stars drift by far behind, and the hole bends their light: near it each
+       shows twice and smears into an arc around the rim. */
+    const STARS = Array.from({ length: 210 }, (_, i) => [hash(i, 1), hash(i, 2), hash(i, 3)]);
+    const drawStars = (f, T, t) => {
+      for (const [a, b, c] of STARS) {
+        const x = ((a * 520 + t * 0.55) % 520) - 260;
+        const y = b * 460 - 180;
+        const far = Math.hypot(x, y);
+        const bright = (c > 0.85 ? 1 : 0.35 + 0.45 * c) * (0.8 + 0.2 * Math.sin(t * 1.3 + a * 90));
+        const tone = c > 0.6 ? [1, 1, 1] : a > 0.5 ? T.ramp[2] : [0.8, 0.9, 1];
+        const turn = Math.atan2(y, x);
+        for (const side of [1, -1]) {
+          const r = (far + side * Math.sqrt(far * far + 4 * BEND * BEND)) / 2;
+          if (Math.abs(r) < shade + 5) continue;
+          const smear = Math.min(26, (c > 0.85 ? 1.3 : 0.7) * Math.abs(r / Math.max(3, far)));
+          const steps = smear > 0.9 ? Math.ceil(smear * 1.6) : 0;
+          for (let n = -steps; n <= steps; n++) {
+            const at = turn + (n * 0.6) / Math.abs(r);
+            const [px, py] = [Math.floor(HX + Math.cos(at) * r), Math.floor(HY + Math.sin(at) * r)];
+            if (py >= 0 && py < H && px >= 0 && px < W && inOpen[py * W + px]) f.pixel(px, py, tone, bright * (1 - Math.abs(n) / (steps + 1)) * (side > 0 ? 1 : 0.7));
+          }
+          if (side > 0 && c > 0.93 && !steps) {
+            const [px, py] = [Math.floor(HX + Math.cos(turn) * r), Math.floor(HY + Math.sin(turn) * r)];
+            for (const [i, j] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (py + j < 325) f.pixel(px + i, py + j, tone, bright * 0.45);
+          }
+        }
+      }
+    };
+    let inOpen = null;
+
+    /* ---- cutting the shards out of the still picture ---- */
+    let stamps = null;
+    const seams = []; // the glowing cracks in our own piece: [pixel, strength, place]
+    let lit = null;
+    const cutOut = (f, T) => {
+      if (!stamps) {
+        open = [];
+        inOpen = new Uint8Array(W * H);
+        stamps = SHARDS.map(({ x, y }) => ({ x, y, list: [], veins: [], edge: [] }));
+        const whose = new Int8Array(W * H).fill(-1);
+        f.eachSolid((o, x, y, z) => {
+          if (z > -3) {
+            if (y < 0.1 && y > -0.1 && z > 0.15) {
+              const k = 1 - groundVein(x, z) / 0.016;
+              if (k > 0) seams.push([o, k > 0.45 ? 1 : 0.4, x * 1.4 + z * 2]);
+            }
+            return (whose[o] = -2);
+          }
+          const n = (whose[o] = owner(o % W, Math.floor(o / W)));
+          const s = SHARDS[n];
+          if (veinIn(x, y, s.seed) < 0.024 && Math.floor(o / W) > s.y + s.top + (s.low - s.top) * 0.16) stamps[n].veins.push(o);
+        });
+        for (let o = 0; o < W * H; o++) {
+          if (whose[o] !== -2) {
+            open.push(o);
+            inOpen[o] = 1;
+          }
+          if (whose[o] < 0) continue;
+          const s = stamps[whose[o]];
+          s.list.push(o);
+          // the upper edge, which the disk shines on
+          const [u, l, r] = [o - W, o - 1, o + 1].map((n) => n < 0 || whose[n] !== whose[o]);
+          if (u || (l && o % W) || (r && (o + 1) % W)) s.edge.push(o, u ? 0.75 : 0.4);
+          else if (whose[o - 2 * W] !== whose[o]) s.edge.push(o, 0.3);
+        }
+        open = Int32Array.from(open);
+      }
+      if (T === lit) return;
+      lit = T;
+      for (const s of stamps) {
+        s.flat = new Float32Array(s.list.length * 5);
+        s.list.forEach((o, n) => s.flat.set([(o % W) - s.x, Math.floor(o / W) - s.y, f.frame[o * 3], f.frame[o * 3 + 1], f.frame[o * 3 + 2]], n * 5));
+      }
+      paintSpace(T);
+    };
+    /* One of them with its middle at a pixel; `haze` fades it into the sky. */
+    const drawShard = (f, T, t, n, x, y, haze, flare) => {
+      const { flat, veins, edge, x: sx, y: sy } = stamps[n];
+      for (let i = 0; i < flat.length; i += 5) {
+        const [px, py] = [x + flat[i], y + flat[i + 1]];
+        if (px < 0 || py < 0 || px >= W || py >= H || !inOpen[py * W + px]) continue;
+        const o = (py * W + px) * 3;
+        for (let k = 0; k < 3; k++) f.frame[o + k] = lerp(flat[i + 2 + k], space[o + k], haze);
+      }
+      const put = (o, c, a) => {
+        const [px, py] = [(o % W) - sx + x, Math.floor(o / W) - sy + y];
+        if (px >= 0 && py >= 0 && px < W && py < H && inOpen[py * W + px]) f.pixel(px, py, c, a * (1 - haze));
+      };
+      const shine = mix3(T.ramp[2], [1, 1, 1], 0.2);
+      for (let i = 0; i < edge.length; i += 2) put(edge[i], shine, Math.min(1, edge[i + 1] * (0.85 + flare)));
+      for (const o of veins) put(o, P.vein, 0.35 + 0.5 * quickNoise(Math.floor(o / W) * 0.13 - t * 0.6 + n * 7, (o % W) * 0.05));
+    };
+
+    /* ---- what drifts and flies ----
+       All of it runs on a clock that stumbles now and then: for a few seconds
+       everything small goes backward, and then catches up. */
+    const SLIP = 73;
+    const slipAge = (t) => (t + 22) % SLIP;
+    const smallTime = (t) => t - 9 * smoothstep(0.5, 5.5, slipAge(t)) * smoothstep(52, 10, slipAge(t));
+    /* The wave that does it: a ripple in the picture, running outward. */
+    const before = new Float32Array(W * 332 * 3);
+    const drawRipple = (f, age) => {
+      if (age > 4.6) return;
+      const R = shade + 4 + age * 62;
+      const fade = 1 - age / 4.6;
+      before.set(f.frame.subarray(0, before.length));
+      for (let y = 0; y < 332; y++) {
+        const dy = y - HY;
+        const wide = (R + 9) ** 2 - dy * dy;
+        if (wide <= 0) continue;
+        const reach = Math.sqrt(wide);
+        for (let x = Math.max(0, Math.floor(HX - reach)); x < Math.min(W, HX + reach); x++) {
+          const dx = x - HX;
+          const d = Math.hypot(dx, dy);
+          const off = (d - R) / 9;
+          if (off < -1 || off > 1 || !inOpen[y * W + x]) continue;
+          const shift = Math.round(5 * Math.sin(off * Math.PI) * fade) / d;
+          const [sx, sy] = [clamp(Math.round(x + dx * shift), 0, W - 1), clamp(Math.round(y + dy * shift), 0, 331)];
+          const [o, from] = [(y * W + x) * 3, (sy * W + sx) * 3];
+          const lift = (1 - Math.abs(off)) * 0.16 * fade;
+          for (let i = 0; i < 3; i++) f.frame[o + i] = before[from + i] + lift * P.glass[i];
+        }
+      }
+    };
+    /* A star falls in: round and down it goes, drawn out into a thread, and
+       the disk flares from the inside out. */
+    const RARE = 95; // it and the swimmer take turns
+    const fallAge = (t) => (t + 83) % RARE;
+    const flareAt = (age) => (k) => {
+      const d = (age - 9 - k * 7) / 2.4;
+      return d > 0 ? 1.05 * d * Math.exp(1 - d) * (1 - 0.5 * k) : 0;
+    };
+    const drawFall = (f, T, age) => {
+      if (age > 9.4) return;
+      const at = (s) => {
+        const k = clamp(s / 9);
+        const r = lerp(240, shade + 1, k ** 0.8);
+        const a = -0.6 - 7.4 * k ** 2.4;
+        const [u, v] = [Math.cos(a) * r, Math.sin(a) * r * lerp(0.75, 0.3, k)];
+        return [HX + u * Math.cos(tilt) + v * Math.sin(tilt), HY + v * Math.cos(tilt) - u * Math.sin(tilt), Math.sin(a) < 0 && k > 0.55];
+      };
+      const long = 0.25 + 2.2 * smoothstep(3, 9, age);
+      const color = mix3(T.ramp[3], [1, 1, 1], 0.6);
+      for (let n = 300; n >= 0; n--) {
+        const s = age - (n / 300) * long;
+        if (s < 0 || s > 9) continue;
+        const [x, y, behind] = at(s).map((v) => (typeof v === "number" ? Math.round(v) : v));
+        if (behind && Math.hypot(x - HX, y - HY) < shade + 1) continue;
+        const a = (1 - n / 300) ** 1.5;
+        f.pixel(x, y, color, a);
+        if (n < 110) f.pixel(x, y + 1, color, a * 0.7);
+      }
+      if (age < 9) {
+        const [x, y] = at(age).map(Math.round);
+        const r = 9 * (1 - age / 12);
+        for (let j = -9; j <= 9; j++) for (let i = -9; i <= 9; i++) {
+          const d = Math.hypot(i, j);
+          if (d < r) f.pixel(x + i, y + j, color, d < 2.3 ? 1 : d < r * 0.55 ? 0.45 : 0.18);
+          else if ((!i || !j) && d < r * 1.5) f.pixel(x + i, y + j, color, 0.5);
+        }
+      }
+    };
+
+    /* A ringed world too close to the hole: its near side is pulled into a
+       stream that winds down into the disk. */
+    const WORLD = { x: 217, y: 124, r: 12 };
+    const drawWorld = (f, T, t) => {
+      const { x: cx, y: cy, r } = WORLD;
+      const light = mix3(T.ramp[2], [1, 1, 1], 0.4);
+      const shadeOf = (c, k) => mix3(mix3(T.low, [c[0] * 0.5, c[1] * 0.5, c[2] * 0.6], 0.6), c.map((v, i) => v * light[i]), k);
+      const end = [172, 97]; // where the stream meets the disk
+      const way = (s) => {
+        const q = 1 - s;
+        return [q * q * (cx - 9) + 2 * q * s * 184 + s * s * end[0], q * q * (cy - 6) + 2 * q * s * 117 + s * s * end[1]];
+      };
+      const ringAt = (front) => {
+        for (let n = 0; n < 190; n++) {
+          const a = (n / 190) * TAU;
+          if (Math.sin(a) > 0 !== front) continue;
+          for (const [k, c, alpha] of [[1.55, P.band, 0.9], [1.72, P.band, 0.75], [1.92, P.suitB, 0.75], [2.12, P.suitB, 0.45]]) {
+            // frayed on the side that faces the hole
+            const loose = Math.max(0, -Math.cos(a)) ** 3;
+            if (hash(n, Math.floor(k * 9)) < loose * 0.75) continue;
+            const [u, v] = [Math.cos(a) * r * k * (1 + loose * 0.28), Math.sin(a) * r * k * 0.27];
+            f.pixel(Math.round(cx + u * 0.93 + v * 0.3), Math.round(cy + v - u * 0.36), shadeOf(c, 0.75), alpha);
+          }
+        }
+      };
+      ringAt(false);
+      for (let j = -r - 1; j <= r + 1; j++)
+        for (let i = -r - 8; i <= r + 1; i++) {
+          // drawn out toward the hole like a drop
+          const u = i * 0.84 + j * 0.54;
+          const v = j * 0.84 - i * 0.54;
+          const pull = u < 0 ? 1 + 0.5 * (-u / r) ** 2 : 1;
+          const d = Math.hypot(u / (u < 0 ? 1.32 : 1), v * pull) / r;
+          if (d > 1) continue;
+          const band = Math.sin(v * 0.75 + 1.2 * Math.sin(u * 0.25 + t * 0.12));
+          const c = band > 0.45 ? P.jadeC : band > -0.35 ? P.jade : P.jadeB;
+          const sun = clamp(0.5 - (u * 0.75 + v * 0.15) / r);
+          f.pixel(cx + i, cy + j, shadeOf(c, Math.round(sun * 5) / 5));
+        }
+      ringAt(true);
+      // the stream: threads of it, lumps of crust in between, hotter toward the end
+      for (let n = 0; n < 260; n++) {
+        const s = (hash(n, 4) + t * (0.016 + 0.01 * hash(n, 5))) % 1;
+        const [x, y] = way(s);
+        const wide = (hash(n, 6) - 0.5) * lerp(11, 4, s) + 1.2 * Math.sin(s * 9 - t * 0.5 + n);
+        const c = s < 0.5 ? mix3(shadeOf(P.jadeC, 1), T.ramp[2], s) : mix3(T.ramp[2], T.ramp[1], (s - 0.5) * 2);
+        const [px, py] = [Math.round(x + wide * 0.4), Math.round(y + wide * 0.8)];
+        f.pixel(px, py, c, 0.8);
+        f.pixel(px - 1, py, c, 0.5);
+        if (n % 13 === 0) for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) f.pixel(px + i, py + j, shadeOf(j ? P.stoneB : P.crust, 0.9));
+      }
+    };
+
+    /* The rest of the moon: a river of rubble that has spread along its path,
+       from beside us to far behind the hole. */
+    const RUBBLE = Array.from({ length: 120 }, (_, i) => [hash(i, 21), hash(i, 22) + hash(i, 23) - 1, hash(i, 24)]);
+    const drawRubble = (f, T, t, flare) => {
+      const top = mix3(P.crust.map((v, i) => v * T.tint[i]), T.ramp[2], 0.35 + flare * 0.2);
+      const side = P.stoneB.map((v, i) => v * T.tint[i] * 0.8);
+      for (const [a, b, c] of RUBBLE) {
+        const s = (a + t * 0.0022 * (0.7 + 0.6 * c)) % 1;
+        // from the lower right, near, to the left, far
+        const near = (1 - s) ** 1.7;
+        const x = 262 - 285 * s ** 0.8;
+        const y = 246 + 62 * near - 10 * s + b * (8 + 30 * near) + Math.sin(t * 0.3 + a * 40) * near;
+        const size = (0.5 + 2.1 * c ** 3) * (0.6 + 3.6 * near);
+        const haze = 0.62 * (1 - near) + 0.1;
+        const [lit, dim] = [mix3(top, T.low, haze), mix3(side, T.low, haze)];
+        const [w, h] = [Math.max(1, Math.round(size)), Math.max(1, Math.round(size * (0.65 + 0.4 * hash(c, 3))))];
+        for (let j = 0; j < h; j++)
+          for (let i = 0; i < w; i++) {
+            if (w > 2 && h > 1 && (i === 0 || i === w - 1) && (j === 0 || j === h - 1) && hash(i, j, c) > 0.35) continue;
+            const [px, py] = [Math.round(x) + i, Math.round(y) + j];
+            if (px >= 0 && px < W && inOpen[py * W + px]) f.pixel(px, py, h > 1 && j >= h / 2 ? dim : lit, h > 1 ? 1 : 0.85);
+          }
+      }
+    };
+    /* Bigger pieces go by with it, [which, how wide its lane is, row, speed,
+       haze], and on one of them somebody sits and watches. */
+    const DRIFTERS = [[3, 330, 236, 1.1, 0.5], [4, 290, 250, 1.5, 0.4], [5, 420, 268, 2.3, 0.22], [2, 380, 303, 2.9, 0.05], [6, 610, 262, 2.7, 0.1], [7, 300, 90, 0.8, 0.45], [8, 360, 232, 0.9, 0.55]];
+    const drawDrifters = (f, T, t, flare) =>
+      DRIFTERS.forEach(([n, lane, row, speed, haze], i) => {
+        const x = Math.round(lane - 50 - ((t * speed + hash(i, 41) * lane) % lane));
+        const y = Math.round(row + 3 * Math.sin(t * 0.21 + i * 2));
+        if (x > W + 30) return;
+        drawShard(f, T, t, n, x, y, haze, flare);
+        if (n === 2) drawAstronaut(f, T, { x: x + 1, y: y - 15, flip: -1, pose: { ...POSES.sit, legs: POSES.sit.legs.map(([a, b, c, d], k) => [a, b, c + 1.2 * Math.sin(t * 1.7 + k * 2), d]) } }, 2);
+      });
+    const drawComet = (f, T, t) => {
+      const [n, age] = [Math.floor(t / 17), t % 17];
+      if (age > 7 || age < 0) return;
+      const left = hash(n, 31) > 0.5 ? 1 : -1;
+      const s = age / 7;
+      const x = W / 2 + left * lerp(-150, 150, s);
+      const y = lerp(66 + 40 * hash(n, 32), 205 + 30 * hash(n, 33), s ** 1.4);
+      const away = normalize([x - HX, y - HY, 0]); // tails point away from the light
+      const c = mix3(P.glass, T.ramp[3], 0.3);
+      for (let i = 34; i >= 0; i--) {
+        const a = (1 - i / 35) ** 1.6;
+        const bend = (i * i) / 190;
+        const [px, py] = [Math.round(x + away[0] * i - left * bend), Math.round(y + away[1] * i - bend * 0.4)];
+        f.pixel(px, py, c, a * 0.8);
+        if (i < 15 && i % 2) f.pixel(px, py + 1, c, a * 0.5);
+      }
+      for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) f.pixel(Math.round(x) + i, Math.round(y) + j, [1, 1, 1]);
+    };
+
+    /* ---- the one that swims between the stars ----
+       Long as a mountain range: a dark back with lights along it, and a wide
+       thin frill above and below that ripples from head to tail. */
+    const LONG = 196;
+    const swimAge = (t) => (t + 52) % RARE;
+    const drawSwimmer = (f, T, age, t) => {
+      if (age > 28) return;
+      const nose = lerp(-24, 470, age / 28);
+      const back = mix3(T.top, [0.14, 0.17, 0.4], 0.6);
+      const flank = mix3(back, mix3(T.ramp[1], [0.4, 0.35, 0.9], 0.5), 0.4);
+      const belly = mix3(back, mix3(T.ramp[2], [0.55, 0.45, 1], 0.5), 0.62);
+      const frill = mix3(T.ramp[1], [0.35, 0.3, 0.85], 0.5);
+      const rays = mix3(frill, T.ramp[2], 0.5);
+      const shine = mix3(T.ramp[2], [1, 1, 1], 0.25);
+      // in from the left below the disk, and up over the hole
+      const middle = (x, s) => 188 - 108 * smoothstep(-40, 215, x) + (3 + 9 * s) * Math.sin(s * 8.5 - t * 1.1);
+      for (let x = Math.max(0, Math.floor(nose - LONG)); x <= Math.min(W - 1, nose); x++) {
+        const s = (nose - x) / LONG;
+        const y = middle(x, s);
+        const half = s < 0.16 ? 13 * Math.sqrt(1 - (1 - s / 0.16) ** 2) : 13 * (1 - (s - 0.16) / 0.84) ** 1.25 + 0.6;
+        // the frill grows behind the head, and fans out again at the tail
+        const size = 21 * smoothstep(0.1, 0.34, s) * smoothstep(1.02, 0.55, s) + 15 * smoothstep(0.72, 0.93, s) * smoothstep(1, 0.95, s);
+        const up = half + size * (0.78 + 0.24 * Math.sin(s * 21 - t * 1.9));
+        const down = half + size * 0.8 * (0.78 + 0.24 * Math.sin(s * 21 - t * 1.9 + 1.4));
+        for (let j = -Math.round(up); j <= Math.round(down); j++) {
+          const py = Math.round(y) + j;
+          const v = j / Math.max(half, 1);
+          if (Math.abs(v) <= 1) f.pixel(x, py, j < -half + 1.2 ? shine : v < -0.25 ? flank : v < 0.5 ? back : belly);
+          else if (j < -up + 1.5 || j > down - 1.5) f.pixel(x, py, shine, 0.85);
+          else f.pixel(x, py, (((x - nose) * 0.9 + Math.abs(j) * 0.75) % 8 + 8) % 8 < 1.3 ? rays : frill, 0.5);
+        }
+      }
+      const dot2 = (x, y, c, a) => [[0, 0], [1, 0], [0, 1], [1, 1]].forEach(([i, j]) => f.pixel(Math.round(x) + i, Math.round(y) + j, c, a));
+      for (let n = 0; n < 17; n++) {
+        const s = 0.2 + n * 0.042;
+        const x = nose - s * LONG;
+        dot2(x, middle(x, s) + 1, P.vein, 0.35 + 0.6 * Math.max(0, Math.sin(n * 0.7 - t * 2.1)));
+      }
+      const [ex, ey] = [nose - 13, middle(nose - 13, 0.07) - 3];
+      for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) if (Math.hypot(i, j) < 2.5) f.pixel(Math.round(ex) + i, Math.round(ey) + j, j < 0 || Math.hypot(i, j) > 2.1 ? back : j ? P.veinB : P.vein);
+      // two long feelers, tasting the light
+      for (const side of [1, -1]) for (let i = 0; i < 30; i++) f.pixel(Math.round(nose - 2 + i), Math.round(middle(nose, 0) + side * (2 + i * 0.3) + 2.5 * Math.sin(i * 0.2 - t * 1.6 + side)), shine, 0.9 - i * 0.025);
+    };
+
+    /* ---- the astronauts ----
+       About 20 pixels tall, drawn from their joints, in pixels from the hips and
+       facing right: [elbow, hand] and [knee, foot], the far ones first. */
+    const POSES = {
+      stand: { arms: [[-3.6, -3, -4.2, 0.8], [3.4, -3, 4.4, 0.6]], legs: [[-1.6, 3, -2.4, 7], [1.8, 3, 2, 7]] },
+      wave: { arms: [[-3.6, -3, -4.2, 0.8], [5, -7.5, 7, -12.5]], legs: [[-1.6, 3, -2.4, 7], [1.8, 3, 2, 7]] },
+      crouch: { arms: [[-4, -4, -7, -3], [-3, -3, -6, -1]], legs: [[3, 1, 0, 4.5], [4, 1.5, 1.5, 4.5]], lean: 0.35 },
+      push: { arms: [[3.5, -8, 6, -11], [4, -6, 7.5, -8]], legs: [[-2.5, 3, -4.5, 7], [-1, 4, -3, 8]], lean: 0.5 },
+      drift: { arms: [[3, -8, 7, -9], [-4, -6, -6, -9]], legs: [[3, 2, 2, 6.5], [-2, 3, -5.5, 5.5]], lean: 0.15 },
+      tuck: { arms: [[3, -3, 4.5, 0], [3, -2, 5, 1]], legs: [[4, -1, 3, 3], [4.5, 0, 4, 4]], lean: 0.2 },
+      land: { arms: [[4, -6, 7, -8], [3, -4, 7, -4]], legs: [[3, 2, 5.5, 6], [4, 1, 7, 4.5]], lean: -0.2 },
+      sit: { arms: [[-2, -2, -3.5, 1], [2, -2, 3, 0]], legs: [[4, 0, 4.5, 4.5], [4.5, 0.5, 5.5, 5]] },
+    };
+    const blend = (a, b, k) => ({ lean: lerp(a.lean || 0, b.lean || 0, k), arms: a.arms.map((v, i) => v.map((w, j) => lerp(w, b.arms[i][j], k))), legs: a.legs.map((v, i) => v.map((w, j) => lerp(w, b.legs[i][j], k))) });
+    const SUITS = [["#ff6a3c", "#c23f2a"], ["#2fc4b8", "#1a8a92"], ["#ff5fa0", "#c23678"], ["#ffc53d", "#d0862a"]].map((c) => c.map(hexColor));
+    const CANVAS = 56;
+    const TALL = 1.18; // how much bigger than the joints say
+    const canvas = new Uint8Array(CANVAS * CANVAS);
+    /* `back` shows them from behind, as on the rock; `spin` turns them. */
+    const drawAstronaut = (f, T, { x, y, pose, flip = 1, spin = 0, back = false }, n, ghost = 0) => {
+      canvas.fill(0);
+      const [c, s] = [Math.cos(spin), Math.sin(spin)];
+      const mid = CANVAS / 2;
+      const dab = (px, py, r, ink) => {
+        r *= TALL;
+        const [qx, qy] = [mid + (px * c - py * s) * flip * TALL, mid + (px * s + py * c) * TALL];
+        for (let j = Math.floor(qy - r); j <= qy + r; j++) for (let i = Math.floor(qx - r); i <= qx + r; i++) if (Math.hypot(i + 0.5 - qx, j + 0.5 - qy) <= r && i > 0 && j > 0 && i < CANVAS - 1 && j < CANVAS - 1) canvas[j * CANVAS + i] = ink;
+      };
+      const limb = (x0, y0, x1, y1, r, ink) => {
+        for (let i = 0; i <= 8; i++) dab(lerp(x0, x1, i / 8), lerp(y0, y1, i / 8), r, ink);
+      };
+      const lean = pose.lean || 0;
+      const neck = [7 * Math.sin(lean), -7 * Math.cos(lean)];
+      const shoulder = [neck[0] * 0.86, neck[1] * 0.86];
+      const arm = ([a, b, d, e], ink) => (limb(...shoulder, a, b, 1.25, ink), limb(a, b, d, e, 1.25, ink), dab(d, e, 1.35, 4));
+      const leg = ([a, b, d, e], ink) => (limb(0, 0, a, b, 1.5, ink), limb(a, b, d, e, 1.4, ink), dab(d + 0.4, e + 0.5, 1.5, 4));
+      const head = [neck[0] + 4 * Math.sin(lean * 0.5), neck[1] - 3.2];
+      if (!back) limb(neck[0] - 3, neck[1] + 1.5, -2.8, -1.5, 1.8, 4);
+      arm(pose.arms[0], 2);
+      leg(pose.legs[0], 2);
+      limb(...neck, 0, 0, 2.3, 1);
+      if (back) limb(neck[0], neck[1] + 1.5, 0, -1.8, 2.3, 4);
+      dab(...head, 4.1, back ? 2 : 7);
+      dab(...head, 3.6, 1);
+      if (back) dab(head[0], head[1] + 0.6, 1.3, 2);
+      else {
+        dab(head[0] + 1, head[1] + 0.1, 2.7, 5);
+        dab(head[0] + 1.3, head[1] + 0.1, 2.3, 3);
+        dab(head[0] + 2.1, head[1] - 0.9, 0.7, 6);
+      }
+      leg(pose.legs[1], 1);
+      arm(pose.arms[1], 1);
+      const inks = [null, P.suit, P.suitB, P.visor, SUITS[n][0], SUITS[n][1], [1, 1, 1], mix3(P.ink, P.suitB, 0.35)];
+      const glow = mix3(T.ramp[2], [1, 1, 1], 0.35);
+      for (let j = 1; j < CANVAS - 1; j++)
+        for (let i = 1; i < CANVAS - 1; i++) {
+          const o = j * CANVAS + i;
+          const [px, py] = [Math.round(x) + i - mid, Math.round(y) + j - mid];
+          if (px < 0 || py < 0 || px >= W || py >= H || !inOpen[py * W + px]) continue;
+          const ink = canvas[o];
+          if (!ink) {
+            if (!ghost && (canvas[o - 1] || canvas[o + 1] || canvas[o - CANVAS] || canvas[o + CANVAS])) f.pixel(px, py, P.ink, 0.85);
+          } else if (ghost) f.pixel(px, py, P.vein, ghost);
+          else {
+            const top = !canvas[o - CANVAS];
+            const c0 = inks[ink];
+            f.pixel(px, py, top && ink < 3 ? glow : c0.map((v, k) => v * (ink === 3 ? 1 : T.tint[k]) * (canvas[o + CANVAS] ? 1 : 0.82)));
+          }
+        }
+    };
+
+    /* They climb the big shard, and from its top make one long, slow leap over
+       our heads to the small one. Then down that, and back to the start with a
+       push. Holds are pixels, from the bottom; the two shards bob. */
+    const UP = HORIZON_WORLD.up;
+    const DOWN = HORIZON_WORLD.down;
+    const MOVE = 1.3; // seconds from hold to hold
+    const bob = (n, t) => Math.round(2 * Math.sin(t * (0.31 + n * 0.07) + n * 2));
+    /* On the rock: a hand on this hold, the other reaching for the next, and
+       the feet on holds they've left. */
+    const onHolds = (holds, at, t) => {
+      const i = Math.min(holds.length - 2, Math.floor(at));
+      const k = smoothstep(0.25, 0.85, at - i);
+      const spot = (n) => {
+        if (n >= 0) return holds[Math.min(holds.length - 1, n)];
+        const [a, b] = [holds[0], holds[1]];
+        return [lerp(a[0], b[0], -n % 2), a[1] + n * (b[1] - a[1])];
+      };
+      const body = (n) => [(spot(n)[0] + spot(n - 1)[0]) / 2, (spot(n)[1] + spot(n - 1)[1]) / 2 + 16];
+      const [x, y] = mix3([...body(i), 0], [...body(i + 1), 0], k);
+      const to = (p) => [(p[0] - x) / TALL, (p[1] - y) / TALL];
+      const moving = (from, next, lift) => {
+        const [a, b] = [to(from), to(next)];
+        return [lerp(a[0], b[0], k), lerp(a[1], b[1], k) - lift * Math.sin(k * Math.PI)];
+      };
+      const reach = [to(spot(i)), moving(spot(i - 1), spot(i + 1), 0)];
+      const step = [to(spot(i - 3)), moving(spot(i - 4), spot(i - 2), 0)];
+      if (i % 2) { reach.reverse(); step.reverse(); }
+      const out = (p, from) => [p[0] * 0.5 + (p[0] < 0 ? -2.4 : 2.4), (p[1] + from) * 0.5, p[0], p[1]];
+      return { x, y: y + Math.round(0.4 * Math.sin(t)), back: true, pose: { arms: reach.map((p) => out(p, -5)), legs: step.map((p) => out([p[0] * 0.8, clamp(p[1], 3, 8)], 0)) } };
+    };
+    const climbs = (UP.length - 1) * MOVE;
+    const climbsDown = (DOWN.length - 1) * MOVE;
+    const TOP = [UP[UP.length - 1][0] + 4, UP[UP.length - 1][1] - 10];
+    const LAND = [DOWN[DOWN.length - 1][0] + 2, DOWN[DOWN.length - 1][1] - 10];
+    const FLY = 9;
+    const ROUND = climbs + climbsDown + 2 * FLY + 12;
+    const CREW = [0, 1, 3]; // their suits; a third of a round apart, so one is often in the air
+    const turnOf = (n, t) => (((t + 31 + (n * ROUND) / CREW.length) % ROUND) + ROUND) % ROUND;
+    /* Through space from a to b, `high` pixels over the line between them. */
+    const flight = (a, b, high, k, turns) => {
+      const pose = k < 0.12 ? POSES.push : k < 0.55 ? blend(POSES.push, POSES.drift, smoothstep(0.12, 0.3, k)) : k < 0.85 ? blend(POSES.drift, POSES.tuck, smoothstep(0.55, 0.7, k)) : blend(POSES.tuck, POSES.land, smoothstep(0.85, 0.94, k));
+      return { flies: true, x: lerp(a[0], b[0], k), y: lerp(a[1], b[1], k) - 4 * high * k * (1 - k), flip: b[0] > a[0] ? 1 : -1, spin: turns * TAU * smoothstep(0.3, 0.88, k) + 0.25 * (1 - k), pose };
+    };
+    const astronaut = (n, t) => {
+      let s = turnOf(n, t);
+      const [by, by2] = [bob(0, t), bob(1, t)];
+      if (s < climbs) {
+        const who = onHolds(UP, s / MOVE, t);
+        return { ...who, y: who.y + by };
+      }
+      s -= climbs;
+      if (s < 1.2) {
+        const last = onHolds(UP, UP.length - 1, t);
+        const k = smoothstep(0, 1.1, s);
+        return { x: lerp(last.x, TOP[0], k), y: lerp(last.y, TOP[1], k) - 3 * Math.sin(k * Math.PI) + by, back: k < 0.5, flip: -1, pose: k < 0.5 ? last.pose : blend(POSES.crouch, POSES.stand, k) };
+      }
+      s -= 1.2;
+      if (s < 3) return { x: TOP[0], y: TOP[1] + by + (s > 2.3 ? 2.5 : 0), flip: -1, pose: s > 2.3 ? POSES.crouch : s > 0.5 && s < 1.9 ? blend(POSES.wave, POSES.stand, 0.18 + 0.18 * Math.sin(t * 7)) : POSES.stand };
+      s -= 3;
+      if (s < FLY) return flight([TOP[0], TOP[1] + by], [LAND[0], LAND[1] + by2], 66, s / FLY, n ? -1 : 0);
+      s -= FLY;
+      if (s < 3.6) return { x: LAND[0] - 2, y: LAND[1] + by2 + (s < 0.5 ? 2.5 : 0), flip: 1, pose: s < 0.5 ? POSES.crouch : s < 2.2 ? blend(POSES.wave, POSES.stand, 0.18 + 0.18 * Math.sin(t * 7)) : POSES.stand };
+      s -= 3.6;
+      if (s < climbsDown) {
+        const who = onHolds(DOWN, DOWN.length - 1 - s / MOVE, t);
+        return { ...who, y: who.y + by2 };
+      }
+      s -= climbsDown;
+      const [from, to] = [onHolds(DOWN, 0, t), onHolds(UP, 0, t)];
+      if (s < 0.8) return { ...from, y: from.y + by2 };
+      s -= 0.8;
+      if (s < FLY) return flight([from.x, from.y + by2], [to.x, to.y + by], 10, s / FLY, 1);
+      return { ...to, y: to.y + by };
+    };
+    /* Holds light up under a hand and go out slowly. */
+    const drawTouched = (f, t) => {
+      for (const n of CREW.keys()) {
+        const s = turnOf(n, t);
+        const glowOn = (holds, since, up) =>
+          holds.forEach(([x, y], i) => {
+            const age = since - i * MOVE;
+            if (age < 0 || age > 7) return;
+            const a = (1 - age / 7) * 0.9;
+            const [px, py] = [Math.round(x), Math.round(y) + up];
+            for (const [dx, dy, k] of [[0, 0, 1], [1, 0, 1], [-1, 0, 0.6], [2, 0, 0.6], [0, -1, 0.6], [1, 1, 0.6], [0, 1, 0.4], [1, -1, 0.4]]) f.pixel(px + dx, py + dy, P.vein, a * k);
+          });
+        glowOn(UP, s + MOVE * 0.5, bob(0, t));
+        glowOn([...DOWN].reverse(), s - climbs - FLY - 7.8 + MOVE * 0.5, bob(1, t));
+      }
+    };
+
+    /* ---- the garden's glass ---- */
+    const drawBell = (f, T, t, wind) => {
+      const [x0, foot, near] = project([BX, 0.05, BZ]);
+      const m = CAM.f * near;
+      const [cx, r] = [Math.round(x0), Math.round(0.168 * m)];
+      const floor = Math.round(foot);
+      const dome = floor - Math.round(0.3 * m); // where its sides start to curve
+      const shine = mix3(T.ramp[2], [1, 1, 1], 0.45);
+      const inside = (x, y) => (y > dome ? Math.abs(x) / r : Math.hypot(x, y - dome) / r);
+      if (T.lamps > 0)
+        for (let i = 0; i < 7; i++) {
+          // glow-worms, once it's dark
+          const [a, b] = [t * (0.3 + 0.07 * i) + i * 2, t * (0.23 + 0.05 * i) + i];
+          const [px, py] = [cx + Math.round(Math.sin(a) * r * 0.7), dome + Math.round(8 + Math.cos(b) * 13)];
+          const on = T.lamps * (0.35 + 0.65 * Math.max(0, Math.sin(t * 1.1 + i * 2.3)));
+          for (const [dx, dy, k] of [[0, 0, 1], [1, 0, 0.35], [-1, 0, 0.35], [0, 1, 0.35], [0, -1, 0.35]]) f.pixel(px + dx, py + dy, P.lemon, on * k);
+        }
+      for (let y = dome - r; y <= floor; y++)
+        for (let x = -r; x <= r; x++) {
+          const d = inside(x, y);
+          if (d > 1.01) continue;
+          const line = Math.max(inside(x + 1, y), inside(x - 1, y), y < dome ? inside(x, y - 1) : 0) > 1.01;
+          f.pixel(cx + x, y, shine, line ? 0.72 : d > 0.86 ? 0.26 : 0.07);
+        }
+      // the disk, mirrored in the curve of the glass
+      for (let a = -2.75; a < -1.75; a += 0.05) for (const k of [0.74, 0.8]) f.pixel(cx + Math.round(Math.cos(a) * r * k), dome + Math.round(Math.sin(a) * r * k), [1, 1, 1], 0.75);
+      for (let y = dome + 1; y < floor - 9; y++) f.pixel(cx - Math.round(r * 0.76), y, [1, 1, 1], y < dome + 13 ? 0.6 : 0.3);
+      for (let y = dome + 6; y < floor - 4; y++) f.pixel(cx + Math.round(r * 0.8), y, [1, 1, 1], 0.28);
+      for (const [x, y] of [[0, 1], [-1, 1], [1, 1], [0, 2], [-1, 2], [1, 2], [-1, 3], [0, 3], [1, 3]]) f.pixel(cx + x, dome - r - y, x + y > 2 ? P.brassB : P.brass);
+      if (T.lamps > 0) f.halo([BX, 0.3, BZ], 34, [1, 0.72, 0.3], 0.16 * T.lamps * (wind ? 0.9 + 0.1 * Math.sin(t * 1.7) : 1));
+    };
+
+    /* The climber, with the disk's light along their upper edges. */
+    const climber = homeClimber();
+    const AROUND = { x0: 60, y0: 138, w: 122, h: 190 };
+    const behind = new Float32Array(AROUND.w * AROUND.h * 3);
+    const drawClimber = (f, T, t, wind, show, flare) => {
+      const { x0, y0, w, h } = AROUND;
+      for (let y = 0; y < h; y++) behind.set(f.frame.subarray(((y0 + y) * W + x0) * 3, ((y0 + y) * W + x0 + w) * 3), y * w * 3);
+      climber(f, show, t, wind, T.tint);
+      const changed = (x, y) => {
+        if (x < 0 || y < 0 || x >= w || y >= h) return false;
+        const [a, b] = [(y * w + x) * 3, ((y0 + y) * W + x0 + x) * 3];
+        return behind[a] !== f.frame[b] || behind[a + 1] !== f.frame[b + 1];
+      };
+      const mask = new Uint8Array(w * h);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) mask[y * w + x] = changed(x, y) ? 1 : 0;
+      const shine = mix3(T.ramp[2], [1, 1, 1], 0.15);
+      for (let y = 2; y < h; y++)
+        for (let x = 2; x < w - 2; x++) {
+          const o = y * w + x;
+          // the outline stays dark; the light is just inside it
+          if (!mask[o] || !mask[o - w] || !mask[o - 1] || !mask[o + 1]) continue;
+          const k = !mask[o - 2 * w] ? 0.62 : !mask[o - 2] ? 0.5 : !mask[o + 2] ? 0.26 : 0;
+          if (k) f.pixel(x0 + x, y0 + y, shine, Math.min(0.85, k * (0.8 + flare * 0.5)));
+        }
+    };
+    let shown = false;
+    const animate = (f, T, t, wind, show) => {
+      cutOut(f, T);
+      for (const o of open) {
+        const i = o * 3;
+        f.frame[i] = space[i];
+        f.frame[i + 1] = space[i + 1];
+        f.frame[i + 2] = space[i + 2];
+      }
+      const small = smallTime(t);
+      const age = fallAge(t);
+      const flare = flareAt(age);
+      const shine = flare(0.45);
+      drawStars(f, T, small);
+      drawDisk(f, T, t, flare);
+      drawFall(f, T, age);
+      drawWorld(f, T, t);
+      drawComet(f, T, small);
+      drawRubble(f, T, small, shine);
+      drawDrifters(f, T, small, shine);
+      drawSwimmer(f, T, swimAge(t), t);
+      const people = CREW.map((suit, n) => ({ ...astronaut(n, small), suit }));
+      drawShard(f, T, t, 1, stamps[1].x, stamps[1].y + bob(1, small), 0, shine);
+      drawShard(f, T, t, 0, stamps[0].x, stamps[0].y + bob(0, small), 0, shine);
+      drawTouched(f, small);
+      const slipping = slipAge(t);
+      people.forEach((who, n) => {
+        if (slipping > 0.8 && slipping < 6) for (const late of [-0.9, 0.9]) drawAstronaut(f, T, astronaut(n, small + late), who.suit, 0.3);
+        // in the air they trail the glowing dust of the last hold
+        if (who.flies)
+          for (let i = 1; i < 26; i++) {
+            const past = astronaut(n, small - i * 0.13);
+            if (!past.flies) break;
+            const [px, py] = [Math.round(past.x + 2 * Math.sin(i * 2.4)), Math.round(past.y + 3 * Math.cos(i * 1.7) + i * 0.15)];
+            if (px >= 0 && px < W && py >= 0 && inOpen[py * W + px]) f.pixel(px, py, P.vein, 0.9 * (1 - i / 26));
+          }
+        drawAstronaut(f, T, who, who.suit);
+      });
+      drawRipple(f, slipping);
+      if (shine > 0.02) {
+        const c = T.ramp[2];
+        f.addLight((x, y, z, nx, ny) => {
+          const k = z < 0.9 && z > -3 ? (Math.round(shine * (0.9 - z) * (0.2 + 0.3 * ny) * 12) / 12) * 0.8 : 0;
+          return k > 0 ? [c[0] * k, c[1] * k, c[2] * k] : null;
+        }, 300, 420);
+      }
+      for (const [o, k, at] of seams) f.pixel(o % W, Math.floor(o / W), P.vein, k * (0.3 + 0.6 * quickNoise(at - t * 0.35, 5)));
+      f.drawLeaves(breeze(t, 0));
+      drawBell(f, T, t, wind);
+      if (!show) return;
+      if (show.chest) drawChest(f, show.chest, HOME_CHEST, t, wind);
+      if (shown) drawClimber(f, T, t, wind, show, shine);
+      shown = true;
+    };
+    return {
+      ...{ materials, build, animate, extraLight, leaves },
+      setUp: function* () {
+        mixGas();
+        yield* trace();
+      },
+      timeOfDay: (h) => {
+        const [top, low, a, b, c, d, amb, col] = atHour(HORIZON_DAY, h);
+        const ramp = [a, b, c, d];
+        const heats = Array.from({ length: HEATS }, (_, i) => {
+          const at = (i / (HEATS - 1)) * 3;
+          const k = Math.min(2, Math.floor(at));
+          return mix3(ramp[k], ramp[k + 1], at - k);
+        });
+        const { lamps, night, day, m } = daylight(h);
+        const T = { h, day, m, lamps, night, top, low, amb, col, ramp, heats };
+        return { ...T, dir: normalize([-0.8 * Math.cos((Math.PI * (h - 6)) / 12) - 0.15, 0.8, 0.75]), tint: outdoorTint(T).map((v) => Math.min(1, v * 1.08)) };
+      },
+      sunArea: { center: [0, 0.8, -1.5], radius: 5 },
+      skyFill: 0.2,
+      bounce: 0.3,
+      lightSteps: 14,
+      shades: 60,
+    };
+  });
+
+/* ---- the last summit, where two worlds almost touch ---- */
+/* Hour, sky at the top and the horizon, light, clouds in the light and in the
+   shade, and how much of the other world shows through the air. */
+const SUMMIT_HOURS = [
+  [0, "#070a26", "#274a86", [0.36, 0.43, 0.68], "#8ea6e2", "#303f80", 0.8],
+  [4.8, "#0a1030", "#3a4f92", [0.36, 0.42, 0.66], "#98a8e0", "#36437f", 0.8],
+  [5.8, "#2f4796", "#ff9f86", [0.5, 0.43, 0.56], "#ffc4b4", "#7672b4", 0.6],
+  [6.7, "#2f62b8", "#ffd09a", [0.54, 0.49, 0.56], "#ffe6cc", "#8f95cc", 0.64],
+  [8.2, "#1f5cbc", "#d8ecf4", [0.55, 0.57, 0.64], "#fffaf0", "#93aee0", 0.66],
+  [10, "#174fb0", "#b4def8", [0.54, 0.59, 0.69], "#ffffff", "#92b2e6", 0.66],
+  [15.5, "#1a50b0", "#bfe0f6", [0.54, 0.58, 0.68], "#ffffff", "#96b0e2", 0.66],
+  [16.8, "#2f53ac", "#ffd89c", [0.54, 0.5, 0.58], "#ffeccb", "#9a98cc", 0.66],
+  [17.9, "#37388e", "#ff9a58", [0.5, 0.4, 0.54], "#ffc08e", "#82609f", 0.62],
+  [18.8, "#1a1c5a", "#e5617c", [0.42, 0.35, 0.56], "#ee8ea0", "#55488c", 0.74],
+  [20, "#090e30", "#3a4a90", [0.36, 0.42, 0.66], "#8fa0de", "#333e7e", 0.8],
+  [24, "#070a26", "#274a86", [0.36, 0.43, 0.68], "#8ea6e2", "#303f80", 0.8],
+].map((row) => row.map((v) => (typeof v === "string" ? hexColor(v) : v)));
+const SUMMIT = {
+  sea: -2.4, // the level of the clouds
+  edge: -0.44, // of the summit we stand on
+  world: [14, -150, 290], // the other world in the picture: its middle and radius
+  tips: [[52, 186], [53, 221]], // the two highest points there are, theirs and ours
+};
+/* The clouds below, as banks from far to near: the row each one's top is at. */
+/* Somebody big who lives in them: which bank it stands behind, and where. */
+const SUMMIT_BEAST = { bank: 4, every: 97, stays: 27, x: 178, foot: 219 };
+const SUMMIT_BANKS = [198, 201, 205, 211, 219, 230, 244, 262, 284, 307];
+/* Mountaineers, ten pixels tall: helmet, face, jacket, its shade, pack, trousers, boots, gloves. */
+const SUMMIT_PEOPLE = {
+  climb: ["....g.", "..hh.j", "..hhjj", ".jjjj.", "jjook.", "g.ook.", "..kkg.", "..pp..", ".p.pp.", ".b..p.", "....b."],
+  stand: ["..hh..", "..ff..", ".jjjk.", "j.jk.k", "g.jk.g", "..jk..", "..pp..", ".p..p.", ".p..p.", ".b..b."],
+  reach: ["g....g", "j.hh.k", "j.ff.k", ".jjjk.", "..jk..", "..jk..", "..pp..", ".p..p.", ".p..p.", ".b..b."],
+  float: ["g.hh.g", ".jffk.", "..jk..", "..jk..", "..ppp.", ".pp.pb", ".b...."],
+};
+const createSummit = () =>
+  createScene(HOME_VIEW, (kit) => {
+    const { W, H, CAM, part, tri, quad, box, beam, project } = kit;
+    const HZ = CAM.horizon;
+    const SEA = SUMMIT.sea;
+    const BEAST = SUMMIT_BEAST;
+    const P = hexColors({
+      snow: "#eef3fb", snowB: "#d5e0f3", snowC: "#bccce9", rock: "#77708a", rockB: "#5f5a77", rockC: "#948ba0",
+      pine: "#3d7358", pineB: "#2f5f52", grass: "#78c24a", grassB: "#5aa845", sand: "#f2d9a0", water: "#1ecbdc", stone: "#e0a066", stoneB: "#bd7a4e",
+      gold: "#ffc63a", goldB: "#a8591c", goldC: "#fff0a0", black: "#2b2840", wall: "#fbe9c8", roof: "#ec4a2e", window: "#ffd27a", ply: "#f0aa4a", pink: "#ff4d8d", mint: "#3de0a0", blue: "#3a8fe0", sun: "#ffc53d",
+      tower: "#7f86b4", towerB: "#9aa2c8", bowl: "#e6e4ee", bowlB: "#a6a8c8", tent: "#ff8a3c", wood: "#8a5d44",
+    });
+    const pixelsPerMetre = (d) => CAM.f / d;
+    const spot = (x, y, d) => [(x - W / 2) / pixelsPerMetre(d), CAM.y - (y - HZ) / pixelsPerMetre(d), CAM.z - d];
+
+    /* ---- mountains ----
+       A pyramid seen from one corner: from `tip` the ridge facing us zigzags
+       down (or, with `up` -1, up to the other world) between two faces.
+       `wide` gives its half-widths, [left, right], `v` of the way down. */
+    const mountain = ({ tip, up = 1, tall, wide, back = 0.4, seed, deep = 0.95, jag = 1 }) => {
+      const ridge = (v) => 0.3 * (noise(v * 7 + seed, seed) - 0.5) + 0.16 * (noise(v * 19 + seed, 4) - 0.5) - 0.06;
+      const at = (u, v) => {
+        const [l, r] = wide(v);
+        const half = (u < 0 ? l : r) * (1 + 0.3 * jag * (noise(v * 11 + (u < 0 ? 3 : 8), seed) - 0.5));
+        const mid = ridge(v);
+        const k = (u - mid) / (u < mid ? -1 - mid : 1 - mid); // 0 on the ridge, 1 at the outline
+        const size = (l + r) / 2;
+        // spurs branch off the ridge, slanting down to both sides
+        const side = u < mid ? 0 : 7;
+        const along = Math.log(v + 0.06) * 3.4 - k * 1.5;
+        const ribs = 0.42 * (1 - Math.abs(2 * noise(along + side + seed + 20, k * 0.9 + side) - 1)) * smoothstep(0, 0.25, k) + 0.2 * noise(along * 2.7 + 50, k * 3 + side);
+        const step = 0.12 * (noise(u * 5 + 5, Math.log(v + 0.05) * 9 + seed + 40) - 0.5);
+        const off = Math.min(1, v * 9);
+        return [
+          tip[0] + u * half + off * size * 0.05 * (noise(v * 30, u * 8) - 0.5),
+          tip[1] - up * tall * (v + off * 0.02 * (noise(u * 9 + 3, v * 20) - 0.5)),
+          tip[2] - back * tall * v + deep * size * (1 - k * 1.25) + size * (ribs + step) * off,
+        ];
+      };
+      return { at, ridge, up };
+    };
+    const drawMountain = ({ at, up }, cols, rows, pick, tag) => {
+      part();
+      const grid = Array.from({ length: rows + 1 }, (_, j) => Array.from({ length: cols + 1 }, (_, i) => at((i / cols) * 2 - 1, (j / rows) ** 1.25)));
+      const face = (a, b, c, v) => {
+        tri(a, b, c, pick(flatness, v, a[0], a[1]), { glow: tag(v) });
+      };
+      // how flat it lies around each point, so how much snow stays on it
+      const near = (i, j) => grid[clamp(j, 0, rows)][clamp(i, 0, cols)];
+      const flats = grid.map((row, j) => row.map((_, i) => Math.abs(normalize(cross(sub(near(i + 2, j), near(i - 2, j)), sub(near(i, j + 2), near(i, j - 2))))[1])));
+      let flatness = 0;
+      for (let j = 0; j < rows; j++)
+        for (let i = 0; i < cols; i++) {
+          const v = (j / rows) ** 1.25;
+          flatness = flats[j][i];
+          face(grid[j][i], grid[j][i + 1], grid[j + 1][i + 1], v);
+          face(grid[j][i], grid[j + 1][i + 1], grid[j + 1][i], v);
+        }
+    };
+    const [THEIRS, OURS] = SUMMIT.tips.map(([x, y]) => spot(x, y, 22));
+    const HANGING = mountain({ tip: THEIRS, up: -1, tall: 9.6, seed: 5.3, back: 1.1, wide: (v) => [0.1 + 4.4 * v ** 0.9 + 3 * v * v, 0.1 + 3.6 * v ** 0.85 + 3.6 * v ** 2.2] });
+    const NEEDLE = mountain({ tip: OURS, tall: 4.4, seed: 9.1, back: 0.1, wide: (v) => [0.07 + 2.3 * v ** 0.9, 0.07 + 2.0 * v ** 0.95] });
+    /* Far peaks that reach through the clouds: [column, row, distance, half-width, seed] */
+    const FAR = [[92, 183, 330, 22, 2.2], [158, 178, 330, 26, 6.1], [122, 187, 250, 24, 7.7], [236, 186, 300, 20, 3.4]].map(([x, y, d, half, seed]) => {
+      const w = half / pixelsPerMetre(d);
+      return mountain({ tip: spot(x, y, d), tall: 24 / pixelsPerMetre(d), seed, back: 0.3, wide: (v) => [w * v, w * v * 1.1], jag: 0.8 });
+    });
+
+    /* ---- the places on the way here, each on a hilltop of its own ----
+       Where its top is in the picture, how far off, half its width, and how big it's built. */
+    const PLACES = Object.fromEntries(
+      Object.entries({ house: [208, 259, 31, 28, 1.22], arch: [192, 229, 58, 21, 1.25], stadium: [222, 206, 92, 15, 1], city: [14, 222, 60, 14, 1.1] }).map(([name, [x, y, d, half, big]]) => [name, { at: spot(x, y, d), px: big / pixelsPerMetre(d), d, half }])
+    );
+    const hilltop = ({ at: [cx, cy, cz], px, half }, mat, side, seed, haze) => {
+      part();
+      const r = half * px;
+      const rows = [[0, 0], [0.5, 0], [0.85, 0.03], [1, 0.1], [1.05, 0.3], [1.16, 0.55], [1.28, 0.85], [1.5, 1.4], [1.9, 2.4]];
+      const point = (i, a) => {
+        const [out, down] = rows[i];
+        const bump = 1 + (i > 2 ? 0.22 : 0.05) * (quickNoise(a * 9.55 + seed, i * 0.9) - 0.5) * 2;
+        return [cx + Math.cos(a) * r * out * bump, cy - down * r, cz + Math.sin(a) * r * out * bump * 0.7];
+      };
+      for (let i = 0; i + 1 < rows.length; i++)
+        for (let k = 0; k < 26; k++) {
+          const [a, b] = [(k / 26) * 2 * Math.PI, ((k + 1) / 26) * 2 * Math.PI];
+          quad(point(i, a), point(i, b), point(i + 1, b), point(i + 1, a), i < 3 ? mat : i < 5 ? side : i < 6 ? "pine" : "meadow", { glow: { air: haze + Math.max(0, i - 3) * 0.09 } });
+        }
+    };
+
+    /* ---- materials ---- */
+    const rimAt = (x) => SUMMIT.edge - 0.2 * quickNoise(x * 1.9 + 3, 4) - 0.08 * quickNoise(x * 7, 9);
+    // Where rock shows through the snow we stand on.
+    const bare = (x, z) => quickNoise(x * 1.7 + 11.4, z * 1.9 + 5.2) * 0.72 + quickNoise(x * 6, z * 5 + 2) * 0.28 - 0.3 + 0.5 * smoothstep(rimAt(x) + 0.3, rimAt(x), z);
+    const STEPS = Array.from({ length: 9 }, (_, i) => [0.2 + i * 0.09 + (i % 2 ? 0.11 : -0.03), 0.42 + i * 0.3]);
+    const PLAIN = "black wall roof ply pink mint blue sun tower towerB bowl bowlB tent wood window sand water grass grassB goldC".split(" ");
+    const materials = {
+      ...Object.fromEntries(PLAIN.map((name) => [name, () => P[name]])),
+      snow: (x, y, z) => (quickNoise(x * 2.3, y * 2.9 + z) > 0.6 ? P.snowB : P.snow),
+      crag: (x, y, z) => {
+        const n = quickNoise(x * 2.2 + z, y * 5) * 0.6 + quickNoise(x * 7, y * 9 + z) * 0.4;
+        return n > 0.62 ? P.rockC : n > 0.4 ? P.rock : P.rockB;
+      },
+      pine: (x, y) => (quickNoise(x * 6, y * 8) > 0.5 ? P.pine : P.pineB),
+      meadow: (x, y) => (quickNoise(x * 3, y * 7) > 0.5 ? P.grass : P.grassB),
+      turf: (x, y, z) => (quickNoise(x * 6, z * 6) > 0.55 ? P.grass : P.grassB),
+      cliff: (x, y, z) => (quickNoise(x * 4, y * 9 + z) > 0.5 ? P.stone : P.stoneB),
+      ground: (x, y, z) => {
+        if (y < -0.25) return quickNoise(x * 5, y * 5) > 0.55 ? P.snowC : quickNoise(x * 7, y * 9) > 0.5 ? P.rock : P.rockB;
+        const b = bare(x, z);
+        if (b > 0.66) {
+          const n = quickNoise(x * 9, z * 7) * 0.6 + hash(Math.floor(x * 74), Math.floor(z * 34)) * 0.4;
+          return n > 0.6 ? P.rockC : n > 0.36 ? P.rock : P.rockB;
+        }
+        if (b > 0.635) return P.snowC;
+        for (const [sx, sz] of STEPS) {
+          const d = Math.min(Math.hypot((x - sx) / 0.046, (z - sz + 0.045) / 0.075), Math.hypot((x - sx) / 0.034, (z - sz - 0.065) / 0.045));
+          if (d < 1) return P.snowC;
+          if (d < 1.25 && z > sz) return P.snow;
+        }
+        // the wind combs the snow into long low waves
+        const wave = quickNoise(x * 1.3 + z * 0.5, z * 6.5 - x * 1.2) * 0.75 + quickNoise(x * 5, z * 15) * 0.25;
+        return wave > 0.62 ? P.snow : wave > 0.38 ? mix3(P.snow, P.snowB, 0.55) : P.snowB;
+      },
+      // a jug: a deep pocket behind a shining lip, and the bolt that holds it
+      gold: (x, y) => {
+        const [a, b] = [(x - HOLD[0]) / 0.085, (y - HOLD[1]) / 0.055];
+        if (Math.hypot(a * 1.1, (b - 0.42 + a * a * 0.5) * 3.2) < 0.8) return P.goldB;
+        if (Math.hypot(a, (b - 0.2 + a * a * 0.5) * 2.4) < 0.84) return P.goldC;
+        return Math.hypot(a * 1.4, b + 0.42) < 0.2 ? P.black : P.gold;
+      },
+      cairn: (x, y, z) => (quickNoise(x * 16, y * 22 + z * 9) > 0.55 ? P.rockC : quickNoise(x * 9, y * 9) > 0.45 ? P.rock : P.rockB),
+    };
+    const groundHeight = (x, z) => {
+      const flat = Math.hypot(x, z * 1.3);
+      const wave = 0.02 * (noise(x * 1.1 + 2, z * 1.2 + 3) - 0.5);
+      return wave * smoothstep(0.2, 0.7, flat) - 2.6 * smoothstep(rimAt(x), rimAt(x) - 0.3, z);
+    };
+
+    const CAIRN = [-0.79, 0, -0.16];
+    const HOLD = [CAIRN[0] + 0.01, 0.43, CAIRN[2]];
+    const air = (v) => ({ air: v });
+    const build = () => {
+      drawMountain(HANGING, 84, 84, (flat, v, x, y) => {
+        const n = quickNoise(x * 2.1, y * 2.1);
+        if (v > 0.58 + 0.16 * n) return flat > 0.34 && v > 0.66 ? "meadow" : "pine";
+        return flat + 0.5 * (n - 0.5) + 0.42 * (1 - v * 1.9) > 0.36 ? "snow" : "crag";
+      }, (v) => ({ world: Math.round(smoothstep(0.1, 1, v) * 12) / 12 * 0.86 }));
+      drawMountain(NEEDLE, 44, 54, (flat, v, x, y) => (flat + 0.55 * (quickNoise(x * 2.6, y * 2.6) - 0.5) + 0.12 > 0.34 ? "snow" : "crag"), () => air(0.06));
+      for (const far of FAR) drawMountain(far, 26, 16, (flat, v) => (flat > 0.3 || v < 0.3 ? "snow" : "crag"), () => air(0.42));
+
+      // home: a house with a lit window, and the wall in its garden
+      const { house, arch, stadium, city } = PLACES;
+      const put = ({ at, px }, haze) => (x0, x1, y0, y1, z0, z1, mat, glow = air(haze)) => box(at[0] + x0 * px, at[0] + x1 * px, at[1] + y0 * px, at[1] + y1 * px, at[2] + z0 * px, at[2] + z1 * px, mat, { glow });
+      const on = ({ at, px }, x, y, z = 0) => [at[0] + x * px, at[1] + y * px, at[2] + z * px];
+      hilltop(house, "turf", "crag", 2, 0.02);
+      const h = put(house, 0.04);
+      h(-20, -3, -1, 10, -8, 0, "wall");
+      part();
+      quad(on(house, -22, 9.5, 1.5), on(house, -1, 9.5, 1.5), on(house, -3.5, 17, -4), on(house, -19.5, 17, -4), "roof", { glow: air(0.04) });
+      h(-8, -6, 12, 20, -6, -4, "roof");
+      h(-17, -12, 3, 7.5, 0, 0.4, "window", "window");
+      h(-9, -5.5, -0.5, 7, 0, 0.4, "wood");
+      part();
+      const board = [on(house, 5, 0, 0), on(house, 18, 0, 0), on(house, 18, 15, 5), on(house, 5, 15, 5)];
+      quad(...board, "ply", { glow: air(0.04) });
+      for (const x of [5, 18]) beam(on(house, x, 0, -5), on(house, x, 15, 4), 0.5 * house.px, "wood");
+      for (const [x, y, c] of [[7, 3, "pink"], [11, 5, "mint"], [15, 4, "blue"], [8.5, 8, "sun"], [13, 9.5, "pink"], [9, 12.5, "blue"], [16, 12, "mint"]]) h(x, x + 1.6, y, y + 1.6, y / 3, y / 3 + 1.2, c);
+      for (const [x, z, tall] of [[24, -3, 13], [-25, -2, 11]]) {
+        beam(on(house, x, -1, z), on(house, x, 5, z), 0.7 * house.px, "wood");
+        beam(on(house, x, 3, z), on(house, x, tall + 3, z), 4.2 * house.px, "pine", 0.4 * house.px);
+      }
+
+      // the sea cliff with its arch, and the beach next to it
+      hilltop(arch, "sand", "cliff", 4, 0.05);
+      const a = put(arch, 0.04);
+      a(-18, 9, 0.2, 0.8, -6, 9, "water", air(0.02));
+      const bow = Array.from({ length: 11 }, (_, i) => {
+        const b = Math.PI * (1 - i / 10);
+        return on(arch, -7 + Math.cos(b) * 11, Math.sin(b) ** 0.8 * 19 - 1, -4);
+      });
+      for (let i = 0; i < 10; i++) beam(bow[i], bow[i + 1], (3.2 + 1.5 * hash(i, 4)) * arch.px, "cliff", (3.2 + 1.5 * hash(i + 1, 4)) * arch.px, { glow: air(0.05) });
+      beam(on(arch, 14, 0), on(arch, 16, 11), 0.7 * arch.px, "wood");
+      for (const [x, y, x2, y2] of [[-4, 2, -7, -2], [4, 2, 7, -2], [-2, 4, -5, 5], [2, 4, 5, 5], [-3, 0, -4, -4], [3, 0, 4, -4]]) {
+        beam(on(arch, 16, 11), on(arch, 16 + x, 11 + y), 0.6 * arch.px, "grass", 0.8 * arch.px);
+        beam(on(arch, 16 + x, 11 + y), on(arch, 16 + x2, 11 + y2), 0.8 * arch.px, "grassB", 0.3 * arch.px);
+      }
+
+      // the stadium
+      hilltop(stadium, "turf", "crag", 7, 0.24);
+      part();
+      for (let i = 0; i < 22; i++) {
+        const [b, c] = [i, i + 1].map((k) => (k / 22) * 2 * Math.PI);
+        const ring = (angle, r, y) => on(stadium, Math.cos(angle) * r, y, Math.sin(angle) * r * 0.55);
+        quad(ring(b, 10, 0), ring(c, 10, 0), ring(c, 12, 6), ring(b, 12, 6), i % 2 ? "bowl" : "bowlB", { glow: air(0.2) });
+        quad(ring(b, 7, 1), ring(c, 7, 1), ring(c, 12, 6), ring(b, 12, 6), i % 3 ? "blue" : "pink", { glow: air(0.35) });
+      }
+      for (const x of [-12, 12]) {
+        beam(on(stadium, x, 0), on(stadium, x, 13), 0.5 * stadium.px, "bowlB");
+        put(stadium, 0)(x - 2, x + 2, 12, 15, 0, 1, "goldC", "window");
+      }
+
+      // the city and its gym, a colored wall down the side of it
+      hilltop(city, "turf", "crag", 5, 0.18);
+      const c = put(city, 0.2);
+      for (const [x, w, tall, z, mat] of [[-12, 6, 13, -3, "tower"], [-5, 5, 20, -4, "towerB"], [7, 5, 15, -3, "tower"]]) c(x, x + w, -1, tall, z - 4, z, mat);
+      for (let i = 0; i < 13; i++) {
+        const [x, , tall, z] = [[-12, 6, 13, -3], [-5, 5, 20, -4], [7, 5, 15, -3]][i % 3];
+        const [a, b] = [x + 1 + 2 * Math.floor(hash(i, 6) * 2), 3 + 2.4 * Math.floor((tall / 2.4 - 1.4) * hash(i, 7))];
+        c(a, a + 1, b, b + 1, z, z + 0.3, "window", "window");
+      }
+      c(-2, 8, -1, 10, -2, 3, "bowl");
+      for (const [x, y, k] of [[0, 2, "pink"], [3, 4, "mint"], [5.5, 2, "sun"], [1.5, 6, "blue"], [5, 7, "pink"]]) c(x, x + 1.5, y, y + 1.5, 3, 3.5, k);
+
+      // our summit
+      landscape(kit, groundHeight, [...Array.from({ length: 24 }, (_, i) => 3.4 - i * 0.15), -0.15, -0.3, -0.42, -0.5, -0.58, -0.66, -0.74, -0.84, -0.96, -1.1], "ground", 72);
+      const STONES = [[0, 0.05, 0.19, 0.075], [0.03, 0.145, 0.155, 0.06], [-0.02, 0.225, 0.13, 0.05], [0.015, 0.295, 0.1, 0.045], [0, 0.35, 0.075, 0.03]];
+      STONES.forEach(([x, y, r, tall], i) => rock(kit, [CAIRN[0] + x, y, CAIRN[2]], [r, tall, r * 0.8], i * 3 + 1, "cairn", 0.5));
+      rock(kit, [-1.06, 0.03, 0.05], [0.12, 0.07, 0.1], 8, "cairn", 0.5);
+      rock(kit, HOLD, [0.095, 0.062, 0.06], 4, "gold", 0.16);
+    };
+
+    /* ---- light ---- */
+    const extraLight = (p, n, T, out) => {
+      if (p[2] < -5) {
+        // the clouds throw light up into everything that hangs over them
+        const under = Math.max(0, 0.25 - n[1]) * (T.day ? 0.34 : 0.2);
+        for (let i = 0; i < 3; i++) out[i] += T.cloudHi[i] * under + T.glowing * [0.62, 0.24, 0.2][i] * Math.max(0, 0.45 + n[0] * 0.5 * (T.m > 0.5 ? -1 : 1));
+        return;
+      }
+      out[2] *= 1 - 0.14 * T.lamps;
+      const [dx, dy, dz] = [HOLD[0] - p[0], HOLD[1] - p[1], HOLD[2] + 0.1 - p[2]];
+      const r2 = dx * dx + dy * dy + dz * dz;
+      if (r2 < 0.016 && p[1] > HOLD[1] - 0.05) for (let i = 0; i < 3; i++) out[i] += 0.42 * T.glowing; // gold catches the last light
+      // a low sun only touches the tops of the snow's waves
+      const crest = T.glowing * smoothstep(0.42, 0.74, noise(p[0] * 0.9 + p[2] * 1.3, p[2] * 5.2 - p[0] * 0.8)) * smoothstep(2.2, 0.9, p[2]) * Math.max(0, n[1]);
+      out[0] += crest * 0.46;
+      out[1] += crest * 0.22;
+      out[2] += crest * 0.08;
+      const k = (T.lamps * 0.13 * (0.4 + 0.6 * Math.max(0, (dx * n[0] + dy * n[1] + dz * n[2]) / Math.sqrt(r2 + 0.001)))) / (0.14 + r2);
+      out[0] += k;
+      out[1] += k * 0.7;
+      out[2] += k * 0.16;
+    };
+
+    /* ---- the sky, and the world in it ---- */
+    const [WX, WY, WR] = SUMMIT.world;
+    const SKY_ROWS = HZ + 8;
+    const SKY_TURNS = 4; // frames to repaint it all
+    const skyPixels = new Float32Array(SKY_ROWS * W * 3);
+    let globe = null; // per pixel of the other world: where on it that is, across and down, and how far from its pole
+    let skyLit = null;
+    let skyTime = 0;
+    let skyFrame = 0;
+    const aurora = Array.from({ length: 2 }, () => ({ foot: new Float32Array(W), ray: new Float32Array(W) }));
+    const AURORA = [[0.2, 1, 0.62], [0.16, 0.72, 0.85], [0.5, 0.3, 0.95]];
+    const worldAt = (x, y, T, t, sky) => {
+      const o = (y * W + x) * 3;
+      const [u, v, band] = [globe[o] + t * 0.0012, globe[o + 1], globe[o + 2]];
+      // one big continent with a clean coast, and two belts of cloud
+      const land = noise(u * 2.1 + 6.7, v * 2.1 + 0.4) * 0.86 + noise(u * 9, v * 9) * 0.14;
+      const belt = (noise(u * 2.6 + t * 0.004, v * 1.4 + 8) - 0.5) * 0.1 + (noise(u * 9 + t * 0.006, v * 7) - 0.5) * 0.035;
+      const cloud = Math.max(0.034 - Math.abs(band - 0.37 - belt), 0.02 - Math.abs(band - 0.55 - belt * 0.7)) - 0.03 * noise(u * 5 + 2, v * 5);
+      const edge = WR - Math.hypot(x - WX, y - WY);
+      let c = land > 0.6 ? [0.42, 0.66, 0.4] : land > 0.5 ? [0.56, 0.76, 0.46] : land > 0.475 ? [0.95, 0.87, 0.64] : land > 0.4 ? [0.2, 0.6, 0.84] : [0.1, 0.4, 0.74];
+      if (cloud > 0) c = mix3(c, [0.97, 0.99, 1], cloud > 0.008 ? 0.92 : 0.5);
+      const light = T.worldLight;
+      c = mix3(sky, [c[0] * light[0], c[1] * light[1], c[2] * light[2]], T.worldShows);
+      // its people have their lamps on
+      if (T.lamps > 0 && land > 0.475 && cloud < 0 && hash(Math.floor(u * 130), Math.floor(v * 130)) > 1.06 - 0.22 * noise(u * 14, v * 14)) c = mix3(c, P.window, T.lamps * 0.8);
+      const rim = edge < 2.5 ? 0.85 : edge < 6 ? 0.5 : edge < 12 ? 0.28 : edge < 22 ? 0.13 : 0;
+      return rim ? mix3(c, T.rim, rim) : c;
+    };
+    const paintSky = (f, T, t) => {
+      if (!globe) {
+        globe = new Float32Array(SKY_ROWS * W * 3);
+        for (let y = 0; y < SKY_ROWS; y++)
+          for (let x = 0; x < W; x++) {
+            const [a, b] = [(x - WX) / WR, (y - WY) / WR];
+            const c = Math.sqrt(Math.max(0, 1 - a * a - b * b));
+            // half round, half flat: shapes may bend toward its edge, but not turn into streaks
+            globe.set([a * 1.6 - c * 0.7, b * 1.6 - c * 0.5, 0.9 * b - 0.45 * a + 0.15 * c], (y * W + x) * 3);
+          }
+      }
+      const all = T !== skyLit || Math.abs(t - skyTime) > 0.6; // after a pause, all at once
+      skyLit = T;
+      skyTime = t;
+      skyFrame++;
+      if (T.night > 0)
+        aurora.forEach(({ foot, ray }, k) => {
+          for (let x = 0; x < W; x++) {
+            const fold = x * (0.017 + k * 0.006) + 1.1 * Math.sin(x * 0.021 + t * (0.09 + k * 0.03) + k * 2) + t * 0.05;
+            foot[x] = 172 - k * 30 + 15 * Math.sin(fold * 1.7 + k * 3) + 6 * Math.sin(x * 0.07 - t * 0.21);
+            ray[x] = T.night * (0.3 + 0.7 * quickNoise(fold * 3.2, t * 0.07 + k * 9)) * (0.55 + 0.45 * quickNoise(x * 0.33 + t * 0.6, t * 0.25 + k * 5)) * (k ? 0.62 : 1);
+          }
+        });
+      const [sunX, sunY] = T.orb;
+      for (let y = 0; y < SKY_ROWS; y++) {
+        if (!all && ((y >> 1) + skyFrame) % SKY_TURNS) continue;
+        const up = Math.round(Math.pow(clamp(y / HZ), 1.9) * 22) / 22;
+        const band = up < 0.45 ? mix3(T.top, T.mid, up / 0.45) : mix3(T.mid, T.low, (up - 0.45) / 0.55);
+        for (let x = 0; x < W; x++) {
+          const o = y * W + x;
+          if (!f.isSky(o)) continue;
+          let c = band;
+          const r = Math.hypot(x - sunX, y - sunY);
+          const far = Math.hypot(x - WX, y - WY) - WR;
+          if (far < 0) c = worldAt(x, y, T, t, mix3(T.top, c, 0.35));
+          else {
+            if (T.night > 0.02) {
+              // a river of stars from corner to corner
+              const river = Math.abs(x * 0.55 - y + 20 + 16 * (quickNoise(x * 0.05, 3) - 0.5));
+              const dust = smoothstep(44, 6, river) * (0.45 + 0.75 * quickNoise(x * 0.11, y * 0.11));
+              if (dust > 0.2) c = mix3(c, [0.56, 0.52, 0.86], Math.round(dust * 5) / 5 * 0.34 * T.night);
+              const star = hash(x, y);
+              if (star > 0.982 - dust * 0.035) c = mix3(c, star > 0.996 ? [1, 0.9, 0.74] : [0.9, 0.95, 1], T.night * (star > 0.994 ? 1 : 0.35 + 0.35 * Math.sin(t * 1.7 + x * 7 + y)));
+              for (const { foot, ray } of aurora) {
+                const up = foot[x] - y;
+                if (up < 0 || up > 74) continue;
+                const k = ray[x] * (up < 3 ? up / 3 : 1 - up / 74);
+                const q = Math.round(k * 7) / 7;
+                if (!q) continue;
+                const tone = AURORA[up < 20 ? 0 : up < 42 ? 1 : 2];
+                c = [c[0] + tone[0] * q * 0.62, c[1] + tone[1] * q * 0.62, c[2] + tone[2] * q * 0.62];
+              }
+            }
+            if (far < 14) c = mix3(c, T.rim, far < 2 ? 0.55 : far < 6 ? 0.34 : 0.16);
+            if (T.day) {
+              if (r < 50) c = mix3(c, T.sunHalo, r < 17 ? 0.6 : r < 30 ? 0.34 : 0.16);
+              if (r < 10) c = [1, 0.98, 0.86];
+            } else {
+              if (r < 24) c = mix3(c, [0.8, 0.87, 1], r < 14 ? 0.24 : 0.12);
+              if (r < 8) c = Math.hypot(x - sunX + 4, y - sunY - 2) < 6.5 ? c : [0.98, 0.97, 0.9];
+            }
+          }
+          skyPixels.set(c, o * 3);
+        }
+      }
+      for (let o = 0; o < SKY_ROWS * W; o++) {
+        if (!f.isSky(o)) continue;
+        const i = o * 3;
+        f.frame[i] = skyPixels[i];
+        f.frame[i + 1] = skyPixels[i + 1];
+        f.frame[i + 2] = skyPixels[i + 2];
+      }
+    };
+
+    /* ---- the sea of clouds ----
+       Each bank is a strip of puffs, drawn once, that slides along: the
+       further off, the slower. */
+    const STRIP = 512;
+    const LEVELS = 9;
+    const BOTTOM = 345;
+    const banks = [];
+    const makeBanks = function* () {
+      for (const [n, row] of SUMMIT_BANKS.entries()) {
+        const gap = (SUMMIT_BANKS[n + 1] || 340) - row;
+        const size = Math.max(2.2, gap * 0.62);
+        const rise = Math.ceil(size * 1.5);
+        const tall = Math.ceil(gap * 2 + rise + 8);
+        const puffs = new Uint8Array(STRIP * tall);
+        const rnd = seededRandom(31 + n * 17);
+        for (let j = 0; j < 6; j++)
+          for (let x = 0; x < STRIP; x += size * 1.4) {
+            const swell = quickNoise((x / STRIP) * 64 * Math.max(1, Math.round(5 / size)) * 0.25, n * 5 + 1);
+            const r = size * (0.45 + 1.0 * rnd() ** 2) * (0.6 + 0.8 * swell);
+            const [cx, cy] = [x + rnd() * size, rise + j * size * 0.72 + (0.75 - swell) * size * 1.1 + rnd() * size * 0.3];
+            const wide = 1.5 * r;
+            for (let b = Math.ceil(-r); b <= r; b++) {
+              const y = Math.round(cy + b);
+              if (y < 0 || y >= tall) continue;
+              for (let a = Math.ceil(-wide); a <= wide; a++) {
+                const d = (a * a) / (wide * wide) + (b * b) / (r * r);
+                if (d > 1) continue;
+                // every puff is round, and the whole bank darkens toward its foot
+                const light = 0.95 - (0.95 * (y - rise - (0.75 - swell) * size)) / gap - (b / r + 0.7) * 0.3 - (a / wide) * 0.14;
+                puffs[y * STRIP + ((Math.round(cx + a) + STRIP) % STRIP)] = 1 + Math.round(clamp(light) * (LEVELS - 1));
+              }
+            }
+          }
+        banks.push({ row: row - rise, d: ((CAM.y - SEA) * CAM.f) / (row - HZ), tall, puffs, speed: 0.25 + (row - HZ) * 0.028, size });
+        yield;
+      }
+    };
+    let behind = null; // per pixel: how many banks are further off than what stands there
+    const SEA_ROWS = BOTTOM - HZ;
+    const crests = SUMMIT_BANKS.map(() => new Int16Array(W)); // per bank and column: its first row
+    /* The first row of cloud in front of something in column x, d metres off. */
+    const coverAt = (x, d) => Math.min(H, ...crests.filter((_, n) => banks[n].d < d).map((rows) => rows[clamp(Math.round(x), 0, W - 1)]));
+        const VALLEY = hexColors({ wood: "#3e7a5a", meadow: "#86bb62", field: "#d3c070", river: "#7fd3ee", lane: "#e8d8b4" });
+    const valleyAt = (x, y, T, t) => {
+      const d = (34 * CAM.f) / (y - HZ + 26);
+      const [wx, z] = [((x - W / 2) * d) / CAM.f, d * 0.9];
+      const river = Math.abs(wx + 4 + z * 0.19 - 9 * Math.sin(z * 0.06) - 3 * Math.sin(z * 0.17));
+      const n = quickNoise(wx * 0.09, z * 0.05);
+      let c = n > 0.56 ? VALLEY.wood : hash(Math.floor(wx / 9), Math.floor(z / 22)) > 0.62 ? VALLEY.field : VALLEY.meadow;
+      if (river < 4.5) c = VALLEY.river;
+      else if (Math.abs(wx + 24 + z * 0.1) < 0.8) c = VALLEY.lane;
+      c = mix3(c.map((v, i) => v * T.fill[i]), T.cloudLo, 0.3);
+      if (T.lamps > 0 && n < 0.56 && river > 6 && hash(x, y, 2) > 0.95) c = mix3(c, P.window, T.lamps * (0.8 + 0.2 * Math.sin(t * 2 + x)));
+      return c;
+    };
+    /* How far the clouds are open: 0 or up to 1. */
+    const PARTING = 71;
+    const openAt = (t) => {
+      const now = (t + 21) % PARTING;
+      return smoothstep(0, 5, now) * smoothstep(19, 14, now);
+    };
+    const OPENINGS = [[206, 274, 54, 52], [16, 266, 36, 40]];
+    // In front of home and the beach they lie lower, so those never drown: [column, half as wide, rows], by bank.
+    const LAPS = { 5: [194, 34, 6], 7: [208, 42, 11] };
+    const lapAt = (n, x) => (LAPS[n] ? LAPS[n][2] * smoothstep(1, 0.5, Math.abs(x - LAPS[n][0]) / LAPS[n][1]) : 0);
+    const drawClouds = (f, T, t) => {
+      if (!behind) {
+        behind = new Uint8Array(SEA_ROWS * W);
+        f.eachSolid((o, x, y, z) => {
+          const at = o - HZ * W;
+          if (at >= 0 && at < behind.length) behind[at] = banks.filter((b) => b.d > CAM.z - z).length;
+        });
+      }
+      const open = openAt(t);
+      const ramps = banks.map((b, n) => {
+        const haze = 0.62 * (1 - n / banks.length) ** 1.6;
+        return Array.from({ length: LEVELS + 1 }, (_, l) => mix3(mix3(T.cloudLo, T.cloudHi, Math.pow(clamp((l - 1) / (LEVELS - 1)), 0.85)), T.afar, haze));
+      });
+      const warm = T.sunHalo;
+      const slide = banks.map((b) => t * b.speed);
+      for (let x = 0; x < W; x++) {
+        let bottom = BOTTOM;
+        const sunny = Math.max(0, 1 - Math.abs(x - T.orb[0]) / 90) * T.shine;
+        for (let n = banks.length - 1; n >= 0; n--) {
+          const { row, tall, puffs, size } = banks[n];
+          const across = (x + Math.floor(slide[n]) + n * 97) % STRIP;
+          let top = 0;
+          while (top < tall && !puffs[top * STRIP + across]) top++;
+          const first = Math.max(HZ, row + top + Math.round(lapAt(n, x) + Math.sin(t * 0.3 + n * 1.9 + x * 0.02) * Math.min(2, size * 0.12)));
+          const shift = first - row - top;
+          crests[n][x] = first;
+          for (let y = first; y < bottom; y++) {
+            const at = (y - HZ) * W + x;
+            if (behind[at] > n || (n < BEAST.bank && beast.mask[at])) continue;
+            let level = puffs[Math.min(tall - 1, y - row - shift) * STRIP + across] || 1;
+            let c = ramps[n][level];
+            if (open > 0) {
+              // it opens in the middle first, with a ragged edge
+              let gone = 0;
+              for (const [cx, cy, rx, ry] of OPENINGS) gone = Math.max(gone, open * 1.25 - Math.hypot((x - cx) / rx, (y - cy) / ry) + 0.34 * (quickNoise(x * 0.13 + slide[n] * 0.1, y * 0.17 + n) - 0.5));
+              if (gone > 0.1) {
+                if (behind[at] || !f.isSky(at + HZ * W)) continue;
+                c = valleyAt(x, y, T, t);
+              } else if (gone > 0) c = ramps[n][gone > 0.05 ? 1 : 2];
+            }
+            if (sunny > 0 && level > 4) c = mix3(c, warm, Math.round(sunny * 4) / 4 * 0.45);
+            f.frame.set(c, (at + HZ * W) * 3);
+          }
+          bottom = Math.min(bottom, first);
+        }
+      }
+    };
+
+    /* ---- what lives in the clouds ---- */
+    const beast = { mask: new Uint8Array(SEA_ROWS * W), shown: false };
+    const drawBeast = (f, T, t) => {
+      const now = (t + 31) % BEAST.every;
+      if (beast.shown) beast.mask.fill(0);
+      beast.shown = now < BEAST.stays;
+      if (!beast.shown) return;
+      const up = smoothstep(0, 5, now) * smoothstep(BEAST.stays, BEAST.stays - 6, now);
+      const dip = smoothstep(10, 12.5, now) * smoothstep(16, 13.5, now); // for a mouthful of cloud
+      const sway = Math.sin(t * 0.5) * 2;
+      const shades = ["#3d4f86", "#5a70aa", "#7d95c9", "#cfdcf0"].map((c) => mix3(mix3(hexColor(c).map((v, i) => v * T.fill[i]), T.low, 0.24), hexColor(c), 0.5 * T.night));
+      const put = (x, y, c) => {
+        if (x < 0 || x >= W || y < 90 || y >= BEAST.foot + 8) return;
+        const o = y * W + x;
+        if (y >= HZ) {
+          if (behind && behind[o - HZ * W] >= BEAST.bank) return;
+          beast.mask[o - HZ * W] = 1;
+        } else if (!f.isSky(o) && x < 160) return;
+        f.frame.set(c, o * 3);
+      };
+      const ball = (cx, cy, rx, ry, belly = 0) => {
+        for (let j = Math.ceil(-ry); j <= ry; j++)
+          for (let i = Math.ceil(-rx); i <= rx; i++) {
+            if ((i / rx) ** 2 + (j / ry) ** 2 > 1) continue;
+            const l = -0.5 * (i / rx) - 0.6 * (j / ry);
+            put(Math.round(cx + i), Math.round(cy + j), shades[belly && i < -rx * 0.35 ? 3 : l > 0.35 ? 2 : l > -0.3 ? 1 : 0]);
+          }
+      };
+      const ground = BEAST.foot + 6;
+      // two humps of its back follow the neck
+      for (const [dx, rx, ry, late] of [[52, 17, 13, 0.25], [28, 20, 19, 0.1]]) {
+        const rise = clamp((up - late) * 1.4);
+        ball(BEAST.x + dx, ground + 8 - ry * rise * 0.9 + Math.sin(t * 0.7 + dx), rx, ry);
+      }
+      const neck = Array.from({ length: 34 }, (_, i) => {
+        const k = i / 33;
+        const bend = dip * k * k;
+        return [BEAST.x + 9 * Math.sin(k * 3.4) + sway * k * k - 16 * bend, ground + 20 - 86 * up * k + 62 * bend * up, lerp(9, 4.4, k ** 0.7)];
+      });
+      neck.forEach(([x, y, r]) => ball(x, y, r, r, 1));
+      const [hx, hy] = neck[33];
+      for (const s of [1, 6]) {
+        for (let j = 0; j < 9; j++) put(Math.round(hx + s), Math.round(hy - 3 - j), shades[1]);
+        ball(hx + s, hy - 12, 2, 2);
+      }
+      for (let j = 0; j < 7; j++) for (let i = 0; i < 3 - j / 3; i++) put(Math.round(hx + 8 + i + j * 0.3), Math.round(hy - 1 + j), shades[i ? 0 : 1]); // a soft ear
+      ball(hx, hy - 1, 8.5, 7);
+      ball(hx - 7.5, hy + 1.5, 7, 5);
+      for (const s of [0, 1]) put(Math.round(hx - 13 + s * 3), Math.round(hy), shades[0]);
+      const blink = t % 4.7 < 0.18 || dip > 0.7;
+      for (const [a, b] of blink ? [[-1, 1], [0, 2], [1, 2], [2, 1]] : [[0, -1], [1, -1], [0, 0], [1, 0], [0, 1], [1, 1], [2, 0], [-1, 0]]) put(Math.round(hx - 3) + a, Math.round(hy - 2) + b, [0.08, 0.09, 0.2]);
+      if (!blink) put(Math.round(hx - 3), Math.round(hy - 3), [1, 1, 1]);
+      if (now > 12.5 && now < 20) for (let i = 0; i < 26 * (1 - (now - 12.5) / 7.5); i++) put(Math.round(hx - 13 + 7 * (hash(i, 1) - 0.5)), Math.round(hy + 2 + 6 * (hash(i, 2) - 0.5) + Math.sin(t * 6)), T.cloudHi);
+      if (T.lamps > 0)
+        neck.forEach(([x, y, r], i) => {
+          if (i % 4 === 1) glowDot(f, Math.round(x + r * 0.4 * (i % 8 === 1 ? 1 : 0)), Math.round(y), 4, [0.45, 1, 0.9], T.lamps * up * (0.6 + 0.4 * Math.sin(t * 1.6 - i * 0.4)));
+        });
+    };
+
+    /* Every so often all the places below celebrate at once: fireworks after
+       dark, balloons by day. */
+    const PARTY = { every: 83, lasts: 17 };
+    const PLACE_PIXELS = Object.values(PLACES).map(({ at }) => project(at));
+    const CANDY = [P.pink, P.sun, P.mint, P.blue, P.tent].map((c) => mix3(c, [1, 1, 1], 0.15));
+    const drawParty = (f, T, t) => {
+      const now = (t + 63) % PARTY.every;
+      if (now > PARTY.lasts) return;
+      PLACE_PIXELS.forEach(([x0, y0], p) => {
+        if (T.lamps > 0.4)
+          for (let n = 0; n < 4; n++) {
+            const age = now - 0.4 - n * 3.5 - ((p * 3 + n) % 5) * 0.45;
+            if (age < 0 || age > 3.6) continue;
+            const [x, y] = [x0 + 30 * (hash(p, n) - 0.5), y0 - (p === 2 || p === 3 ? 22 : 34) - 30 * hash(p, n, 3)];
+            const color = CANDY[(p + n * 2) % 5];
+            if (age < 1) {
+              for (let k = 0; k < 4; k++) f.pixel(Math.round(x), Math.round(lerp(y0, y, smoothstep(0, 1.1, age) * 1.05) + k), P.window, 0.8 - k * 0.2);
+              continue;
+            }
+            const b = age - 1;
+            const fade = smoothstep(2.6, 0.9, b);
+            const reach = (p === 2 || p === 3 ? 13 : 20) * (1 - Math.exp(-b * 3.2));
+            for (const [ring, many] of [[1, 22], [0.55, 12]])
+              for (let i = 0; i < many; i++) {
+                const a = (i / many) * 2 * Math.PI + p;
+                for (let k = 0; k < 5; k++) f.pixel(Math.round(x + Math.cos(a) * reach * ring * (1 - k * 0.09)), Math.round(y + Math.sin(a) * reach * ring * (1 - k * 0.09) + b * b * 2.2), ring < 1 ? P.goldC : color, fade * (1 - k * 0.19));
+              }
+            glowDot(f, Math.round(x), Math.round(y), 26, color, 0.5 * smoothstep(0, 0.25, b) * smoothstep(1.6, 0.3, b));
+          }
+        else
+          for (let n = 0; n < 5; n++) {
+            const age = now - n * 0.9 - p * 0.5;
+            if (age < 0 || age > 12) continue;
+            const small = p === 2 || p === 3;
+            const x = Math.round(x0 + 20 * (hash(p, n, 5) - 0.5) + age * 1.1 + 2 * Math.sin(age * 0.9 + n * 2));
+            const y = Math.round(y0 - 6 - age * (small ? 5 : 8));
+            const color = CANDY[(p + n) % 5].map((v, i) => v * T.fill[i]);
+            const a = smoothstep(12, 10, age);
+            for (const [i, j] of small ? [[0, 0], [1, 0], [0, 1], [1, 1]] : [[0, -1], [1, -1], [-1, 0], [0, 0], [1, 0], [2, 0], [-1, 1], [0, 1], [1, 1], [2, 1], [0, 2], [1, 2]]) f.pixel(x + i, y + j, i < 1 && j < 1 ? mix3(color, [1, 1, 1], 0.35) : color, a);
+            for (let j = 0; j < (small ? 2 : 4); j++) f.pixel(x, y + (small ? 2 : 3) + j, P.snow, 0.6 * a);
+          }
+      });
+    };
+
+    /* ---- the two rope teams ---- */
+    const way = ({ at, ridge }, from) => Array.from({ length: 41 }, (_, i) => project(at(ridge((i / 40) * from), (i / 40) * from)));
+    const WAYS = [way(HANGING, 0.5), way(NEEDLE, 0.72)];
+    const onWay = (side, v) => {
+      const at = clamp(v) * 40;
+      const i = Math.min(39, Math.floor(at));
+      return [0, 1].map((k) => lerp(WAYS[side][i][k], WAYS[side][i + 1][k], at - i));
+    };
+    const TEAM = [["#ff4d8d", "#ffc53d"], ["#35c9c0", "#ff8a3c"], ["#ffc53d", "#8a5cf0"], ["#ff6a4d", "#3de0a0"], ["#6fb8ff", "#ff4d8d"]].map(([jacket, helmet]) => {
+      const j = hexColor(jacket);
+      return { j, k: j.map((v) => v * 0.72), h: hexColor(helmet), f: [0.8, 0.56, 0.42], o: [0.24, 0.25, 0.42], p: [0.2, 0.2, 0.36], b: [0.1, 0.1, 0.18], g: [0.16, 0.15, 0.26] };
+    });
+    /* `turn`: 0 stands on our side, 2 upside down, 1 and 3 on their side. */
+    const drawPerson = (f, { pose, x, y, turn = 0, flip = 1, who, lamp = 0 }, tint, hide = H) => {
+      const rows = SUMMIT_PEOPLE[pose];
+      const [h, w] = [rows.length, rows[0].length];
+      const [x0, y0] = [Math.round(x), Math.round(y)];
+      for (let j = 0; j < h; j++)
+        for (let i = 0; i < w; i++) {
+          const key = rows[j][i];
+          if (key === ".") continue;
+          const [a, b] = [(i - Math.floor(w / 2)) * flip, pose === "float" ? j - 3 : j - h + 1];
+          const [dx, dy] = [[a, b], [-b, a], [-a, -b], [b, -a]][turn];
+          if (y0 + dy > hide) continue;
+          f.pixel(x0 + dx, y0 + dy, TEAM[who][key].map((v, k) => v * tint[k]));
+        }
+      if (lamp > 0) {
+        const dy = (turn === 2 ? 1 : -1) * (pose === "float" ? 0 : h - 2);
+        if (y0 + dy < hide) glowDot(f, x0, y0 + dy, 9, [1, 0.86, 0.5], lamp);
+      }
+    };
+    const glowDot = (f, x, y, r, color, a) => {
+      for (let j = -r; j <= r; j++)
+        for (let i = -r; i <= r; i++) {
+          const d = Math.hypot(i, j) / r;
+          if (d < 1) f.pixel(x + i, y + j, color, a * (d < 0.18 ? 1 : d < 0.45 ? 0.34 : 0.13));
+        }
+    };
+    const line = (f, [x0, y0], [x1, y1], c, hide, sag = 0) => {
+      const n = Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1));
+      for (let i = 0; i <= n; i++) {
+        const y = Math.round(lerp(y0, y1, i / n) + sag * 4 * (i / n) * (1 - i / n));
+        if (y < hide) f.pixel(Math.round(lerp(x0, x1, i / n)), y, c, 0.85);
+      }
+    };
+    /* Both teams climb until their leaders stand on the two tips. Then those
+       push off, float to the middle where neither world pulls, turn round each
+       other, and land in the other's world. */
+    const TRIP = 58;
+    const GAP = (SUMMIT.tips[1][1] - SUMMIT.tips[0][1]) / 2;
+    const teams = (t) => {
+      const trip = Math.floor((t + 8) / TRIP);
+      const now = (t + 8) % TRIP;
+      const moving = now < 22 || now > 39;
+      const v = now < 22 ? lerp(0.95, 0, now / 22) : now < 39 ? 0 : lerp(0, 0.95, (now - 39) / 19);
+      const step = moving && Math.floor(t * 2.6) % 2 ? 1 : -1;
+      const swapped = (now > 31) !== (trip % 2 === 1);
+      const people = [];
+      for (const side of [0, 1]) {
+        const turn = side ? 0 : 2;
+        const leader = (side === 1) === swapped ? 0 : 3;
+        [leader, ...(side ? [1, 2] : [4])].forEach((who, n) => {
+          if (!n && now >= 22 && now < 39) return;
+          const at = onWay(side, v + n * 0.21);
+          const jolt = moving ? Math.round(quickNoise(t * 1.3 + who * 7, 2)) : 0;
+          people.push({ side, n, who, turn, pose: moving || n ? "climb" : "stand", x: at[0], y: at[1] + (side ? jolt : -jolt), flip: moving ? (who % 2 ? step : -step) : 1 });
+        });
+      }
+      let joined = 0;
+      if (now >= 22 && now < 39) {
+        const [cx, cy] = [SUMMIT.tips[0][0] + 1, (SUMMIT.tips[0][1] + SUMMIT.tips[1][1]) / 2];
+        joined = smoothstep(26.5, 28.5, now) * smoothstep(34.5, 32.5, now);
+        for (const side of [0, 1]) {
+          const who = (side === 1) === (trip % 2 === 1) ? 0 : 3; // where they came from
+          const s = side ? 1 : -1;
+          const standing = now < 26 || now >= 35;
+          if (standing) {
+            const here = now < 26 ? s : -s;
+            people.push({ side: here > 0 ? 1 : 0, n: 0, who, turn: here > 0 ? 0 : 2, pose: now < 23.5 || now > 37 ? "stand" : "reach", x: cx, y: cy + here * GAP, flip: 1 });
+            continue;
+          }
+          const k = smoothstep(26, 28.5, now) - smoothstep(32.5, 35, now);
+          const a = smoothstep(27, 34, now) * Math.PI + (s > 0 ? Math.PI / 2 : -Math.PI / 2);
+          const out = lerp(GAP - 4, 6, k);
+          people.push({ side, n: 0, who, pose: "float", turn: (Math.round(((a - Math.PI / 2) / Math.PI) * 2) + 8) % 4, x: cx + Math.cos(a) * out, y: cy + Math.sin(a) * out, flip: 1, loose: true });
+        }
+      }
+      return { people, joined };
+    };
+
+    /* ---- small things ---- */
+    const LIGHTS = Array.from({ length: 22 }, (_, i) => project(HANGING.at(hash(i, 1) * 1.5 - 0.85, 0.6 + 0.3 * hash(i, 2))));
+    const TENTS = [[HANGING, -0.42, 0.34, -1], [NEEDLE, 0.45, 0.4, 1]].map(([m, u, v, up]) => [...project(m.at(u, v)), up]);
+    // A pixel at one of the places, unless a cloud is in front of it.
+    const cloudFree = ({ at, px, d }, x, y) => {
+      const [a, b] = project([at[0] + x * px, at[1] + y * px, at[2]]).map(Math.round);
+      return b < coverAt(a, d) ? [a, b] : null;
+    };
+    const drawCamps = (f, T, t, tint) => {
+      for (const [x, y] of LIGHTS) if (T.lamps > 0 && hash(Math.round(x), 4) > 0.2) glowDot(f, Math.round(x), Math.round(y), 4, P.window, T.lamps * (0.75 + 0.25 * Math.sin(t * 1.3 + x)));
+      const shell = mix3(P.tent.map((v, i) => v * tint[i]), P.window, 0.6 * T.lamps);
+      for (const [x, y, , up] of TENTS) {
+        const [x0, y0] = [Math.round(x), Math.round(y)];
+        for (let j = 0; j < 5; j++) for (let i = -4 + j; i <= 4 - j; i++) f.pixel(x0 + i, y0 - up * j, i > 1 ? shell.map((v) => v * 0.78) : i === 0 && j < 3 ? P.black : shell);
+        if (T.lamps > 0) glowDot(f, x0, y0 - up * 2, 10, P.tent, 0.7 * T.lamps);
+      }
+      if (T.lamps > 0) {
+        // a fire on the beach, and a lamp over the wall at home
+        const beach = cloudFree(PLACES.arch, 9, 1);
+        if (beach) glowDot(f, ...beach, 9, P.tent, T.lamps * (0.85 + 0.15 * Math.sin(t * 7) * Math.sin(t * 4.3)));
+        const home = cloudFree(PLACES.house, 11.5, 17);
+        if (home) glowDot(f, ...home, 15, P.window, T.lamps * 0.85);
+      }
+    };
+    /* The stadium's lights sweep the sky. */
+    const drawBeams = (f, T, t) => {
+      const [x0, y0] = project(PLACES.stadium.at);
+      glowDot(f, Math.round(x0), Math.round(y0) - 7, 18, [0.85, 0.92, 1], 0.55 * T.lamps);
+      for (const s of [-1, 1]) {
+        const lean = s * 0.16 + 0.3 * Math.sin(t * 0.23 + s * 1.3);
+        for (let k = 0; k < 74; k++) {
+          const half = 1 + k * 0.07;
+          const x = x0 + s * 12 + lean * k;
+          for (let i = Math.ceil(-half); i <= half; i++) f.pixel(Math.round(x + i), Math.round(y0 - 14 - k), [0.85, 0.92, 1], 0.3 * T.lamps * Math.ceil((1 - k / 74) * 5) / 5);
+        }
+      }
+    };
+    /* Between the two tips nothing knows which way is down. */
+    const drawGap = (f, T, t, joined, wind) => {
+      const [[x0, y0], [x1, y1]] = SUMMIT.tips;
+      const [cx, cy] = [Math.round((x0 + x1) / 2), Math.round((y0 + y1) / 2)];
+      const gold = [1, 0.84, 0.46];
+      if (joined > 0) {
+        glowDot(f, cx, cy, 26, gold, 0.62 * joined);
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * 2 * Math.PI + t * 0.25;
+          for (let k = 12; k < 12 + (i % 2 ? 9 : 16) * joined; k++) f.pixel(Math.round(cx + Math.cos(a) * k), Math.round(cy + Math.sin(a) * k), P.goldC, 0.5 * joined * (1 - (k - 12) / 20));
+        }
+      }
+      for (let i = 0; i < 12; i++) {
+        const a = hash(i, 3) * 6.28 + t * (0.1 + 0.14 * hash(i, 4)) * (i % 2 ? 1 : -1);
+        const r = 9 + 15 * hash(i, 5);
+        const [x, y] = [Math.round(cx + Math.cos(a) * r), Math.round(cy + Math.sin(a) * r * 0.42 + 2 * Math.sin(t * 0.5 + i))];
+        const c = (i < 4 ? P.rockC : P.snow).map((v, k) => v * T.fill[k]);
+        f.pixel(x, y, c);
+        if (i < 4) for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [2, 1]]) f.pixel(x + dx, y + dy, dy ? P.rock.map((v, k) => v * T.fill[k]) : c);
+      }
+      // the wind takes some snow off both
+      for (let i = 0; i < 40 * wind; i++) {
+        const age = (t * (0.16 + 0.1 * hash(i, 7)) + hash(i, 8)) % 1;
+        const side = i % 2;
+        const y = lerp(side ? y1 : y0, cy, 0.12) + (side ? 1 : -1) * (age * 9 * hash(i, 9) - 3 * age * age) + 2.5 * Math.sin(age * 7 + i);
+        f.pixel(Math.round(x0 + 2 + age * 44), Math.round(y), T.cloudHi, 0.75 * (1 - age));
+      }
+    };
+    const SPARKS = Array.from({ length: 26 }, (_, i) => [Math.floor(hash(i, 1) * W), 331 + Math.floor(hash(i, 2) ** 1.4 * 150)]);
+    const twinkle = (f, x, y, k, c) => {
+      if (k <= 0) return;
+      f.pixel(x, y, c, k);
+      if (k > 0.55) for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) f.pixel(x + a, y + b, c, k * 0.5);
+    };
+    const drawSparkles = (f, T, t) => {
+      SPARKS.forEach(([x, y], i) => twinkle(f, x, y, (Math.sin(t * (0.7 + 0.5 * hash(i, 3)) + i * 2.4) - 0.8) * 5 * (T.day ? 1 : 0.6), T.day ? [1, 1, 1] : [0.8, 0.9, 1]));
+      const [gx, gy] = project(HOLD).map(Math.round);
+      if (T.lamps > 0) f.halo(HOLD, 34, [1, 0.7, 0.24], 0.2 * T.lamps);
+      const now = (t % 7.3) / 0.9;
+      if (now < 1) {
+        const long = Math.round(6 * Math.sin(now * Math.PI));
+        for (let k = -long; k <= long; k++) for (const [a, b] of [[k, 0], [0, k]]) f.pixel(gx - 3 + a, gy - 4 + b, [1, 1, 0.9], 1 - Math.abs(k) / (long + 1));
+      }
+    };
+    const drawSkyLife = (f, T, t) => {
+      if (T.night > 0.5) {
+        const n = Math.floor(t / 13);
+        const k = (t % 13) / 0.8;
+        if (k < 1) {
+          const [x, y] = [130 + 90 * hash(n, 1) - k * 46, 96 + 40 * hash(n, 2) + k * 20];
+          for (let i = 0; i < 16; i++) {
+            const [a, b] = [Math.round(x + i), Math.round(y - i * 0.43)];
+            if (a >= 0 && a < W && b > 0 && f.isClear(b * W + a)) f.pixel(a, b, [1, 1, 1], (1 - i / 16) * Math.sin(k * Math.PI));
+          }
+        }
+      } else if (T.day)
+        for (let i = 0; i < 3; i++) {
+          // choughs, who live on any summit there is
+          const a = t * 0.32 + i * 0.7 + 0.4 * Math.sin(t * 0.17 + i);
+          const [x, y] = [Math.round(112 + Math.cos(a) * (62 + i * 7)), Math.round(134 + i * 5 + Math.sin(a) * 17)];
+          const flap = Math.sin(t * 7 + i * 2) > 0 && Math.sin(t * 0.9 + i) > -0.2 ? 1 : 0;
+          for (const [dx, dy] of [[0, 0], [1, 0], [-1, -flap], [2, -flap], [-2, -flap * 2], [3, -flap * 2]]) f.pixel(x + dx, y + dy, [0.13, 0.13, 0.24]);
+        }
+    };
+
+    const climber = homeClimber();
+    let shown = false;
+    const animate = (f, T, t, wind, show) => {
+      paintSky(f, T, t);
+      if (T.lamps > 0) drawBeams(f, T, t);
+      drawSkyLife(f, T, t);
+      drawBeast(f, T, t);
+      drawClouds(f, T, t);
+      const tint = outdoorTint(T);
+      drawCamps(f, T, t, tint);
+      const { people, joined } = teams(t);
+      const rope = [0.95, 0.5, 0.3].map((v, i) => v * tint[i]);
+      for (const side of [0, 1]) {
+        const team = people.filter((p) => p.side === side && !p.loose).sort((a, b) => a.n - b.n);
+        for (let i = 0; i + 1 < team.length; i++) {
+          const hip = (p) => [p.x, p.y + (side ? -4 : 4)];
+          line(f, hip(team[i]), hip(team[i + 1]), rope, side ? coverAt(team[i + 1].x, 22) : H, side ? 3 : -3);
+        }
+      }
+      drawGap(f, T, t, joined, wind);
+      for (const p of people) drawPerson(f, { ...p, lamp: T.lamps }, tint, p.side ? coverAt(p.x, 22) : H);
+      drawParty(f, T, t);
+      drawSparkles(f, T, t);
+      if (!show) return;
+      if (show.chest) drawChest(f, show.chest, HOME_CHEST, t, wind);
+      if (shown) climber(f, show, t, wind, tint.map((v, i) => Math.min(1, v + T.lamps * [0.22, 0.14, 0.06][i])));
+      shown = true;
+    };
+
+    return {
+      ...{ materials, build, animate, extraLight },
+      setUp: makeBanks,
+      timeOfDay: (h) => {
+        const T = homeTime(h);
+        const [top, low, amb, cloudHi, cloudLo, worldShows] = atHour(SUMMIT_HOURS, h);
+        const { m, day } = T;
+        const high = Math.sin(Math.PI * m);
+        // It rises over the clouds on the right, and sets right between the two tips.
+        const orb = day ? [m < 0.5 ? lerp(226, 206, m * 2) : lerp(206, SUMMIT.tips[0][0], smoothstep(0.5, 1, m)), 205 - 95 * high] : [lerp(228, 176, m), 196 - 92 * high];
+        const edge = day ? smoothstep(0.24, 0.05, Math.min(m, 1 - m)) : 0;
+        return {
+          ...T, top, low, amb, cloudHi, cloudLo, worldShows, orb,
+          dir: day ? normalize([m < 0.5 ? lerp(0.8, -0.45, m * 2) : lerp(-0.45, -0.85, m * 2 - 1), 0.3 + 0.7 * high, 0.7]) : normalize([0.55, 0.7, 0.6]),
+          col: T.col.map((v, i) => (day ? v : v * 1.5)),
+          mid: mix3(mix3(top, low, 0.45), [0.88, 0.4, 0.6], edge * 0.6),
+          afar: mix3(low, [0.2, 0.72, 0.74], 0.34 * T.night), // what the clouds fade into: the aurora's light, at night
+          glowing: edge, // alpenglow
+          shine: day ? 0.12 + 0.88 * edge : 0.25,
+          sunHalo: day ? mix3([1, 0.95, 0.74], [1, 0.72, 0.4], edge) : [0.72, 0.82, 1],
+          rim: mix3(low, [0.62, 0.86, 1], 0.6),
+          worldLight: day ? mix3([0.96, 0.98, 1], [0.98, 0.68, 0.86], edge) : [0.3, 0.38, 0.62],
+          fill: amb.map((v, i) => clamp(v * 1.05 + T.col[i] * 0.55)),
+        };
+      },
+      sunArea: { center: [0, 0.5, 0.8], radius: 4.2 },
+      glow: (tag, T) => {
+        if (tag === "window") return [...P.window, 0.1 + 0.9 * T.lamps];
+        if (tag.world !== undefined) return tag.world ? [...mix3(mix3(T.top, T.rim, 0.45), [0.4, 0.64, 0.42].map((v, i) => v * T.worldLight[i]), 0.5 * tag.world), tag.world * (T.day ? 1 : 0.8)] : null;
+        return [...mix3(T.low, T.cloudLo, 0.45), tag.air];
+      },
+      bounce: 0.3,
+      lightSteps: 20,
+      shades: 60,
+    };
+  });
+
+/* ---- the size of an ant ---- */
+/* We stand on a leaf high over a garden floor. What's big here is small:
+   a strawberry hangs there like a house, and a town has grown in a climbing
+   shoe that somebody lost. */
+const TINY_AT = {
+  floor: -3, // the garden's, below our leaf
+  berry: { x: 3.36, z: -22, top: 6.9, tall: 7.5, wide: 2.72 },
+  shoe: { z: -62, heel: -15.2, toe: -3.9 },
+  cap: [-1.32, 0.42, -2.6], // the toadstool next to us
+  light: [-0.86, 0.3, -1.95], // the lantern that hangs from it
+  bead: [48, 323], // a dewdrop on our leaf, in pixels
+  snail: -17.9,
+  ants: -20.8,
+};
+/* Hour, sky over the grass, the light between the blades, the haze far off,
+   a blade with the light behind it, light. */
+const TINY_DAY = [
+  [0, "#0a1440", "#123a5c", "#1f5f70", "#0f3350", [0.3, 0.37, 0.54]],
+  [4.8, "#101a4a", "#1d4468", "#327284", "#153a58", [0.31, 0.38, 0.54]],
+  [5.9, "#6a6fb8", "#f2a08c", "#ffcf9a", "#9a7a5a", [0.47, 0.42, 0.5]],
+  [7, "#7fb8e0", "#ffe08a", "#fff0b0", "#b0b04a", [0.56, 0.53, 0.46]],
+  [9, "#6fc4ea", "#d8ee8c", "#f4f7b8", "#8cc44c", [0.58, 0.61, 0.56]],
+  [13, "#5cbcf0", "#bfe88a", "#e6f5b4", "#6fb84a", [0.6, 0.64, 0.6]],
+  [16, "#68b8e4", "#dbe878", "#f8f0a0", "#8cb844", [0.58, 0.59, 0.52]],
+  [17.8, "#7460b8", "#ff9468", "#ffc47c", "#8a5a72", [0.52, 0.48, 0.55]],
+  [18.9, "#3a2f7c", "#a8568a", "#d0808c", "#43386c", [0.37, 0.38, 0.55]],
+  [20.2, "#111a4e", "#1c4870", "#2a7080", "#123858", [0.31, 0.38, 0.55]],
+  [24, "#0a1440", "#123a5c", "#1f5f70", "#0f3350", [0.3, 0.37, 0.54]],
+].map(([h, top, low, haze, blade, light]) => [h, ...[top, low, haze, blade].map(hexColor), light]);
+/* The shoe from the side, from heel to toe: how far along, its sole, its top,
+   half its width. */
+const TINY_SHOE = [
+  [0, 0.8, 4.4, 0.3],
+  [0.03, 0, 7.4, 1.5],
+  [0.1, -0.6, 9.1, 2.2],
+  [0.2, -0.8, 9.1, 2.5],
+  [0.32, -0.6, 8.7, 2.6],
+  [0.42, -0.1, 7.8, 2.8],
+  [0.54, 0, 6.1, 3],
+  [0.68, -0.3, 4.6, 3.1],
+  [0.8, -0.8, 3.6, 2.9],
+  [0.9, -0.9, 2.8, 2.4],
+  [0.97, -0.8, 1.8, 1.5],
+  [1, -0.4, 0.8, 0.3],
+];
+/* Three who climb, and one who rides the snail. */
+const TINY_LOOKS = [
+  { topColor: "#ffd23d", hair: "bun", hairColor: 0, skin: 1, top: "tank", bottomColor: "#2b2747" },
+  { topColor: "#35b8e8", hair: "short", hairColor: 3, skin: 6, top: "tank", bottomColor: "#f4efe6" },
+  { topColor: "#f4efe6", hair: "curly", hairColor: 1, skin: 3, top: "tank", bottomColor: "#5a3a9a" },
+  { topColor: "#ff8a3c", hair: "long", hairColor: 2, skin: 4, top: "tank", bottomColor: "#2f6f8a" },
+];
+const TINY_SCALE = 15; // pixels per unit of the figures
+
+const createTiny = () =>
+  createScene(HOME_VIEW, (kit) => {
+    const { W, H, CAM, part, tri, quad, box, beam, project } = kit;
+    const { floor: FLOOR, berry: BERRY, shoe: SHOE } = TINY_AT;
+    const HZ = CAM.horizon;
+    const P = hexColors({
+      leaf: "#5fae4a", leafB: "#4c9a45", leafC: "#7cc455", vein: "#b4de7c", petal: "#fdf6f2", rope: "#ff4d8d", ropeB: "#fff0d8",
+      soil: "#8a6a4c", soilB: "#775a44", soilC: "#a07e58", moss: "#7fae45", mossB: "#659a40", mossC: "#a2c455", path: "#c8a878", pathB: "#b6956a",
+      red: "#e02a30", redB: "#c41e30", redC: "#f2503a", pale: "#f9a878", dent: "#a81830", seed: "#ffd968", seedB: "#e8a83c",
+      calyx: "#58a83c", calyxB: "#3f8c3a", calyxC: "#86c84c", stem: "#8cc060",
+      violet: "#7a4ad0", violetB: "#6238b4", violetC: "#9468e4", rubber: "#16142a", rubberB: "#2c2844", strap: "#ffc53d", strapB: "#e8a428", lining: "#f2e2c8", loop: "#ff7a4a", door: "#8a5438", pane: "#3c2a68",
+      roof: "#c8693c", roofB: "#a8522f", hut: "#f2dfb8",
+      cap: "#f0dcd8", capB: "#e2c4cc", capC: "#fbf0e8", spot: "#d8a0b8", stalk: "#f4e8d8", stalkB: "#dccabc",
+      wood: "#8a6244", black: "#2a2638", flame: "#ffe0a0",
+    });
+    const clover = [P.calyxB, P.calyx, P.calyxC];
+
+    /* ---- how far off things are, as haze ---- */
+    const HAZES = 16;
+    const hazeAt = (z) => ({ glow: `h${Math.round(clamp((CAM.z - z - 15) / 130) * HAZES)}` });
+
+    /* ---- our leaf ----
+       Its tip points away from us, and the veins all run to it. */
+    const MIDRIB = -0.1;
+    const tipAt = (x) => -1.12 + 0.42 * Math.abs(x - MIDRIB) ** 1.3 + 0.02 * Math.sin(x * 7);
+    const acrossLeaf = (x, z) => (x - MIDRIB) / Math.max(0.02, Math.max(0, z + 1.16) / 0.42) ** (1 / 1.3);
+    const VEINS = 5;
+    const LIP = [[0.02, 0.012], [0.035, 0.05], [0.03, 0.13]]; // how its edge curls over: back, and down
+    const leafHeight = (x, z) => {
+      const u = acrossLeaf(x, z);
+      const flat = smoothstep(0.1, 0.5, Math.hypot(x, z * 1.3)) * smoothstep(0.05, 0.9, z - tipAt(x));
+      return 0.045 * (Math.abs(Math.sin(u * VEINS * Math.PI)) * flat - 1);
+    };
+
+    /* ---- the strawberry ---- `v` runs from 0 at the top to 1 at its tip, `a` around it from the front. */
+    const berryWide = (v) => BERRY.wide * Math.max(0, Math.sin(Math.PI * clamp(v) ** 0.64)) ** 0.72;
+    const SEED_ROWS = 11;
+    const seedNear = (v, a) => {
+      // the nearest seed, as how far across and up from it, in metres
+      const row = Math.round(v * SEED_ROWS - 0.5);
+      const at = (row + 0.5) / SEED_ROWS;
+      const wide = Math.max(0.5, berryWide(at));
+      const count = Math.max(5, Math.round((2 * Math.PI * wide) / 1.12));
+      const step = (2 * Math.PI) / count;
+      const shift = (row % 2) * 0.5 + 0.12 * Math.sin(row * 3);
+      const near = (Math.round(a / step - shift) + shift) * step;
+      return { dx: (a - near) * wide, dy: (v - at) * BERRY.tall, v: at, a: near };
+    };
+    const berryAt = (v, a, off = 0) => {
+      const { dx, dy } = seedNear(v, a);
+      const dent = 0.16 * Math.exp(-(dx * dx + dy * dy) / 0.07);
+      const lump = 1 + 0.035 * Math.sin(a * 3 + 1) + 0.05 * (noise(a * 1.6 + 9, v * 4) - 0.5);
+      const r = berryWide(v) * lump - dent + off;
+      return [BERRY.x + Math.sin(a) * r + 0.22 * v * v, BERRY.top - v * BERRY.tall, BERRY.z + Math.cos(a) * r];
+    };
+    const berryCoords = (x, y, z) => {
+      const v = (BERRY.top - y) / BERRY.tall;
+      return [v, Math.atan2(x - BERRY.x - 0.22 * v * v, z - BERRY.z)];
+    };
+
+    /* ---- the shoe ---- */
+    const shoeAt = (s) => {
+      let i = 0;
+      while (i < TINY_SHOE.length - 2 && TINY_SHOE[i + 1][0] < s) i++;
+      const [a, b] = [TINY_SHOE[i], TINY_SHOE[i + 1]];
+      const k = clamp((s - a[0]) / (b[0] - a[0]));
+      return a.map((v, n) => lerp(v, b[n], k));
+    };
+    /* On its side, `h` from 0 at the sole to 1 at the top. */
+    const onShoe = (s, h, off = 0) => {
+      const [, low, top, wide] = shoeAt(s);
+      const bulge = Math.max(0, Math.sin(Math.PI * clamp(0.14 + h * 0.86))) ** 0.55;
+      return [lerp(SHOE.heel, SHOE.toe, s), FLOOR + lerp(low, top, h), SHOE.z + wide * bulge + off];
+    };
+
+    const plain = "door roof roofB hut lining loop strap strapB rubber pane stem black wood flame stalk".split(" ");
+    const materials = {
+      ...Object.fromEntries(plain.map((name) => [name, () => P[name]])),
+      leaf: (x, y, z) => {
+        const u = acrossLeaf(x, z);
+        const wide = Math.max(0.05, z + 1.16) / 0.42;
+        const away = Math.abs(u) * wide ** (1 / 1.3);
+        if (y < -0.052) return P.leafB;
+        if (away < 0.022 + 0.014 * (z + 1)) return away < 0.008 + 0.006 * (z + 1) ? P.leafC : P.vein;
+        if (z < tipAt(x) + 0.03) return P.vein;
+        const k = Math.abs(u) * VEINS;
+        const off = Math.abs(k - Math.round(k)) * (wide ** (1 / 1.3) / VEINS);
+        if (off < 0.01 + 0.002 * z) return P.vein;
+        if (off < 0.026 + 0.004 * z) return P.leafB;
+        // thin threads that run across from vein to vein
+        const thread = (z + 0.3 * Math.abs(k - Math.round(k)) + hash(Math.floor(k), x > MIDRIB ? 3 : 4)) * 6;
+        if (thread % 1 < 0.05 && quickNoise(thread * 0.4, k) > 0.3) return P.leafC;
+        // it swells between the veins
+        const swell = Math.abs(k - Math.round(k)) * 2 + 0.5 * (quickNoise(x * 1.3 + 4, z * 1.2) - 0.5);
+        return swell > 0.6 ? P.leafC : swell > 0.28 ? P.leaf : P.leafB;
+      },
+      ground: (x, y, z) => {
+        const far = -z;
+        const trail = Math.abs(z - TINY_AT.ants - 0.4 * Math.sin(x * 0.7)) - 0.55;
+        const n = noise(x * 0.35 + 5, z * 0.22) * 0.6 + noise(x * 1.5, z * 0.8) * 0.4;
+        // what the strawberry keeps the sun off
+        const shade = Math.hypot((x - BERRY.x - 1) / 4.6, (z - BERRY.z + 1) / 4.2);
+        const c = trail < 0.25 * n ? (n > 0.5 ? P.path : P.pathB) : n > 0.62 ? P.mossC : n > 0.44 ? P.moss : n > 0.36 ? P.mossB : n > 0.24 ? P.soilC : P.soil;
+        // and the shoe
+        const under = Math.hypot((x - (SHOE.heel + SHOE.toe) / 2) / 8.6, (z - SHOE.z - 1) / 9);
+        if (under < 1) return mix3(c, P.soilB, under < 0.7 ? 0.75 : under < 0.85 ? 0.5 : 0.25);
+        return far < 40 && shade < 1 ? mix3(c, P.soilB, shade < 0.6 ? 0.5 : shade < 0.8 ? 0.34 : 0.17) : c;
+      },
+      moss: (x, y, z) => {
+        const n = noise(x * 2.2 + z, y * 2.4);
+        return n > 0.62 ? P.mossC : n > 0.36 ? P.moss : P.mossB;
+      },
+      pebble: (x, y, z) => mix3(P.pathB, P.capB, noise(x * 1.5, y * 2 + z)),
+      berry: (x, y, z) => {
+        const [v, a] = berryCoords(x, y, z);
+        const { dx, dy } = seedNear(v, a);
+        const r = Math.hypot(dx / 0.115, dy / 0.2);
+        if (r < 1) return dx - dy * 0.4 > 0.03 ? P.seedB : P.seed;
+        if (Math.hypot(dx / 0.22, (dy - 0.06) / 0.3) < 1) return P.dent;
+        const n = noise(a * 4 + 3, v * 9);
+        if (v < 0.1 + 0.05 * n) return P.pale;
+        if (v < 0.19 + 0.08 * n) return P.redC;
+        return n > 0.66 ? P.redC : n > 0.28 || v > 0.8 ? P.red : P.redB;
+      },
+      petal: () => P.petal,
+      seed: () => P.seed,
+      rib: () => P.stem,
+      calyxLow: (x, y, z) => (noise(x * 2.6, y * 2.6 + z) > 0.5 ? P.calyx : P.calyxB),
+      calyx: (x, y, z) => clover[Math.floor(clamp(noise(x * 2.6, y * 2.6 + z), 0, 0.99) * 3)],
+      shoe: (x, y, z) => {
+        const s = clamp((x - SHOE.heel) / (SHOE.toe - SHOE.heel));
+        const [, low, top] = shoeAt(s);
+        const up = y - FLOOR - low;
+        const h = up / (top - low);
+        if (up < 1.7 && s > 0.05) return P.rubber;
+        if (up < 2.5 + 1 * smoothstep(0.66, 0.95, s) + 0.9 * smoothstep(0.1, 0, s)) return P.rubberB;
+        if (h > 0.93 && s < 0.34) return P.lining;
+        // two straps over the instep
+        for (const at of [0.4, 0.56]) {
+          const k = s - at - (1 - h) * 0.07;
+          if (Math.abs(k) < 0.055 && h > 0.34) return Math.abs(k) > 0.042 || h < 0.4 ? P.strapB : P.strap;
+        }
+        // moss has grown down from the top of it
+        if (h > 0.84 + 0.24 * noise(x * 1.3, 4) && s > 0.62) return P.moss;
+        if (Math.abs(s - 0.19 - 0.1 * h) < 0.008) return P.violetB;
+        return noise(x * 0.9, y * 0.8) > 0.6 ? P.violetC : noise(x * 0.9, y * 0.8) > 0.3 ? P.violet : P.violetB;
+      },
+      cap: (x, y, z) => {
+        const [cx, , cz] = TINY_AT.cap;
+        for (const [a, r, size] of CAP_SPOTS) if (Math.hypot(x - cx - Math.cos(a) * r, (z - cz - Math.sin(a) * r) * 1.1) < size) return P.spot;
+        const n = noise(x * 4, z * 4 + y * 3);
+        return n > 0.6 ? P.capC : n > 0.3 ? P.cap : P.capB;
+      },
+      farCap: (x, y, z) => (noise(x * 2.4 + 1, z * 2 + y * 2) > 0.66 ? P.spot : noise(x * 1.6, y * 3) > 0.5 ? P.capC : P.cap),
+      stalkB: (x, y) => (noise(x * 22, y * 1.5) > 0.5 ? P.stalk : P.stalkB),
+    };
+    const CAP_SPOTS = [[0.9, 0.3, 0.11], [2.2, 0.42, 0.08], [-0.6, 0.24, 0.07], [0.1, 0.5, 0.06], [1.5, 0.06, 0.06], [3.6, 0.3, 0.1]];
+
+    /* Something round, turned around an upright line: `line` is [radius, height] from the top down. */
+    const turned = ([x, y, z], line, mat, o, lean = 0) => {
+      part();
+      const cols = 40;
+      const at = (i, j) => {
+        const a = (j / cols) * 2 * Math.PI;
+        return [x + Math.cos(a) * line[i][0] + lean * line[i][1], y + line[i][1], z + Math.sin(a) * line[i][0]];
+      };
+      for (let i = 0; i + 1 < line.length; i++) for (let j = 0; j < cols; j++) quad(at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j), mat, o);
+    };
+    const capLine = (r, tall) => Array.from({ length: 15 }, (_, i) => (i < 13 ? [r * Math.sin((i / 12) * 1.68), tall * (Math.cos((i / 12) * 1.68) * 0.95)] : [r * (i === 13 ? 0.86 : 0.2), -tall * 0.1]));
+    const toadstool = ([x, y, z], r, tall, mat, lean = 0) => {
+      turned([x, y, z], capLine(r, tall), mat, { glow: mat });
+      turned([x, y, z], [[r * 0.2, 0], [r * 0.17, (FLOOR - y) * 0.5], [r * 0.26, FLOOR - y]], "stalkB", { glow: "stalk" }, lean);
+    };
+    const FAR_CAPS = [[6.3, -0.9, -25, 1.25, 0.9], [7.3, -2.1, -21, 0.7, 0.5]];
+
+    /* A flat leaf of a few pieces, from its foot to its tip. */
+    const sepal = (from, to, wide, sag, mat, o) => {
+      part();
+      const n = 7;
+      const d = normalize(sub(to, from));
+      const side = normalize(cross(d, [0, 0.3, 1]));
+      const at = (i, s) => {
+        const k = i / n;
+        const w = wide * Math.sin(Math.PI * Math.min(1, 0.14 + k * 0.86)) ** 0.8 * (i % 2 && s ? 1.12 : 1);
+        const p = mix3(from, to, k);
+        return [p[0] + side[0] * s * w, p[1] + side[1] * s * w + sag * Math.sin(Math.PI * k), p[2] + 0.3 * wide * (1 - Math.abs(s))];
+      };
+      for (let i = 0; i < n; i++) for (const s of [-1, 0]) quad(at(i, s), at(i, s + 1), at(i + 1, s + 1), at(i + 1, s), mat, o);
+    };
+
+    /* A strawberry's leaf: toothed, with a groove down the middle. */
+    const leaflet = (from, to, wide, sag) => {
+      part();
+      const n = 14;
+      const d = normalize(sub(to, from));
+      const side = normalize(cross(d, [0, 0, 1]));
+      const at = (i, s) => {
+        const k = i / n;
+        const w = wide * Math.sin(Math.PI * k ** 0.75) ** 0.75 * (i % 2 && Math.abs(s) === 2 ? 1.14 : 1) * (s / 2);
+        const p = mix3(from, to, k);
+        return [p[0] + side[0] * w, p[1] + side[1] * w + sag * Math.sin(Math.PI * k), p[2] + 0.35 * Math.abs(w) * (s < 0 ? 1 : -0.6)];
+      };
+      for (let i = 0; i < n; i++) for (const s of [-2, -1, 0, 1]) quad(at(i, s), at(i, s + 1), at(i + 1, s + 1), at(i + 1, s), s < 0 ? "calyx" : "calyxLow", { glow: "leafy" });
+      beam(mix3(at(0, 0), [0, 0, 99], 0.002), mix3(at(n - 1, 0), [0, 0, 99], 0.002), 0.045, "rib", 0.02, { glow: "leafy" });
+    };
+
+    const WINDOWS = [
+      [0.07, 0.5, 0], [0.13, 0.5, 1], [0.1, 0.66, 2], [0.17, 0.66, 0], [0.13, 0.8, 1], [0.24, 0.5, 2], [0.25, 0.7, 0], [0.3, 0.4, 1], [0.32, 0.78, 2], [0.2, 0.36, 0],
+      [0.47, 0.5, 1], [0.5, 0.72, 0], [0.66, 0.62, 1], [0.72, 0.66, 2], [0.78, 0.84, 0],
+    ];
+    const build = () => {
+      // our leaf, and its edge
+      part();
+      const [rows, cols] = [44, 72];
+      const leafAt = (i, j) => {
+        const k = 1 - (1 - Math.min(1, i / rows)) ** 1.6;
+        const x = ((j / cols) * 2 - 1) * (CAM.z - lerp(3.4, -1.12, k)) * 0.29;
+        const z = lerp(3.4, tipAt(x), k);
+        const [out, down] = i > rows ? LIP[i - rows - 1] : [0, 0];
+        return [x, leafHeight(x, z) - down, z - out];
+      };
+      for (let i = 0; i < rows + LIP.length; i++) for (let j = 0; j < cols; j++) quad(leafAt(i, j), leafAt(i, j + 1), leafAt(i + 1, j + 1), leafAt(i + 1, j), "leaf");
+      // the garden floor
+      const hazy = (z) => (a, b, c, mat) => tri(a, b, c, mat, hazeAt(z));
+      const mounds = (x, z) => FLOOR + 0.5 * (noise(x * 0.25 + 3, z * 0.13) - 0.5) * smoothstep(-20, -34, z) * 2;
+      let z = -8;
+      while (z > -170) {
+        const next = z * 1.06;
+        landscape({ ...kit, tri: hazy(z) }, mounds, [z, next], "ground", 24);
+        z = next;
+      }
+      for (const [x, y, at, r] of [[1.4, -0.1, -46, 1.1], [9.5, 0.4, -44, 2.6], [8.4, 0, -33, 1.4], [-6.4, 0, -33, 1.2], [1.2, 0, -31, 0.7]]) rock({ ...kit, tri: hazy(at) }, [x, FLOOR + y, at], [r * 1.25, r * 0.8, r], x, "moss", 0.5);
+      for (const [x, at, r] of [[-2.6, -20.5, 0.42], [1.2, -22, 0.3], [-4.6, -23, 0.5], [6.2, -18, 0.34], [2.4, -17, 0.24]]) rock(kit, [x, FLOOR + r * 0.3, at], [r * 1.3, r * 0.8, r], x, "pebble", 0.3);
+
+      // the strawberry, its leaves and its stem
+      part();
+      const [around, down] = [92, 100];
+      const grid = Array.from({ length: around + 1 }, (_, i) => Array.from({ length: down + 1 }, (_, j) => berryAt(j / down, (i / around - 0.5) * 3.6)));
+      for (let i = 0; i < around; i++) for (let j = 0; j < down; j++) quad(grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1], "berry", { glow: "berry" });
+      const crown = [BERRY.x, BERRY.top + 0.05, BERRY.z + 0.4];
+      for (const [x, y, zz, w, sag] of [[-2.9, -0.5, 1, 0.5, 0.7], [-1.9, -1.7, 2.3, 0.52, 0.8], [-0.3, -2.1, 2.7, 0.55, 0.9], [1.5, -1.7, 2.4, 0.52, 0.8], [2.8, -0.6, 1.2, 0.5, 0.75], [-1.5, 1.2, 0, 0.4, 0.1], [1.7, 1.1, 0, 0.4, 0.1]])
+        sepal(crown, [crown[0] + x, crown[1] + y, crown[2] + zz], w, sag, "calyx", { glow: "leafy" });
+      const bow = [[0, 0], [0.02, 0.7], [0.12, 1.4], [0.35, 2.1], [0.75, 2.7], [1.3, 3.2], [2, 3.55], [3, 3.8], [5, 4]].map(([x, y]) => [BERRY.x + x, BERRY.top + y, BERRY.z + 0.4]);
+      for (let i = 0; i + 1 < bow.length; i++) beam(bow[i], mix3(bow[i], bow[i + 1], 1.1), 0.3 - i * 0.012, "stem", 0.29 - i * 0.012, { glow: "leafy" });
+      // one of its leaves, in three parts, and a flower
+      const fork = [BERRY.x - 0.25, BERRY.top + 2.7, BERRY.z + 0.9];
+      beam(bow[4], fork, 0.13, "stem", 0.1, { glow: "leafy" });
+      for (const [x, y, w, sag] of [[-2.9, -0.5, 0.72, 0.35], [-2, 2, 0.72, 0.15], [0.75, 2.6, 0.7, 0]]) leaflet(fork, [fork[0] + x, fork[1] + y, fork[2] + 0.6], w, sag);
+      const [bx, by, bz] = [BERRY.x + 1.85, BERRY.top + 1.75, BERRY.z + 1];
+      beam(bow[6], [bx, by, bz - 0.2], 0.09, "stem", 0.07, { glow: "leafy" });
+      for (let i = 0; i < 5; i++) {
+        const a = i * 1.257 + 0.3;
+        turned([bx + 0.42 * Math.cos(a), by + 0.42 * Math.sin(a), bz - 0.1 + 0.05 * i], [[0, 0.36], [0.26, 0.26], [0.37, 0], [0.26, -0.26], [0, -0.36]], "petal", { glow: "petal" });
+      }
+      turned([bx, by, bz + 0.5], [[0, 0.2], [0.15, 0.14], [0.21, 0], [0.15, -0.14], [0, -0.2]], "seed", { glow: "petal" });
+
+      // the shoe, and the town in it
+      const hz = { glow: "h3" };
+      part();
+      const [along, high] = [84, 26];
+      const side = Array.from({ length: along + 1 }, (_, i) => Array.from({ length: high + 1 }, (_, j) => onShoe(i / along, j / high)));
+      for (let i = 0; i < along; i++) for (let j = 0; j < high; j++) quad(side[i][j], side[i + 1][j], side[i + 1][j + 1], side[i][j + 1], "shoe", hz);
+      for (const [s, h, on] of WINDOWS) {
+        const [x, y, at] = onShoe(s, h, 0.35);
+        box(x - 0.19, x + 0.19, y - 0.27, y + 0.27, at - 0.3, at, "pane", { glow: `w${on}` });
+      }
+      for (const [x, w, y, tall, mat] of [[-13.6, 0.65, 5.8, 0.9, "roof"], [-12.2, 0.75, 5.8, 1.9, "roofB"], [-10.9, 0.6, 5.6, 0.8, "roof"]]) {
+        box(x - w, x + w, y - 1, y + tall, SHOE.z - 1.4, SHOE.z - 0.2, "hut", hz);
+        part();
+        tri([x - w * 1.35, y + tall, SHOE.z], [x + w * 1.35, y + tall, SHOE.z], [x, y + tall + w * 1.5, SHOE.z - 0.5], mat, hz);
+        box(x - 0.2, x + 0.2, y + tall - 0.75, y + tall - 0.2, SHOE.z - 0.2, SHOE.z - 0.1, "pane", { glow: "w1" });
+      }
+      const [dx, dy, dz] = onShoe(0.56, 0.02, 0.3);
+      box(dx - 0.5, dx + 0.5, dy, dy + 1.5, dz - 0.3, dz, "door", hz);
+      // moss and grass have grown up against it
+      for (const [s, r] of [[0.04, 1.3], [0.22, 0.9], [0.47, 1.5], [0.58, 1], [0.86, 0.8], [1, 1.2]]) {
+        const [x, , at] = onShoe(s, 0.1, 1.2);
+        rock({ ...kit, tri: (a, b, c, mat) => tri(a, b, c, mat, hz) }, [x, FLOOR - 0.1, at], [r * 1.5, r * 0.75, r], s * 9, "moss", 0.5);
+      }
+      for (let i = 0; i < 20; i++) {
+        const [x, , at] = onShoe(0.02 + i * 0.05, 0.1, 2);
+        const [tall, lean] = [0.9 + 1.7 * hash(i, 2), 1.4 * (hash(i, 3) - 0.5)];
+        part();
+        tri([x - 0.16, FLOOR - 0.3, at], [x + 0.16, FLOOR - 0.3, at], [x + lean, FLOOR + tall, at], "calyx", hz);
+      }
+      // the loop you pull it on by
+      beam([SHOE.heel + 0.6, 3.8, SHOE.z], [SHOE.heel + 0.1, 6.8, SHOE.z], 0.24, "loop", 0.22, hz);
+      beam([SHOE.heel + 0.1, 6.8, SHOE.z], [SHOE.heel + 1.5, 5.8, SHOE.z], 0.24, "loop", 0.24, hz);
+
+      // toadstools
+      toadstool(TINY_AT.cap, 0.6, 0.34, "cap", 0.03);
+      for (const [x, y, at, r, tall] of FAR_CAPS) toadstool([x, y, at], r, tall, "farCap", 0.08);
+      const [lx, ly, lz] = TINY_AT.light;
+      beam([lx, ly + 0.2, lz], [lx, ly + 0.12, lz], 0.006, "black");
+      beam([lx, ly + 0.085, lz], [lx, ly + 0.125, lz], 0.055, "black", 0.02);
+      box(lx - 0.042, lx + 0.042, ly - 0.07, ly + 0.085, lz - 0.042, lz + 0.042, "flame", { glow: "lantern" });
+      box(lx - 0.055, lx + 0.055, ly - 0.095, ly - 0.07, lz - 0.055, lz + 0.055, "black");
+    };
+
+    const extraLight = (p, n, T, out) => {
+      const from = ([x, y, z], c, power, soft) => {
+        const [dx, dy, dz] = [x - p[0], y - p[1], z - p[2]];
+        const r2 = dx * dx + dy * dy + dz * dz;
+        const k = (power * (0.4 + 0.6 * Math.max(0, (dx * n[0] + dy * n[1] + dz * n[2]) / Math.sqrt(r2 + 0.001)))) / (soft + r2);
+        for (let i = 0; i < 3; i++) out[i] += c[i] * k;
+      };
+      if (p[2] > -6) {
+        if (T.lamps > 0) {
+          from(TINY_AT.light, [1, 0.64, 0.3], 0.3 * T.lamps, 0.25);
+          from([TINY_AT.cap[0], TINY_AT.cap[1] + 0.3, TINY_AT.cap[2] + 0.5], [0.2, 0.9, 0.85], 0.5 * T.lamps, 0.5);
+        }
+        return;
+      }
+      if (T.lamps > 0) for (const [x, y, z, r] of FAR_CAPS) from([x, y - 0.2, z + 0.5], [0.15, 0.85, 0.8], 1.5 * r * T.lamps, 1.5);
+      // the strawberry's round side, and light from below, off the garden
+      if (Math.abs(p[2] - BERRY.z) < 4 && p[0] > 0) {
+        const k = 0.22 * Math.max(0, n[2]) + 0.16 * Math.max(0, -n[1]);
+        for (let i = 0; i < 3; i++) out[i] += (T.amb[i] + T.col[i] * 0.4) * k;
+      }
+    };
+    /* ---- what's behind it all ----
+       Light between blades of grass too far off to be sharp. The light is kept
+       and repainted a few rows at a time, the blades sway over it. */
+    const BACK_PARTS = 16;
+    const open = []; // pixels without anything solid, by row
+    const back = new Float32Array(W * H * 3);
+    let backLit = null;
+    let backFrame = 0;
+    const blurs = Array.from({ length: 15 }, (_, i) => [hash(i, 1) * W, 20 + 170 * hash(i, 2), 5 + 11 * hash(i, 3), 0.05 + 0.1 * hash(i, 4)]);
+    const blurAt = new Float32Array(W * H);
+    for (const [cx, cy, r, a] of blurs)
+      for (let y = Math.floor(cy - r); y <= cy + r; y++) for (let x = Math.floor(cx - r); x <= cx + r; x++) if (x >= 0 && x < W && y >= 0 && Math.hypot(x - cx, y - cy) < r) blurAt[y * W + x] += a;
+    const drawBack = (f, T, t) => {
+      if (!open.length) for (let y = 0; y < H; y++) open.push(Int32Array.from(Array.from({ length: W }, (_, x) => y * W + x).filter((o) => f.isSky(o))));
+      const all = T !== backLit;
+      backLit = T;
+      backFrame++;
+      const sun = T.day ? mix3([1, 0.97, 0.8], T.haze, 0.2) : [0.86, 0.94, 1];
+      const [ox, oy] = T.orb;
+      const disc = T.day ? 17 : 13;
+      for (let y = 0; y < H; y++) {
+        if (!open[y].length || (!all && (y + backFrame) % BACK_PARTS)) continue;
+        const up = clamp(y / HZ);
+        const k = Math.round(up ** 1.1 * 15) / 15;
+        const band = k < 0.62 ? mix3(T.top, T.low, k / 0.62) : mix3(T.low, T.haze, (k - 0.62) / 0.38);
+        for (const o of open[y]) {
+          const x = o % W;
+          const r = Math.hypot(x - ox, y - oy);
+          let add = blurAt[o] * (T.day ? 1 : 0.5);
+          if (r < disc) add = 1;
+          else {
+            if (r < disc * 4.5) add += r < disc * 1.6 ? 0.42 : r < disc * 2.7 ? 0.24 : 0.11;
+            // shafts of light
+            const ray = quickNoise(Math.atan2(y - oy, x - ox) * 7 + 20, t * 0.03);
+            if (ray > 0.55) add += (ray > 0.68 ? 0.15 : 0.08) * (T.day ? 1 : 0.4);
+          }
+          if (T.night > 0.3 && y < 120 && hash(x, y) > 0.992) add = Math.max(add, T.night * (0.5 + 0.35 * Math.sin(t * 1.3 + x * 7 + y)));
+          add = Math.min(1, add);
+          for (let i = 0; i < 3; i++) back[o * 3 + i] = band[i] + (sun[i] - band[i]) * add;
+        }
+      }
+      for (const row of open) for (const o of row) for (let i = o * 3; i < o * 3 + 3; i++) f.frame[i] = back[i];
+    };
+    /* [foot's column, half its width, its tip's row, lean, how near 0-1] */
+    const BLADES = [[30, 9, 62, 44, 0.1], [122, 8, 84, -38, 0.1], [56, 12, -50, 52, 0.35], [138, 13, -70, -50, 0.45], [96, 7, 36, 34, 0.2], [206, 12, -40, 40, 0.3], [2, 14, -80, 34, 0.6], [238, 15, -70, -44, 0.55]];
+    const drawBlades = (f, T, t, wind, parted, from, to) => {
+      BLADES.slice(from, to).forEach(([x, wide, tip, lean, near], n) => {
+        const c = mix3(mix3(T.low, T.haze, 0.5), T.blade, 0.3 + near);
+        const tones = [0.82, 0.92, 1.12, 1].map((v) => c.map((w) => w * v));
+        const sway = wind * (2.5 + 4 * near) * (Math.sin(t * 0.43 + n * 1.7 + from) + 0.5 * Math.sin(t * 0.97 + n));
+        // they make room for a visitor
+        const away = x - 90;
+        const push = Math.abs(away) < 74 ? Math.sign(away || 1) * (84 - Math.abs(away)) * parted : 0;
+        for (let y = Math.max(0, tip); y < 232; y++) {
+          const k = (232 - y) / (232 - tip);
+          const middle = x + (lean + sway) * k * k + push * smoothstep(0, 0.5, k);
+          const half = wide * Math.sqrt(1 - k) * (0.75 + 0.5 * Math.sin(Math.PI * Math.min(1, k + 0.2)));
+          for (let i = Math.max(0, Math.round(middle - half)); i < Math.min(W, Math.round(middle + half)); i++) {
+            const o = y * W + i;
+            if (!f.isSky(o)) continue;
+            const side = (i - middle) / half;
+            f.frame.set(tones[side < -0.72 ? 1 : side < -0.08 ? 3 : side < 0.1 ? 2 : side < 0.66 ? 1 : 0], o * 3);
+          }
+        }
+      });
+    };
+
+    /* ---- the cat ---- A face as wide as the sky. Drawn once, its eyes and nose aside. */
+    const CAT = { x: 86, y: 114, w: 190, h: 176, mid: [95, 84] };
+    const CAT_COLORS = hexColors({ fur: "#8f95aa", furB: "#7b8198", furC: "#a8adc0", stripe: "#565c76", white: "#eceaf0", whiteB: "#cfcfdd", ear: "#e0a0a8", earB: "#b87888", nose: "#e88a92", noseB: "#b85f70", line: "#4a4a60", iris: "#f0c040", irisB: "#b8d050", pupil: "#14121f", lid: "#6a708a" });
+    const catFace = new Float32Array(CAT.w * CAT.h * 3);
+    const EYES = [-36, 36];
+    const paintCat = function* () {
+      const C = CAT_COLORS;
+      for (let j = 0; j < CAT.h; j++) {
+        if (j % 44 === 0) yield;
+        for (let i = 0; i < CAT.w; i++) {
+          const fuzz = 2.4 * (hash(i, Math.floor(j / 3)) - 0.5);
+          const x = i - CAT.mid[0];
+          const y = j - CAT.mid[1];
+          const ax = Math.abs(x);
+          const head = (Math.abs(x + fuzz) / 79) ** 2.3 + (Math.abs(y + fuzz) / 62) ** 2.3;
+          // an ear: its outer edge, its inner edge, its foot
+          const ear = y < -20 && y > -80 && ax < 74 - (-20 - y) * 0.13 + fuzz && ax > 20 + (-y - 42) * 1.06 + fuzz;
+          let c = null;
+          if (head < 1) {
+            const light = -x * 0.005 - y * 0.008 + 0.3 * quickNoise(x * 0.16, y * 0.1);
+            c = light > 0.42 ? C.furC : light > -0.12 ? C.fur : C.furB;
+            // stripes on the forehead and the cheeks
+            const brow = y < -24 && (ax < 3.5 - (y + 24) * -0.01 || Math.abs(ax - 14 - (y + 30) * -0.13) < 3);
+            const cheek = ax > 50 && y > -14 && y < 40 && Math.abs(((y + 14 - (ax - 50) * 0.35) % 15) - 4) < 2.4;
+            if (brow || cheek) c = C.stripe;
+            if (ax < 6 + (y + 10) * 0.3 && y > -18) c = C.white;
+            const muzzle = Math.min(Math.hypot((ax - 14) / 20, (y - 33) / 15), Math.hypot(x / 16, (y - 47) / 11));
+            if (muzzle < 1) c = y > 42 || (ax < 2 && y > 30) ? C.whiteB : C.white;
+            if (Math.abs(Math.hypot((ax - 9.5) / 10, (y - 31) / 9.5) - 1) < 0.1 && y > 33) c = C.line;
+            if (ax < 1 && y > 24 && y < 34) c = C.line;
+            if (ax > 12 && ax < 24 && (Math.floor(ax) % 5 === 0) && (y === 29 || y === 34)) c = C.furB;
+            // dark around the eyes
+            const eye = Math.hypot((ax - 36) / 21, (y + 7 - (36 - ax) * 0.16) / 16.5);
+            if (eye < 1) c = eye > 0.9 ? C.white : C.stripe;
+          } else if (ear) {
+            const inner = ax < 64 - (-20 - y) * 0.1 && ax > 30 + (-y - 42) * 1.06 && y > -66;
+            c = inner ? (hash(i, 7) > 0.66 && y > -52 ? C.whiteB : ax > 52 ? C.earB : C.ear) : x < 0 === ax > 50 ? C.fur : C.furB;
+          }
+          catFace.set(c || [-1, 0, 0], (j * CAT.w + i) * 3);
+        }
+      }
+    };
+    const CAT_TIME = 71;
+    /* How far up it is, 0-1, and since when. */
+    const catAt = (t) => {
+      const now = (t + 27) % CAT_TIME;
+      return { now, up: smoothstep(0, 3.4, now) * smoothstep(15.5, 12.6, now) };
+    };
+    const drawCat = (f, T, t, wind) => {
+      const { now, up } = catAt(t);
+      if (!up || !wind) return;
+      const C = CAT_COLORS;
+      const light = T.amb.map((v, i) => clamp(v * 1.25 + T.col[i] * 0.35));
+      const shade = (c, haze = 0.2) => mix3([c[0] * light[0], c[1] * light[1], c[2] * light[2]], T.low, haze);
+      const sniff = now > 4.4 && now < 7 ? Math.round(1.3 * Math.sin(now * 11)) : 0;
+      const tilt = 4 * smoothstep(3.5, 5, now) * smoothstep(12, 10, now);
+      const top = Math.round(CAT.y - CAT.mid[1] + (1 - up) * 175);
+      const left = CAT.x - CAT.mid[0];
+      for (let j = Math.max(0, -top); j < CAT.h && top + j < H; j++)
+        for (const o of open[top + j]) {
+          const i = (o % W) - left;
+          if (i < 0 || i >= CAT.w) continue;
+          // its head leans a little, and its nose twitches
+          const row = clamp(Math.round(j + ((i - CAT.mid[0]) / 80) * tilt) + (Math.abs(i - CAT.mid[0]) < 30 && j > CAT.mid[1] + 18 ? sniff : 0), 0, CAT.h - 1);
+          const at = (row * CAT.w + i) * 3;
+          if (catFace[at] < 0) continue;
+          for (let k = 0; k < 3; k++) f.frame[o * 3 + k] = catFace[at + k] * light[k] * 0.84 + T.low[k] * 0.16;
+        }
+      const put = (x, y, c) => x >= 0 && x < W && y >= 0 && y < H && f.isSky(y * W + x) && f.frame.set(c, (y * W + x) * 3);
+      const spot = (x, y) => [CAT.x + x, top + CAT.mid[1] + y - Math.round((x / 80) * tilt)];
+      // the eyes look round, then at us; a slow blink says all is well
+      const shut = Math.max(smoothstep(7.4, 8.3, now) * smoothstep(9.9, 9, now), smoothstep(3.5, 3.6, now) * smoothstep(3.8, 3.7, now));
+      const look = [4 * Math.sin(now * 0.9) * smoothstep(7.4, 6.6, now) + 1, now > 6.5 ? 4 : 1];
+      const slit = lerp(10.5, 4, T.day ? 1 : 0);
+      const glow = T.lamps * 0.75;
+      for (const ex of EYES)
+        for (let y = -14; y <= 14; y++)
+          for (let x = -18; x <= 18; x++) {
+            const s = Math.sign(ex);
+            const yy = y + 0.16 * x * s;
+            if (Math.hypot(x / 17.6, yy / 13) > 1) continue;
+            const [px, py] = spot(ex + x, y - 7);
+            const lid = yy < -13 + 24 * shut || yy > 13 - 3 * shut;
+            const edge = Math.abs(yy - (-13 + 24 * shut)) < 1.3 && shut > 0.1;
+            const ball = Math.hypot((x - look[0]) / slit, (yy - look[1]) / 11.5);
+            let c = lid ? shade(edge ? C.line : C.lid) : mix3(shade(yy < -4 ? C.iris.map((v) => v * 0.75) : Math.hypot(x - look[0], yy - look[1]) < 9 ? C.irisB : C.iris, 0.05), C.irisB, glow);
+            if (!lid && ball < 1) c = shade(C.pupil, 0.1);
+            if (!lid && Math.hypot(x + 5, yy + 6) < 3) c = [1, 1, 1];
+            put(px, py, c);
+          }
+      for (let y = 0; y < 9; y++)
+        for (let x = -9; x <= 9; x++)
+          if (Math.abs(x) < 9.5 - y * 0.95 && !(y === 0 && Math.abs(x) < 2)) {
+            const [px, py] = spot(x, 17 + y + sniff);
+            put(px, py, shade(y > 4 && Math.abs(x) > 2 && Math.abs(x) < 6 ? C.noseB : y < 2 ? [1, 0.68, 0.7] : C.nose));
+          }
+      for (const s of [-1, 1])
+        for (let n = 0; n < 4; n++)
+          for (let k = 0; k < 62; k++) {
+            const [px, py] = spot(Math.round(s * (24 + k)), Math.round(27 + n * 4 + (n - 1.2) * k * 0.13 + k * k * 0.0016 * (1 + n * 0.3) + sniff * (k / 30)));
+            put(px, py, shade([1, 1, 1], 0.1));
+          }
+    };
+
+    /* ---- things that move, in plain pixels ----
+       Some of them walk on the garden floor, so they need to know what stands
+       in front of it there: `floor` remembers that. */
+    const MASK_TOP = 170;
+    const MASK_ROWS = 170;
+    const floor = new Map();
+    const inFront = (f, z) => {
+      if (!floor.has(z)) {
+        const d = CAM.z - z;
+        floor.set(z, Uint8Array.from({ length: W * MASK_ROWS }, (_, o) => (f.visible([(((o % W) + 0.5 - W / 2) * d) / CAM.f, CAM.y - ((Math.floor(o / W) + MASK_TOP + 0.5 - HZ) * d) / CAM.f, z]) ? 1 : 0)));
+      }
+      const mask = floor.get(z);
+      return (x, y, c, a = 1) => y >= MASK_TOP && y < MASK_TOP + MASK_ROWS && x >= 0 && x < W && mask[(y - MASK_TOP) * W + x] && f.pixel(x, y, c, a);
+    };
+    const line = (put, x0, y0, x1, y1, c, a) => {
+      const n = Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))));
+      for (let i = 0; i <= n; i++) put(Math.round(lerp(x0, x1, i / n)), Math.round(lerp(y0, y1, i / n)), c, a);
+    };
+    /* Something round, lit from the upper left in three tones: `paint(u, v, tone)` gives its color. */
+    const ball = (put, cx, cy, rx, ry, paint) => {
+      for (let y = Math.floor(cy - ry); y <= cy + ry; y++)
+        for (let x = Math.floor(cx - rx); x <= cx + rx; x++) {
+          const [u, v] = [(x + 0.5 - cx) / rx, (y + 0.5 - cy) / ry];
+          const r2 = u * u + v * v;
+          if (r2 > 1) continue;
+          const l = -0.5 * u - 0.72 * v + 0.48 * Math.sqrt(1 - r2);
+          const c = paint(u, v, l > 0.72 ? 1.22 : l > 0.2 ? 1 : l > -0.3 ? 0.78 : 0.58);
+          if (c) put(x, y, c);
+        }
+    };
+    const times = (c, l, k = 1) => [c[0] * l[0] * k, c[1] * l[1] * k, c[2] * l[2] * k];
+
+    /* A drop of water: a round lens that turns what's behind it upside down. */
+    const lens = new Float32Array(3 * 64 * 80);
+    const drawDrop = (f, cx, cy, rx, ry, T, tail = 0) => {
+      const [x0, y0, w, h] = [Math.floor(cx - rx), Math.floor(cy - ry * (1 + tail)), Math.min(64, Math.ceil(rx * 2) + 1), Math.min(80, Math.ceil(ry * (2 + tail)) + 1)];
+      const shine = T.day ? [1, 1, 0.94] : [0.8, 0.95, 1];
+      for (let pass = 0; pass < 2; pass++)
+        for (let j = 0; j < h; j++)
+          for (let i = 0; i < w; i++) {
+            const [x, y] = [x0 + i, y0 + j];
+            const v = (y + 0.5 - cy) / ry;
+            const su = (x + 0.5 - cx) / rx;
+            // pulled out to a point where it hangs on
+            const up = Math.max(0, -v / (1 + tail));
+            const r2 = tail && v < 0 ? (up < 1 ? (su / (1 - up * up) ** 1.3) ** 2 : 9) : su * su + v * v;
+            if (r2 > 1 || x < 0 || y < 0 || x >= W || y >= H) continue;
+            const at = (j * w + i) * 3;
+            const o = (y * W + x) * 3;
+            if (pass) {
+              f.frame[o] = lens[at];
+              f.frame[o + 1] = lens[at + 1];
+              f.frame[o + 2] = lens[at + 2];
+              continue;
+            }
+            const bend = 2.6 + 2.2 * r2;
+            const from = (clamp(Math.round(cy - v * ry * bend), 0, H - 1) * W + clamp(Math.round(cx - su * rx * bend), 0, W - 1)) * 3;
+            const rim = r2 > 0.8 ? (v < 0.1 ? 0.62 : 1.05) : 1.04;
+            const light = Math.hypot(su + 0.4, v + 0.42) < 0.2 ? 0.95 : v > 0.34 && r2 > 0.5 && r2 < 0.84 && Math.abs(su - 0.12) < 0.55 ? 0.45 : 0.06;
+            for (let k = 0; k < 3; k++) lens[at + k] = lerp(f.frame[from + k] * rim, shine[k], light);
+          }
+    };
+
+    /* The blade next to us, that bends over with a drop on its tip. */
+    const drawNearBlade = (f, T, t, wind) => {
+      const sway = wind * (0.03 * Math.sin(t * 0.7) + 0.018 * Math.sin(t * 1.63 + 1));
+      const light = T.amb.map((v, i) => v * 1.02 + T.col[i] * 0.4);
+      const spine = (k) => {
+        const x = -1.94 + 0.16 * k + (0.42 + sway) * smoothstep(0.55, 1.1, k) * k;
+        return [x + sway * k * k * 2, -2.2 + 5.6 * Math.sin(Math.min(1, k * 1.04) * 1.72) ** 0.9 * (k > 0.5 ? 1 - 0.16 * smoothstep(0.8, 1, k) : 1) * (k > 0 ? 1 : 0), -3.5 + 0.5 * k];
+      };
+      const n = 26;
+      const TONES = [0.72, 0.95, 1.1, 1.42, 0.9, 0.8, 0.62];
+      const at = (i) => {
+        const k = i / n;
+        const [p, q] = [spine(Math.max(0, k - 0.02)), spine(Math.min(1, k + 0.02))];
+        const d = normalize(sub(q, p));
+        const wide = 0.17 * (1 - k ** 3) * (0.8 + 0.4 * Math.sin(k * 3));
+        return Array.from({ length: TONES.length + 1 }, (_, s) => {
+          const o = (s / TONES.length - 0.5) * 2 * wide;
+          return [(p[0] + q[0]) / 2 + d[1] * o, (p[1] + q[1]) / 2 - d[0] * o, p[2]];
+        });
+      };
+      let last = at(0);
+      for (let i = 1; i <= n; i++) {
+        const next = at(i);
+        const through = 0.16 + 0.34 * (i / n); // the light behind it shines through
+        TONES.forEach((tone, s) => {
+          const c = mix3(times(P.leaf, light), T.blade.map((v) => Math.min(1, v * 1.35)), through).map((v) => v * tone);
+          f.tri(last[s], last[s + 1], next[s + 1], c);
+          f.tri(last[s], next[s + 1], next[s], c);
+        });
+        last = next;
+      }
+      const [x, y] = project(spine(1));
+      return [x, y];
+    };
+
+    /* A dandelion seed on its umbrella, `r` pixels wide. */
+    const drawSeed = (put, x, y, r, tilt, light, a = 1) => {
+      const c = times([1, 0.99, 0.93], light);
+      const hub = [x - tilt * r * 0.5, y];
+      for (let i = 0; i <= 10; i++) {
+        const b = Math.PI * (1.06 + (0.88 * i) / 10) + tilt * 0.3;
+        const long = r * (i % 2 ? 1 : 0.86);
+        const [tx, ty] = [hub[0] + Math.cos(b) * long, hub[1] + Math.sin(b) * long * 0.62];
+        line(put, hub[0], hub[1], tx, ty, c, a * 0.5);
+        put(Math.round(tx), Math.round(ty), c, a);
+        if (r > 7) put(Math.round(tx) + (i < 5 ? -1 : 1), Math.round(ty), c, a * 0.6);
+      }
+      line(put, hub[0], hub[1], x + tilt * r * 0.3, y + r * 1.25, c, a * 0.8);
+      return [x + tilt * r * 0.3, y + r * 1.25];
+    };
+
+    /* ---- the climbers ----
+       Up a rope that's tied to the strawberry's stalk and hangs clear of it
+       lower down, then from seed to seed. From the top, or when they slip,
+       they sail off on a dandelion seed. */
+    const ROPE = { x: 205, top: 92, low: Math.round(project([0, FLOOR, BERRY.z - 2])[1]) };
+    const ROPE_TIME = 15;
+    const FIRST = 3; // the lowest seed they can reach from it
+    const WAYS = [-0.72, 0.06, 0.78].map((lean, b) =>
+      Array.from({ length: SEED_ROWS - 1 }, (_, i) => {
+        const row = SEED_ROWS - 1 - i;
+        const v = (row + 0.5) / SEED_ROWS;
+        const a = lean * smoothstep(0, 4, i) + 0.16 * Math.sin(i * 1.9 + b * 2);
+        const [x, y] = project(berryAt(v, seedNear(v, a).a, 0.05));
+        return [x + 4, y + 22];
+      })
+    );
+    const ON_TOP = [-22, 2, 24].map((dx) => [project([BERRY.x, BERRY.top, BERRY.z + 1])[0] + dx, 87 + Math.abs(dx - 2) * 0.16]);
+    const CLIMB_TIME = [79, 97, 88];
+    const MOVE = 1.35; // seconds from one seed to the next
+    const tinyClimb = (b, t) => {
+      const all = t + [22, 58, 4][b];
+      const now = all % CLIMB_TIME[b];
+      const go = Math.floor(all / CLIMB_TIME[b]);
+      const way = WAYS[b];
+      const slips = hash(b, go, 5) > 0.62;
+      const last = slips ? 5 + Math.floor(hash(b, go, 6) * 3) : way.length - 1;
+      const [firstX, firstY] = way[FIRST];
+      const across = 1.2 + Math.abs(firstX - ROPE.x) / 16;
+      if (now < ROPE_TIME) {
+        // a pull, then a rest
+        const pulls = 9;
+        const at = (now / ROPE_TIME) * pulls;
+        const up = (Math.floor(at) + smoothstep(0.35, 0.9, at % 1)) / pulls;
+        return { pose: "reach", x: ROPE.x + 5, y: lerp(ROPE.low, firstY + 2, up), flip: 1, roped: true };
+      }
+      if (now < ROPE_TIME + across) {
+        const k = (now - ROPE_TIME) / across;
+        return { pose: "reach", x: lerp(ROPE.x + 5, firstX, k), y: lerp(firstY + 2, firstY, k), flip: Math.floor(k * across * 1.4) % 2 ? 1 : -1 };
+      }
+      const at = FIRST + (now - ROPE_TIME - across) / MOVE;
+      if (at < last) {
+        const i = Math.floor(at);
+        const k = smoothstep(0.3, 0.85, at - i);
+        const rest = i % 3 === 2 && at - i < 0.3;
+        return { pose: rest ? "shake" : "reach", x: lerp(way[i][0], way[i + 1][0], k), y: lerp(way[i][1], way[i + 1][1], k), flip: (i + (k > 0.5 ? 1 : 0)) % 2 ? -1 : 1 };
+      }
+      let since = (at - last) * MOVE;
+      let [x, y] = way[last];
+      if (!slips) {
+        if (since < 1.4) return { pose: "reach", x: lerp(x, ON_TOP[b][0], since / 1.4), y: lerp(y, ON_TOP[b][1], since / 1.4), flip: 1 };
+        if (since < 6) return { pose: since > 2.2 && since < 4.6 ? "cheer" : "stand", x: ON_TOP[b][0], y: ON_TOP[b][1], flip: 1 };
+        [x, y] = ON_TOP[b];
+        since -= 6;
+      } else {
+        if (since < 1.1) return { pose: "shake", x, y, flip: 1 };
+        since -= 1.1;
+      }
+      // it drops at first, until the umbrella catches the air
+      const drop = slips ? 20 * (1 - Math.exp(-since * 2)) : 0;
+      const far = 4 * since + 0.16 * since * since;
+      const sail = { x: x - far, y: y + drop - (slips ? 0 : 9 * smoothstep(0, 3, since)) + 5 * Math.sin(since * 0.9) + since * 0.9, tilt: 0.5 * Math.cos(since * 0.9) };
+      return sail.x < -30 ? null : { pose: slips && since < 0.5 ? "flail" : "hang", ...sail, flip: 1, seed: smoothstep(0, 0.5, since) };
+    };
+    const drawPerson = (put, list, { x, y, flip = 1 }, tint) => {
+      const [x0, y0] = [Math.round(x), Math.round(y)];
+      for (let i = 0; i < list.length; i += 5) put(x0 + list[i] * flip, y0 + list[i + 1], [list[i + 2] * tint[0], list[i + 3] * tint[1], list[i + 4] * tint[2]]);
+    };
+
+    /* ---- the snail ---- It takes four minutes to cross, with somebody on its shell. */
+    const SNAIL = hexColors({ body: "#b48a74", bodyB: "#9c7462", bodyC: "#d8b098", line: "#4e3438", shell: "#d8884a", shellB: "#a8582f", shellC: "#f0b878", eye: "#2a2638" });
+    const drawSnail = (f, T, t, wind, light) => {
+      const x = ((t * 1.5 + 92) % 360) - 56;
+      const ground = Math.round(project([0, FLOOR, TINY_AT.snail])[1]);
+      const put = inFront(f, TINY_AT.snail);
+      const slow = t * 1.5;
+      for (let i = 0; i < 90; i++) if (quickNoise((x - i) * 0.3, 4) > 0.4) put(Math.round(x) - 24 - i, ground + (i % 2), mix3(T.haze, [1, 1, 1], 0.5), 0.35 * (1 - i / 90));
+      // its foot, from the tail to the head it holds up
+      const back = Array.from({ length: 73 }, (_, i) => {
+        const k = i / 72;
+        const head = smoothstep(0.72, 0.9, k);
+        const tall = 10 * Math.min(1, k * 3.2) ** 0.8 + 8 * head + 0.7 * Math.sin(slow * 2 + i * 0.5);
+        return { top: Math.round(tall - 9 * smoothstep(0.93, 1, k) ** 2), low: Math.round(9 * smoothstep(0.86, 1, k)) };
+      });
+      back.forEach(({ top, low }, i) => {
+        for (let j = low; j <= top; j++) {
+          const c = j === top || (j === low && low) || i === 0 || i === 72 ? SNAIL.line : j > top - 3 ? SNAIL.bodyC : j < low + 2 ? SNAIL.bodyB : hash(i >> 1, j >> 1) > 0.78 ? SNAIL.bodyB : SNAIL.body;
+          put(Math.round(x) + i - 34, ground - j, times(c, light));
+        }
+      });
+      for (const [s, long] of [[0, 11], [6, 9]]) {
+        const sway = wind * 1.6 * Math.sin(t * 0.8 + s);
+        const [fx, ex, ey] = [x + 27 + s, x + 30 + s * 1.2 + sway, ground - 18 - long];
+        line(put, fx, ground - 17, ex, ey, times(SNAIL.bodyC, light));
+        line(put, fx + 1, ground - 17, ex + 1, ey, times(SNAIL.bodyB, light));
+        for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) put(Math.round(ex) + a, Math.round(ey) - b, SNAIL.eye);
+      }
+      const [cx, cy, r] = [x - 6, ground - 23, 17];
+      ball(put, cx, cy, r + 1, r, () => times(SNAIL.line, light));
+      ball(put, cx, cy, r, r * 0.96, (u, v, tone) => {
+        const d = Math.hypot(u + 0.06, v - 0.08);
+        const turn = (Math.log(d + 0.06) * 1.55 - Math.atan2(v - 0.08, u + 0.06) / (2 * Math.PI) + 20) % 1;
+        return times(turn < 0.16 ? SNAIL.shellB : turn < 0.5 ? SNAIL.shell : turn < 0.74 ? SNAIL.shellC : SNAIL.shell, light, tone);
+      });
+      const wave = (t + 5) % 19 < 2.6;
+      drawPerson(put, CAST.tiny[3][wave ? "cheer" : "stand"], { x: cx, y: cy - r + 1 }, light);
+      if (T.lamps > 0) f.halo([((cx + 9 - W / 2) * (CAM.z - TINY_AT.snail)) / CAM.f, CAM.y - ((cy - r - 9 - HZ) * (CAM.z - TINY_AT.snail)) / CAM.f, TINY_AT.snail], 13, [1, 0.7, 0.35], 0.3 * T.lamps);
+    };
+
+    /* ---- the ants ---- They bring holds to the strawberry, one each. */
+    const HOLD_TONES = ["#ff4d8d", "#35b8e8", "#ffd23d", "#3de0a0", "#ff8a3c", "#b08aff"].map(hexColor);
+    const ANT = hexColor("#6a3030");
+    const ANT_TIME = 63;
+    const drawAnts = (f, t, light) => {
+      const now = (t + 8) % ANT_TIME;
+      const first = now * 11 - 20;
+      const ground = project([0, FLOOR, TINY_AT.ants])[1];
+      const put = inFront(f, TINY_AT.ants);
+      HOLD_TONES.forEach((hold, n) => {
+        const x = first - n * 37 - 4 * hash(n, 2);
+        if (x < -24 || x > W + 24) return;
+        const y = ground + Math.round(2 * Math.sin(x * 0.05));
+        const step = now * 9 + n * 2;
+        for (let l = -1; l <= 1; l++)
+          for (const s of [0, 1]) {
+            const swing = 2.6 * Math.sin(step + l * 2.1 + s * Math.PI);
+            line(put, x + l * 2, y - 5, x + l * 4.5 + swing * 0.5, y - 7, times(ANT, light, 0.6));
+            line(put, x + l * 4.5 + swing * 0.5, y - 7, x + l * 6 + swing, y - (Math.cos(step + l * 2.1 + s * Math.PI) > 0.4 ? 1 : 0), times(ANT, light, 0.6));
+          }
+        const shiny = (u, v, tone) => times(ANT, light, tone > 1 ? 2 : tone);
+        ball(put, x - 8, y - 6, 5, 3.6, shiny);
+        ball(put, x, y - 6, 3, 2.3, shiny);
+        ball(put, x + 6.5, y - 7.5, 3.3, 2.9, shiny);
+        line(put, x + 8, y - 10, x + 12, y - 12 + Math.round(Math.sin(t * 5 + n)), times(ANT, light, 0.8));
+        // the hold, with chalk on it
+        const bob = Math.sin(step) > 0 ? 1 : 0;
+        ball(put, x + 1, y - 15 - bob, 7.5, 5.2, (u, v, tone) => (Math.hypot(u, v) < 0.2 ? times(hold, light, 0.35) : v < -0.15 && quickNoise(u * 3 + n * 5, v * 3) > 0.42 ? times([1, 1, 1], light) : times(hold, light, tone)));
+      });
+    };
+
+    /* ---- the ladybug ---- comes to sit on the toadstool, and leaves again. */
+    const BUG = { time: 58, at: [25, 219] };
+    const drawBug = (f, T, t, wind, light) => {
+      const now = (t + 34) % BUG.time;
+      if (now > 23 || !wind || T.lamps > 0.5) return;
+      const put = (x, y, c, a) => f.pixel(x, y, c, a);
+      const [come, go] = [smoothstep(0, 1, now / 5), clamp((now - 19) / 4)];
+      const air = now < 5 || now > 18.6;
+      const walk = 9 * smoothstep(9, 13, now);
+      const size = (0.22 + 0.78 * come ** 1.6) * (1 + 1.1 * go * go);
+      const x = BUG.at[0] + walk + (1 - come) * 190 * Math.cos((1 - come) * 1.2) + go * go * 40 - 24 * Math.sin(go * 3.4);
+      const y = BUG.at[1] + 0.03 * walk * walk - (1 - come) * 120 - 34 * Math.sin(come * Math.PI) - 210 * go * go + (air ? 2 * Math.sin(t * 9) : 0);
+      const wings = Math.max(smoothstep(6.4, 5.2, now), smoothstep(17, 18.4, now));
+      const [rx, ry] = [21 * size, 14 * size];
+      const dark = times([0.13, 0.1, 0.16], light);
+      const red = (tone) => times(tone > 1 ? [1, 0.45, 0.3] : [0.93, 0.2, 0.13], light, Math.min(1, tone));
+      // legs
+      for (let l = -1; l <= 1; l++) {
+        const swing = !air && now > 9 && now < 13 ? 2.5 * Math.sin(now * 12 + l * 2) : 0;
+        line(put, x + l * rx * 0.5, y + ry * 0.4, x + l * rx * 0.62 + swing, y + ry * (air ? 0.95 : 0.86), dark);
+      }
+      const spots = [[-0.62, -0.02, 0.17], [-0.3, -0.56, 0.16], [-0.12, 0.08, 0.2], [0.34, -0.42, 0.17], [0.42, 0.22, 0.15], [-0.45, 0.45, 0.12]];
+      ball(put, x + rx * 0.9, y - ry * 0.02, rx * 0.26, ry * 0.42, (u, v, tone) => (u < 0.5 && Math.hypot(u - 0.1, v + 0.25) < 0.3 ? times([1, 0.97, 0.9], light) : times([0.2, 0.17, 0.25], light, tone)));
+      for (const s of [0, 1]) line(put, x + rx * 1.06, y - ry * 0.25, x + rx * (1.3 + s * 0.08), y - ry * (0.62 - s * 0.2) + Math.round(Math.sin(t * 3 + s)), dark);
+      ball(put, x + rx * 0.64, y - ry * 0.06, rx * 0.3, ry * 0.62, (u, v, tone) => (v > -0.35 && v < 0.25 && u > 0.1 ? times([1, 0.97, 0.9], light) : times([0.2, 0.17, 0.25], light, tone)));
+      const shell = (u, v, tone) => {
+        if (v > 0.62) return null;
+        for (const [a, b, r] of spots) if (Math.hypot(u - a, (v - b) * 0.8) < r) return times([0.15, 0.1, 0.16], light, tone);
+        return Math.abs(v + 0.72 - 0.16 * u * u) < 0.06 ? times([0.5, 0.08, 0.1], light) : red(tone);
+      };
+      if (wings < 0.05) {
+        ball(put, x - rx * 0.06, y, rx * 0.84, ry, shell);
+        put(Math.round(x - rx * 0.36), Math.round(y - ry * 0.56), [1, 1, 1]);
+        put(Math.round(x - rx * 0.36) + 1, Math.round(y - ry * 0.56), [1, 1, 1]);
+        return;
+      }
+      // the body under its wing cases, the thin wings, and the cases, open
+      ball(put, x - rx * 0.06, y + ry * 0.1, rx * 0.8, ry * 0.62, (u, v, tone) => times([0.24, 0.16, 0.2], light, tone + (Math.floor(u * 6 + 20) % 2) * 0.2));
+      const [hx, hy] = [x + rx * 0.42, y - ry * 0.34]; // where they're all hinged
+      /* A long oval from the hinge, back and up at an angle: `paint(k, w)` along and across it. */
+      const petal = (angle, long, wide, paint, alpha) => {
+        const [cos, sin] = [-Math.cos(angle), -Math.sin(angle)];
+        for (let py = Math.floor(hy - long); py <= hy + long * 0.5; py++)
+          for (let px = Math.floor(hx - long); px <= hx + long * 0.5; px++) {
+            const k = ((px - hx) * cos + (py - hy) * sin) / long;
+            const w = ((px - hx) * sin - (py - hy) * cos) / wide;
+            if (k > 0 && k < 1 && Math.abs(w) < Math.sin(Math.PI * k ** 0.8) ** 0.6) put(px, py, paint(k, w), alpha);
+          }
+      };
+      const thin = times([0.96, 0.95, 0.88], light);
+      const beat = 0.34 * Math.sin(t * 40);
+      const cover = (tone) => (k, w) => (Math.hypot(k - 0.35, w * 0.4 - 0.05) < 0.1 || Math.hypot(k - 0.68, w * 0.4 + 0.08) < 0.11 ? dark : red(tone * (w < -0.55 ? 0.7 : w < 0.3 ? 1 : 1.2)));
+      petal(1.75 * wings, rx * 1.35, ry * 0.52, cover(0.68));
+      petal(0.75 * wings + beat, rx * 2, ry * 0.5, () => thin, 0.36);
+      petal(0.4 * wings - beat, rx * 1.9, ry * 0.45, () => thin, 0.42);
+      petal(1.15 * wings, rx * 1.4, ry * 0.56, cover(1));
+    };
+    /* After dark a moth goes round the lantern instead. */
+    const drawMoth = (f, T, t, wind, light) => {
+      if (!T.lamps) return;
+      const [lx, ly] = project(TINY_AT.light);
+      const a = t * 1.15 + 0.8 * Math.sin(t * 0.37);
+      const x = lx + (21 + 5 * Math.sin(t * 0.7)) * Math.cos(a);
+      const y = ly - 8 + 13 * Math.sin(a * 1.31 + 1) + 2 * Math.sin(t * 5);
+      const near = 1.25 - 0.2 * Math.sin(a);
+      const spread = 0.35 + 0.65 * Math.abs(Math.sin(t * 7)) * (wind ? 1 : 0.8);
+      for (const s of [-1, 1])
+        for (let j = -6; j <= 5; j++)
+          for (let i = 1; i < 9 * spread * (j < 1 ? 1 : 0.62) * (1 - Math.abs(j + 2) / 8.5) + 1; i++) {
+            const c = i % 4 === 3 ? [0.78, 0.6, 0.48] : j < 1 && Math.abs(i - 5 * spread) < 1.2 && Math.abs(j + 3) < 1.2 ? [0.4, 0.26, 0.3] : [0.97, 0.88, 0.74];
+            f.pixel(Math.round(x) + s * i, Math.round(y) + j - Math.round(i * 0.35), times(c, light, near), T.lamps);
+          }
+      for (let j = -4; j < 4; j++) f.pixel(Math.round(x), Math.round(y) + j, times([0.62, 0.48, 0.42], light, near), T.lamps);
+      f.halo(TINY_AT.light, 34, [1, 0.62, 0.26], 0.26 * T.lamps * flicker(t, wind));
+    };
+
+    /* ---- one drop of rain ---- It falls like a bomb of glass, on the dewdrop on our leaf. */
+    const RAIN_TIME = 43;
+    const drawRain = (f, T, t, wind) => {
+      const now = (t + 19) % RAIN_TIME;
+      const [bx, by] = TINY_AT.bead;
+      const since = now - 1.5;
+      // the dewdrop wobbles when it's hit, and is a little bigger for a while
+      const wobble = since > 0 && since < 3 && wind ? 0.24 * Math.exp(-since * 1.5) * Math.sin(since * 13) : 0;
+      const grown = since > 0 && wind ? 1 + 0.22 * Math.exp(-since * 0.15) : 1;
+      const [rx, ry] = [12 * grown * (1 + wobble), 9.5 * grown * (1 - wobble)];
+      for (let j = -4; j <= 4; j++) for (let i = -17; i <= 19; i++) if (Math.hypot((i - 2) / (rx + 4), j / 4.4) < 1) f.pixel(bx + i, by + j + 1, Math.hypot((i - 4) / 7, j / 2) < 1 ? T.haze : SHADE, Math.hypot((i - 4) / 7, j / 2) < 1 ? 0.5 : 0.28);
+      if (wind && since < 0 && since > -1.5) {
+        const wide = 20 * smoothstep(-1.5, 0, since);
+        for (let j = -4; j <= 4; j++) for (let i = -20; i <= 20; i++) if (Math.hypot(i / wide, j / (wide * 0.22)) < 1) f.pixel(bx + i, by + j, SHADE, 0.25);
+      }
+      drawDrop(f, bx, by - ry + 2, rx, ry, T);
+      if (!wind || since < -1 || since > 2.4) return;
+      if (since < 0) return drawDrop(f, bx, by - 14 - 370 * (since * since * 0.55 - since * 0.45), 12, 15, T, 0.5);
+      const white = mix3(T.haze, [1, 1, 1], 0.6);
+      // a crown of water, and balls of glass that fly out of it
+      const wall = Math.sin(clamp(since / 0.62) * Math.PI);
+      const r = 9 + 26 * (1 - Math.exp(-since * 3.4));
+      for (let i = 0; i < 120 && wall > 0; i++) {
+        const a = (i / 120) * 2 * Math.PI;
+        const tall = wall * (9 + 8 * quickNoise(i * 0.4, 2) + (i % 10 < 2 ? 7 : 0));
+        for (let k = 0; k < tall; k++) f.pixel(Math.round(bx + Math.cos(a) * r * (1 + k * 0.014)), Math.round(by + Math.sin(a) * r * 0.26 - k), k > tall - 2 ? white : mix3(T.low, white, 0.45), k > tall - 2 ? 1 : 0.5);
+      }
+      for (let ring = 0; ring < 2; ring++) {
+        const wide = 12 + 34 * (since - ring * 0.2);
+        const fade = 0.7 * (1 - since / 1.5);
+        if (wide > 12 && fade > 0) for (let i = 0; i < 90; i++) f.pixel(Math.round(bx + Math.cos(i * 0.07) * wide), Math.round(by + Math.sin(i * 0.07) * wide * 0.24), white, fade);
+      }
+      for (let i = 0; i < 15; i++) {
+        const a = hash(i, 3) * 6.28;
+        const up = (70 + 80 * hash(i, 4)) * since - 105 * since * since;
+        const size = 1.2 + 3.4 * hash(i, 6) ** 2;
+        if (up < -2) continue;
+        const [x, y] = [bx + Math.cos(a) * (8 + 34 * hash(i, 5) * since), by + Math.sin(a) * 6 - up];
+        if (size > 2) drawDrop(f, x, y, size, size, T);
+        else for (const [p, q] of [[0, 0], [1, 0], [0, 1]]) f.pixel(Math.round(x) + p, Math.round(y) + q, white);
+      }
+    };
+
+    /* ---- light that comes and goes ---- */
+    /* Flecks of sun through the grass, wandering over our leaf: a fifth
+       of it worked out per frame. */
+    const FLECK_PARTS = 5;
+    let flecks = null;
+    let fleckFrame = 0;
+    const drawFlecks = (f, T, t) => {
+      if (!flecks) {
+        flecks = { o: [], at: [], k: null };
+        f.eachSolid((o, x, y, z) => z > -1.3 && y > -0.4 && flecks.o.push(o) && flecks.at.push(x * 1.5 + 3, z * 1.9));
+        flecks.k = new Float32Array(flecks.o.length);
+        fleckFrame = -1;
+      }
+      const first = fleckFrame < 0;
+      fleckFrame++;
+      const some = Math.ceil(flecks.o.length / FLECK_PARTS);
+      const from = first ? 0 : (fleckFrame % FLECK_PARTS) * some;
+      for (let n = from; n < Math.min(flecks.o.length, first ? Infinity : from + some); n++) {
+        const a = quickNoise(flecks.at[n * 2] + 0.25 * Math.sin(t * 0.5), flecks.at[n * 2 + 1] + t * 0.035) * 0.75 + quickNoise(flecks.at[n * 2] * 3 + 0.5 * Math.sin(t * 0.8), flecks.at[n * 2 + 1] * 3) * 0.25;
+        flecks.k[n] = a > 0.64 ? 1 : a > 0.56 ? 0.55 : a < 0.3 ? -0.5 : 0;
+      }
+      const c = T.day ? T.col.map((v, i) => v * 0.3 + 0.1 * T.haze[i]) : [0.05, 0.1, 0.13];
+      for (let n = 0; n < flecks.o.length; n++) if (flecks.k[n]) f.lighten(flecks.o[n], c, flecks.k[n]);
+    };
+    /* The shine on the strawberry, for one moment of the day. */
+    let gloss = null;
+    let glossLit = null;
+    const drawGloss = (f, T) => {
+      if (T !== glossLit) {
+        glossLit = T;
+        gloss = [];
+        const sun = normalize([T.dir[0], T.dir[1] * 0.8, T.dir[2] + 0.3]);
+        f.eachSolid((o, x, y, z) => {
+          if (z > -18 || z < BERRY.z - 0.5 || z > BERRY.z + 3.2 || y < BERRY.top - BERRY.tall || y > BERRY.top - 0.4 || Math.abs(x - BERRY.x) > 3) return;
+          const [v, a] = berryCoords(x, y, z);
+          const { dx, dy } = seedNear(v, a);
+          if (Math.hypot(x - BERRY.x - 0.22 * v * v, z - BERRY.z) > berryWide(v) * 1.04 || Math.hypot(dx / 0.16, dy / 0.26) < 1) return;
+          const slope = (berryWide(v + 0.02) - berryWide(v - 0.02)) / (0.04 * BERRY.tall);
+          const n = normalize([Math.sin(a), slope, Math.cos(a)]);
+          const s = dot(n, normalize([sun[0], sun[1], sun[2] + 1]));
+          const rim = smoothstep(0.42, 0.12, n[2]) * 0.24;
+          const k = s > 0.985 ? 0.62 : s > 0.962 ? 0.3 : s > 0.93 ? 0.13 : rim;
+          if (k > 0.04) gloss.push(o, k);
+        });
+      }
+      const c = T.day ? mix3([1, 0.97, 0.9], T.haze, 0.3) : [0.55, 0.75, 0.95];
+      for (let n = 0; n < gloss.length; n += 2) f.pixel(gloss[n] % W, Math.floor(gloss[n] / W), c, gloss[n + 1] * (T.day ? 1 : 0.6));
+    };
+    const drawFireflies = (f, T, t) => {
+      for (let i = 0; i < 11; i++) {
+        const z = -3 - 16 * hash(i, 2);
+        const half = ((CAM.z - z) * 112) / CAM.f;
+        const p = [half * (2 * hash(i, 1) - 1) + 0.5 * Math.sin(t * 0.31 + i * 2) + 0.2 * Math.sin(t * 0.9 + i), -0.6 + 3.2 * hash(i, 3) + 0.35 * Math.sin(t * 0.43 + i * 3), z];
+        const on = smoothstep(0.1, 0.8, Math.sin(t * (0.7 + 0.5 * hash(i, 4)) + i * 2.4)) * T.lamps;
+        if (on < 0.05 || !f.visible(p)) continue;
+        f.halo(p, z > -9 ? 11 : 7, [0.6, 0.95, 0.25], 0.34 * on);
+        const [x, y] = project(p).map(Math.round);
+        for (const [a, b] of z > -9 ? [[0, 0], [1, 0], [0, 1], [1, 1]] : [[0, 0], [1, 0]]) f.pixel(x + a, y + b, [1, 1, 0.7], on);
+      }
+    };
+
+    /* Everybody small, in the few poses they need. */
+    const setUp = function* () {
+      yield* paintCat();
+      if (CAST.tiny) return;
+      const poses = soloPoses();
+      const people = [];
+      for (const [n, { skin, hairColor, ...clothes }] of TINY_LOOKS.entries()) {
+        const look = { ...DEFAULT_LOOK, ...clothes, skin: SKINS[skin], hairColor: HAIR_COLORS[hairColor], bottom: "shorts" };
+        const drawn = {};
+        for (const name of n === 3 ? ["stand", "cheer"] : ["reach", "shake", "hang", "flail", "stand", "cheer"]) {
+          drawn[name] = tinyClimber(look, poses[name], TINY_SCALE);
+          yield;
+        }
+        people.push(drawn);
+      }
+      CAST.tiny = people;
+    };
+
+    const climber = homeClimber();
+    let shown = false;
+    const animate = (f, T, t, wind, show) => {
+      const put = (x, y, c, a) => f.pixel(x, y, c, a);
+      const tint = outdoorTint(T);
+      const parted = wind ? catAt(t).up : 0;
+      drawFlecks(f, T, t);
+      drawBack(f, T, t);
+      drawBlades(f, T, t, wind, 0, 0, 2);
+      drawCat(f, T, t, wind);
+      drawBlades(f, T, t, wind, parted, 2, BLADES.length);
+      drawGloss(f, T);
+      drawAnts(f, t, tint);
+      // smoke from the town
+      for (let i = 0; i < 9; i++) {
+        const a = (t * 0.07 + i / 9) % 1;
+        const [x, y] = project([-11.9 + a * 3 + 0.4 * Math.sin(t * 0.5 + a * 6), 9.8 + a * 6, SHOE.z]).map(Math.round);
+        for (const [p, q] of a > 0.35 ? [[0, 0], [1, 0], [0, 1], [1, 1], [2, 0]] : [[0, 0], [1, 0]]) put(x + p, y - q, mix3(T.haze, [1, 1, 1], 0.3), 0.55 * (1 - a));
+      }
+      // the rope, which swings a little below whoever is on it, and its coil
+      const climbs = [0, 1, 2].map((b) => tinyClimb(b, t));
+      const hands = Math.max(ROPE.top + 90, ...climbs.map((who) => (who?.roped ? who.y - 22 : 0)));
+      for (let y = ROPE.top; y <= ROPE.low; y++) {
+        const x = Math.round(ROPE.x + (y > hands ? 1.6 * Math.sin(t * 1.1 - y * 0.05) * wind * smoothstep(hands, hands + 30, y) : 0));
+        put(x, y, times(y % 5 < 2 ? P.ropeB : P.rope, tint));
+        put(x + 1, y, times(P.rope, tint, 0.62));
+      }
+      for (const [n, r] of [[0, 9], [2, 8], [4, 6]]) for (let i = 0; i < 40; i++) put(Math.round(ROPE.x + Math.cos(i * 0.157) * r), Math.round(ROPE.low + 1 - n + Math.sin(i * 0.157) * r * 0.3), times(i % 5 < 2 ? P.ropeB : P.rope, tint, Math.sin(i * 0.157) > 0 ? 1 : 0.7));
+      const onBerry = tint.map((v, i) => Math.min(1, v + T.lamps * [0.1, 0.16, 0.16][i]));
+      for (let b = 0; b < 3; b++) {
+        const who = climbs[b];
+        if (!who) continue;
+        if (who.seed) drawSeed(put, who.x + 2, who.y - 44, 15 * who.seed, who.tilt, onBerry);
+        drawPerson(put, CAST.tiny[b][who.pose], who, onBerry);
+      }
+      drawSnail(f, T, t, wind, tint);
+      // seeds that fly by, near and far
+      if (wind)
+        for (let i = 0; i < 5; i++) {
+          const size = [5, 7, 4, 9, 22][i];
+          const x = W + 30 - ((t * (3 + size * 0.45) + i * 97) % (W + 90 + [0, 31, 62, 93, 420][i]));
+          drawSeed(put, x, 74 + 60 * hash(i, 8) + 9 * Math.sin(t * 0.4 + i * 2) + (i === 4 ? 26 : 0), size, 0.4 * Math.sin(t * 0.7 + i), tint, i === 4 ? 0.8 : 0.75);
+        }
+      // dust in the light
+      if (T.day && wind)
+        for (let i = 0; i < 16; i++) {
+          const [x, y] = [(hash(i, 1) * W + 8 * Math.sin(t * 0.2 + i)) | 0, ((hash(i, 2) * 200 + t * (1.5 + 2 * hash(i, 3))) % 200) | 0];
+          put(x, 290 - y, mix3(T.haze, [1, 1, 1], 0.6), 0.35 + 0.3 * Math.sin(t * 0.9 + i));
+        }
+      const [dropX, dropY] = drawNearBlade(f, T, t, wind);
+      drawDrop(f, dropX, dropY + 14, 10, 11, T, 0.5);
+      drawBug(f, T, t, wind, tint);
+      const byLamp = tint.map((v, i) => Math.min(1, v + T.lamps * [0.4, 0.24, 0.08][i]));
+      drawMoth(f, T, t, wind, byLamp);
+      if (T.lamps > 0) drawFireflies(f, T, t);
+      drawRain(f, T, t, wind);
+      if (!show) return;
+      if (show.chest) drawChest(f, show.chest, HOME_CHEST, t, wind);
+      if (shown) climber(f, show, t, wind, tint.map((v, i) => Math.min(1, v + T.lamps * [0.3, 0.2, 0.08][i])));
+      shown = true;
+    };
+    return {
+      ...{ materials, build, animate, extraLight },
+      timeOfDay: (h) => {
+        const [top, low, haze, blade, amb] = atHour(TINY_DAY, h);
+        const T = { ...homeTime(h), top, low, haze, blade, amb };
+        T.orb = [lerp(70, 118, T.m), 150 - Math.sin(Math.PI * T.m) * 72];
+        return T;
+      },
+      glow: (tag, T) => {
+        if (tag[0] === "h") return [...T.haze, Number(tag.slice(1)) / HAZES];
+        if (tag[0] === "w" ) return [...mix3(T.haze, [1, 0.84, 0.46], T.lamps), 0.12 + 0.88 * T.lamps];
+        if (tag === "lantern") return [1, 0.88, 0.55, 0.3 + 0.7 * T.lamps];
+        if (tag === "cap" || tag === "farCap") return [...mix3([1, 0.9, 0.84], [0.35, 0.95, 0.88], T.lamps), 0.5 * T.lamps + (T.day ? 0.16 * T.amb[1] : 0)];
+        if (tag === "stalk") return [0.3, 0.8, 0.8, 0.3 * T.lamps];
+        if (tag === "petal") return [...T.haze, 0.12];
+        if (tag === "leafy") return [...mix3(T.blade, T.haze, 0.3), 0.28];
+        // some of the light inside the strawberry never leaves it
+        return [...mix3([1, 0.3, 0.2], [0.86, 0.16, 0.24], T.lamps), 0.06 + 0.2 * T.lamps];
+      },
+      setUp,
+      sunArea: { center: [0, 1, -15], radius: 12.5 },
+      lightSteps: 14,
+      shades: 60,
+      bounce: 0.3,
+    };
+  });
+
+/* ---- the clock tower ---- */
+/* Inside the top of a gigantic clock tower, behind its glass face. The hands
+   show the real time, mirrored, as we see them from behind. The face and the
+   wheels are flat and turned to us, so they're placed in pixels; `z` is how far
+   back they stand. */
+const CLOCK_HALL = {
+  ...{ x: 120, y: 124, r: 108, z: -36 }, // the glass face
+  ...{ edge: -1.55, turn: 0.13 }, // where our platform ends; how fast the climbing wheel turns, in radians per second
+  pitch: 1.72, // a wheel's radius, in pixels per tooth: the same for all that mesh
+  steps: 1024, // directions around a wheel
+  person: 15, // pixels per unit for the people far away
+};
+const createClock = () =>
+  createScene(HOME_VIEW, (kit) => {
+    const { W, H, CAM, part, quad, box, beam, project } = kit;
+    const { x: CX, y: CY, r: R, z: FZ, steps: STEPS } = CLOCK_HALL;
+    const HZ = CAM.horizon;
+    const TAU = 2 * Math.PI;
+    const P = hexColors({
+      brass: "#dfa63f", brassB: "#b97c2e", brassC: "#f6cf70", brassD: "#6f4526", copper: "#c96f43", teal: "#4fa594", tealB: "#327a76",
+      iron: "#2c2338", ironB: "#4a3c55", wood: "#a06a42", woodB: "#865536", woodC: "#b98152", woodD: "#5c3a30", brick: "#8a5f5c", brickB: "#7a5256", brickC: "#99695f", mortar: "#654650", stone: "#b89a86", stoneB: "#a08474",
+      pink: "#ff5a8f", sun: "#ffc53d", mint: "#54d6a4", cream: "#fff0cf", flame: "#ffd98a", owl: "#a8744a", owlB: "#7e5238", owlC: "#d9a878", owlD: "#f3ddb8",
+    });
+    /* The world point behind a pixel, at depth z. */
+    const behind = (x, y, z) => [((x - W / 2) * (CAM.z - z)) / CAM.f, CAM.y - ((y - HZ) * (CAM.z - z)) / CAM.f, z];
+    const mod = (a, n) => ((a % n) + n) % n;
+
+    /* ---- what stands still ---- */
+    const BELL = { x: 20, y: 52, tall: 36 }; // the middle of its top
+    const CRATE = [-1.36, -0.86, 0.27, -1.1, -0.72];
+    const LANTERN = [-0.66, 0, -0.62];
+    const planks = (x, z) => Math.floor(x / 0.235 + 0.5) + (z > 1.1 ? 37 : 0);
+    const materials = {
+      ...Object.fromEntries("brass brassB brassD teal tealB iron ironB flame wood woodB woodD".split(" ").map((name) => [name, () => P[name]])),
+      wall: (x, y) => {
+        const [row, off] = [Math.floor(y / 0.42), Math.floor(y / 0.42) % 2 ? 0.5 : 0];
+        const col = Math.floor(x / 0.95 + off);
+        if (mod(y, 0.42) < 0.08 || mod(x / 0.95 + off, 1) < 0.07) return P.mortar;
+        const n = hash(row, col);
+        return n > 0.75 ? P.brickC : n > 0.3 ? P.brick : P.brickB;
+      },
+      // the ring of stones the glass sits in
+      ring: (x, y) => {
+        const [fx, fy] = behind(CX, CY, FZ);
+        const a = (Math.atan2(y - fy, x - fx) / TAU) * 48;
+        return mod(a, 1) < 0.07 ? P.mortar : hash(Math.floor(a), 5) > 0.5 ? P.stone : P.stoneB;
+      },
+      timber: (x, y, z) => {
+        const n = noise(x * 0.9 + z, y * 9) * 0.7 + noise(x * 5, y * 21) * 0.3;
+        return n > 0.66 ? P.wood : n > 0.34 ? P.woodB : P.woodD;
+      },
+      crate: (x, y, z) => (mod(y, 0.09) < 0.012 ? P.woodD : noise(x * 6 + Math.floor(y / 0.09) * 5, y * 30 + z * 4) > 0.55 ? P.woodC : P.wood),
+      floor: (x, y, z) => {
+        if (y < -0.01) return y < -0.03 && mod(x, 0.24) < 0.03 ? P.brassC : P.brassB;
+        if (z < CLOCK_HALL.edge + 0.13) return z > CLOCK_HALL.edge + 0.115 ? P.brassD : P.brass;
+        const n = planks(x, z);
+        if (mod(x / 0.235 + 0.5, 1) < 0.035 || Math.abs(z - 1.1) < 0.012) return P.woodD;
+        const grain = noise(x * 34 + n * 7, z * 1.6 + n) * 0.65 + noise(x * 9 + n, z * 0.9) * 0.35;
+        return grain > 0.7 ? P.woodC : grain > 0.3 + 0.14 * hash(n) ? P.wood : P.woodB;
+      },
+    };
+    const build = () => {
+      // the wall, with a round hole in it
+      const at = (a, r, z) => behind(CX + Math.cos(a) * r, CY + Math.sin(a) * r, z);
+      const N = 96;
+      const around = (r0, r1, z0, z1, mat) => {
+        part();
+        for (let i = 0; i < N; i++) {
+          const [a, b] = [(i / N) * TAU, ((i + 1) / N) * TAU];
+          quad(at(a, r0, z0), at(b, r0, z0), at(b, r1, z1), at(a, r1, z1), mat);
+        }
+      };
+      around(R + 5, R + 330, FZ, FZ, "wall");
+      around(R, R + 6, FZ + 0.5, FZ + 0.5, "ring");
+      around(R - 1, R, FZ, FZ + 0.5, "ring");
+      box(-5, 5, -0.14, 0, CLOCK_HALL.edge, 4.1, "floor");
+      // the roof's timbers
+      const z = -12;
+      const bar = (x0, y0, x1, y1, thick, mat) => beam(behind(x0, y0, z), behind(x1, y1, z), (thick * (CAM.z - z)) / CAM.f / 2, mat);
+      bar(-20, 30, 260, 30, 15, "timber");
+      for (const s of [-1, 1]) bar(120 + s * 128, 84, 120 + s * 84, 30, 9, "timber");
+      // a bracket for the bell
+      bar(BELL.x - 9, 46, BELL.x + 9, 46, 5, "ironB");
+      // a crate for the owl, and a lantern
+      const [x0, x1, top, z0, z1] = CRATE;
+      box(x0, x1, 0, top, z0, z1, "crate");
+      for (const x of [x0 + 0.05, x1 - 0.05]) box(x - 0.018, x + 0.018, 0, top + 0.006, z0, z1 + 0.006, "ironB");
+      const [x, , lz] = LANTERN;
+      box(x - 0.05, x + 0.05, 0, 0.03, lz - 0.05, lz + 0.05, "brassB");
+      box(x - 0.033, x + 0.033, 0.03, 0.13, lz - 0.033, lz + 0.033, "flame", { glow: "lantern" });
+      box(x - 0.045, x + 0.045, 0.13, 0.155, lz - 0.045, lz + 0.045, "brass");
+      for (const s of [-1, 1]) {
+        beam([x + s * 0.042, 0.03, lz + 0.042], [x + s * 0.042, 0.13, lz + 0.042], 0.006, "brassD");
+        beam([x + s * 0.035, 0.155, lz], [x, 0.215, lz], 0.006, "brassD");
+      }
+    };
+    /* Which part of the face lights a place on our floor, from its middle. */
+    const onFace = (x, z, T) => [((x - T.thrown) / 1.3) * R, ((0.35 - z) / 1.75) * R];
+    /* The light the clock throws on our floor: its picture, upside down, with
+       the shadows of the hands. */
+    const thrown = (x, z, T) => {
+      const [u, v] = onFace(x, z, T);
+      const d = Math.hypot(u, v);
+      if (d > R) return null;
+      for (const [turn, { long, half }] of [[(T.h % 12) / 12, HANDS.hour], [T.h % 1, HANDS.minute]]) {
+        const [dx, dy] = [-Math.sin(turn * TAU), -Math.cos(turn * TAU)];
+        const s = u * dx + v * dy;
+        if (s > -12 && s < long && Math.abs(u * dy - v * dx) < half(Math.max(0, s / long)) + 0.6) return null;
+      }
+      const o = Math.round(v + R) * SIDE + Math.round(u + R);
+      const kind = kinds[o];
+      return kind === 3 ? STAINED[tones[o]] : kind === 2 ? [0.62, 0.58, 0.5] : kind === 4 ? [1, 0.97, 0.9] : null;
+    };
+    const extraLight = (p, n, T, out) => {
+      if (p[2] < -30) {
+        // light spills over the edge of the glass
+        const [x, y] = project(p);
+        const k = 0.6 * Math.exp((R - Math.hypot(x - CX, y - CY)) / 30);
+        for (let i = 0; i < 3; i++) out[i] += T.face[i] * k;
+        return;
+      }
+      if (p[2] < -3) return;
+      if (n[1] > 0.9 && p[1] < 0.01) {
+        const c = thrown(p[0], p[2], T);
+        if (c) for (let i = 0; i < 3; i++) out[i] += c[i] * T.beam[i] * 0.62;
+      }
+      const d = sub([LANTERN[0], 0.3, LANTERN[2] + 0.06], p);
+      const r2 = dot(d, d);
+      const k = (T.lamps * 0.24 * (0.35 + 0.65 * Math.max(0, dot(d, n) / Math.sqrt(r2)))) / (0.16 + r2);
+      out[0] += k;
+      out[1] += k * 0.64;
+      out[2] += k * 0.3;
+    };
+
+    /* ---- the face ---- */
+    // What's at each of its pixels: 0 nothing, 1 iron, 2 milk glass, 3 stained glass, 4 clear glass.
+    const MILK = [0.735, 0.955];
+    const NUMERALS = ["XII", "I", "II", "III", "IIII", "V", "VI", "VII", "VIII", "IX", "X", "XI"];
+    /* Whether a numeral covers (u, v): across it and up it, in pixels from its middle. */
+    const TALL = 7.6;
+    const inNumeral = (word, u, v) => {
+      if (Math.abs(v) > TALL) return false;
+      const wide = { I: 4.6, V: 8.6, X: 8.8 };
+      const all = [...word].reduce((sum, ch) => sum + wide[ch], 0);
+      const k = Math.min(1, 24 / all); // the long ones are narrower
+      let x = -(all * k) / 2;
+      for (const ch of word) {
+        const w = wide[ch] * k;
+        const c = u - x - w / 2;
+        x += w;
+        const serif = Math.abs(v) > TALL - 1.1 && Math.abs(c) < w * 0.47;
+        const reach = (w * 0.34 * v) / TALL;
+        if (ch === "I" && (Math.abs(c) < 1.15 || serif)) return true;
+        if (ch === "X" && (Math.abs(c + reach) < 1.35 || Math.abs(c - reach) < 0.7 || (serif && Math.abs(Math.abs(c) - w * 0.34) < 1.6))) return true;
+        const half = (w * 0.36 * (v + TALL)) / (2 * TALL);
+        if (ch === "V" && (Math.abs(c + half) < 1.35 || Math.abs(c - half) < 0.7 || (v > 0 && serif && Math.abs(Math.abs(c) - w * 0.36) < 1.6))) return true;
+      }
+      return false;
+    };
+    const SIDE = 2 * R + 1;
+    const [X0, Y0] = [CX - R, CY - R];
+    const kinds = new Uint8Array(SIDE * SIDE);
+    const tones = new Float32Array(SIDE * SIDE);
+    for (let y = 0; y < SIDE; y++)
+      for (let x = 0; x < SIDE; x++) {
+        const [dx, dy] = [x - R, y - R];
+        const d = Math.hypot(dx, dy);
+        const r = d / R;
+        if (r > 1) continue;
+        // how far round, in hours: from behind they run the other way
+        const hour = mod((Math.atan2(-dx, -dy) / TAU) * 12, 12);
+        const near = Math.round(hour);
+        const a = ((hour - near) / 12) * TAU;
+        const [u, v] = [Math.sin(a) * d, Math.cos(a) * d - 0.847 * R];
+        const minute = Math.abs(mod(hour * 5 + 0.5, 1) - 0.5) * (TAU / 60) * d;
+        const o = y * SIDE + x;
+        const line = (at, w) => Math.abs(d - at * R) < w;
+        let kind = 4;
+        if (r > 0.972 || line(0.735, 0.9) || line(0.66, 0.8) || line(0.38, 0.8)) kind = 1;
+        else if (r > 0.735) kind = (r > 0.935 && minute < (near * 5 - hour * 5 < 0.4 && Math.abs(hour - near) < 0.05 ? 1.5 : 0.7)) || (v > -TALL - 1 && inNumeral(NUMERALS[near % 12], -u, v)) ? 1 : 2;
+        else if (r > 0.66) kind = Math.abs(a * d) < 0.7 || Math.abs(Math.abs(a) - TAU / 24) * d < 0.7 ? 1 : 3;
+        else if (r > 0.38 && Math.abs(a * d) < 0.75) kind = 1;
+        kinds[o] = kind;
+        tones[o] = kind === 3 ? Math.floor(hour * 2 + 0.0001) % 3 : hash(near, r > 0.38 ? 2 : 3);
+      }
+    /* The city outside: two rows of roofs, as the first row of each column. */
+    const roofs = [[21, 156, 20, 1], [13, 172, 22, 2]].map(([wide, base, high, seed]) =>
+      Int16Array.from({ length: W }, (_, x) => {
+        const n = Math.floor((x + seed * 5) / wide);
+        const u = mod(x + seed * 5, wide) / wide;
+        const h = hash(n, seed);
+        const top = base - high * h;
+        const kind = Math.floor(hash(n, seed, 3) * 4);
+        const c = Math.abs(u - 0.5) * 2;
+        if (kind === 0) return top - 9 * (1 - c); // a gable
+        if (kind === 1) return c < 0.16 ? top - 16 * (1 - c / 0.16) - 5 : c < 0.5 ? top - 4 : top + 5; // a spire
+        if (kind === 2) return c < 0.8 ? top - 9 * Math.sqrt(1 - (c / 0.8) ** 2) : top + 3; // a dome
+        return top + (c > 0.72 ? 4 : 0);
+      })
+    );
+    const STAINED = [P.teal, P.sun, P.copper];
+    const FACE_PARTS = 10; // frames to repaint it all
+    const faceColors = new Float32Array(SIDE * SIDE * 3);
+    let faceLit = null;
+    let faceFrame = 0;
+    const paintFace = (T, t) => {
+      const all = faceLit !== T;
+      faceLit = T;
+      faceFrame++;
+      const cloudLit = mix3(T.low, [1, 1, 1], 0.6 * (1 - T.night));
+      const cloudDim = mix3(T.top, T.low, 0.6);
+      const far = [mix3(T.low, [0.35, 0.33, 0.5], 0.45 + 0.1 * T.night), mix3(T.low, [0.2, 0.17, 0.33], 0.72)];
+      const [ox, oy] = T.orb;
+      for (let j = 0; j < SIDE; j++) {
+        const y = Y0 + j;
+        if (!all && ((j >> 1) + faceFrame) % FACE_PARTS) continue;
+        const band = mix3(T.top, T.low, Math.round(clamp((y - 10) / 170) ** 1.3 * 16) / 16);
+        for (let i = 0; i < SIDE; i++) {
+          const o = j * SIDE + i;
+          const kind = kinds[o];
+          if (!kind) continue;
+          const x = X0 + i;
+          let c = band;
+          if (kind === 1) c = T.iron;
+          else {
+            const d = Math.hypot(x - ox, y - oy);
+            if (T.day) c = mix3(c, d < 11 ? [1, 0.98, 0.84] : mix3([1, 0.93, 0.7], [1, 0.72, 0.34], T.gold), d < 11 ? 1 : d < 20 ? 0.6 + 0.15 * T.gold : d < 36 ? 0.36 + 0.24 * T.gold : d < 60 ? 0.18 + 0.26 * T.gold : d < 96 ? 0.26 * T.gold : 0);
+            else {
+              if (d < 30) c = mix3(c, [0.75, 0.82, 1], d < 17 ? 0.22 : 0.1);
+              if (d < 11) c = [0.97, 0.95, 0.84];
+              if (d < 11 && quickNoise(x * 0.28 + 2, y * 0.28) > 0.62) c = [0.84, 0.83, 0.78];
+              if (kind === 4 && T.night > 0.3 && d > 13 && hash(x, y) > 0.985) c = mix3(c, [1, 1, 1], T.night * (0.5 + 0.4 * Math.sin(t * 2 + x * 7 + y)));
+            }
+            const [qx, qy] = [(x >> 1) * 2 + t * 0.9, (y >> 1) * 2];
+            const n = quickNoise(qx * 0.022, qy * 0.06 + 3) * 0.65 + quickNoise(qx * 0.07, qy * 0.16 + 9) * 0.35;
+            if (n > 0.6 && (T.day || d > 11)) c = mix3(c, n > 0.69 ? cloudLit : cloudDim, 0.75 - 0.5 * T.night);
+            roofs.forEach((top, k) => {
+              if (y < top[x]) return;
+              c = far[k];
+              if (hash(x >> (1 - k), y >> 1, k) > (k ? 0.86 : 0.9) && (x + k) % 3 && y % 3 && y > top[x] + 3) c = mix3(c, T.night > 0.4 ? P.flame : cloudLit, 0.25 + 0.65 * T.lamps);
+            });
+            if (kind === 4) c = mix3(c, [1, 1, 1], 0.05 + 0.07 * tones[o]);
+            else if (kind === 3) {
+              const s = STAINED[tones[o]];
+              const l = Math.max(0.34 + 0.3 * T.lamps, 0.25 + 0.85 * Math.max(...c));
+              c = s.map((v, k) => clamp(v * l * 1.1 + 0.12 * c[k]));
+            } else {
+              // milk glass: lit from behind by day, by its own lamps after dark
+              const r = Math.hypot(i - R, j - R) / R;
+              const lamp = 0.86 + 0.14 * Math.cos(((r - 0.845) / 0.11) * 1.5);
+              c = mix3(mix3(c, T.milk, 0.66), [1 * lamp, 0.84 * lamp, 0.55 * lamp ** 2], 0.9 * T.lamps);
+            }
+          }
+          faceColors.set(c, o * 3);
+        }
+      }
+    };
+    const drawFace = (f, T, t) => {
+      paintFace(T, t);
+      for (let j = 0; j < SIDE; j++)
+        for (let i = 0; i < SIDE; i++) {
+          const o = j * SIDE + i;
+          const to = (Y0 + j) * W + X0 + i;
+          if (!kinds[o] || !f.isSky(to)) continue;
+          f.frame[to * 3] = faceColors[o * 3];
+          f.frame[to * 3 + 1] = faceColors[o * 3 + 1];
+          f.frame[to * 3 + 2] = faceColors[o * 3 + 2];
+        }
+    };
+    /* A hand: how wide it is at each part of its length, and where it's open. */
+    const HANDS = {
+      hour: { long: 62, half: (s) => (s < 0.5 ? 1.9 : s < 0.84 ? 1.6 + 6 * Math.sin(Math.PI * ((s - 0.5) / 0.34) ** 0.75) : lerp(1.6, 0.4, (s - 0.84) / 0.16)), open: (s) => 2.6 * Math.sin(Math.PI * clamp((s - 0.56) / 0.18)) },
+      minute: { long: 94, half: (s) => (s < 0.66 ? lerp(2.5, 1.7, s / 0.66) : s < 0.72 ? lerp(1.7, 4.2, (s - 0.66) / 0.06) : s < 0.8 ? lerp(4.2, 1.5, (s - 0.72) / 0.08) : lerp(1.5, 0.4, (s - 0.8) / 0.2)) },
+    };
+    const drawHand = (f, { long, half, open = () => 0 }, turn, body, shine) => {
+      // from behind, they go round the other way
+      const [dx, dy] = [-Math.sin(turn * TAU), -Math.cos(turn * TAU)];
+      for (let s = -14; s <= long; s += 0.5) {
+        const w = s < 0 ? (s < -9 ? 3.2 : 1.6) : half(s / long);
+        const gap = open(s / long); // a window in its leaf
+        for (let u = -w; u <= w; u += 0.5) if (Math.abs(u) >= gap) f.pixel(Math.round(CX + dx * s - dy * u), Math.round(CY + dy * s + dx * u), (dx * u > dy * -u && w - Math.abs(u) < 1) || w < 0.8 ? shine : body);
+      }
+    };
+    const drawHands = (f, T, t) => {
+      const [body, shine] = [mix3(P.iron, P.brass, 0.85 * T.lamps), mix3(P.ironB, P.brassC, T.lamps)];
+      drawHand(f, HANDS.hour, (T.h % 12) / 12, body, shine);
+      drawHand(f, HANDS.minute, T.h % 1, body, shine);
+      const tick = Math.floor(t) + smoothstep(0, 0.16, t % 1);
+      const [dx, dy] = [-Math.sin((tick / 60) * TAU), -Math.cos((tick / 60) * TAU)];
+      // the seconds: a thin copper needle with a ring near its tip and a round weight behind
+      for (let s = -25; s <= 74; s += 0.5) {
+        const [weight, ring] = [Math.sqrt(Math.max(0, 11 - (s + 20) ** 2)), Math.sqrt(Math.max(0, 9 - (s - 58) ** 2))];
+        const w = Math.max(weight, ring, s < 56 ? 0.5 : 0.2);
+        for (let u = -w; u <= w; u += 0.5) {
+          if (ring > 1.6 && Math.abs(u) < 1.4) continue;
+          f.pixel(Math.round(CX + dx * s - dy * u), Math.round(CY + dy * s + dx * u), u > w - 0.6 && w > 0.4 ? P.brassD : P.copper);
+        }
+      }
+      for (let y = -6; y <= 6; y++) for (let x = -6; x <= 6; x++) if (Math.hypot(x, y) < 6.3) f.pixel(CX + x, CY + y, Math.hypot(x, y) > 5 ? T.iron : Math.hypot(x + 1, y + 1) < 2 ? P.brassC : P.brass);
+    };
+
+    /* ---- wheels ----
+       A wheel is a picture in directions and distances from its middle: what it's
+       made of there, and which way that faces. So turning it costs nothing. */
+    const FLAT = 32; // faces us; 0 to 31 are directions around
+    const wheel = function* ({ x, y, teeth, shape, deep = 4, paints }) {
+      const r = teeth * CLOCK_HALL.pitch;
+      const rows = Math.ceil((r + 3) * 2) + 1;
+      const made = new Uint8Array(rows * STEPS);
+      const facing = new Uint8Array(rows * STEPS);
+      const high = new Float32Array(rows * STEPS);
+      for (let j = 0; j < rows; j++) {
+        if (j % 30 === 29) yield;
+        for (let i = 0; i < STEPS; i++) {
+          const d = j / 2;
+          const tooth = Math.abs(mod((i / STEPS) * teeth + 0.5, 1) - 0.5);
+          if (d > r + 2.6 - 6 * smoothstep(0.16, 0.34, tooth)) continue;
+          const [h, kind] = d > r - 4 ? [1, 1] : shape(d / r, (i / STEPS) * TAU, d, r);
+          high[j * STEPS + i] = h;
+          made[j * STEPS + i] = h > 0 ? kind : 0;
+        }
+      }
+      for (let j = 0; j < rows; j++) {
+        const around = Math.max(1, Math.round(STEPS / (TAU * Math.max(1, j / 2)) * 0.9));
+        for (let i = 0; i < STEPS; i++) {
+          const o = j * STEPS + i;
+          const out = high[Math.min(rows - 1, j + 2) * STEPS + i] * (j + 2 < rows) - high[Math.max(0, j - 2) * STEPS + i];
+          const side = high[j * STEPS + ((i + around) & (STEPS - 1))] - high[j * STEPS + ((i - around) & (STEPS - 1))];
+          facing[o] = Math.hypot(out, side) < 0.3 ? FLAT : Math.round(((Math.atan2(-side, -out) + (i / STEPS) * TAU) / TAU) * 32) & 31;
+        }
+      }
+      return { x, y, r, teeth, rows, made, facing, deep, paints, pixels: null, lit: null, colors: null };
+    };
+    /* Which pixels it can cover, each with its place in the picture, per layer of its thickness. */
+    const placeWheel = (f, g, z) => {
+      const reach = g.r + 4;
+      const [sx, sy] = [(W / 2 - g.x) * 0.011, (HZ - g.y) * 0.011];
+      const list = [];
+      for (let y = Math.max(0, Math.floor(g.y - reach)); y <= Math.min(H - 1, g.y + reach); y++)
+        for (let x = Math.max(0, Math.floor(g.x - reach)); x <= Math.min(W - 1, g.x + reach); x++) {
+          if (Math.hypot(x - g.x, y - g.y) > reach || !f.visible(behind(x + 0.5, y + 0.5, z))) continue;
+          const a = Math.atan2(y - g.y, x - g.x);
+          // turned brass shines in a bow tie that stays where the light is
+          list.push(y * W + x, Math.round(3 * Math.max(0, Math.cos(2 * (a + 2.3))) ** 3));
+          for (let l = 0; l < g.deep; l++) {
+            const [dx, dy] = [x - g.x - sx * l, y - g.y - sy * l];
+            const j = Math.round(Math.hypot(dx, dy) * 2);
+            list.push(j < g.rows ? j : g.rows - 1, Math.round((Math.atan2(dy, dx) / TAU) * STEPS) & (STEPS - 1));
+          }
+        }
+      g.pixels = Int32Array.from(list);
+    };
+    const lightWheel = (g, T) => {
+      const toGlass = Math.atan2(CY - g.y, CX - g.x);
+      const one = (c, n, sheen) => {
+        const k = n === FLAT ? 0 : Math.max(0, Math.cos((n / 32) * TAU - toGlass));
+        const up = n === FLAT ? 0 : Math.max(0, -Math.sin((n / 32) * TAU));
+        const l = T.room.map((v, i) => v * (n === FLAT ? 1 : 0.62) + T.face[i] * (0.95 * k + 0.25 * up + 0.2 * sheen));
+        return stepLight(l, 14).map((v, i) => v * c[i]);
+      };
+      g.colors = new Float32Array((g.paints.length + 1) * 33 * 4 * 3);
+      for (let kind = 0; kind <= g.paints.length; kind++)
+        for (let n = 0; n < 33; n++)
+          for (let s = 0; s < 4; s++) {
+            const c = kind ? one(P[g.paints[kind - 1]], n, s) : one(P.brassD, n, 0).map((v) => v * (n === FLAT ? 0.55 : 0.8)); // 0: its sides
+            g.colors.set(mix3(c, T.haze, 0.1), ((kind * 33 + n) * 4 + s) * 3);
+          }
+      g.lit = T;
+    };
+    const drawWheel = (f, g, T, turn) => {
+      if (g.lit !== T) lightWheel(g, T);
+      const { pixels, made, facing, colors, deep } = g;
+      const back = Math.round((turn / TAU) * STEPS);
+      const roll = Math.round((turn / TAU) * 32);
+      const size = 2 + deep * 2;
+      for (let n = 0; n < pixels.length; n += size)
+        for (let l = 0; l < deep; l++) {
+          const o = pixels[n + 2 + l * 2] * STEPS + ((pixels[n + 3 + l * 2] - back) & (STEPS - 1));
+          if (!made[o]) continue;
+          const way = facing[o] === FLAT ? FLAT : (facing[o] + roll) & 31;
+          const c = (((l ? 0 : made[o]) * 33 + way) * 4 + pixels[n + 1]) * 3;
+          const to = pixels[n] * 3;
+          f.frame[to] = colors[c];
+          f.frame[to + 1] = colors[c + 1];
+          f.frame[to + 2] = colors[c + 2];
+          break;
+        }
+    };
+    /* Spokes, `half` pixels to each side, between a hub and a rim. */
+    const spoked = (spokes, hub, rim, half, second = 1) => (r, a, d) => {
+      if (r > rim) return [r > rim + 0.06 ? 1 : 1.5, 1];
+      if (d < hub * 0.34) return [2.4, 2];
+      if (d < hub) return [1.7, 1];
+      const off = Math.abs(mod((a / TAU) * spokes + 0.5, 1) - 0.5) * (TAU / spokes) * d;
+      return off < half * (1.5 - 0.6 * r) ? [0.9, second] : [0, 0];
+    };
+    const HOLD_COLORS = ["pink", "sun", "cream"];
+    /* The holds on the climbing wheel, in three lanes, each a color for a third of the way round. */
+    const ROWS = 14;
+    const LANES = [0.585, 0.715, 0.845];
+    const HOLDS = Array.from({ length: ROWS * 3 }, (_, i) => {
+      const [row, lane] = [Math.floor(i / 3), i % 3];
+      return { a: (row + lane / 3) * (TAU / ROWS), r: LANES[lane] + 0.03 * (hash(i, 1) - 0.5), size: 2.6 + 1.3 * hash(i, 2), flat: 0.6 + 0.35 * hash(i, 3), paint: 4 + ((lane + Math.floor((row * 3) / ROWS)) % 3) };
+    });
+    const climbing = (r, a, d, all) => {
+      for (const h of HOLDS) {
+        if (Math.abs(r - h.r) > 0.06) continue;
+        const q = Math.hypot(d * Math.cos(a - h.a) - h.r * all, d * Math.sin(a - h.a) * h.flat) / h.size;
+        if (q < 1) return [2.6, h.paint];
+      }
+      if (r > 0.92) return [1.5, 1];
+      if (r > 0.49) return [1, Math.abs(r - 0.52) < 0.012 || Math.abs(r - 0.905) < 0.008 ? 2 : 3];
+      if (r > 0.44) return [1.5, 1];
+      return spoked(6, 15, 0.44, 4)(r, a, d);
+    };
+    const WHEELS = (() => {
+      const big = { x: 233, y: 226, teeth: 46, shape: climbing, paints: ["brass", "tealB", "teal", ...HOLD_COLORS] };
+      const r = big.teeth * CLOCK_HALL.pitch;
+      /* One that meshes with another, in direction `a` from it. */
+      const beside = (g, a, teeth, more) => ({ ...more, teeth, x: g.x + Math.cos(a) * (g.teeth + teeth) * CLOCK_HALL.pitch, y: g.y + Math.sin(a) * (g.teeth + teeth) * CLOCK_HALL.pitch, by: g, a });
+      const pinion = beside(big, -2.16, 14, { shape: spoked(5, 7, 0.62, 2.2), paints: ["copper", "iron"] });
+      const middle = beside(big, 2.81, 25, { shape: spoked(6, 9, 0.74, 3), paints: ["brassB", "iron"] });
+      const left = beside(middle, 2.86, 34, { shape: spoked(8, 13, 0.78, 3.2), paints: ["brass", "iron"] });
+      return [big, pinion, middle, left];
+    })();
+    const wheels = [];
+    /* How far each has turned. One that meshes has a gap where the other has a tooth. */
+    const turns = (t) => {
+      const all = new Map();
+      WHEELS.forEach((g) => {
+        if (!g.by) return all.set(g, -t * CLOCK_HALL.turn);
+        const tooth = ((g.a - all.get(g.by)) * g.by.teeth) / TAU;
+        all.set(g, g.a + Math.PI - ((0.5 - tooth) * TAU) / g.teeth);
+      });
+      return WHEELS.map((g) => all.get(g));
+    };
+
+    /* ---- the pendulum ---- */
+    const SWING = { x: 54, y: 20, long: 190, far: 0.2, every: 6.4, r: 22.5 };
+    const drawPendulum = (f, T, t, wind) => {
+      const a = SWING.far * Math.sin((t / SWING.every) * TAU);
+      const [dx, dy] = [Math.sin(a), Math.cos(a)];
+      const rod = P.brassB.map((v, i) => v * clamp(T.room[i] * 0.9));
+      const shine = P.brassC.map((v, i) => v * clamp(T.room[i] + 0.3 * T.face[i]));
+      for (let s = 0; s < SWING.long; s++) for (let u = -1; u <= 1; u++) f.pixel(Math.round(SWING.x + dx * s) + u, Math.round(SWING.y + dy * s), u < 0 ? shine : rod);
+      const [bx, by] = [SWING.x + dx * SWING.long, SWING.y + dy * SWING.long];
+      const { r } = SWING;
+      for (let y = -23; y <= 23; y++)
+        for (let x = -23; x <= 23; x++) {
+          const d = Math.hypot(x, y);
+          if (d > r) continue;
+          // a polished dish with a copper rim and a star in the middle
+          const edge = d > r - 2 ? 1 : d > r - 3.4 ? -0.7 : d > r - 6 ? 0.35 : d > r - 7 ? -0.5 : 0;
+          const star = d < 11 && d < 4 + 7 * Math.abs(mod((Math.atan2(y, x) / TAU) * 8, 1) - 0.5) * 2;
+          const k = edge ? (edge * -(x + y * 1.4)) / 34 : 0.14 * Math.round(3 * Math.max(0, Math.cos(2 * (Math.atan2(y, x) + 2.2))) ** 2);
+          const c = d > r - 6 ? P.copper : star ? P.brassB : P.brassC;
+          f.pixel(Math.round(bx) + x, Math.round(by) + y, c.map((v, i) => clamp(v * (T.room[i] + (0.22 + k) * T.face[i]))));
+        }
+    };
+
+    /* ---- who lives here ---- */
+    const people = []; // each as { pose: the picture }, as in castSolo
+    const brassPeople = []; // the same, made of metal, for the parade
+    const LOOKS = [
+      { topColor: "#ff4d8d", hair: "bun", hairColor: 3, skin: 1, bottomColor: "#2b2747" },
+      { topColor: "#ffc53d", hair: "short", hairColor: 0, skin: 5, bottomColor: "#1f6fb0" },
+      { topColor: "#f0e6d8", hair: "curly", hairColor: 1, skin: 6, bottomColor: "#e5484d" },
+    ];
+    const prepare = function* () {
+      for (const g of WHEELS) {
+        wheels.push(yield* wheel(g));
+        yield;
+      }
+      const poses = soloPoses();
+      for (const { skin, hairColor, ...clothes } of LOOKS) {
+        const look = { ...DEFAULT_LOOK, top: "tank", bottom: "shorts", ...clothes, skin: SKINS[skin], hairColor: HAIR_COLORS[hairColor] };
+        const drawn = {};
+        for (const name of ["reach", "shake", "stand"]) {
+          drawn[name] = tinyClimber(look, poses[name], CLOCK_HALL.person);
+          yield;
+        }
+        people.push(drawn);
+      }
+      // in metal: light and dark as drawn, whatever they wear
+      for (const name of ["reach", "shake"]) {
+        const plain = tinyClimber({ ...DEFAULT_LOOK, top: "tank", bottom: "shorts", hair: "bald", skin: "#c0c0c0", topColor: "#a8a8a8", bottomColor: "#808080" }, poses[name], CLOCK_HALL.person);
+        for (let i = 2; i < plain.length; i += 5) {
+          const l = Math.round(clamp((plain[i + 1] - 0.12) * 1.45) * 5) / 5;
+          plain.set(l > 0.5 ? mix3(P.brass, P.cream, (l - 0.5) * 1.5) : mix3(P.brassD, P.brass, l * 2), i);
+        }
+        brassPeople.push(plain);
+        yield;
+      }
+    };
+    const drawPerson = (f, list, x, y, flip, tint, ground = 0) => {
+      const [x0, y0] = [Math.round(x), Math.round(y)];
+      // a bit of shadow on what they're climbing
+      if (ground) for (let i = 0; i < list.length; i += 5) f.pixel(x0 + list[i] * flip + 2, y0 + list[i + 1] + 2, SHADE, ground);
+      for (let i = 0; i < list.length; i += 5) f.pixel(x0 + list[i] * flip, y0 + list[i + 1], [list[i + 2] * tint[0], list[i + 3] * tint[1], list[i + 4] * tint[2]]);
+    };
+    /* The climbing wheel never stops, so they have to keep moving up just to
+       stay where they are. Each has a lane, and sometimes needs a rest: then
+       they ride down for a bit, and have to hurry after. */
+    const RUNNERS = [
+      { lane: 2, at: 3.66, slow: 41, far: 0.2 },
+      { lane: 0, at: 3.3, slow: 29, far: 0.26 },
+      { lane: 1, at: 4.42, slow: 53, far: 0.2 },
+    ];
+    const drawClimbers = (f, T, t) => {
+      const big = WHEELS[0];
+      const turned = -t * CLOCK_HALL.turn;
+      const gap = TAU / ROWS;
+      const tint = T.room.map((v, i) => clamp(v + 0.35 * T.face[i]));
+      RUNNERS.forEach(({ lane, at, slow, far }, n) => {
+        // how many holds they've climbed, counted around the wheel
+        const wish = (at + far * Math.sin((t / slow) * TAU + n * 2) + 0.35 * far * Math.sin((t / slow) * TAU * 2.7 + n) - turned) / gap - lane / 3;
+        const i = Math.floor(wish);
+        const go = smoothstep(0.55, 0.95, wish - i);
+        const a = (i + go + lane / 3) * gap + turned;
+        const r = LANES[lane] * big.teeth * CLOCK_HALL.pitch;
+        const hurry = Math.cos((t / slow) * TAU + n * 2);
+        const pose = hurry < -0.45 && go === 0 ? "shake" : "reach";
+        drawPerson(f, people[n][pose], big.x + Math.cos(a) * r + 1, big.y + Math.sin(a) * r + 14, mod(i + (go > 0.5 ? 1 : 0), 2) ? -1 : 1, tint, 0.3);
+      });
+    };
+
+    /* ---- the chain, with one of the weights that drive the works ---- */
+    const drawChain = (f, T, t, wind) => {
+      const x = 226 + Math.round(1.2 * Math.sin(t * 0.7) * wind);
+      const y = Math.round(104 + 16 * Math.sin((t / 190) * TAU));
+      const tint = T.room.map((v, i) => clamp(v + 0.25 * T.face[i]));
+      const lit = (c, k = 1) => c.map((v, i) => v * tint[i] * k);
+      for (let j = 38; j < y; j++) {
+        const link = mod(j - y, 6);
+        if (link < 3) f.pixel(x, j, lit(P.brassC));
+        else for (const s of [-1, 1]) f.pixel(x + s, j, lit(s < 0 ? P.brass : P.brassB, 0.9));
+      }
+      for (let j = 0; j < 27; j++)
+        for (let i = -8; i <= 8; i++) {
+          const cap = j < 3 || j > 23;
+          if (Math.abs(i) > (j === 0 || j === 26 ? 6 : cap ? 8 : 7)) continue;
+          const round = clamp(1.05 - Math.abs(i + 3) * 0.085);
+          const band = j === 8 || j === 18;
+          f.pixel(x + i, y + j, lit(cap ? P.brass : band ? P.brassC : P.teal, Math.round(round * 6) / 6));
+        }
+      drawPerson(f, people[2].stand, x - 2, y + 1, 1, tint);
+    };
+
+    /* ---- the parade, and the bell ----
+       A little door opens at the foot of the face, and climbers of brass go up
+       its rim on a rail. Each of them rings the bell at the top. */
+    const PARADE = { first: 34, every: 76, many: 4, gap: 2.6, climb: 10, from: 2.42, to: 3.57, r: R + 5 };
+    const ringAt = (i) => 1.5 + i * PARADE.gap + PARADE.climb;
+    const DOOR = [CX + Math.cos(PARADE.from) * (R + 14), CY + Math.sin(PARADE.from) * (R + 14)].map(Math.round);
+    const drawParade = (f, T, t, since) => {
+      const tint = T.room.map((v, i) => clamp(v + 0.4 * T.face[i] + 0.1));
+      // the rail
+      const rail = P.brass.map((v, i) => v * tint[i]);
+      for (let a = PARADE.from; a < PARADE.to; a += 0.006) {
+        const [x, y] = [CX + Math.cos(a) * PARADE.r, CY + Math.sin(a) * PARADE.r].map(Math.round);
+        f.pixel(x, y, rail);
+        if (Math.floor(a / 0.05) % 2) f.pixel(x - 1, y, P.brassD);
+      }
+      // the door: two leaves that swing out
+      const [dx, dy] = DOOR;
+      const open = smoothstep(0, 1, since) * (1 - smoothstep(10.6, 11.8, since));
+      for (let j = -12; j <= 9; j++)
+        for (let i = -8; i <= 8; i++) {
+          const wide = j < -5 ? Math.sqrt(Math.max(0, 1 - ((j + 5) / 7.5) ** 2)) * 8 : 8;
+          if (Math.abs(i) > wide) continue;
+          const frame = Math.abs(i) > wide - 1.6 || j > 8 || j < -11;
+          const leaf = Math.abs(i) > 6.5 * open;
+          f.pixel(dx + i, dy + j, frame ? rail : leaf ? P.teal.map((v, k) => v * tint[k] * (i === 0 ? 0.6 : 1)) : mix3(P.brassD, P.flame, 0.55 + 0.25 * (j > -4)));
+        }
+      for (let i = 0; i < PARADE.many; i++) {
+        const go = (since - 1.2 - i * PARADE.gap) / PARADE.climb;
+        if (go < 0 || go > 1.12) continue;
+        // clockwork: they go up in little jerks
+        const step = go * 18;
+        const at = (Math.floor(step) + smoothstep(0.3, 0.7, step % 1)) / 18;
+        const a = lerp(PARADE.from, PARADE.to, at);
+        const [x, y] = [CX + Math.cos(a) * PARADE.r, CY + Math.sin(a) * PARADE.r];
+        drawPerson(f, brassPeople[i % 2], x - 1, y + 11, Math.floor(step) % 2 ? 1 : -1, tint, 0.3);
+      }
+    };
+    /* How far the bell hangs over, a while after each ring. */
+    const swayAt = (rings) => rings.reduce((sum, s) => sum + (s > 0 && s < 9 ? Math.sin(s * 4.4) * Math.exp(-s * 0.55) : 0), 0);
+    const drawBell = (f, T, rings) => {
+      const tint = T.room.map((v, i) => clamp(v + 0.3 * T.face[i]));
+      const lit = P.brassC.map((v, i) => v * tint[i]);
+      const sway = 0.16 * swayAt(rings);
+      const { x, y, tall } = BELL;
+      const half = (j) => {
+        const v = j / tall;
+        return v < 0.12 ? 5 + 42 * v : v < 0.68 ? lerp(10, 12.6, (v - 0.12) / 0.56) : lerp(12.6, 18, ((v - 0.68) / 0.32) ** 1.7);
+      };
+      for (let j = -5; j < tall; j++) {
+        const w = j < 0 ? 2 : half(j);
+        const mid = x + sway * (j + 5);
+        for (let i = -Math.round(w); i <= w; i++) {
+          const u = i / w;
+          const shine = u > -0.62 && u < -0.3 ? 1.35 : u > 0.45 && u < 0.6 ? 1.05 : 0.95 - 0.35 * Math.abs(u) - (u > 0 ? 0.15 : 0);
+          const line = j === 6 || j === 8 || j === 25 || j === 31;
+          f.pixel(Math.round(mid + i), y + j, (line ? P.brassD : P.brass).map((v, k) => clamp(v * tint[k] * (Math.round(shine * 7) / 7))));
+        }
+      }
+      const lip = x + sway * (tall + 4);
+      for (let i = -17; i <= 17; i++) for (let j = -2; j <= 2; j++) if (Math.hypot(i / 17.5, j / 2.6) < 1) f.pixel(Math.round(lip + i), y + tall + j - 1, j > 0 && Math.hypot(i / 17.5, (j + 1) / 2.6) > 0.95 ? lit : P.brassD);
+      // the clapper, hanging out
+      for (let j = tall; j < tall + 5; j++) for (let i = -3; i <= 3; i++) if (Math.hypot(i, j - tall - 1) < 3.3) f.pixel(Math.round(x + sway * 1.5 * j + i), y + j, P.ironB);
+      // rings in the air
+      rings.forEach((s) => {
+        if (s < 0 || s > 1.6) return;
+        for (const late of [0, 0.35]) {
+          const r = (s - late) * 75;
+          if (r < 20) continue;
+          for (let a = 0; a < TAU; a += 0.8 / r) if (mod(a * 9, 1) < 0.72) f.pixel(Math.round(x + Math.cos(a) * r), Math.round(y + 20 + Math.sin(a) * r), P.cream, 0.34 * (1 - s / 1.6));
+        }
+      });
+    };
+
+    /* ---- pigeons ----
+       They sit on the bars of the face, and go round when the bell rings. */
+    const ROOSTS = [[53, 123], [60, 123], [73, 123], [113, 82], [128, 82]];
+    const PIGEON = {
+      sit: ["..gg..", ".fgn..", "..ggg.", "..ggdg", "...ggd", "...f.d"],
+      up: ["....dw...", "....dww..", "....dww..", "fggggwwgg", ".gnggggd."],
+      level: ["fgg......", ".gnggwwgg", "...gggd.."],
+      down: ["fgg......", ".ngggggg.", "...wwgdgg", "...wwd...", "..wwd...."],
+    };
+    const drawPigeons = (f, T, t, since) => {
+      const light = T.room.map((v, i) => clamp(v * 0.9 + 0.35 * T.face[i]));
+      const C = Object.fromEntries(Object.entries({ h: [0.42, 0.44, 0.56], n: [0.35, 0.62, 0.55], g: [0.72, 0.73, 0.82], d: [0.5, 0.5, 0.62], w: [0.95, 0.95, 1], f: [0.85, 0.45, 0.4] }).map(([k, c]) => [k, c.map((v, i) => v * light[i])]));
+      ROOSTS.forEach(([x, y], i) => {
+        const now = (since - 0.15 - i * 0.12) / 9;
+        let [px, py, picture, flip] = [x, y, PIGEON.sit, hash(i, Math.floor(t / 7 + i * 0.3)) > 0.5 ? 1 : -1];
+        if (now > 0 && now < 1) {
+          const out = Math.sin(now * Math.PI) ** 0.7;
+          const a = now * TAU * (1.5 + 0.2 * (i % 3)) + i;
+          const at = (k) => [lerp(x, CX + Math.cos(a + k) * (64 - 7 * i), out), lerp(y, 112 + Math.sin(a + k) * (26 + 5 * i), out)];
+          [px, py] = at(0);
+          flip = at(0.05)[0] > px ? -1 : 1;
+          picture = PIGEON[["up", "level", "down", "level"][Math.floor(t * 11 + i * 1.7) % 4]];
+        } else if (Math.sin(t * 1.7 + i * 2.3) > 0.9) py += 1;
+        picture.forEach((row, j) => [...row].forEach((ch, k) => C[ch] && f.pixel(Math.round(px + (k - 3) * flip), Math.round(py - picture.length + 1 + j), C[ch])));
+      });
+    };
+
+    /* ---- something enormous ----
+       Every so often a ray as wide as the tower glides past outside. */
+    const FLYER = { first: 60, every: 97, lasts: 13, span: 70 };
+    const flyerAt = (t) => {
+      const s = mod(t - FLYER.first, FLYER.every) / FLYER.lasts;
+      return s < 1 ? s : null;
+    };
+    let floorPixels = null; // each with its place on the face
+    let floorLit = null;
+    const drawFlyer = (f, T, t) => {
+      const s = flyerAt(t);
+      if (s === null) return;
+      const [hx, hy, tilt] = [lerp(-10, 430, s), 112 - 22 * Math.sin(s * 2.8), -0.16 * Math.cos(s * 2.8)];
+      const shade = mix3(T.top, [0.07, 0.05, 0.15], 0.72);
+      const beat = t * 1.25;
+      // where a pixel is on it: u back from its nose, v across
+      const spans = [-1, 1].map((side) => FLYER.span * (0.84 + 0.16 * Math.sin(beat + side * 0.5)));
+      const isRay = (u, v) => {
+        const wide = Math.abs(v);
+        if (u < 20 && wide > 5 && wide < 10.5 + u * 0.15 && u > (wide - 6) * 0.8 - 3) return true; // the two horns beside its mouth
+        const q = wide / spans[v > 0 ? 1 : 0];
+        const curl = 9 * Math.sin(beat - 0.9) * q * q;
+        if (q < 1 && u > 9 + 60 * q ** 1.25 + curl && u < 74 + 12 * Math.cos(q * 5.2) * (1 - q) + curl) return true;
+        return u > 70 && u < 215 && Math.abs(v - 7 * Math.sin(u * 0.045 - beat) * ((u - 70) / 145)) < lerp(3.4, 0.6, (u - 70) / 145);
+      };
+      for (let y = Y0; y < Y0 + SIDE; y++)
+        for (let x = Math.max(X0, Math.floor(hx - 225)); x < Math.min(X0 + SIDE, hx + 20); x++) {
+          const kind = kinds[(y - Y0) * SIDE + x - X0];
+          const o = y * W + x;
+          if (kind < 2 || !f.isSky(o)) continue;
+          const [a, b] = [hx - x, y - hy];
+          if (!isRay(a - b * tilt, b + a * tilt)) continue;
+          const k = kind === 4 ? 0.88 : kind === 3 ? 0.55 : 0.6 - 0.32 * T.lamps;
+          for (let i = 0; i < 3; i++) f.frame[o * 3 + i] = lerp(f.frame[o * 3 + i], shade[i], k);
+        }
+      // and its shadow on our floor
+      if (floorLit !== T) {
+        floorLit = T;
+        floorPixels = [];
+        for (let y = 303; y < 440; y++)
+          for (let x = 0; x < W; x++) {
+            const d = (CAM.f * CAM.y) / (y + 0.5 - HZ);
+            const at = [((x + 0.5 - W / 2) * d) / CAM.f, 0, CAM.z - d];
+            const [u, v] = onFace(at[0], at[2], T);
+            if (Math.hypot(u, v) < R && f.visible([at[0], 0.01, at[2]])) floorPixels.push([(y * W + x) * 3, u + CX, v + CY]);
+          }
+      }
+      for (const [o, x, y] of floorPixels) {
+        const [a, b] = [hx - x, y - hy];
+        if (a > -15 && a < 215 && isRay(a - b * tilt, b + a * tilt)) for (let i = 0; i < 3; i++) f.frame[o + i] *= [0.6, 0.62, 0.7][i];
+      }
+      // lights under its wings, that run from nose to tip after dark
+      if (T.lamps > 0)
+        for (let i = 0; i < 9; i++)
+          for (const side of [-1, 1]) {
+            const q = 0.12 + i * 0.09;
+            const [u, v] = [30 + 42 * q, side * q * spans[side > 0 ? 1 : 0]];
+            const [x, y] = [Math.round(hx - u - v * tilt), Math.round(hy + v - u * tilt)];
+            const o = (y - Y0) * SIDE + x - X0;
+            if (x < X0 || x >= X0 + SIDE || y < Y0 || kinds[o] !== 4 || !f.isSky(y * W + x)) continue;
+            const a = T.lamps * (0.45 + 0.55 * Math.max(0, Math.sin(t * 2.2 - i * 0.7)));
+            for (const [m, n] of [[0, 0], [1, 0], [0, 1], [1, 1]]) f.pixel(x + m, y + n, P.mint, a);
+          }
+    };
+
+    /* ---- light in the air ---- */
+    const SHAFTS = 96;
+    let rays = null; // [pixel, shaft, how bright]
+    let raysLit = null;
+    const drawRays = (f, T, t, flyer) => {
+      if (raysLit !== T) {
+        raysLit = T;
+        const list = [];
+        const [ox, oy] = T.orb;
+        for (let y = 70; y < 330; y++)
+          for (let x = 0; x < W; x++) {
+            const [dx, dy] = [x - ox, y - oy];
+            const a = Math.atan2(dy, dx) / Math.PI;
+            if (a < 0.03 || a > 0.97) continue;
+            const inGlass = smoothstep(R - 30, R + 10, Math.hypot(x - CX, y - CY));
+            const k = Math.round(6 * (0.25 + 0.75 * inGlass) * smoothstep(20, 110, Math.hypot(dx, dy)) * smoothstep(330, 210, y) * smoothstep(0.02, 0.16, Math.min(a, 1 - a))) / 6;
+            if (k > 0) list.push(y * W + x, Math.floor(a * SHAFTS), k * 255);
+          }
+        rays = Int32Array.from(list);
+      }
+      const dim = flyer === null ? 1 : 1 - 0.6 * Math.sin(flyer * Math.PI);
+      const levels = Array.from({ length: SHAFTS }, (_, i) => {
+        const n = quickNoise(i * 0.31 + 4, t * 0.05) * 0.7 + quickNoise(i * 0.9, 7 + t * 0.03) * 0.3;
+        return (Math.max(0, Math.round((n - 0.44) * 14)) / 4) * dim;
+      });
+      const c = T.beam.map((v) => (v * (T.day ? 0.3 : 0.1)) / 255);
+      for (let n = 0; n < rays.length; n += 3) {
+        const l = levels[rays[n + 1]] * rays[n + 2];
+        if (!l) continue;
+        const o = rays[n] * 3;
+        f.frame[o] += c[0] * l;
+        f.frame[o + 1] += c[1] * l;
+        f.frame[o + 2] += c[2] * l;
+      }
+    };
+    const drawDust = (f, T, t, wind, rings) => {
+      const c = mix3(T.beam, P.cream, 0.6);
+      for (let i = 0; i < 46; i++) {
+        const x = mod(hash(i, 1) * W + t * (1.5 + 2 * hash(i, 2)) + 6 * Math.sin(t * 0.3 + i), W);
+        const y = 80 + mod(hash(i, 3) * 230 + t * (hash(i, 4) * 4 - 1.2), 230);
+        const a = 0.5 + 0.5 * Math.sin(t * (0.5 + hash(i, 5)) + i * 2);
+        if (a > 0.35) f.pixel(Math.floor(x), Math.floor(y), c, 0.55 * a);
+      }
+      // the bell shakes some loose from the timbers
+      const s = rings[0];
+      if (s > 0 && s < 14 && wind)
+        for (let i = 0; i < 90; i++) {
+          const age = s - 0.2 - 8 * hash(i, 6) ** 2;
+          if (age < 0 || age > 5) continue;
+          const x = hash(i, 7) * W + 5 * Math.sin(age * 1.3 + i);
+          f.pixel(Math.round(x), Math.round(42 + age * (20 + 24 * hash(i, 8))), P.cream, 0.7 * (1 - age / 5));
+        }
+    };
+
+    /* ---- the owl ----
+       Sleeps by day, with an eye for the bell, and looks around at night. */
+    const drawOwl = (f, T, t, wind, since) => {
+      const [x0, y0] = project([-1.1, CRATE[2], -0.86]).map(Math.round);
+      const light = outdoorTint(T).map((v, i) => Math.min(1, v + T.lamps * [0.3, 0.14, 0.02][i]));
+      const awake = T.night > 0.4;
+      const startled = since > 0 && since < 5;
+      const n = Math.floor(t / 3.1);
+      const wants = (k) => (awake || startled ? [-3, 0, 3, 0, 2, -2, 9, 0][Math.floor(hash(k, 4) * 8)] : 0);
+      const turn = Math.round(lerp(wants(n - 1), wants(n), smoothstep(0, 0.12, (t / 3.1) % 1)));
+      const breath = wind && Math.sin(t * 1.3) > 0 ? 1 : 0;
+      const up = awake || startled ? 1 : 0;
+      const at = (x, y) => {
+        const hy = y + 20 + up + breath;
+        const ear = hy < -4 && hy > -11 && Math.abs(Math.abs(x) - 6.5) < (hy + 11) * 0.33;
+        if (Math.hypot(x / 9.4, hy / 7.6) < 1 || ear) {
+          if (turn === 9) return ear ? P.owlB : (x + hy * 2) % 5 === 0 ? P.owlC : P.owl; // looking the other way
+          const [a, b] = [Math.abs(x - turn * 0.9) - 4, hy - 0.4];
+          const d = Math.hypot(a, b);
+          if (Math.abs(x - turn * 0.9) < 1.2 && b > 1 && b < 4.5) return P.sun;
+          if (d < 2.3 && (awake || (startled && x < turn))) return d < 1.25 ? P.iron : P.sun;
+          if (d < 2.3 && !awake && b > 0.3 && b < 1.4) return P.iron;
+          return d < 4.2 ? P.owlD : d < 5 ? P.owlC : ear ? P.owlB : P.owl;
+        }
+        if (Math.hypot(x / 8.8, (y + 9.5) / 10.8) < 1) {
+          if (Math.abs(x) < 5.4 - (y + 9) * 0.05) return mod(y * 2 + Math.abs(x), 5) < 1 ? P.owl : P.owlD;
+          return mod(y + Math.abs(x) * 2, 6) < 1.5 ? P.owlC : P.owlB;
+        }
+        return y > -1 && y < 2 && Math.abs(Math.abs(x) - 3) < 1.6 ? P.sun : null;
+      };
+      for (let y = -34; y <= 2; y++)
+        for (let x = -12; x <= 12; x++) {
+          const c = at(x, y);
+          if (c) f.pixel(x0 + x, y0 + y, c.map((v, i) => v * light[i] * (x > 4 ? 0.84 : 1)));
+          else if (y < 1 && (at(x - 1, y) || at(x + 1, y) || at(x, y + 1) || at(x, y - 1))) f.pixel(x0 + x, y0 + y, SHADE);
+        }
+    };
+
+    const climber = homeClimber();
+    let shown = false;
+    const animate = (f, T, t, wind, show) => {
+      if (!wheels[0].pixels) wheels.forEach((g) => placeWheel(f, g, -28));
+      drawFace(f, T, t);
+      drawFlyer(f, T, t);
+      drawHands(f, T, t);
+      const since = mod(t - PARADE.first, PARADE.every); // seconds since the little door opened
+      const rings = Array.from({ length: PARADE.many }, (_, i) => since - ringAt(i));
+      drawParade(f, T, t, since);
+      drawPendulum(f, T, t, wind);
+      drawBell(f, T, rings);
+      drawChain(f, T, t, wind);
+      const now = turns(t);
+      [3, 2, 0, 1].forEach((i) => drawWheel(f, wheels[i], T, now[i]));
+      drawClimbers(f, T, t);
+      drawPigeons(f, T, t, rings[0]);
+      drawRays(f, T, t, flyerAt(t));
+      drawDust(f, T, t, wind, rings);
+      drawOwl(f, T, t, wind, rings[0]);
+      if (T.lamps > 0) f.halo([LANTERN[0], 0.08, LANTERN[2]], 40, [1, 0.62, 0.25], 0.2 * T.lamps * flicker(t, wind));
+      if (!show) return;
+      if (show.chest) drawChest(f, show.chest, HOME_CHEST, t, wind);
+      if (shown) climber(f, show, t, wind, outdoorTint(T).map((v, i) => Math.min(1, v + T.lamps * [0.3, 0.15, 0.02][i])));
+      shown = true;
+    };
+    return {
+      ...{ materials, build, animate, extraLight },
+      setUp: prepare,
+      glow: (tag, T) => [1, 0.86, 0.5, 0.25 + 0.75 * T.lamps],
+      timeOfDay: (h) => {
+        const T = homeTime(h);
+        const s = Math.sin(Math.PI * T.m);
+        // the first and last sun of the day comes straight in
+        const gold = T.day ? smoothstep(0.24, 0.06, Math.min(T.m, 1 - T.m)) : 1 - T.night;
+        const face = mix3(T.low, [1, 1, 1], 0.25 + 0.2 * gold).map((v, i) => lerp(v * clamp(T.amb[i] + T.col[i] + 0.2 + 0.3 * gold), [0.95, 0.68, 0.4][i], T.lamps * T.night));
+        const sunlight = mix3(T.col.map((v) => v * 1.5), [1.1, 0.84, 0.6], gold);
+        return {
+          ...T,
+          orb: [CX - Math.cos(Math.PI * T.m) * 62, 152 - s * 68],
+          col: T.col.map((v, i) => lerp(v, T.col[1], 0.8 * gold) * (1 - 0.4 * gold)),
+          dir: normalize([-0.5 + T.m, 0.9, -0.5]),
+          amb: T.amb.map((v, i) => v * lerp(0.74, 1, T.night) + [0.09, 0.05, 0.01][i] * (1 - T.night) + gold * [0.02, 0.06, 0.12][i]),
+          thrown: lerp(0.45, -0.45, T.m), // where its picture falls on our floor
+          beam: mix3(sunlight, [0.4, 0.66, 1.7], T.night),
+          gold,
+          face, // the light the glass gives
+          // and what the wheels get from our side: cool while the sun is low, so brass stays brass and copper green
+          room: T.amb.map((v, i) => v * 0.85 + lerp([0.16, 0.1, 0.03][i], [0.04, 0.14, 0.2][i], gold) + T.night * [0.2, 0.1, -0.02][i]),
+          haze: mix3(T.low, T.top, 0.3).map((v) => v * 0.8),
+          iron: mix3(P.iron, T.low, 0.1),
+          milk: mix3(T.low, [1, 0.98, 0.92], 0.55),
+        };
+      },
+      sunArea: { center: [0, 3, -16], radius: 24 },
+      bounce: 0.15,
+      lightSteps: 14,
+      shades: 60,
+    };
+  });
+
+/* ---- the tree town ----
+   A tree so big that a whole town lives in it. Everything is drawn a tenth of
+   the size it's meant to be: the locals are 40 cm tall here. */
+const MARKET = {
+  z: -18, // the middle of the trunk
+  // the trunk, as [height, middle, half its width]
+  trunk: [
+    [-9, 1.0, 8.2],
+    [-5.5, 1.15, 5.6],
+    [-3, 1.3, 4.3],
+    [-0.5, 1.35, 3.5],
+    [2, 1.25, 3.05],
+    [5, 1.3, 2.75],
+    [8, 1.55, 2.7],
+    [12, 1.9, 3.1],
+  ],
+};
+/* Hour, the air high up, at the height of our eyes, and down by the roots. */
+const MARKET_AIR = [
+  [0, "#0b1440", "#1d3a72", "#0d2450"],
+  [4.8, "#0e1846", "#25437c", "#102a56"],
+  [5.8, "#4b5a9c", "#f0a88c", "#6a6f92"],
+  [6.8, "#86b8c4", "#ffdc98", "#8fa888"],
+  [8.5, "#9cdcb4", "#f8f6b8", "#6cbc8c"],
+  [11, "#8fe0ae", "#effbb8", "#4db884"],
+  [15, "#92dca4", "#f5f8b0", "#54b480"],
+  [16.8, "#b4cc98", "#ffdf8c", "#86a87c"],
+  [17.9, "#7a6ba4", "#ffa05e", "#8a6c84"],
+  [18.8, "#37347c", "#d4708a", "#4a4680"],
+  [20, "#121c52", "#2f4a88", "#142c5e"],
+  [24, "#0b1440", "#1d3a72", "#0d2450"],
+].map(([h, ...c]) => [h, ...c.map(hexColor)]);
+
+/* ---- the locals ----
+   Small pictures made of furry balls and bars, lit from the upper left and
+   outlined like the climber. Measured in pixels: x from the middle, y up from
+   the feet. A part is
+   { e: [x, y, half width, half height, turn] } or { l: [x0, y0, x1, y1, r] }, with
+   c its color, fuzz how furry, top / low where it's cut off, rim an edge of
+   its own, glow a light: as bright at night. */
+const marketArt = (w, h, parts) => {
+  const data = new Float32Array(w * h * 3);
+  const on = new Uint8Array(w * h); // 1 painted, 2 a light
+  const of = new Int16Array(w * h).fill(-1);
+  parts.forEach(({ e, l, c, fuzz = 0, top = Infinity, low = -Infinity, glow, flat }, n) => {
+    const [cos, sin] = e ? [Math.cos(e[4] || 0), Math.sin(e[4] || 0)] : [1, 0];
+    // only the pixels around it
+    const r = 1 + (e ? Math.max(e[2], e[3]) : l[4]) * (1 + fuzz / 2);
+    const [xs, ys] = e ? [[e[0]], [e[1]]] : [[l[0], l[2]], [l[1], l[3]]];
+    const [i0, i1] = [Math.max(0, Math.floor(w / 2 + Math.min(...xs) - r)), Math.min(w - 1, Math.ceil(w / 2 + Math.max(...xs) + r))];
+    const [j0, j1] = [Math.max(0, Math.floor(h - Math.max(...ys) - r)), Math.min(h - 1, Math.ceil(h - Math.min(...ys) + r))];
+    for (let j = j0; j <= j1; j++)
+      for (let i = i0; i <= i1; i++) {
+        const [x, y, o] = [i + 0.5 - w / 2, h - j - 0.5, j * w + i];
+        if (y > top || y < low) continue;
+        let [u, v] = [0, 0];
+        if (e) {
+          const [a, b] = [x - e[0], y - e[1]];
+          [u, v] = [(a * cos + b * sin) / e[2], (b * cos - a * sin) / e[3]];
+        } else {
+          const [a, b] = [l[2] - l[0], l[3] - l[1]];
+          const k = clamp(((x - l[0]) * a + (y - l[1]) * b) / (a * a + b * b || 1));
+          [u, v] = [(x - l[0] - a * k) / l[4], (y - l[1] - b * k) / l[4]];
+        }
+        if (Math.hypot(u, v) + (fuzz ? fuzz * (hash(i, j, n) - 0.5) : 0) >= 1) continue;
+        const shine = -0.5 * u + 0.62 * v + 0.6 * Math.sqrt(Math.max(0, 1 - u * u - v * v));
+        const tone = glow || flat ? 1 : shine > 0.78 ? 1.14 : shine > 0.38 ? 1 : shine > -0.05 ? 0.82 : 0.66;
+        data.set(tone < 1 ? mix3([0.3, 0.16, 0.34], c, tone) : c.map((q) => Math.min(1, q * tone)), o * 3);
+        on[o] = glow ? 2 : 1;
+        of[o] = n;
+      }
+  });
+  const edge = data.slice();
+  for (let o = 0; o < w * h; o++) {
+    const beside = [o % w ? o - 1 : -1, o % w < w - 1 ? o + 1 : -1, o - w, o + w].filter((q) => q >= 0 && q < w * h);
+    if (!on[o]) {
+      const next = beside.find((q) => on[q] === 1);
+      if (next == null) continue;
+      edge.set(mix3([0.13, 0.08, 0.2], [0, 1, 2].map((k) => data[next * 3 + k]), 0.16), o * 3);
+      of[o] = -2;
+    } else if (of[o] >= 0 && parts[of[o]].rim && beside.some((q) => on[q] && of[q] >= 0 && of[q] < of[o])) edge.set(mix3([0.2, 0.1, 0.26], [0, 1, 2].map((k) => data[o * 3 + k]), 0.45), o * 3);
+  }
+  for (let o = 0; o < w * h; o++) if (of[o] === -2) on[o] = 1;
+  return { w, h, data: edge, on };
+};
+const MARKET_SKIN = hexColors({ coral: "#f0785a", gold: "#f2b84a", mint: "#7cc8a8", sky: "#b79be8", oat: "#f0dcb8", plum: "#a85a86", rose: "#e88aa0", dark: "#2a1c38", light: "#fff0a8", wood: "#96684a", nut: "#b07a4c", nutB: "#8a5a3c", cream: "#fbf0d8", teal: "#2f8f8a", leaf: "#7cb850", moss: "#8aa860", sage: "#8fb89c", iron: "#4c4a60" });
+/* A round fuzzy one, `s` its half width. Arms are [x, y] of each hand, in `s`. */
+const marketPuff = (c, s, [left, right], { back, step = 0, lamp, hat } = {}) => {
+  const M = MARKET_SKIN;
+  const arm = (d, hand) => ({ l: [d * s * 0.75, s * 1.2, hand[0] * s, hand[1] * s, Math.max(1.1, s * 0.2)], c, rim: true });
+  const pale = mix3(c, M.cream, 0.6);
+  const foot = (d) => ({ e: [d * s * 0.45, s * (0.2 + Math.max(0, d * step) * 0.3), s * 0.36, s * 0.26], c: mix3(c, M.dark, 0.5), flat: true });
+  return marketArt(2 * Math.ceil(s * 2.3), Math.ceil(s * 3.6), [
+    foot(-1),
+    foot(1),
+    // a feeler with a ball on it
+    { l: [0, s * 2, s * 0.25, s * 2.6, Math.max(0.7, s * 0.1)], c },
+    { e: [s * 0.3, s * 2.75, s * 0.32, s * 0.32], c: pale },
+    { e: [0, s * 1.15, s, s * 0.98], c, fuzz: 0.1 },
+    ...(back
+      ? []
+      : [{ e: [0, s * 0.75, s * 0.62, s * 0.48], c: pale, flat: true }, ...[-0.42, 0.42].map((x) => ({ e: [x * s, s * 1.42, Math.max(0.8, s * 0.15), Math.max(1, s * 0.2)], c: M.dark, flat: true }))]),
+    ...(hat ? [{ e: [0, s * 1.85, s * 1.2, s * 0.85], c: hat, low: s * 1.8, rim: true }] : []),
+    arm(-1, left),
+    arm(1, right),
+    // a lantern on their back, on two straps
+    ...(lamp
+      ? [
+          ...[-1, 1].map((d) => ({ l: [d * s * 0.62, s * 1.95, d * s * 0.3, s * 1.45, 0.75], c: M.wood, flat: true })),
+          { l: [0, s * 0.62, 0, s * 1.2, s * 0.34], c: M.light, glow: true },
+          ...[0.42, 1.42].map((y) => ({ l: [-s * 0.34, s * y, s * 0.34, s * y, Math.max(0.8, s * 0.15)], c: M.iron, flat: true })),
+        ]
+      : []),
+  ]);
+};
+/* A long thin one: a string of beads through `points`. */
+const marketNoodle = (c, w, h, points, { scarf, bag, hands = [] } = {}) => {
+  const M = MARKET_SKIN;
+  const [x, y] = points[points.length - 1];
+  return marketArt(w, h, [
+    ...points.slice(1).map((p, i) => ({ l: [...points[i], ...p, 2.3], c: i % 2 ? c : mix3(c, M.cream, 0.28) })),
+    ...hands.map((to) => ({ l: [points[2][0], points[2][1], ...to, 0.8], c, rim: true })),
+    ...(bag ? [{ e: [...bag, 2.6, 2.2], c: M.nutB }] : []),
+    { e: [x, y, 3.1, 3], c: mix3(c, M.cream, 0.28) },
+    { l: [x, y + 2, x - 1, y + 5.5, 0.7], c: M.leaf },
+    { e: [x - 2.2, y + 5.6, 2, 1.2, 0.5], c: M.leaf },
+    ...(scarf ? [{ l: [x - 2, y - 3.5, x + 2, y - 3.5, 1.2], c: scarf }] : []),
+    ...[-0.6, 1.9].map((d) => ({ e: [x + d, y + 0.4, 0.7, 0.9], c: M.dark, flat: true })),
+  ]);
+};
+
+const createMarket = () =>
+  createScene(HOME_VIEW, (kit) => {
+    const { W, H, CAM, part, tri, quad, box, beam, project } = kit;
+    const HZ = CAM.horizon;
+    const P = hexColors({
+      bark: "#c09c7e", barkB: "#b08d74", barkC: "#ceac8a", crack: "#8d7068", moss: "#7f9a52", mossB: "#667f4c", mossC: "#9db05e",
+      plank: "#b48c6a", plankB: "#a27a5c", plankC: "#c6a07a", gap: "#604544", wood: "#9c6a4c", woodB: "#835642", rope: "#e6cc98",
+      cap: "#e0604a", capB: "#c84a44", capC: "#f4ead0", gill: "#f2dcb0", ochre: "#e8a23c", teal: "#2f8f8a", cream: "#f6ead0",
+      glass: "#5f9a98", frame: "#f0dcae", frameB: "#7c503e", leaf: "#6fb04a", leafB: "#4f9444", leafC: "#98c852", rib: "#cfe07c",
+      fruit: "#f07c3c", berry: "#d83f6a", lime: "#b4d848", calm: "#cdb092", calmB: "#a98070", calmGlass: "#8b8478", pod: "#d0a878", podB: "#b88a64", iron: "#4c4a60",
+    });
+    const M = MARKET_SKIN;
+    const WARM = [1, 0.74, 0.36];
+
+    /* ---- the trunk ---- */
+    const profile = (y) => {
+      const rows = MARKET.trunk;
+      let i = 0;
+      while (i < rows.length - 2 && rows[i + 1][0] < y) i++;
+      const s = clamp((y - rows[i][0]) / (rows[i + 1][0] - rows[i][0]));
+      const at = (k, n) => rows[clamp(k, 0, rows.length - 1)][n];
+      // a smooth curve through the rows
+      return [1, 2].map((n) => {
+        const [a, b, c, d] = [at(i - 1, n), at(i, n), at(i + 1, n), at(i + 2, n)];
+        return 0.5 * (2 * b + (c - a) * s + (2 * a - 5 * b + 4 * c - d) * s * s + (3 * b - a - 3 * c + d) * s * s * s);
+      });
+    };
+    /* `a` is the angle around it, 0 toward us; `off` metres off the bark. */
+    const trunkAt = (a, y, off = 0) => {
+      const [cx, r] = profile(y);
+      const foot = smoothstep(2.5, -7, y);
+      const twist = a + 0.05 * y;
+      const lobes = (0.35 + 0.9 * foot) * 0.3 * Math.sin(twist * 5 + 0.8 + 0.5 * noise(y * 0.3, 2)) * (0.6 + 0.8 * noise(twist * 1.5, 7));
+      const ridge = 0.11 * (Math.abs(Math.sin(twist * 9 + 1.2 * noise(y * 0.35, twist * 3))) - 0.5) + 0.04 * (noise(twist * 9, y * 0.7) - 0.5);
+      const out = r + lobes + ridge + off;
+      return [cx + Math.sin(a) * out, y, MARKET.z + Math.cos(a) * out];
+    };
+    /* The place on the bark that's seen at a pixel: [angle, height]. */
+    const spot = (col, row) => {
+      let [a, y, d] = [0, 0, 19];
+      for (let i = 0; i < 12; i++) {
+        y = CAM.y - ((row - HZ) * d) / CAM.f;
+        const [cx, r] = profile(y);
+        a = Math.asin(clamp((((col - W / 2) * d) / CAM.f - cx) / r, -0.98, 0.98));
+        d = CAM.z - trunkAt(a, y)[2];
+      }
+      return [a, y];
+    };
+
+    /* ---- limbs: bent round bars with bark and, on top, moss ---- */
+    const curve = (points, s) => {
+      const at = clamp(s) * (points.length - 1);
+      const i = Math.min(points.length - 2, Math.floor(at));
+      const u = at - i;
+      const [a, b, c, d] = [-1, 0, 1, 2].map((k) => points[clamp(i + k, 0, points.length - 1)]);
+      return b.map((_, k) => 0.5 * (2 * b[k] + (c[k] - a[k]) * u + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * u * u + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * u * u * u));
+    };
+    const limb = (points, seed, rings = 30, mossy = 0.62) => {
+      part();
+      const sides = 14;
+      const ring = (i) => {
+        const [x, y, z, r] = curve(points, i / rings);
+        const ahead = curve(points, i / rings + 0.01);
+        const behind = curve(points, i / rings - 0.01);
+        const d = normalize(sub(ahead, behind));
+        const s = normalize(cross(d, [0, 1, 0]));
+        const up = cross(s, d);
+        return Array.from({ length: sides }, (_, j) => {
+          const b = (j / sides) * 2 * Math.PI;
+          const k = r * (0.86 + 0.3 * noise(j * 0.9 + seed, i * 0.35) + 0.08 * Math.sin(j * 2.6));
+          return [x, y, z].map((v, n) => v + k * (Math.cos(b) * s[n] + Math.sin(b) * up[n]));
+        });
+      };
+      const all = Array.from({ length: rings + 1 }, (_, i) => ring(i));
+      for (let i = 0; i < rings; i++)
+        for (let j = 0; j < sides; j++) {
+          const k = (j + 1) % sides;
+          const high = Math.sin(((j + 0.5) / sides) * 2 * Math.PI);
+          quad(all[i][j], all[i + 1][j], all[i + 1][k], all[i][k], high > mossy + 0.4 * (noise(i * 0.5, seed) - 0.5) ? "moss" : "bark");
+        }
+    };
+    const BRANCH = [[-0.4, 3.0, -17.2, 1.1], [-1.9, 3.95, -16.6, 0.66], [-3.3, 4.35, -16.2, 0.5], [-4.6, 4.9, -15.8, 0.42], [-6.2, 6.0, -15.4, 0.34]];
+    const branchTop = (s) => {
+      const [x, y, z, r] = curve(BRANCH, s);
+      return [x, y + r * 0.95, z];
+    };
+
+    /* ---- what people build on a tree ---- */
+    const fan = (c, right, up, r, mat, o, tall = 1) => {
+      const at = (i) => [0, 1, 2].map((k) => c[k] + r * (Math.cos(i) * right[k] + tall * Math.sin(i) * up[k]));
+      for (let i = 0; i < 16; i++) tri(c, at((i / 16) * 2 * Math.PI), at(((i + 1) / 16) * 2 * Math.PI), mat, o);
+    };
+    const facing = (a) => ({ n: [Math.sin(a), 0, Math.cos(a)], right: [Math.cos(a), 0, -Math.sin(a)], up: [0, 1, 0] });
+    /* A shelf fungus: the town's roofs, awnings and balconies. */
+    const bracket = (c, a, r, high, low, top, under, deep = 0.8) => {
+      const { n, right } = facing(a);
+      const at = (i, j, h) => {
+        const b = (i / 12) * Math.PI;
+        const q = j / 4;
+        return [0, 1, 2].map((k) => c[k] + r * q * (Math.cos(b) * right[k] + deep * Math.sin(b) * n[k]) + (k === 1 ? h * Math.sqrt(1 - q * q) : 0));
+      };
+      for (const [h, mat] of [[-low, under], [high, top]]) {
+        part();
+        for (let i = 0; i < 12; i++) for (let j = 0; j < 4; j++) quad(at(i, j, h), at(i + 1, j, h), at(i + 1, j + 1, h), at(i, j + 1, h), mat);
+      }
+    };
+    /* A little house: a seed pod with a mushroom for a roof. */
+    const hut = ([x, y, z], r, roof, from, side = 0) => {
+      rock(kit, [x, y, z], [r, r * 0.95, r], x, "pod", 0.12);
+      const at = (i, j, h, low) => {
+        const b = (i / 20) * 2 * Math.PI;
+        const q = j / 6;
+        return [x + 1.5 * r * q * Math.cos(b), y + r * (low ? 0.55 : 0.5) + h * Math.sqrt(1 - q * q) * (1 + 0.1 * Math.sin(b * 3)), z + 1.5 * r * q * Math.sin(b)];
+      };
+      for (const [h, mat] of [[r * 0.1, "gill"], [r * 1.15, roof]]) {
+        part();
+        for (let i = 0; i < 20; i++) for (let j = 0; j < 6; j++) quad(at(i, j, h), at(i + 1, j, h), at(i + 1, j + 1, h), at(i, j + 1, h), mat);
+      }
+      const { n, right, up } = facing(side);
+      const face = (o) => [x + n[0] * (r + o), y - r * 0.06, z + n[2] * (r + o)];
+      part();
+      fan(face(0.03), right, up, r * 0.5, "frame");
+      part();
+      fan(face(0.06), right, up, r * 0.36, "glass", { glow: from });
+      lights.push({ p: face(0.5), c: WARM, k: 0.35, from });
+    };
+    const lights = []; // everything that shines after dark: { p, c, k (how much), from (the hour it's lit) }
+    /* A round window or door at a pixel, `px` pixels across its middle. */
+    const perPixel = 19 / CAM.f;
+    const round = (col, row, px, { mat = "glass", from = 18, hood, balcony, frame = "frame", light = 0.5, tall = 1 } = {}) => {
+      const [a, y] = spot(col, row);
+      const r = (px / 2) * perPixel;
+      const { n, right, up } = facing(a);
+      // flat on the bark's outermost ridge, so nothing grows through it
+      const out = Math.max(...[-1, -0.5, 0, 0.5, 1].flatMap((i) => [-1, 0, 1].map((j) => dot(sub(trunkAt(a + (i * r) / 3, y + j * r), trunkAt(a, y)), n))));
+      const at = (o) => trunkAt(a, y).map((v, k) => v + n[k] * (out + o));
+      part();
+      fan(at(0.02), right, up, r + 1.6 * perPixel, frame, undefined, tall);
+      part();
+      fan(at(0.05), right, up, r, mat, mat === "glass" || mat === "calmGlass" ? { glow: from } : undefined, tall);
+      if (hood) bracket(at(-0.05).map((v, k) => v + (k === 1 ? r * tall * 0.92 : 0)), a, r * 1.55, r * 0.75, 0.03, hood, "gill");
+      if (balcony) {
+        const c = at(-0.06).map((v, k) => v - (k === 1 ? r * tall + 0.03 : 0));
+        bracket(c, a, r * 1.9, 0.02, r * 0.8, "plank", balcony, 0.7);
+      }
+      if (light) lights.push({ p: at(0.5), c: WARM, k: light * r * 2.2, from });
+      return at(0.08);
+    };
+    const railing = (points, tall = 0.27) => {
+      const up = (p, h) => [p[0], p[1] + h, p[2]];
+      points.forEach((p, i) => {
+        if (i % 2 === 0) beam(p, up(p, tall), 0.022, "wood");
+        if (i) beam(up(points[i - 1], tall), up(p, tall), 0.022, "wood");
+      });
+    };
+    /* A walk around the trunk, held up by struts. */
+    const gallery = (a0, a1, y0, y1, wide, steps) => {
+      const at = (i, off, h = 0) => {
+        const s = i / steps;
+        const a = lerp(a0, a1, s);
+        const [cx, r] = profile(lerp(y0, y1, s));
+        return [cx + Math.sin(a) * (r + off), lerp(y0, y1, s) + h, MARKET.z + Math.cos(a) * (r + off)];
+      };
+      part();
+      for (let i = 0; i < steps; i++) {
+        quad(at(i, -0.5), at(i + 1, -0.5), at(i + 1, wide), at(i, wide), "deck");
+        quad(at(i, wide), at(i + 1, wide), at(i + 1, wide, -0.1), at(i, wide, -0.1), "wood");
+        quad(at(i, -0.5, -0.1), at(i + 1, -0.5, -0.1), at(i + 1, wide, -0.1), at(i, wide, -0.1), "woodB");
+      }
+      for (let i = 1; i < steps; i += 2) beam(at(i, 0, -0.55), at(i, wide - 0.06, -0.08), 0.03, "woodB");
+      railing(Array.from({ length: steps + 1 }, (_, i) => at(i, wide - 0.04)));
+      return at;
+    };
+    /* A leaf as big as a house, folded along its rib. */
+    const leaf = (p, a, droop, long, wide, tone) => {
+      part();
+      const d = [Math.cos(a), 0, Math.sin(a)];
+      const side = [-Math.sin(a), 0, Math.cos(a)];
+      const at = (s, k) => {
+        const w = wide * Math.sin(Math.PI * Math.pow(s, 0.75)) * k;
+        return [0, 1, 2].map((i) => p[i] + d[i] * long * s * (1 - 0.3 * droop * s) + side[i] * w + (i === 1 ? -droop * long * s * s - Math.abs(w) * 0.45 : 0));
+      };
+      for (let i = 0; i < 6; i++)
+        for (const k of [-1, 1]) {
+          const o = { glow: k > 0 ? `leaf${tone}` : `dark${tone}` };
+          quad(at(i / 6, 0.07 * k), at((i + 1) / 6, 0.07 * k), at((i + 1) / 6, k), at(i / 6, k), `leaf${tone}`, o);
+        }
+      for (let i = 0; i < 5; i++) quad(at(i / 6, -0.07), at((i + 1) / 6, -0.07), at((i + 1) / 6, 0.07), at(i / 6, 0.07), "rib", { glow: "rib" });
+    };
+
+    const KEEPER_LAMP = [-0.62, 0.5, 0.05];
+    const EDGE = -0.95; // of the branch we stand on
+    const rimAt = (x) => EDGE - 0.07 * hash(Math.floor((x + 9) / 0.235), 4);
+
+    const plain = "plank wood woodB rope cap capB gill ochre teal cream frame frameB fruit berry lime iron rib glass".split(" ");
+    const materials = {
+      ...Object.fromEntries(plain.map((name) => [name, () => P[name]])),
+      leaf0: () => P.leaf,
+      leaf1: () => P.leafB,
+      leaf2: () => P.leafC,
+      bark: (x, y, z) => {
+        const a = Math.atan2(x - 1.3, z - MARKET.z) + 0.05 * y;
+        const near = z > -12 ? 3 : 1;
+        const run = noise(a * 11 * near + 0.6 * noise(y * 0.8, 3), y * 0.3 * near) * 0.85 + noise(a * 30 * near, y * 0.9) * 0.15;
+        if (noise(x * 0.9 + 3, y * 0.5 + z * 0.4) * 0.75 + run * 0.25 + 0.12 * noise(a * 60, y * 3) > 0.78 + 0.03 * y) return mix3(run > 0.5 ? P.moss : P.mossB, P.barkB, 0.35);
+        return run > 0.77 ? P.crack : run > 0.56 ? P.barkB : run > 0.27 ? P.bark : P.barkC;
+      },
+      moss: (x, y, z) => {
+        if (z > -10) {
+          // close by, it grows in cushions, and the bark shows in between
+          const n = noise(x * 5, z * 5 + y * 9) * 0.6 + noise(x * 24, y * 30 + z * 9) * 0.4;
+          if (noise(x * 2.3 + 5, z * 2 + y * 4) < 0.4) return n > 0.55 ? P.bark : n > 0.36 ? P.barkB : P.crack;
+          return n > 0.66 ? P.mossC : n > 0.42 ? P.moss : P.mossB;
+        }
+        const n = noise(x * 4, z * 4 + y * 2);
+        return n > 0.6 ? P.mossC : n > 0.32 ? P.moss : P.mossB;
+      },
+      capA: (x, y, z) => (noise(x * 7 + z * 3, y * 9) > 0.66 ? P.capB : P.cap),
+      pod: (x, y, z) => (Math.abs(Math.sin(Math.atan2(x + 20, z + 20) * 190)) > 0.3 + 0.5 * noise(x * 5, y * 5) ? P.pod : P.podB),
+      // what should stay in the background by day is nearly the color of the bark
+      calm: () => P.calm,
+      barkEdge: () => P.barkB,
+      calmB: () => P.calmB,
+      calmGlass: () => P.calmGlass,
+      deck: (x, y, z) => (hash(Math.floor(Math.atan2(x - 1.3, z - MARKET.z) * 40)) > 0.5 ? P.plank : P.plankB),
+      planks: (x, y, z) => {
+        const u = (x + 9) / 0.235;
+        const n = Math.floor(u);
+        const edge = u - n;
+        if (edge < 0.05 || edge > 0.97) return noise(x * 9, z * 5) > 0.72 ? P.mossB : P.gap;
+        const cut = (z + 9 + 3 * hash(n, 2)) / 2.3;
+        if (cut % 1 < 0.01) return P.gap;
+        if (Math.hypot((edge - 0.5) * 0.235, ((cut % 1) - 0.06) * 2.3) < 0.011) return P.gap; // a peg
+        const tone = hash(n, Math.floor(cut)) * 0.6 + 0.55 * noise(x * 26, z * 2.2 + n * 7);
+        return tone > 0.74 ? P.plankC : tone > 0.38 ? P.plank : P.plankB;
+      },
+      stripeA: (x) => (Math.floor(x / 0.13 + 90) % 2 ? P.cap : P.cream),
+      stripeB: (x) => (Math.floor(x / 0.13 + 90) % 2 ? P.teal : P.cream),
+    };
+
+    const LANTERNS = []; // { p, up: how far below its hook, c, from, k }
+    let HALL = null;
+    let BRIDGE = null;
+    const build = () => {
+      part();
+      const [around, rows] = [66, 76];
+      const grid = Array.from({ length: around + 1 }, (_, i) => Array.from({ length: rows + 1 }, (_, j) => trunkAt(-1.75 + (i / around) * 3.5, -8 + (j / rows) * 19)));
+      for (let i = 0; i < around; i++) for (let j = 0; j < rows; j++) quad(grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1], "bark");
+      limb(BRANCH, 4, 34);
+      limb([[2.6, 6.0, -17.4, 1.2], [4.0, 7.0, -16.6, 0.7], [6.6, 7.9, -16, 0.5]], 9, 16);
+      limb([[0.8, 7.6, -16.6, 1], [-1.2, 8.8, -15.6, 0.6], [-4, 9.4, -15, 0.5]], 12, 16);
+      // our own branch comes out of the trunk, and passes under the boards we stand on
+      limb([[2.4, -4.2, -15.4, 1.5], [3.2, -2.7, -10.5, 0.95], [2.7, -1.15, -5, 0.66], [1.5, -0.45, -2.1, 0.5], [0.2, -0.36, -1.5, 0.44], [-1.2, -0.3, -1.45, 0.4], [-3, -0.25, -1.5, 0.4]], 21, 64, 0.35);
+
+      // the big hall, its window like a leaf
+      const hall = round(150, 101, 36, { from: 17.5, frame: "frame", light: 0.9 });
+      HALL = { at: project(hall), r: 17 };
+      {
+        const [a] = spot(150, 101);
+        const { n, right } = facing(a);
+        const r = 18 * perPixel;
+        const at = (u, v, o = 0.05) => hall.map((c, k) => c + right[k] * u * r + n[k] * o + (k === 1 ? v * r : 0));
+        beam(at(0, -1), at(0, 0.98), 0.035, "frameB");
+        for (const s of [-1, 1]) for (const v of [-0.62, -0.12, 0.36]) beam(at(0, v), at(s * Math.sqrt(1 - (v + 0.34) ** 2) * 0.98, v + 0.34), 0.022, "frameB");
+        bracket(at(0, 0.84, -0.15), a, r * 1.4, r * 0.5, 0.04, "capA", "gill", 0.75);
+      }
+      // windows and doors: the nearer to the middle, the bigger the family
+      const calm = { mat: "calmGlass", frame: "calm", hood: "calmB" };
+      round(112, 80, 7, { ...calm, from: 18.5 });
+      round(190, 82, 8, { ...calm, from: 18.1, balcony: "calm" });
+      round(105, 110, 9, { ...calm, from: 17.9 });
+      round(168, 42, 8, { ...calm, from: 18.7 });
+      round(128, 40, 7, { ...calm, from: 19.1 });
+      round(186, 168, 12, { ...calm, from: 18, balcony: "calm" });
+      round(106, 268, 9, { ...calm, from: 18.6 });
+      // and the small ones in between, that you only notice after dark
+      for (const [x, y, px] of [[101, 88, 4], [122, 92, 4], [176, 128, 4], [199, 66, 4], [173, 150, 4], [172, 186, 5], [205, 192, 4], [90, 226, 5], [80, 246, 4], [182, 262, 5], [140, 34, 4], [180, 56, 4]])
+        round(x, y, px, { mat: "calmGlass", from: 17.8 + 1.7 * hash(x, y), light: 0.25, frame: "barkEdge" });
+
+      const walk = gallery(-1.25, 1.35, 2.5, 3.05, 0.42, 26);
+      // lanterns along its edge, lit one after the other
+      for (let i = 2; i < 26; i += 3) LANTERNS.push({ p: walk(i, 0.42, -0.34), up: 0.24, c: mix3(M.gold, P.calm, 0.55), from: 17.7 + i * 0.05, k: 0.22 });
+      // and a house stands on it
+      const [wx, wy, wz] = walk(20, 0.05);
+      hut([wx, wy + 0.5, wz], 0.5, "calmB", 18.2, 0.35);
+      // stairs wind up from the market
+      gallery(0.2, 1.45, -0.1, 1.35, 0.3, 15);
+
+      // the market: two stalls under striped cloth
+      const market = gallery(0.1, 1.5, -0.95, -0.95, 1.5, 14);
+      for (const [x, y, z, mat, goods] of [[2.72, -0.95, -13.4, "stripeA", ["fruit", "lime"]], [3.95, -0.95, -13.9, "stripeB", ["berry", "ochre"]]]) {
+        box(x - 0.42, x + 0.42, y, y + 0.28, z - 0.1, z + 0.16, "wood");
+        for (let k = 0; k < 4; k++) box(x - 0.39 + k * 0.2, x - 0.23 + k * 0.2, y + 0.28, y + 0.35, z - 0.02, z + 0.14, goods[k % 2]);
+        for (const s of [-1, 1]) beam([x + s * 0.44, y, z - 0.1], [x + s * 0.44, y + 0.98, z - 0.1], 0.025, "woodB");
+        part();
+        quad([x - 0.56, y + 1.14, z - 0.3], [x + 0.56, y + 1.14, z - 0.3], [x + 0.56, y + 0.88, z + 0.34], [x - 0.56, y + 0.88, z + 0.34], mat);
+        quad([x - 0.56, y + 0.88, z + 0.34], [x + 0.56, y + 0.88, z + 0.34], [x + 0.56, y + 0.79, z + 0.35], [x - 0.56, y + 0.79, z + 0.35], mat);
+        LANTERNS.push({ p: [x - 0.38, y + 0.62, z + 0.3], up: 0.24, c: M.gold, from: 17.6 + x * 0.05, k: 0.6 });
+      }
+
+      // the stop of the nutshell line, on the trunk's shoulder
+      hut([-2.1, 1.93, -16.3], 0.58, "capA", 17.8, -0.2);
+      box(-3.0, -1.5, 1.28, 1.38, -16.6, -15.7, "deck");
+      for (const x of [-2.9, -2.2]) beam([x, 1.3, -16], [-1.6, 0.4, -16.6], 0.04, "woodB");
+
+      // a rope bridge to the next tree
+      const span = (s, h = 0) => [lerp(-1.9, -6.2, s), lerp(-0.25, 0.1, s) - 2 * s * (1 - s) + h, lerp(-15.4, -14.6, s)];
+      BRIDGE = span;
+      for (let i = 0; i < 26; i++) {
+        beam(span(i / 26), span((i + 0.8) / 26), 0.045, i % 3 ? "wood" : "woodB");
+        beam(span(i / 26, 0.34), span((i + 1) / 26, 0.34), 0.02, "rope");
+        if (i % 3 === 0) beam(span(i / 26), span(i / 26, 0.34), 0.014, "rope");
+      }
+
+      // the canopy
+      const rnd = seededRandom(31);
+      for (let i = 0; i < 74; i++) {
+        const u = rnd();
+        const x = lerp(-6.5, 8, u);
+        const y = 8.2 + 2.6 * rnd() - 0.9 * Math.abs(u - 0.5) * 2;
+        leaf([x, y, -13.5 - 3 * rnd()], rnd() * 6.28, 0.5 + 0.7 * rnd(), 1.5 + 1.1 * rnd(), 0.42 + 0.2 * rnd(), Math.floor(rnd() * 3));
+      }
+      for (const [s, n] of [[0.97, 4], [0.8, 3], [0.62, 2]])
+        for (let i = 0; i < n; i++) {
+          const [x, y, z] = curve(BRANCH, s);
+          leaf([x + 0.3 * rnd(), y - 0.1, z + 0.2], (i / n) * 6.28 + rnd(), 0.5 + 0.5 * rnd(), 0.9 + 0.5 * rnd(), 0.3, i % 3);
+        }
+
+      for (const { p, from, k } of LANTERNS) lights.push({ p: [p[0], p[1], p[2] + 0.2], c: WARM, k, from });
+      lights.push({ p: KEEPER_LAMP, c: WARM, k: 0.42, from: 17.6 });
+
+      // the boards we stand on
+      landscape(kit, (x, z) => (z < rimAt(x) ? -0.5 : 0), [...Array.from({ length: 30 }, (_, i) => 3.4 - i * 0.14), -0.8, -0.9, -0.95, -0.98, -1.02], "planks", 120);
+    };
+
+    /* ---- what's far away ----
+       Other trees like ours, with towns of their own, in the haze. Which layer
+       a pixel belongs to is worked out once, and its color as the light changes. */
+    const FAR = [
+      { x: 62, half: 7, haze: 0.8, lean: 0.03 },
+      { x: 17, half: 14, haze: 0.56, lean: -0.05 },
+      { x: 231, half: 13, haze: 0.62, lean: 0.05 },
+    ];
+    const layer = new Uint8Array(W * H); // 0 air, 1-3 those trees, 4 leaves, 5-7 the woods below, 8 a river
+    const grain = new Float32Array(W * H);
+    const farLights = [];
+    const findFar = function* () {
+      for (let y = 0; y < H; y++) {
+        if (y % 40 === 0) yield;
+        for (let x = 0; x < W; x++) {
+          const o = y * W + x;
+          let [is, g] = [0, quickNoise(x * 0.05, y * 0.09)];
+          const leafy = (k, size) => 9 * Math.abs(Math.sin(x * size + k)) + 16 * quickNoise(x * 0.04 + k, k);
+          if (y < 30 + leafy(3, 0.14)) is = 4;
+          FAR.forEach((tree, i) => {
+            const k = y / 200;
+            const mid = tree.x + tree.lean * (y - 150) + 3 * Math.sin(y * 0.03 + i);
+            const half = tree.half * (0.8 + 0.25 * k * k * k + 0.5 * smoothstep(60, 10, y));
+            const arm = [[92, 1], [128, -1], [70, -1]].some(([from, s]) => {
+              const out = (x - mid) * s;
+              return out > 0 && out < tree.half * 4.5 && Math.abs(y - (from + i * 9 - out * 0.35 - out * out * 0.006)) < tree.half * 0.2 * (1.3 - out / (tree.half * 4.5));
+            });
+            if (Math.abs(x - mid) < half || arm) {
+              is = i + 1;
+              g = quickNoise(x * 0.5, y * 0.06) + ((x - mid) / half) * 0.35;
+            }
+          });
+          [[262, 0.11, 5], [286, 0.075, 6], [312, 0.05, 7]].forEach(([top, size, kind]) => {
+            const mound = top - 7 * Math.abs(Math.sin(x * size + kind)) - 9 * quickNoise(x * 0.06 + kind * 3, 1);
+            if (y > mound) {
+              is = kind;
+              g = 1 - (y - mound) / 18 + 0.5 * quickNoise(x * 0.3, y * 0.4);
+            }
+          });
+          if (is === 6 && Math.abs(y - 297 - 4 * Math.sin(x * 0.07)) < 1.3) is = 8;
+          layer[o] = is;
+          grain[o] = g;
+        }
+      }
+      FAR.forEach((tree, i) => {
+        for (let n = 0; n < 16; n++) farLights.push({ x: Math.round(tree.x + (hash(n, i) - 0.5) * tree.half * 1.5), y: Math.round(84 + 150 * hash(n, i, 2)), from: 17.6 + 2 * hash(n, i, 5) });
+      });
+    };
+    const backdrop = new Float32Array(W * H * 3);
+    let open = null; // the pixels where nothing stands in front
+    let airLit = null;
+    const AIR_PARTS = 12;
+    let airFrame = 0;
+    const drawFar = (f, T, t) => {
+      if (!open) {
+        open = [];
+        for (let o = 0; o < W * H; o++) if (f.isSky(o)) open.push(o);
+      }
+      const all = airLit !== T;
+      airLit = T;
+      airFrame++;
+      const { high, mid, low } = T;
+      const green = T.leafy;
+      for (const o of open) {
+        const y = Math.floor(o / W);
+        if (!all && (y + airFrame) % AIR_PARTS) continue;
+        const x = o % W;
+        const step = (v) => Math.round(v * 14) / 14;
+        const wave = 0.06 * (grain[o] - 0.5);
+        const air = y < 170 ? mix3(high, mid, step(clamp(y / 170 + wave))) : mix3(mid, low, step(clamp((y - 170) / 130 + wave)));
+        const is = layer[o];
+        let c = air;
+        if (!is) {
+          const r = Math.hypot(x - T.orb[0], y - T.orb[1]);
+          if (T.day) c = mix3(c, [1, 0.97, 0.78], r < 16 ? 0.9 : r < 30 ? 0.5 : r < 48 ? 0.25 : r < 70 ? 0.12 : 0);
+          else {
+            if (T.night > 0.3 && y < 190 && hash(x, y) > 0.985) c = mix3(c, [1, 1, 1], T.night * (0.5 + 0.35 * Math.sin(t * 1.6 + x * 7 + y)));
+            if (r < 26) c = mix3(c, [0.8, 0.85, 1], r < 17 ? 0.2 : 0.1);
+            if (r < 9) c = [0.97, 0.96, 0.86];
+          }
+        } else if (is < 4) c = mix3(T.wood, air, FAR[is - 1].haze + 0.12 * Math.round((grain[o] - 0.5) * 3) * 0.5);
+        else if (is === 4) c = mix3(green, air, 0.72);
+        else if (is < 8) c = mix3(mix3(green, [1, 1, 0.7], 0.1 * Math.round(clamp(grain[o]) * 3) * (T.day ? 1 : 0.3)), air, [0.7, 0.5, 0.32][is - 5]);
+        else c = mix3(mid, [1, 1, 1], 0.25 * (1 - T.night));
+        // mist drifts between the trees
+        if (y > 150) {
+          const mist = quickNoise(x * 0.022 - t * 0.03, y * 0.07 + 2) + 0.35 * quickNoise(x * 0.07 - t * 0.05, y * 0.16);
+          if (mist > 0.74) c = mix3(c, mix3(mid, [1, 1, 1], 0.2 * (1 - T.night)), mist > 0.9 ? 0.34 : 0.18);
+        }
+        backdrop.set(c, o * 3);
+      }
+      for (const o of open) for (let i = o * 3; i < o * 3 + 3; i++) f.frame[i] = backdrop[i];
+      for (const { x, y, from } of farLights) {
+        const on = T.lit(from);
+        if (on && f.isSky(y * W + x)) {
+          f.pixel(x, y, WARM, 0.9 * on);
+          f.pixel(x, y + 1, WARM, 0.5 * on);
+        }
+      }
+    };
+
+    /* The air in front of the trunk, thicker toward the roots. */
+    let fog = null;
+    const drawFog = (f, T) => {
+      if (!fog) {
+        fog = [];
+        f.eachSolid((o, x, y, z) => {
+          if (z > -3) return;
+          const bridge = x < -1.9 && y < 0.7 && y > -1.2 && z > -15.7 && z < -13 ? 0.28 : 0;
+          const k = Math.round((0.12 + bridge + 0.62 * smoothstep(1.5, -5.5, y)) * smoothstep(-3, -15, z) * 12) / 12;
+          if (k > 0) fog.push([o * 3, k]);
+        });
+      }
+      const { frame } = f;
+      const c = mix3(T.mid, T.low, 0.45);
+      for (const [i, k] of fog) for (let n = 0; n < 3; n++) frame[i + n] += (c[n] - frame[i + n]) * k;
+    };
+
+    const extraLight = (p, n, T, out) => {
+      for (const l of lights) {
+        const on = T.lit(l.from);
+        if (!on) continue;
+        const [x, y, z] = [l.p[0] - p[0], l.p[1] - p[1], l.p[2] - p[2]];
+        const r2 = x * x + y * y + z * z;
+        if (r2 > 9) continue;
+        const k = (on * l.k * (0.45 + 0.55 * Math.max(0, (x * n[0] + y * n[1] + z * n[2]) / Math.sqrt(r2 + 0.01))) * (1 - r2 / 9)) / (0.35 + r2);
+        for (let i = 0; i < 3; i++) out[i] += l.c[i] * k;
+      }
+    };
+
+    /* ---- the locals at work ---- */
+    /* Puts a picture on the frame with its feet at (x, y). `sx` and `sy` stretch it, `tint` is the
+       light on it, `low` the last row that's seen, `far` [color, how much] the air
+       in front of it, and `where` says which pixels it may cover. */
+    const stamp = (f, art, x, y, { sx = 1, sy = 1, tint = [1, 1, 1], low = H, far, where, a = 1 } = {}) => {
+      const [x0, y0] = [Math.round(x), Math.round(y)];
+      const [half, tall] = [Math.ceil((art.w / 2) * Math.abs(sx)), Math.ceil(art.h * sy)];
+      for (let j = -tall; j < 0; j++) {
+        const py = y0 + j;
+        if (py < 0 || py >= H || py > low) continue;
+        const v = art.h + Math.floor((j + 0.5) / sy);
+        if (v < 0) continue;
+        for (let i = -half; i < half; i++) {
+          const px = x0 + i;
+          const u = Math.floor((i + 0.5) / sx + art.w / 2);
+          if (px < 0 || px >= W || u < 0 || u >= art.w) continue;
+          const o = v * art.w + u;
+          if (!art.on[o] || (where && !where(py * W + px))) continue;
+          const lamp = art.on[o] === 2;
+          let c = [0, 1, 2].map((k) => art.data[o * 3 + k] * (lamp ? 1 : tint[k]));
+          if (far) c = mix3(c, far[0], far[1]);
+          f.pixel(px, py, c, a);
+        }
+      }
+    };
+    const glow = (f, x, y, r, c, a) => {
+      for (let j = -r; j <= r; j++)
+        for (let i = -r; i <= r; i++) {
+          const d = Math.hypot(i, j) / r;
+          const [px, py] = [Math.round(x) + i, Math.round(y) + j];
+          if (d >= 1 || px < 0 || px >= W || py < 0 || py >= H) continue;
+          const o = (py * W + px) * 3;
+          for (let k = 0; k < 3; k++) f.frame[o + k] += (c[k] * a * Math.ceil((1 - d) * 3)) / 3;
+        }
+    };
+    const line = (f, x0, y0, x1, y1, c, a = 1) => {
+      const n = Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))));
+      for (let i = 0; i <= n; i++) f.pixel(Math.round(lerp(x0, x1, i / n)), Math.round(lerp(y0, y1, i / n)), c, a);
+    };
+    const ART = {};
+    const drawLocals = function* () {
+      const climbs = [[[-1.1, 2.3], [1.3, 1.2]], [[-1.3, 1.7], [1.25, 1.7]], [[-1.3, 1.2], [1.1, 2.3]], [[-1.25, 1.7], [1.3, 1.7]]];
+      const down = [[-1.3, 0.8], [1.3, 0.8]];
+      for (const [name, c, s] of [["coral", M.coral, 6], ["sky", M.sky, 5.5], ["gold", M.gold, 6], ["mint", M.mint, 5.5], ["rose", M.rose, 5.5]]) {
+        ART[name] = {
+          climb: climbs.map((hands, i) => marketPuff(c, s, hands, { back: true, lamp: true, step: [1, 0, -1, 0][i] })),
+          walk: [1, 0, -1, 0].map((step) => marketPuff(c, s, [[-1.3, 0.8 + 0.2 * step], [1.3, 0.8 - 0.2 * step]], { step })),
+          cheer: marketPuff(c, s, [[-1.5, 2.3], [1.5, 2.3]]),
+          wave: [0, 1].map((k) => marketPuff(c, s, [down[0], [1.5 + 0.3 * k, 2.1 + 0.2 * k]])),
+        };
+        yield;
+      }
+      ART.cook = [0, 1].map((k) => marketPuff(M.oat, 5.4, [[-1.35, 1.1], [1.2 + 0.25 * k, 1.35]], { hat: M.plum }));
+      // the long one walks upright, and climbs like an inchworm
+      const stroll = (k) => marketNoodle(M.mint, 24, 28, [[2 * k, 2], [0.5 * k, 7], [0, 12], [0.4, 17], [0.6, 20]], { scarf: M.coral, bag: [7, 6], hands: [[7, 7.5], [-4, 10]] });
+      ART.long = [stroll(1), stroll(0), stroll(-1), stroll(0)];
+      ART.worm = Array.from({ length: 7 }, (_, i) => {
+        const k = i / 6; // stretched out to all bunched up
+        const [tall, out] = [21 - 11 * k, 1.5 + 9 * Math.sin(k * 1.5)];
+        return marketNoodle(M.teal, 32, 32, Array.from({ length: 8 }, (_, n) => [Math.sin((n / 7) * Math.PI) ** 1.3 * out - (n === 7 ? -1.5 : 0), 2.5 + tall * (n / 7)]), { scarf: M.gold });
+      });
+      yield;
+      // half a nut on a cable
+      const shell = (rider) =>
+        marketArt(26, 34, [
+          { l: [-9, 8, 0, 27, 0.6], c: M.cream, flat: true },
+          { l: [9, 8, 0, 27, 0.6], c: M.cream, flat: true },
+          { l: [0, 27, 0, 32, 1], c: M.iron },
+          ...(rider ? [{ e: [rider.x, 12, 4.6, 4.8], c: rider.c, fuzz: 0.2 }, ...[-2, 1.5].map((d) => ({ e: [rider.x + d, 13, 0.8, 1], c: M.dark, flat: true }))] : []),
+          { e: [0, 10, 10.5, 9], c: M.nut, top: 10, rim: true },
+          ...[-6, 0, 6].map((x) => ({ e: [x, 9, 1, 6.5], c: M.nutB, top: 8.4, flat: true })),
+          { l: [-10, 10, 10, 10, 1], c: M.oat },
+          { l: [-10.5, 8, -10.5, 5.5, 1.2], c: M.light, glow: true },
+        ]);
+      ART.cars = [shell({ x: -1, c: M.rose }), shell(null), shell({ x: 2, c: M.gold })];
+      ART.basket = [true, false].map((full) =>
+        marketArt(18, 26, [
+          { l: [-5.5, 7, 0, 18, 0.6], c: M.cream, flat: true },
+          { l: [5.5, 7, 0, 18, 0.6], c: M.cream, flat: true },
+          ...(full ? [[-3, M.coral], [0.5, M.gold], [3.4, M.leaf]].map(([x, c]) => ({ e: [x, 7.6, 2.4, 2.4], c })) : [{ e: [0, 10, 4.2, 4.4], c: M.sky, fuzz: 0.2 }, ...[-1.6, 1.6].map((x) => ({ e: [x, 11, 0.8, 1], c: M.dark, flat: true }))]),
+          { e: [0, 7, 7, 6.4], c: M.nutB, top: 7, rim: true },
+          { l: [-6.5, 7, 6.5, 7, 0.9], c: M.oat },
+        ])
+      );
+      yield;
+      // who lights the lanterns, and stands next to us
+      ART.keeper = [[[-13, 16], 0], [[-17, 42], 0.1], [[-20, 39], -0.1]].map(([hand, tilt]) =>
+        marketArt(56, 96, [
+          { e: [-6, 3, 6, 3.6], c: M.nutB },
+          { e: [7, 3, 6, 3.6], c: M.nutB },
+          { e: [0, 25, 14, 23], c: M.oat, fuzz: 0.1 },
+          { e: [0, 18, 9.5, 13], c: M.cream, fuzz: 0.12, flat: true },
+          { l: [-11, 27, 8, 11, 1], c: M.nutB, rim: true },
+          { e: [11, 11, 5.5, 5], c: M.nut, rim: true },
+          { l: [-10, 30, 10, 30, 3], c: M.teal, rim: true },
+          { l: [6, 29, 8, 18, 2.4], c: M.teal, rim: true },
+          { l: [-11, 25, ...hand, 3.2], c: M.oat, fuzz: 0.12, rim: true },
+          { l: [21, 1, 21, 66, 1.1], c: M.nutB },
+          { l: [11, 25, 20, 22, 3.2], c: M.oat, fuzz: 0.12, rim: true },
+          { e: [0, 50, 23, 5, tilt], c: M.cream, rim: true },
+          { e: [0, 50, 24, 17, tilt], c: M.plum, low: 50.5 },
+          { e: [-2, 66, 9, 7, tilt], c: M.plum },
+          ...[-19, -12.5, -5, 3, 10.5, 17].map((x, i) => ({ e: [x, 54.5 + 1.5 * (i % 2), 1, 2], c: M.rose, flat: true })),
+          { l: [-2, 72, 1, 79, 1], c: M.leaf },
+          { e: [5, 80, 5, 2.4, 0.35], c: M.leaf },
+        ])
+      );
+      ART.lamp = marketArt(14, 20, [
+        { l: [0, 16, 0, 19, 0.8], c: M.iron },
+        { e: [0, 15, 4.6, 2.6], c: M.iron },
+        { e: [0, 9, 4.6, 5.6], c: M.light, glow: true },
+        { e: [0, 3, 3.6, 1.8], c: M.iron },
+      ]);
+      yield;
+      const wing = [
+        { e: [18, 34, 19, 10.5, 0.5], c: M.sage, fuzz: 0.04 },
+        { e: [13, 17, 13, 10, -0.5], c: M.sage, fuzz: 0.04, rim: true },
+        { e: [17, 33, 15, 7.5, 0.5], c: M.cream, flat: true },
+        { e: [12, 18, 9.5, 7, -0.5], c: M.cream, flat: true },
+        { e: [12, 30, 9, 4, 0.5], c: M.oat, flat: true },
+        { e: [25, 38, 5, 4.4], c: M.gold, flat: true },
+        { e: [25, 38, 2.8, 2.6], c: M.teal, flat: true },
+        { e: [15, 15.5, 4, 3.6], c: M.gold, flat: true },
+        { e: [15, 15.5, 2.2, 2.1], c: M.teal, flat: true },
+      ];
+      ART.wings = marketArt(84, 54, [-1, 1].flatMap((d) => wing.map((q) => ({ ...q, e: [q.e[0] * d, q.e[1], q.e[2], q.e[3], (q.e[4] || 0) * d] }))));
+      ART.moth = marketArt(40, 54, [
+        ...[-1, 1].flatMap((d) => [{ l: [d * 2, 40, d * 6, 47, 0.8], c: M.nut }, { e: [d * 8.5, 48.5, 4.4, 2, d * 0.7], c: M.oat }]),
+        { e: [0, 19, 6.5, 14], c: M.oat, fuzz: 0.12 },
+        ...[9, 14, 19].map((y) => ({ e: [0, y, 6, 1.3], c: M.nut, flat: true })),
+        { e: [0, 36, 7.4, 6.2], c: M.nut, fuzz: 0.12, rim: true },
+        { e: [0, 34, 3.4, 3], c: M.oat, flat: true },
+        ...[-1, 1].map((d) => ({ e: [d * 4.2, 36.5, 1.9, 2.3], c: M.dark, flat: true })),
+        ...[-1, 1].map((d) => ({ e: [d * 4.2 - 0.6, 37.6, 0.8, 0.8], c: M.cream, flat: true })),
+        { e: [0, 28.5, 9.5, 4.6], c: M.cream, fuzz: 0.2, rim: true },
+      ]);
+      yield;
+      yield;
+      // the giant: a head as big as a hill, with trees and a house on it
+      const tuft = (x, y, r) => [{ l: [x, y - r * 1.6, x, y, 1.1], c: M.nutB }, { e: [x, y, r, r * 0.8], c: M.leaf, fuzz: 0.14 }];
+      const fur = mix3(M.moss, M.sage, 0.4);
+      ART.giant = [0, 1].map((closed) =>
+        marketArt(130, 124, [
+          { l: [-62, 8, -14, 50, 25], c: fur, fuzz: 0.03 },
+          ...tuft(-31, 91, 8),
+          ...tuft(-16, 99, 11),
+          ...tuft(15, 94, 8),
+          { e: [-34, 60, 15, 5.5, 0.55], c: M.moss, rim: true }, // ears, like big leaves
+          { e: [38, 64, 14, 5, -0.5], c: M.moss, rim: true },
+          { e: [0, 58, 29, 25], c: fur, fuzz: 0.04 },
+          ...[-22, -14, -5, 4, 13, 21].map((x, i) => ({ l: [x, 80 - 0.012 * x * x, x * 1.1, 72 - 3 * (i % 2), 3], c: M.moss })), // a fringe of moss
+          { e: [6, 37, 27, 17], c: mix3(fur, M.cream, 0.4), rim: true },
+          ...[-3, 15].map((x) => ({ e: [x, 43, 2.6, 1.7, x > 0 ? -0.4 : 0.4], c: mix3(fur, M.dark, 0.6), flat: true })),
+          ...[-14, -8, -1, 6, 13, 20].map((x, i) => ({ l: [x, 31 + 0.022 * (x - 5) ** 2, x + 6, 31 + 0.022 * (x + 1) ** 2, 0.8], c: mix3(fur, M.dark, 0.55), flat: true })),
+          ...[-13, 18].flatMap((x) =>
+            closed
+              ? [{ l: [x - 5, 59, x, 57.4, 1], c: M.dark, flat: true }, { l: [x, 57.4, x + 5, 59, 1], c: M.dark, flat: true }]
+              : [{ e: [x, 58.5, 5.2, 6.2], c: M.dark, flat: true }, { e: [x + 0.6, 56.6, 3.6, 3.4], c: M.nut, flat: true }, { e: [x + 0.6, 58.5, 2.8, 3.6], c: M.dark, flat: true }, { e: [x - 1.4, 61, 1.7, 1.7], c: M.cream, flat: true }, { l: [x - 5, 64.6, x + 5, 64.6, 1.6], c: fur }]
+          ),
+          { e: [1, 86, 7, 7], c: M.oat }, // somebody lives up there
+          { e: [1, 91, 10, 7], c: M.coral, low: 90.5, rim: true },
+          { e: [2, 85.5, 2.8, 2.8], c: M.light, glow: true },
+        ])
+      );
+    };
+
+    /* Who climbs where: the pixels of their way up the bark, from window to window. */
+    const WAYS = [
+      { who: "coral", way: [[196, 236], [199, 214], [197, 196], [200, 178], [184, 152], [178, 138], [180, 120], [184, 102], [196, 78], [198, 52], [200, 24]], speed: 5.6, rest: 9, off: 14 },
+      { who: "gold", way: [[118, 143], [115, 126], [118, 108], [114, 92], [121, 74], [117, 56], [120, 30]], speed: 4.3, rest: 48, off: 40 },
+    ].map((climb) => ({ ...climb, all: climb.way.length * 20 / climb.speed + climb.rest }));
+    const drawClimbers = (f, T, t, tint) => {
+      const night = T.lamps;
+      for (const { who, way, speed, off, all } of WAYS) {
+        const moves = (((t + off) % all) * speed) / 20;
+        if (moves > way.length - 1) continue;
+        // they reach, then pull, then look around
+        const at = moves * 4;
+        const n = Math.floor(at);
+        const along = (n + smoothstep(0.25, 0.85, at - n)) / 4;
+        const i = Math.min(way.length - 2, Math.floor(along));
+        const [x, y] = [0, 1].map((k) => lerp(way[i][k], way[i + 1][k], clamp(along - i)));
+        if (night) glow(f, x, y - 6, 15, WARM, 0.3 * night);
+        stamp(f, ART[who].climb[n % 4], x, y, { tint });
+      }
+      // one goes along under the branch, hand over hand, in no hurry
+      const s = 0.5 - 0.5 * Math.cos(((t + 20) % 88) / 88 * 2 * Math.PI);
+      const swing = Math.sin(t * 2.2);
+      const [bx, by, bz, br] = curve(BRANCH, lerp(0.2, 0.64, s));
+      const [x, y] = project([bx, by - br * 0.8, bz]);
+      if (night) glow(f, x, y + 9, 13, WARM, 0.26 * night);
+      stamp(f, ART.sky.climb[swing > 0 ? 0 : 2], x + Math.round(1.4 * swing), y + 12, { tint });
+      // and the long one inches up the edge of the trunk
+      const up = (t + 6) % 74;
+      const step = up * 0.62;
+      const k = step - Math.floor(step);
+      const climbed = (Math.floor(step) + smoothstep(0.55, 0.95, k)) * 7;
+      const row = Math.round(232 - climbed);
+      if (row > 40) {
+        let edge = W - 1;
+        while (edge > 180 && f.isSky(Math.max(0, row - 6) * W + edge)) edge--;
+        if (edge < W - 3) stamp(f, ART.worm[Math.round(6 * (k < 0.5 ? smoothstep(0, 0.45, k) : 1 - smoothstep(0.55, 0.95, k)))], edge + 2, row, { tint });
+      }
+    };
+
+    /* ---- what hangs and rides ---- */
+    const CABLE = [[-10, 128], [68, 150]];
+    const drawCable = (f, T, t, wind, tint) => {
+      const at = (s) => [lerp(CABLE[0][0], CABLE[1][0], s), lerp(CABLE[0][1], CABLE[1][1], s) + 20 * s * (1 - s)];
+      const rope = P.rope.map((v, i) => v * tint[i] * 0.8);
+      for (let i = 0; i < 16; i++) line(f, ...at(i / 16), ...at((i + 1) / 16), rope);
+      const trip = ((t + 3) % 52) / 52;
+      const n = Math.floor((t + 3) / 52) % 3;
+      // there, a stop at the door, and back again
+      const s = trip < 0.4 ? smoothstep(0, 0.4, trip) : trip < 0.6 ? 1 : 1 - smoothstep(0.6, 1, trip);
+      const [x, y] = at(lerp(-0.15, 0.86, s));
+      const sway = wind * Math.round(Math.sin(t * 1.3) * 1.2);
+      if (T.lamps) glow(f, x - 10 + sway, y + 27, 12, WARM, 0.24 * T.lamps);
+      stamp(f, ART.cars[n], x + sway, y + 32, { tint });
+    };
+    const drawPulley = (f, T, t, tint) => {
+      const x = 231;
+      const s = ((t + 30) % 46) / 46;
+      const y = Math.round(s < 0.42 ? lerp(226, 60, smoothstep(0, 0.42, s)) : s < 0.55 ? 60 : s < 0.95 ? lerp(60, 226, smoothstep(0.55, 0.95, s)) : 226);
+      const rope = P.rope.map((v, i) => v * tint[i] * 0.85);
+      line(f, x, 30, x, y - 17, rope, 0.7);
+      line(f, x + 4, 30, x + 4, 222, rope, 0.3);
+      stamp(f, ART.basket[Math.floor((t + 30) / 46) % 2], x, y, { tint });
+    };
+    const drawLanterns = (f, T, t, wind, tint) => {
+      LANTERNS.forEach(({ p, up, c, from }, i) => {
+        const on = T.lit(from);
+        const [x, y] = project(p);
+        const sway = Math.round(wind * 0.9 * Math.sin(t * 1.1 + i * 0.7));
+        line(f, x, project([p[0], p[1] + up, p[2]])[1], x + sway, y - 2, P.woodB.map((v, k) => v * tint[k]));
+        if (on) glow(f, x + sway, y, 11, WARM, 0.3 * on * flicker(t, wind, i));
+        for (let j = -2; j <= 3; j++)
+          for (let k = -2; k <= 2; k++) {
+            if (Math.abs(k) + Math.abs(j - 0.5) > 3.6) continue;
+            const own = c.map((v, n) => v * tint[n]);
+            f.pixel(Math.round(x) + sway + k, Math.round(y) + j, mix3(own, Math.abs(k) < 2 && j > -2 && j < 3 ? M.light : mix3(c, WARM, 0.5), on));
+          }
+      });
+    };
+
+    /* ---- the market, the bridge and the hall ---- */
+    const drawMarket = (f, T, t, tint) => {
+      const [x1, y1] = project([2.72, -0.95, -13.7]);
+      const [x2, y2] = project([3.95, -0.95, -14.2]);
+      const counter = y1 - 9;
+      stamp(f, ART.cook[Math.floor(t * 2.3) % 4 === 0 ? 1 : 0], x1, y1 - 3, { tint, low: counter });
+      stamp(f, ART.rose[t % 11 < 2 ? "wave" : "walk"][t % 11 < 2 ? Math.floor(t * 4) % 2 : 1], x2 - 1, y2 - 3, { tint, low: counter });
+      // steam from the pot
+      for (let i = 0; i < 7; i++) {
+        const a = (t * 0.33 + i / 7) % 1;
+        const [x, y] = [Math.round(x1 + 7 + 2.5 * Math.sin(a * 6 + i)), Math.round(counter - 4 - a * 30)];
+        for (const [dx, dy] of [[0, 0], [1, 0], [0, 1]]) f.pixel(x + dx, y + dy, mix3(M.cream, T.mid, 0.3), 0.55 * (1 - a));
+      }
+      // someone comes to buy, thinks it over, and goes home
+      const trip = (t + 5) % 38;
+      const x = trip < 9 ? lerp(163, 187, trip / 9) : trip < 20 ? 187 : trip < 29 ? lerp(187, 212, (trip - 20) / 9) : 212;
+      const walks = trip < 9 || (trip > 20 && trip < 29);
+      if (trip < 34) stamp(f, walks ? ART.mint.walk[Math.floor(t * 5) % 4] : trip > 17 && trip < 20 ? ART.mint.cheer : ART.mint.walk[1], x, y1 + 3, { tint, a: trip > 33 ? 34 - trip : 1 });
+    };
+    const drawBridge = (f, T, t, tint) => {
+      const s = ((t + 11) % 57) / 32;
+      if (s > 1) return;
+      const k = Math.floor((t + 11) / 57) % 2 ? 1 - s : s;
+      const [x, y] = project(BRIDGE(k));
+      if (T.lamps) glow(f, x + 6, y - 7, 12, WARM, 0.25 * T.lamps);
+      stamp(f, ART.long[Math.floor(t * 4) % 4], x, y, { tint, sx: k === s ? -1 : 1 });
+    };
+    /* At night there's a dance in the big hall; by day somebody looks out. */
+    const drawHall = (f, T, t, tint) => {
+      const [x, y] = HALL.at.map(Math.round);
+      const inside = (o) => Math.hypot((o % W) - x, Math.floor(o / W) - y) < HALL.r - 1;
+      const on = T.lit(17.5);
+      if (on > 0.5)
+        ["coral", "gold"].forEach((who, i) => {
+          const beat = t * 2.6 + i * 2.1;
+          const art = Math.sin(beat * 0.5) > 0 ? ART[who].cheer : ART[who].walk[Math.floor(beat) % 4];
+          stamp(f, art, x - 7 + i * 14 + 2 * Math.sin(t * 0.7 + i * 2), y + 16 - Math.abs(Math.sin(beat)) * 4, { far: [[0.36, 0.16, 0.14], 0.8], where: inside });
+        });
+      else if ((t + 8) % 44 < 27) stamp(f, t % 9 < 2 ? ART.coral.wave[Math.floor(t * 4) % 2] : ART.coral.walk[1], x + 6, y + 17, { tint, where: inside });
+    };
+
+    /* ---- next to us ---- */
+    const KEEPER = { x: 26, y: 334 };
+    const drawKeeper = (f, T, t, wind, tint) => {
+      const { x, y } = KEEPER;
+      for (let j = -4; j <= 5; j++) for (let i = -22; i <= 24; i++) if (Math.hypot((i - 2) / 22, j / 4.4) < 1) f.pixel(x + i, y + j, SHADE, 0.34);
+      const waves = wind && (t + 4) % 23 < 2.2;
+      const breath = wind && Math.sin(t * 1.5) > 0 ? 1 : 0;
+      stamp(f, ART.keeper[waves ? 1 + (Math.floor(t * 4) % 2) : 0], x, y, { tint, sy: breath ? 1.012 : 1 });
+      // eyes that follow what goes on
+      const look = t % 13 < 7 ? 1 : t % 13 < 9 ? 0 : -1;
+      const closed = wind && (t % 4.7 < 0.16 || waves);
+      for (const d of [-5, 5]) {
+        const [ex, ey] = [x + d + look, y - 40 - breath];
+        if (closed) for (let i = -1; i <= 1; i++) f.pixel(ex + i, ey + (i ? 1 : 0), M.dark);
+        else {
+          for (let j = -2; j <= 2; j++) for (let i = -2; i <= 1; i++) if (Math.hypot(i + 0.5, j * 0.8) < 2) f.pixel(ex + i, ey + j, M.dark);
+          f.pixel(ex - 1, ey - 1, [1, 1, 1]);
+        }
+        for (let i = 0; i < 3; i++) f.pixel(ex + Math.sign(d) * 2 + i - 1, ey + 4, M.rose, 0.7);
+      }
+      for (const [i, j] of [[-2, 0], [-1, 1], [0, 1], [1, 1], [2, 0]]) f.pixel(x + look + i, y - 36 - breath + j, M.dark);
+      // the lantern on the staff
+      const on = T.lit(17.6);
+      const sway = wind * 2 * Math.sin(t * 1.2);
+      const [lx, ly] = [x + 21, y - 66];
+      line(f, lx, ly, lx + 9, ly - 3, M.nutB.map((v, i) => v * tint[i]));
+      stamp(f, ART.lamp, lx + 9 + sway, ly + 17, { tint });
+      if (on) glow(f, lx + 9 + sway, ly + 8, 34, WARM, 0.3 * on * flicker(t, wind));
+    };
+
+    /* ---- what you don't see every day ---- */
+    /* Something enormous looks in between the trees, sees that all is well, and
+       goes on its way. */
+    const GIANT = 97;
+    const drawGiant = (f, T, t, wind, tint) => {
+      const now = (t + 75) % GIANT;
+      if (now > 27) return;
+      const inside = smoothstep(0, 8, now) * smoothstep(27, 18, now);
+      const x = lerp(-62, 24, inside) + 1.5 * Math.sin(t * 0.5);
+      const y = 262 + 5 * Math.sin(now * 0.42) + (now > 18 ? 0.5 * (now - 18) : 0);
+      const closed = wind && (now % 5.3 < 0.35 || (now > 14 && now < 16));
+      const air = mix3(T.mid, T.low, 0.35);
+      stamp(f, ART.giant[closed ? 1 : 0], x, y, { tint, far: [air, 0.34], where: f.isSky });
+      if (T.lamps) glow(f, x + 2, y - 85, 16, WARM, 0.3 * T.lamps);
+      // its breath
+      for (let i = 0; i < 5; i++) {
+        const a = (now / 3.7 + i * 0.06) % 1;
+        if (a > 0.6) continue;
+        const r = 2 + Math.round(a * 7);
+        const [cx, cy] = [Math.round(x + 18 + a * 34 + i * 3), Math.round(y - 42 - a * 12 + 3 * (i % 2))];
+        for (let j = -r; j <= r; j++) for (let k = -r; k <= r; k++) if (Math.hypot(j, k) < r && cx + k < W && cx + k >= 0 && f.isSky((cy + j) * W + cx + k)) f.pixel(cx + k, cy + j, mix3(T.mid, [1, 1, 1], 0.5 - 0.3 * T.night), 0.16 * (1 - a / 0.6));
+      }
+    };
+    /* A great moth lands on the branch and somebody gets off. */
+    const MOTH = 84;
+    const PERCH = 0.5;
+    const drawMoth = (f, T, t, wind, tint) => {
+      const now = (t + 24) % MOTH;
+      const [px, py] = project(branchTop(PERCH));
+      if (now > 24) return;
+      const beat = Math.sin(t * 7);
+      let [x, y, size, open] = [px, py + 3, 1, 0.8 + 0.25 * beat];
+      if (now < 7) {
+        // it comes round in a wide turn
+        const k = 1 - now / 7;
+        const ease = k * k;
+        [x, y, size] = [px - 20 * Math.sin(k * 3) - 50 * ease, py + 3 + 60 * ease - 26 * Math.sin(k * 3.1) + 3 * beat * k, 1 - 0.72 * ease];
+      } else if (now < 16) open = 0.86 + 0.1 * Math.sin(t * 0.9);
+      else {
+        // and leaves over our heads
+        const k = (now - 16) / 8;
+        [x, y, size] = [px + 260 * k * k + 10 * k, py + 3 - 10 * Math.sin(k * 5) + 10 * k * k + 4 * beat, 1 + 0.8 * k];
+      }
+      const light = tint.map((v) => Math.min(1, v + 0.06));
+      if (T.lamps) glow(f, x, y - 26 * size, Math.round(40 * size), [1, 0.8, 0.6], 0.14 * T.lamps);
+      stamp(f, ART.wings, x, y - Math.round((1 - open) * 6), { sx: size * open, sy: size * (1.12 - 0.2 * open), tint: light });
+      stamp(f, ART.moth, x, y, { sx: size, sy: size, tint: light });
+      if (now < 8) stamp(f, ART.rose.walk[1], x, y - 36 * size, { sx: size * 0.9, sy: size * 0.9, tint: light });
+      else if (now < 23) {
+        const k = clamp((now - 8.6) / 13);
+        const on = project(branchTop(lerp(PERCH - 0.1, 0.16, k)));
+        const hop = now < 8.6 ? 30 * (1 - (now - 8) / 0.6) : 0;
+        stamp(f, now < 10 ? ART.rose.cheer : ART.rose.walk[Math.floor(t * 5) % 4], on[0], on[1] + 2 - hop, { tint });
+      }
+    };
+    /* After dark everybody lets a lantern go at the same moment. By day it's
+       seeds that set off, and somebody small goes with them. */
+    const RELEASE = 68;
+    const drawRelease = (f, T, t, wind, tint) => {
+      const now = (t + 24) % RELEASE;
+      if (now > 34) return;
+      const night = T.lamps > 0.5;
+      for (let i = 0; i < (night ? 22 : 8); i++) {
+        const age = now - 5 * hash(i, 3) - (i > 13 ? 3 : 0);
+        if (age < 0) continue;
+        const near = hash(i, 9);
+        const left = i % 3 > 0;
+        const x = (left ? 74 * hash(i, 1) : 176 + 62 * hash(i, 1)) + 7 * Math.sin(t * 0.5 + i * 2) + age * (left ? 0.9 : -0.5);
+        const y = 306 - age * (9 + 7 * near) - 0.1 * age * age;
+        if (y < -10) continue;
+        if (night) {
+          const r = near > 0.66 ? 3 : 2;
+          if (age < 0.6) continue; // still in somebody's hands
+          glow(f, x, y, r * 5, WARM, 0.34);
+          for (let j = -r; j <= r; j++) for (let k = -r + 1; k < r; k++) if (Math.abs(k) < r - (j === r ? 1 : 0)) f.pixel(Math.round(x) + k, Math.round(y) + j, j > 0 ? M.light : mix3(i % 4 ? M.gold : M.coral, M.light, 0.25));
+        } else {
+          const white = M.cream.map((v, k) => v * Math.max(0.8, tint[k]));
+          for (let k = -4; k <= 4; k++) line(f, x, y, x + k * 1.3, y - 7 + Math.abs(k) * 0.7, white, k % 2 ? 0.5 : 0.95);
+          line(f, x, y, x, y + 6, white, 0.8);
+          if (i === 2) stamp(f, ART.gold.cheer, x, y + 18, { tint });
+          else f.pixel(Math.round(x), Math.round(y) + 7, P.woodB);
+        }
+      }
+    };
+    const drawSparks = (f, T, t, wind) => {
+      for (let i = 0; i < 16; i++) {
+        const x = (i % 3 ? 82 * hash(i, 1) : 172 + 66 * hash(i, 1)) + 10 * Math.sin(t * 0.31 + i * 1.7) + 4 * Math.sin(t * 0.83 + i);
+        const y = 150 + 165 * hash(i, 2) + 9 * Math.sin(t * 0.43 + i * 2.3);
+        if (T.lamps) {
+          const on = T.lamps * smoothstep(0.1, 0.9, Math.sin(t * (0.9 + 0.5 * hash(i, 4)) + i * 1.9));
+          if (on <= 0) continue;
+          glow(f, x, y, 5, [0.6, 0.9, 0.3], 0.3 * on);
+          f.pixel(Math.round(x), Math.round(y), [0.94, 1, 0.6], on);
+        } else if (wind) f.pixel(Math.round(x), Math.round(y - 60), [1, 0.98, 0.76], 0.35 + 0.3 * Math.sin(t + i));
+      }
+    };
+
+    /* Sunlight comes down in beams between the leaves. */
+    let beams = null;
+    const drawBeams = (f, T, t) => {
+      if (!beams) {
+        beams = [];
+        for (let y = 20; y < 330; y++)
+          for (let x = 0; x < W; x++) {
+            const u = x - 0.42 * y;
+            [[-30, 13], [12, 20], [64, 11], [112, 15]].forEach(([from, wide], i) => {
+              const k = 1 - Math.abs(u - from) / wide;
+              if (k > 0) beams.push([(y * W + x) * 3, i, (Math.ceil(k * 2) / 2) * smoothstep(20, 90, y) * smoothstep(330, 200, y) * (f.isSky(y * W + x) ? 1 : 0.5)]);
+            });
+          }
+      }
+      const c = mix3([1, 0.95, 0.66], T.mid, 0.3).map((v) => v * 0.35 * T.sunny);
+      const level = [0, 1, 2, 3].map((i) => 0.55 + 0.45 * Math.sin(t * (0.13 + 0.05 * i) + i * 2));
+      for (const [o, i, k] of beams) for (let n = 0; n < 3; n++) f.frame[o + n] += c[n] * k * level[i];
+    };
+
+    const climber = homeClimber();
+    let shown = false;
+    const animate = (f, T, t, wind, show) => {
+      drawFar(f, T, t);
+      const tint = outdoorTint(T);
+      const warm = tint.map((v, i) => Math.min(1, v + T.lamps * [0.34, 0.18, 0.04][i]));
+      drawGiant(f, T, t, wind, warm);
+      drawFog(f, T);
+      drawHall(f, T, t, warm);
+      drawPulley(f, T, t, warm);
+      drawClimbers(f, T, t, warm);
+      drawMarket(f, T, t, warm);
+      drawBridge(f, T, t, warm);
+      drawCable(f, T, t, wind, warm);
+      drawLanterns(f, T, t, wind, warm);
+      if (T.sunny > 0) drawBeams(f, T, t);
+      drawMoth(f, T, t, wind, warm);
+      drawRelease(f, T, t, wind, warm);
+      drawSparks(f, T, t, wind);
+      drawKeeper(f, T, t, wind, warm);
+      if (!show) return;
+      if (show.chest) drawChest(f, show.chest, HOME_CHEST, t, wind);
+      if (shown) climber(f, show, t, wind, tint.map((v, i) => Math.min(1, v + T.lamps * [0.3, 0.15, 0.02][i])));
+      shown = true;
+    };
+    return {
+      ...{ materials, build, animate, extraLight },
+      setUp: function* () {
+        yield* findFar();
+        yield* drawLocals();
+      },
+      timeOfDay: (h) => {
+        const T = homeTime(h);
+        const [high, mid, low] = atHour(MARKET_AIR, h);
+        const sunny = 1 - T.lamps;
+        return {
+          ...T,
+          ...{ high, mid, low, sunny },
+          amb: T.amb.map((v, i) => v * lerp([0.96, 0.96, 1.3][i], [1.2, 1.25, 1.12][i], sunny)),
+          // the leaves let it through softly
+          col: T.col.map((v) => v * lerp(1, 0.78, sunny)),
+          wood: mix3([0.1, 0.13, 0.28], [0.3, 0.46, 0.36], sunny),
+          leafy: mix3([0.06, 0.16, 0.3], [0.2, 0.6, 0.3], sunny),
+          orb: [lerp(46, 18, T.m), 156 - Math.sin(Math.PI * T.m) * 16],
+          // lights go on one by one, and the first ones are the last to go out
+          lit: (from) => (h < 12 ? 1 - smoothstep(0, 0.15, h - 5.9 - 0.7 * (19.6 - from)) : smoothstep(from, from + 0.15, h)),
+        };
+      },
+      sunArea: { center: [0.5, 2, -14], radius: 12.5 },
+      glow: (tag, T) => {
+        if (typeof tag === "number") return [1, 0.8, 0.42, 0.95 * T.lit(tag)];
+        // the sun shines through the leaves
+        const c = { leaf0: [0.56, 0.78, 0.26], leaf1: [0.4, 0.66, 0.26], leaf2: [0.76, 0.88, 0.34], rib: [0.88, 0.95, 0.5], dark0: [0.38, 0.62, 0.24], dark1: [0.28, 0.52, 0.25], dark2: [0.54, 0.74, 0.28] }[tag];
+        return [...mix3(c, T.mid, 0.12), 0.62 * T.sunny];
+      },
+      lightSteps: 14,
+      shades: 60,
+    };
+  });
+
 /* `unlockLevel` is a training level, as with the walls. Scenes with a
    `rarity` instead turn up in chests, once (see findScene). */
 const HOME_SCENES = Object.fromEntries(
@@ -27661,9 +38201,19 @@ const HOME_SCENES = Object.fromEntries(
     ["bedroom", "BEDROOM", 0, createBedroom],
     ["hills", "GREEN HILLS", 12, createHills],
     ["beach", "BEACH", 27, createBeach],
+    ["reef", "LIVING REEF", 34, createReef],
+    ["golem", "THE OLD GIANT", 41, createGolem],
+    ["neon", "NEEDLE CITY", 47, createNeon],
+    ["whale", "THE SKY WHALE", 53, createWhale],
+    ["dragon", "LET IT SLEEP", 61, createDragon],
+    ["horizon", "EVENT HORIZON", 70, createHorizon],
+    ["summit", "TWO SUMMITS", 75, createSummit],
     ["gym", "CLIMBING GYM", "epic", createGym],
     ["final", "THE FINAL", "legendary", createFinal],
     ["cove", "DEEP WATER SOLO", "legendary", createCove],
+    ["tiny", "ANT'S EYE VIEW", "legendary", createTiny],
+    ["clock", "BEHIND THE CLOCK", "legendary", createClock],
+    ["market", "TREETOP MARKET", "legendary", createMarket],
   ].map(([key, label, unlock, create]) => [
     key,
     { key, label, create, ...(unlock in RARITY ? { rarity: unlock } : { unlockLevel: unlock }), grid: [HOME_VIEW.width, HOME_VIEW.height] },
@@ -34439,7 +44989,7 @@ function WallTab({ data, persist, trainingLevel }) {
       overlap={0}
       spots={!locked && <SceneSpot grid={wallDef.grid} label="Edit wall" box={[0, 0, ...wallDef.grid]} onTap={() => setEditing(true)} />}
     >
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6, marginBottom: 10 }}>
         {WALL_ORDER.map((key) => {
           const def = WALL_DEFS[key];
           const unlocked = isUnlocked(key);
@@ -34935,6 +45485,7 @@ const babsGreeting = (outfit, isOwned, hour) => {
 /* Where something comes from. */
 const wearSource = (id) => {
   const stage = dropStage(id);
+  if (levelOfWear(id)) return `From level ${levelOfWear(id)}`;
   return stage < 0 ? "From Babs's shop or a chest" : `${COMP_DROPS[stage].win.includes(id) ? "For winning" : "For a podium at"} ${stage === 3 ? "an" : "a"} ${COMP_STAGES[stage].name.toLowerCase()} comp`;
 };
 const WaySwatches = ({ name, ways, picked, onPick }) =>
@@ -36157,8 +46708,25 @@ const findScene = (tier, data) => {
   }
   return null;
 };
-/* What's shown when one is found: too slow to render on the spot. */
+/* What's shown when a scene is found, or a level brings one or a wall: too slow to render on the spot. */
 const SCENE_PICTURES = {
+  hills: "data:image/png;base64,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",
+  beach: "data:image/png;base64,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",
+  reef: "data:image/png;base64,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",
+  golem: "data:image/png;base64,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",
+  neon: "data:image/png;base64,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",
+  whale: "data:image/png;base64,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",
+  dragon: "data:image/png;base64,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",
+  horizon: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFgAAABYCAYAAABxlTA0AAAQAElEQVR4Aeydi5XbOLKG62wGSIEpcEPghKAJQQ6hJwRPCN0hWCGMQliGcBXCMoS731cgKEpUqx9u2+M57sPCo6pQKPwogCDZbf/rv//9v///Rd8Og3/Fr59visAvgL8pvBG/AP7eAP/270/xHvqddmf6I37/95k+Uf4DeoIOMx1/+yPG3z7F6fdPMX2CyC3Luyb5jUb0bHugvba0Kf2JXfuwr0ZrH87lT/j27eh6vj4kgsuF1XPNktQj7ymUmfpuiq5ICOBNU8Q4laQpSpwg6+uy9RM6tKhtYwrt9NjBBC0iOoRSIfcyX5O8SE25tfat03cDrIuNzk7KqTVLDnYBFragCopAU01Ax1MFtGMWdtIuYj9A5Dvy3TDFwIS0doIsMSdhrh1l2tbu0i8CyxLFvPqui6ZTAFr61oC/GWAdltLji+TM1fGOahI6CTQgWc9oBVTCMHoBFMhdiZ6ZKCqiz9gTCIsEapbBJiP2DDYTA8qCLAWNjGaJrrOp5iy3/HRybchJcSbWKul1LWnr/ZRml+RVAK+7XVpeFNTQpcIyLeEg+wiGDCHqALcBOxFCw74koF1vRKGArvKghfl0ikgCwEQXfrg9UKe5tQR7T3Q7KSf4mLiIaH1wQhu49mI57EDlZ0g96Rnxm9kvAvxyZ2ow+4ycy8AE5OpHx/4oTYBj7PS7EsMOUA1HSWRsJNFkcvCAlVnLBZtyogpi7stWjWz1BHLXJyexU14jOvDFfV5y6s4k0FKhT6+WW24k7yVquvfymwCvDV82VtI4liuwHQBJrHLArYMFiww+wZUjsEbszIxguYJATOMpTscxTuTjOMUBOgJ8o5HyCSRP8CV7LxjXpiBblwZWiXux/EolAce19MmJoJld5lxV7yN6GlsWcMnyLUJtc71GbwOwjTaWGkNvm3uUC+tT6vCci4GgCN9yIXoF1xH1e6K2133kgGUsGa2CC7ZxOHXxNAZ5cOO7pCNoHYhiybIgS9rQdprTLETXMXRTOAbmJbcMo9nVgxj/OHkwKwO+9Sjpt5NlrndrQhyNbNvKL+XqrmkDsMLi8k3z1hphmtEURqG8A9wOvQQTlQ4ZWXQMoIHrftu3LWGWqzMRvQRs/HGYwkj15pOAtT7pqhUbH5wBLEKQCWYWwMQ+zfLXgTRqUmkgmiVtCLTc3DpgaEcaGYe2JO3hOPPFBCT45kQ3fgi6US5ZhqW5DWlTuhbcBHhKr7bqgtslqEQkDnIryqt4R8KywEoOxtaCu2wJyF2z4nxgVJIsSd2J0+9xGgHwBOgzYVfehMyBSerrnqCYn0xkItS2RUn33BYGwE77JMqNaP1LXwgGpilTEptdkPoyaGrG9ITzkNtKAzwFJGUmsovrJsCJ2oVaASdM6HV2oxA38cCIbTNbZi9hR8+htvS0UXUmHX1irY8NFPgO8HgCWKI691oaX+dHZE/ojMhosnggWJpCnC7rniqSZUl9gXZ/ti4p11VBkjiMZHtGhHr12bF0RLNkewQ2MVtITcfuuBbmVeEZgNdaFdzCliApcf80AlydAmwHRm6VlegGIlxwFeRo8J/88HTKpR3zz9EIBZ1Um3m3siYf0T9A1qsesU1FYARaXgJIAbOkbDCikCXKQGS1I6qN7IF6j8w2ZA6JtYKvoZb6ciupU7m1vk6f46tzA2DVz+S2sHQFSILr7Pb06OxpxLpuWWYji9Ij0YQM9MxGbmIuZ6bLKje0EwMyfrP6qgQss40grxsIboLMzRD8wxsXS47J5GHEhxqUdacHTcH15uujN2yWvC3Zy4nWohKd1KyOyrJ6DJ3psFQpdSmiTlqvdblyXnibVo0DSbNGK7v1SGbOaOkUB3EOEVV0jV5D21HLRMPika0hq9SNXCfklkNV5/nUNk7yUyLZ9M6RbPB5D9H3nidFV5ZbiYAa1Q6lJ4I9OeA53jQbNVduH7WmlxDneHnalJ86MJjPpT1VRRu6EcErHSwVqHEE1br4gSbGdbFJyRF0Rq/TvbQrUcGtusQtTd8WuVi+uByMIOde3kaNN06kXaus3Dno2KrcR/VdoJVX14xawHNGbHBFzaxtBLKJbasNFuS8nWijSbf5swALpMtsaaJVKtmxI2FAlo0Q2FnrBrYGKyuyWYso2d6wBMjy15A2XAn6sLbjmVdQWr/MZoqd3gSaBgJfcgxsfrisTEpFElQYT3AmL5lbJ3bc/fKoKLj2j+rFdYv3LMB0zdxqGht4ZClJz+k2yyTuZ2kYD3LvTTltvJhun9BQtxbzdpjlj0qO2R+OzAa96Vqk6yjsuW4LqqzB1d8kEvU7QFbfdpLYS1pNItEGx/Z4C7jauglwWXrDAy2rCUoly/Asw3MZZgSzR3Ucy2CxXpCrh1PWx6MLDB6V0dGSf+TlkU7wmF8irPbTs8faB3FhFu63bUi6JqWAxNelZOFkFPbsYFK489GGEGMMtvPMPToJbDeFnOHaJEm5VPunQXLPyU2Aqxhn05O6eJxpF0wlNeBrD7UycCyzF4BX0rYWt4Y0IRNdVC19NWGK1YUZClwUAnCDt3jkAkBHulNI8kSBE1ycKph/tPGcpc4JAz2qyeeYnbuJ9+tOkAGTJ/g47UqMu4hT8rBP3UmYmIxhKDGgJ/m6tTqlxTNtAC6zbJ13AGcdf1OaUSvDGkz3Xot4HTnSrDAAn4fnQThA2XPV4puooN2I2Iod6/oRJB6HLryv4oZstMhmRVdYTjJc+2/AUm0xkKAqY4jh+rfcfHSCjMwdifZ90FHuEdX8QOLLKWlt03KjDcAKnEVzgoHVolux4NbNQmyrEt0OLXvXQwZtpvdtcJGMVCVprlOcrzLn9zJ1HKwD+wyafwHqQ0bO7Vb61rYHe/SmJ6mtq8p1y3ISAvdctwJ3tPEI1lQ8t8vXxoBiIUQ9uVjXF6aSlpFRrI+tz2TOyQZgFQu916jlKINiBVWgMY1COkiey6/v0VhdOJJhgWeC3CQEQRZplnlLsNiKmStv5CAeAPNx6OML+Zd9HztyV0wBaAdod9nQBGP6RsZiYgWxWXoTVrTWyzKdqIubBu5y5FJXvuSkCpovpFyMbQzeSpTr346Jtuy7Fe8Htl/TTYA11KFF2+jmGwZVyoU3WJTw0PNl8aMZ1QSU2bXYKMFPHiOB2WG0ZF1YINhcyfHBpUc+AJr0sOvjr4cdNMR+t4vdfoj6boO9Hr3sj1E6gQLgAKXzEc2e5oCg74sL9BNUck8E51twEFaV9F2f0j6RrLW2PeBB+pzY0MKIP6KDuYtuWmUDcGvYA2zutbOmnToIl3+HUjFyAbqKr8zLh/pdF6lLWYAF0XwgInfDEA8PQ3x53Mfj5118+bxfyvsVoF0BAlD03XG+mGdEua/SJRdDBBQK6RsJIQAAMAI+pWJOtYHK6r+MVuUzqYurtIpwK2AOcy6BInq4NehKGLlOpg+nbiM0f/baAOx2kNjZJB1j/ogsq4Ueeu6cxShyv5XJoBywxYXgOXL1hoc+9l920QHaI2D+56/P0UB92O9CsIe+C4H3GJjkejweY0ri2Y969oE/XCx/AYhcTXYVm59C924R9f0xU3QBqurakSwvBLpc2GdrZIyeDqQeBcm+DsyUlMBSRnT32gIMiBqyrbPUD5UhngUg0pqVLJDgUWn1bMhwzFeUA2nhsPDR8w0QIAafNaaDgI6ACqHbANUP8M1Igp2ggh7xRN9Xl5uCPrNieQrjaIXcviWKdy+GQR88wqcyE0RuFLv/ur8eeYftJy3Qj3wK1LG7FqtwA7BbQGLAEFziLk07d3Apg+/eVJvPqQoWzQU7icinnssuG6OgYcqTgCYRnTjqFw5GB3h1gKqxK4RnU0MvDy4MGAsXVwNUUP16gmuaWXTse6nMBc1Ic3XJcMN5y/aOT0oeylwpy8TK0urlwgbgHBztBJd5nG2y3AiL02EEY9ym58noEwEAA5kI6xLAGZFBZCaQ6kqEoUA6YXUUdMKV/XG3TzM4X+tEn2XlV4Qb4SPrkTaW1Wce0WLLoM1ShkOVtF6WpVq7TNf8dflS6321DcDAtzq4G4VBYJzCfdnBCJqhVUBkYoSTNx2AFziXteRxxehiY61IoevSmmcr8fXDpfuY+kaLMu0zF6lqnnXGxeqMJxh/Qpb1CHZebJX4t+YAdEpqLmDSzLrI5EsyHXcjeZL8r6UtwJ4Q8NpoEyDfMRTQdZ8lC29cpbAv03MBFU8ayaONDgYJF8Cy/I1mUOICVJY/AAmmoNIcHiAwEtjuBAksc8Z3OW9OUzzRUGB9oYNaePeW0j4GvCWkKzBQtetqE5n6ZM9eymmWbcybovxW/oh8A3CGL3toHrK98RidzfuCK1zp1ar3jN55C6gP9tzARI12AipyFOvgWdrGmxGeRN2nrAQWm+Z1BVDhsjtB7WYkBSB5zDFuVldgcjHdTBhtLJPdvbSxVrCNtObFB1S2AAuMho1IThD5Isd6I5AyAgUu81lf5xAliG1HyPyMNTJinkmasJ3P3j17OyO1raB3wOUBvwPMRj1lZXaPauBScISOBVwEuqAs+6f+0qVu07FvqdU/Ot8CnF6KCkRUcuLmHsZyp1wjdV7qiFVtIE687D1Bvv4zIiU/00jekKw7ECclAQNot5YexHwTlYAxctjcSNGwzGitd5RRix2H0XxwmfkCi1tMCzsSxnEpoxjx3QvVlLc8K98o2QB84i5y4nFnJE9izXo4SGIEVOddoIA9xBI/Aiz3utw7lTdyAJK+03QZfP6iCbPj8SsBBEGBHkBxx4OMQCZR9pWgPCfBCQHrtKM/HuWsC7T9SPZ1j9RpdE/vo2QbgNly85Q1jnxLS+AAkTwjkfwgAWo9KkUe6JvD61wH13XLAi8YguIJJE8RAG0IyhPsBJFw9qZa2GflR0JKiq5tBHdmub1n0Qm0z+fI/qXn5PZTt6fC7nVJyuKdPxuAddSXIJLlNa0dbJ3mzZDO1zKqOWjza0p7Jgh8LHaGToS/T0mCV7cQrAGmRrzhuQ0oN2LZyMM3fWgkuJqSMHfzUk+6KVwx81GdldQxuVLPkWlgsx+GXex4d7JSfVNxA/B1a4GU5LfccnO65fKkW3V5axIQo1ngxFEgBVtwjeyR5eH25Pe8QsgrE1TB9fWjqwl2vmbUrv2uSV6jNf+lctrEIXP7Mc8JZsX6ouql9rfkLwK8dtTytZE8TcBUJlEUr4WsX5N6giwl0DAcjI0Y36JeB8lJgwF68/Rmya0hgbXtorgqYGpVe12RwOUcfg4fV2VryaMWOxip+1VjviHfAKyDN4kNcmL5+My/lr+hr42qdgRKEugED6bla+K+CwjswxsrlUcz5+eG9BUsxqaWEPczkJyVWDCZcqThgu976mvas33s+o4TTpd7t3bWtAF4LWxlnd/vS/DuO3r2peTPTmX5AxL7kAT7muRfdyGv0bXsLXVBJT6zifbcEnJVtqUE01OPX8Traane/Ee+iB6hevxkAys9n46GtLNO7gJ8uNsQyAAAC2tJREFU6koEUSuW+eKblpbzoNocgPc9LsaZEdryD+uTAXHKx1y1bMxSycuylBX01MiySTGpUvnCYWDIXdMGYJVVyJykM/y5k56mPeyBN1nVKJVvetH1twH02muQ4WI7QGCnZHmVTOHPTJQK5/IMLkXJnpWsp7dZuEg2ACvNthaMYGYujRYeZKE6S4uGWu8iLdwkrMkn+z5Xw4hOueqGbs9WoPV2kW8OOZuLRw0z0kWHpkyCTdd0E+CmUDhHnXjhM46HZPn7ub6mdLKwa/ZuSoN/g6Ttv+kKgwIyxlTTEwfvWkopCJJzZp8AeQ08XCL9xJNtDT/rjTYAO6GSCuY+vg7DPt9HCLagN5n535067iH3fBSoooKJRFmewSj4lcBWBrK8PFP2KLu6BRviLJei62QDsApd35vFaeijdAMfJ45xOBwS5BSQdL1bBp1Q/jtfngBe65+jKcQvr0QifFGSDSsXRtYyEWBoIsJ9GJo8U6aAJZD5OdkArMopH/ZRYtb+5LOQTuaswmqXhlkXrfpD8o7oXD8UvMcJx1sSQx5oNMB9phBUu77LXyvo+GY/S5Qm2SafOinYVCZFt2aLF7QBuElt6HZQ+LYmL+sUWk4xL+tZ+AFJm/iv7dqHp8KS9903TwvRMXFdP/Cuo0S+j0A2EdFLkBF47s1sHMS70PrpAC8skq2vDcA+mXze70J6JH/kweKztBtC2Y714+wOfcdLkErvfU5fO/LR5Q6QXmvT99zhzQtyZR4MKsAqGABLHs3ZZCkkqC1HVq9C5EJswupX3jndABxl4G5Yn1byyYVbpu8ARt9hIVM+kU/RM3sDRM67grPJv0fJ6H6LJ+AGRJHkU9vp+BSFF+Mj+ZEtE7wZa0CWquWElf3FXE4pndkFbQFGvJig11wW5L5KzMfIlVyZA8mZDefvZ6Y6sDYCb2ABwI5RWCuhs1xq1glprAW3xiDfAHxir/H8J3AJqOBOJ/YjiO9DnoXtXGMpZ0697K7vtzNIHz/VxXAzVKIbIoaHGHgB40fXM9CCWmNWDF4a3Abg0VMDgArkOI28Dx8ruPBO1AVfHcly68DOnBSBbryfNXcMnk7qH+yUvNfUrx0eTTsQBmC2BnkvjXEDsCC1yBS0aiC7pIhh5rew1+iA3Lo9IOJy9s9tYPysV+dpuMTIk+xR8vc7HMs8OMdt9TVUAV5p2lgK1/3Mt94AnVmIa2/KammR/PSFvGezYh1bYds7cYMnbEGEkRJFXK8e4wbgrus5CrIUwmgFR0z5Os/tIKM1rVuqVOhcR+Kf8sNgSt/zDHWKsgMHtoLCGIMf4AVkCqTuyQmF1Tu0AbjCWhLkjq2ALoDa+ZNcOhV0Owt+BJ7sn3WxLUyDR1DGy/YgmGUG2dHX0Ap+KIGy8iQ419cG4ERz1qK5qOZBemZlfSnPhQb2XP2bZnopveAeKj54nJ6OIflI3FoQ3K1ILjprgkVkm65pA7DbwcTXL3MV6S+bpXESTnHhvsTKyblgAlX7CQjn0+PXuApw64EtTS28pv1ZZwNwoom8mcotg85qnY5VoNKhY9Hsn0YMlyExVgqklNtluLXydY7mDfEWYNph160myb3FaJXHjTXf4k1PnI15t3zDHq1/7ovYYUt0DISWA7eYg3/FaDPqbHCmGwDPb4aaccMU21zZyr6y8IqE42RwyoEKN824+5O/WePo7mp9e2EdJ+CuthNiUxSSnvUA3/Nt3JXCBmD316rTuiKQa7Gy76T0sUgF1zuin7UJ9nRumbNF61xwpdyavOKmf1b7sJL+Ofn+FZHltW91HNeDngNv40GbDFrxEv5avAHY32z3oO1g7YJm122erauvsDrLEScrJI6A7N5lf01ue8nBD3zJ/WiQ+x5QOtYzx1BhK5T7rgv/arP50MbS6s/lFZ8SWAtfecbVzwbg4siyFV0TPTnwrF+1fKHqKaQtraZ6bWZd77pTDH3VFNChP0XPWdRfmSoM3t+6rNKvSx2e/w6m45J8LeCbQv9ky9XmpNYe8F6FWjmnF8i3EVwwz7qUNgBPh/kviRDaPJtmAuOVl37ZVvWcMBlUXEEdI2wy7ybuvT0R7u+hla6PvX+P7Bss3mTZdgfq+2HiZX+oHuufxc6auZRvF2zjG8MginnVzRMbQBpIbGIGhSDjYujndYe5jaFnrnVtmd+jLcCCCRJ24qnhXuN7shnTCNcO9pa6jQpgketoRhBCFi0fV0cGrNBHVb6E4Ys6+VtFsKnS6nxd15sE1Sw6Bikrc5JtYI4+ofH6Ne857onw7Au40cQbVw08Knk5jHyqnY1X3RTlYBjC9XykcAOw3Hx6wRMuq2+n2QkbTnyGsXPL3pgF1LpjSh6dWHci+CqVrJEvCH7FPjw98TV7jMNY4umJWyW6qfDKRLvStXr+jZ8C7TH53MaZWCtNkwHAb/hS45WtWmIJ+E3NaJawNZErXURz4SbAymhj9j5qvppLWtHLVra+LlP37+b8hy2O4zGOBx5TGSBsBs7AKLfByrtFa7mm7U661nVcQpQyFLPOzc56MdcQFboMP8dTTB8u7MiEYRSTzZdMDM61lj0LcFNouc03BIOrqdR8w6jsnOC5eDvj1HGSqnQeZ1aOYxf+gU1W5kQ5W3fulXYpULMoM4cqZeUqUdf9PWyoY+R5hiUXNKk1UbeVM8eoE5T7AU5QhU1DUk2ZrekuwDZrtDSCwUTX1VCt176awsxr1ffmDswoum7PmBIX5YLEVll9mRU9BQj8XE3dVm55kwuUlOv/yBsY9mTtbkO2tWQ1zUVvgvYPHHMfnrqszQpz9izAa1UNpRWYDnA/zGOinnZmUK1KyZsT69JcfXemjUqm1Uwer0Z2v7l/uf4tx3piPKWcW6ixIgVrSlG1J4C2TdZV4iSw1ipXQLDREXW73cqRKo0NwOgmlrN8zvhIz7QbHf4+hDcdj1bW89Buo1nTrFXN7VKS/zWkDSlvkrMh63NxyeTZ7zzu8Hwrb1FYF64E2Q65bGCmFMsWlJVV4glrARm+Z3f7pHhxbQC+kFKxkTNpFHe86S+cVd1rjBJWVK6mJkd9ucpS+v4FAcpen3HCCFQuiO63rc5xGPa5UY1iWM9ddLQGuf4O9aXyfYDpq+9LdGx0HeDmR0Du8HUnSvfAmpyOUMm9OL7zD11nj7ia/ZvLEDTJ8jVlm3OCmEpTJk8bsPwFFFcACpsLcQZXTgrRRjP6z5YXus8DjO7AtuBu2/E05dHJ9xQ9+0y3h9v2YcwBMWkwESXzH5XkDetNndcWgtQAcgvsCSrNyHMrvLFnKk4C21B/Z4Ql5zLZAixGEBcoosweceTzSemmGADW38fgg0f4t8nDroTLSDd1BtW5TdSc7HtdRtR6f77Vr/4JoFua+iy/jMIs08BASRuNAc+bpnriYfs63jo84i78M9+uJ9qYBX/lgSYX1xbgWeyeq2F/GS73Kfi+cLEDbBGtHGtQ8LcO7RhxRNDxRcV6pSb/EXmCY8cA57L3SVU3k0/C5ZBy5/NkIqFqC0aYWSaO3clJZRr53oLvo3yEAAvq+UuDqXlOngVYldaJ5ZLPthhyTWCs8HBemLieqG56RvG8umxSCaH8WvlBKf72fRfDALmUqYc/5AN1l7jBg6tyNyRfMrqdIBUE23EZfCPvNfwnx+Rf012A6T86HCi8zSr7KThy5pmcN4u5tNyie4DeP0R08//Gct1BzvaG+Z0ZoCMw3rD8B+aW3uWDkjHTeLAuorbxzVHNcdeyG4rEa2BajESWbZWtaQPw418PIT182cfuEfo8xB4Ed/0DL6QfeGf7EL313UN08QB+EHe93cND7NWHbL+mL/95iB9Jj/SvP58Zk2Q5Cb71Rq/10bafwenLmvzH9bC/BtfyBmCZv+jjEPgF8MdhedPSL4BvwvJxzP8BAAD//8qm+h4AAAAGSURBVAMAtUJf0roufgsAAAAASUVORK5CYII=",
+  summit: "data:image/png;base64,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",
+  tiny: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFgAAABYCAYAAABxlTA0AAAQAElEQVR4Aeyc6XEkOZJGYaMBVAgVYkTIFoElAkuEKhGKIgxFWKqQKqQImyJMiLD73gcgjjxYHOuZtf3RZfCAwy84HI4jItn9t3/+87//5y/4z8Xgb+Wvf//RCPwV4P9oeEv5K8D/1wH+/v6tfHv7Vt6uP8vb+Xt5v7yVazkHxN8uP8vP88/QL50u/7J8lPPyHvhAR9n361v5EJa3yEt7Q1fZa7nEprp7uCznZgM97al/xrYy2rN/a0He8vazLN+/A9/K8q1B+eNbERbqy9//KOc//ihX8OXb91J+/izl4yOwvL+X68dbWd4A6MoMPXXP6Fze3sr579/KFTsDzuAfgHXsg3/8JGaM7Xa+fpPBtdRa0RkAalmWAgdsAUrxuUBLg4dtqq3sCE1PezviJondXUMUMaVFmy7Y6AueqHzhSvsKQV+EIq7/cwWFOdrXa0lHUymTvIrNXpBiQEvGJGmSB4QOwVoo6u3bmKR5V34T4CFPD3qEsw7SoNf0jC+rK02WMTRElYbtnnFt136AqhcxkY0vie4PhEpEDaThsN9KwBz4KtQVDGJoCp0vpRjgC/XZqACXa9FWelQG4Upd7VQ8wCRRdxKJRyMKvUaeWaRxLM8DjCUdvy7XYlY45ZMjWGqZp4kOhnWCrMNb89jDwxbGH9IfELvdXh0FCPBKwKQTPxnULmyVIJ2XgsdNlEAs6gnoXH+yGqkbk7EMJDURYB5ucshUK+xw1PRAueVHtT+eB7gLmCHn83s5X88EdSnzXMtE9lasarvs/8XRPPZUJHdNlAzEjvIQNU7E4nbEB9mspj3lQkA+AFyghGNSV4OEF+Qq+z4mMWyQzVL5Zp5JdEVGPUFl7csjktFTf9ExgGFARlLcBijqqh3gtwEe0sv1gsFCkAel1xruaKrbtp2H4cA68klFeHZ+3hp7rJhkNGgRX9ZgGLQ4jcWwSIyFiAbHlMmzAjLlRNrAh5WBZhskgOR4YeGWgr4rBFJERjDourUfPL8cYA2rr7HFTOle6mAbBAFEoJPBduUhccffozey+2Yyaid7nWkwWmUSAIIkbiDci4PrMGKW6uoDxM3M+A6/hlCLe7WrkyWaACtT8o8Qo1cJcG/CZ7wqAlmR+JE6AtvjywGOsh5/XMriQcHBYFNo5uipIX/qudnbzCQQNOMDdQrdJagqMLiFwYvKg1Vms5HGoBkR6dNsipKp8CzyBXmxj1FxeSNDpdc6FXWr5w8Qnn0ir35BCTRq+8fzAEdrE3WQC8ElSbCFNdZl9rFVBAWyIU3YqR88Jhx9QN5Iw4YUTDo4KpLJp8Q9ECj68iAz84ZEdbMUEF1p4uzP1zduDOI34Liu31FidXKq56Zx9fCWgWwhocqVNeQEEdgEWOPDX4Ou3A08DbB7obL4X04Y8hSu81y4QrDH0RKHTrQRY6DiYM/LbwWiqpR92hC3Fpxg61sYWeO2JU8d4UowR9szzgOMRV2cDGtlBELaQ2irgWMfdJNoIdABXlCurN7r+VwWziSD7kHJ7NNWwx6P8DTADlKYGQHh5J44DBBMGQL+VO6SUGKVZuo/92hWRmJoq3cl2uYzWHt4aElURoraBkiwLTCEBHHwpAm2q1sJyuLShIFbL3MbHSKyAKlOEWgvUtil3IU6ZaueBngmnhOeTZNZC1ijV1keJ5cJVidm1owwyLDuyubUHeshoWUpWpQhsHdcfr3ZYnAxwSvouJ0UAhIcA5BEy/zCvisdGm7zLAVK4xHgqfPC2D9q4bysBA7odDMaIjSCjDFKdovQusy+ehpgM8itwWXw8eHLBjYzWtRHf+w7V2kOmj0ZzrEopwc7aoKwa+/Ro+i+pSEHtKehCTn2qDnnM1ADF6SxE0STwPs7pLWgEh77XerRPvRgg0Cor6JN69gnAYP7MAZPJul5gFE84+30cio/fryUl9OM3cpEVepitEshwGxH3BFra0P+XdGXpzIM5o7XR0UPbHW9sRMyg3VITmw7cBvI9IoPOtyN2ZNt78Gt7/rOZnJGmKIq1Vpan62513O/19VBUyJblcgNPA2wcrXMDGoCKq/v7EWMJpnCnCdzWJyvP1rgQVX5U6DDDureCJzOcJugdRBxn5RggCLG6PcyeG76x8VBtya0jKRh6jZMSztgZSq38rHt2NNPFxv99+ahehrgZAPTcmF2N6jlwpe+8wcB52iuC293QInrB7u9sXejk75aMVq1qTaNOLU1B4abrCK9IJQqAeRCvFJfiCx0N9/Rtl5B3kkbkVwfvhor40vKSgSRRuXiKeSh6EN4GuA5nuAwMzaMaYFmEbyl6FPl0ln5IHTvmtJQ98qQKjnzCGC1otGG4fyugV4n31XG3Swy02TmrROigVcNVHK2t+k0FWkh9Ed6QWji8Kbq1F7hvwd7RU2KspCKARfHKPaCyb6DpwHmsw7bwsIZRwob0a6qcaE3e8Xlfcg86Ut2Bt41HlfNsrKDv5lrvEG/qxGsRCeZi6jxyO0AOjNVDJIHGpegO1UJEzo5zKhtD6jqQ9MnUeneie3LthMr7Rk8DfCVDNZIrmnphWzUCj1dSd8lWSuhwfXCXs2bTmsxqQM51Lp0IGwNBrFppUFcOIZ63wqqvWtKWiGBJXq4l63BZcaPIySrWk1M3evb7tNlI7cnipd3EqW1jk94lU+emyVe9Lj/Z4U8uT0MA08DnMHikcs5ztKJNaMeuoda+UqAkwU3nK80x/Ley+4HFPqeoD8hbo8raZtMxW+niA2OYHODQNYvawvOZalrB1DGw0sQ19Jt7ZhNNEw6REWYtJKdYXG7CaU9ItPQ9fk8wDrFV/+c2uDWZ084PJhqvzl0M5U6TjCcGbAN6U+UzUKb4C+aQu1qRlGPw0lNXC6+gFgL0vRX3Dc5FiteS20gXcxVUQiikz9oiS72E2FWjHKfwdMAxyjbgIG9sCVoxMBaC8T84JQOO4NmzSxzCFl/AexnE1uHs2ZN4zmyht0+7V9agsLAbQ8rbDSyOgxqM+1HIuGR5ayGMRa1VdU2+JU6fYF/Vp4GuDJV03TCi1qyDxfRzQ2DCWlXuCHDpqDJEbl3rEvd63QGlRNK9Wn5TH9VxAG3CpzQYVc4LHzjWgkBfCvaW9hbzRTUNkbHxhCMRSfxUQdPUfzd4TbknwbYjGL34mRz2qwwnB5bW2dXp0CunCjqODD6R4GSQQ35wqpikxw9f6E2Cw+Di6k95bERM8vvw02SNYWevvkdwSEwkiiGz4tE8RNlKNuj4qo3i43SMLbx4i8frfX75ycB5gMf3uAbkdKlDtAgxHJ4wXxUHgMMP00OPbNjyENJGVKjDpGHbapPSybvVuLoSLiVO20BDLaEIWLtEDIaopU2AvuDziQJHb5Xu+A+kCNLSp35+PUVZ5G/C/Cw46/JC3swa4IY4Q5emQXopJ1aYYHGVE9cMCawXfEe4+86yHzRn53yIxRDD8iPqHhcphcDQc/sl6oxBIJDRtso0K2p1M9hh7i45BUcEjK2w9tNmrQVwlxbK3IX4JWDAxPrpAqFxUTqVEA+LauAdq9mKmEPYX3oFZAANy995XaQ6qxiIGPiQL9cbm3cKsr3kJr4SOWNQn7ibKoyjtFn80yuq66NDK8bwSfybi3SKh+3HI7kh4DdW/rTAE8YqwYXJUqxazsxM4YRgyXOh37e+OA4ql2g1ZNfLhyWAL/8l/M7l3T25oiG+fnDPh36ZrZRPtdqXCXNYgPN8mpE91yBlj4Iyvl3DkJweKM4RmluNcuL2OB8rX4a4KhjrwWJW0G9sLdfywkvJj/wuH0gpAOvL/A5EcQFyMSEI7Jf7wh9TvNr9Go+GPUrdUR9OIHMoihAi47pHhxTIrTBugh8sJCRsKZ6WOTNr2xfM2+asaEVRJcGvSpxkFk0kJiGaaGfqcuT/uPg1CYcxMC02YGWSgf4PMD+YnEh5YjGhZeOCx9/F+orbVNx+eBDPNnYEoIw4q0BFvA1HUEtF+TtfPbaF2qFtpSP90vE3HpmfjGZ61yEkzgQUR5uVXOd4E2cMVN5mU+BE/Y2mEN7gSb/5EGEbgoBMMgo56tbaDzi58yerHO0iZjP+BSEQ87tobCa51+vRZsnthx9tY+A/XU4cQ5Fb/d4GuCFbJvLGZ+IGh24j514q/GXAT7/kMeF3+nIUoL8xkfrd97Nz9eP8pP5eAPevV/iuAel92j3POHKde6yfLClnMuZHxDf37W282iH0vM22B39EVqJToBgOmHiB/2pFrcLg5UsLbt/+JnWqFXE3kLtbWTiB4dhU7uR/eLjaYBn7if4xNZV2RqW4vbjH8jlJ22Ms/fDK4WFR2ZV/GYt4ZAzfiGl/ZX7whbB9zhULlw1zwG3iSWpU/LviqA/j0t7CIT4IR0bT+lPdAxWJUl47UjflSd5VBAHOxZtEwKyCKlsf1eSgnEwJm9Yz+Bo5dkfYBOomT32nQv4NzLzmoBdyxs1rPKLPgU/oGjwxEz4s1I7TKDA59kKy6yNQE1BsjWAHM9kslvJUU4KYCCJgANewfYNDF00QH3uQBsCOgbZTHZF6kn72V0M0BmqFHAnA2PEma2QeGjR9gJuUgj6ZHzEDXp0d4+nGYwvxc6JQWq+5BVXPTEmE0v5SQrjg2LlTBb+/P5WzEZWKIvLHhrXp60BlURfcYwrr4OMIucMcaBmKEGQpHYQDkyAE754A5JMMcCCSavuQ9AmIIqt6PBLcn2di4eWZMFtI77mAQWZxV+jcVA1+9XH4ns4n2YLUMWByn2/LjNxmlE8lqcB9qsUfZQfeEwip7btlmBnDeIuAWcvxgvPpfl1KgH2lAkgGpQm7ZNzbB2wwRbUWypZUgCyw4A6ztRBWj900REqJxieMm0laR1ASJpAxwhGqMABaDp+SK62BJlDTlJlcJDjW74zMAGZJTKKEJQElEBGAIXQokCDctuGlPI0wH7r9P1B5y+IVtw7Ado0CY0d5OJSM6AvPwisM84AMzB6ZPLLzPXIg3FmAC8EPzSUZ0DcQXiAGBD3b0PASzr7HU9t0af9EPtUPhKsqicbKBobyIdPre9YAetyCMmzj9T66NseQXYvplnMagOvb7Y9aJhzuqUlEWwEOSiPkPdsaKM8DbBGFu6P1xeuRL9eSuGaIlxoW0+0hcK1ZSINPV2FiWPPdurgNUGWxkhL7WvRYCg/4501M0Ws8RK+bSFOJjY8KkCJDRngxCtzCQqlH102OmCa/ghnbyOUtjWdpaK7kq2ArDG4C0nQGHk2ZTINzzqB6tCgHWOkoP3Y3MFdgL3b/Xr5wZ3yBXgtry+v1OIvxPKlvM4vhdtqA9b7y4k299J5mg1nIdYrpN+ptDZOmanp2z3HDT0NGNSVauKwjH7wpueqTBCQKZzmDRpPnYA8wIBTFSdBsD3GnNrHALYYZZTXRmH1uWqlOfnWguLKaAu3TOiAtCP0CT4Sy12AE8B5JjYth6b03rTsYOJOvAaK3k0swYyd0Zu5dIurTby4RxMMFFErzlUBgAAAEABJREFUlWDHEt6i2gIBocKnYjxQKSC8T8MeuEwANTIWIkWZVBANyArKYc9JAT0UaSvAUZ+qle5Es0P32HWLIRAlk8oZwUlDt246zM5hLG44DZqx7XkX4P1et4ntsErAiJyHRKYyjlU6bgFxC6jkd+F0LXjnIAZoJeLQnThdksZY/GhX3AfTP/43g3CHsjV090NvHd61rXnZ5NdvAgIP6bgUu8oPgBHaahQC4+AZp00YhsRWxjjQ8SxoPtHAboKO7jLRYBVVoATHAnZybcP5a/W0grYr9wGe0aDE053gHnVm6dr4bdAFQudhBifIpkznWV0+eGmZSznh5OJWkb7gTPfgZOyBeVndQt1mA2woJ9MJ8MdXIodBC85QMvH4kpo4ES+YMpAkmlwWaJcyMf5KtF1x4rxFrWOsSAiIo0RjFJZw+h/tXX0f4B3zFs1Mxvot59hWrlFwh03UQbW2fvFux0DPHBzeQHRMkJNaFRw244ScStBaJFtAlMOs8SxuOxW+kKAh4q/HHpq2D30jR9dFXe0GxzFUWEFsACPKynU6r6Fgrch25Tg+oVHxHAPyzPxBG/WXA4wN/Q0M5dvaTtNJd5CuW3EkXfjEYfJBBl2ImFc3dcaKCM4EUro06nS80qHSjA900TKr06howyW1wwvBKYJGwRIUEI0DFDxABeooE35OTHxFTNqwM2p19qAjaRNdxy2u3h7uA6yUgLb9rIMLba/acejKCKh0IsMJ3SaDxBDNHFCgHHycuIwiNEQcgAC6Dlo5/EYHW0yI9g+AsPpRCE4GQlBPGhec4lIv2XpCxRCCFFuVDq0FSCnieNuGQcPtxmUC2mn6zaSgax9RgqMOVWvePO8CjI99UKjR0PiNTnMURhsw3IHTS7IRPYUaHyYisDiJcJDr2Yn2CzARwQpEnLaSwrDBkcNoYPSsNLsCZFpzkqBGX1+b6OgXrRA8wALsq24nBsbghu/DDoG2lWCH4NGUoyg7yZLzbCazJyiVyfZTYtvnI8YccOJwrsR+I63PuwDroDA6SZAcxB6IiHSDhktUPDvN78ae7jTppFuhYTANKi90OTdmMmvq9MnDrovatwEQGA/ZbpwYNcW9MwCO8RTRAA8DqTRmib8GhYj1B4GIYXuBBJuFxC0MZUdhBVlaAglfH7R3hejEX2j4FdvzA9EUt4crY8ihHcr2uAuwwRH8AzcBT5EmgDqAcQPrV6MBtgeopxPyyC3OGTwk+yamfMJBl5zLtnpSM1BxTDJa7PPVzgMlbXpspY0YUcYJjg1Syhi2rAlDOtJUWEGuFF/NZUHV6wCd0MQfWiCR8+FiMHjW6su2GyX7jRfv+UbCfXCM07qqTCdTfeFG9IukeS31QQrfBfidXx8++HB+4U7H108+5PgdtHXAk2uq3eIK0fL+l0BCtT77aweZbp07I2ngJBFPtgfiYtoaCGQ8jR3oxH0omUdkMYmTUgdglZEiXs5c77BQHBjjipw1Kz+0VQM7baLpEkVt4h63hBIgTskZg2TmpUbH2uA6Ov9HCy1JtIoD9JAOaeI+rf5cTqHY31ROZZ5co+Xw7y7ACSJeMbRkIKGk3/6kL3zB01IMzGmemLkG/szzjx+n8l//mIv1eiKzZzmoaiSwpDOYib8ZFDQ8xqlKRNij2ev879HsR0hncF/oSxN87+6k7NAJFmxMJPSiWsQW04Et5ji4QRZs+9c8/gDLu0FebkY9ljnDb33gO0HIolFXw/pkTwo4CRe3BogXHPMXmjiwe9wFeMf7FDU4ZqFbgjh9IE+AGCqI/esPKFMFk2QqDgDCWszcBJyIE16ChT64ArbNUAfjAWRmYYYJlaNEk11b6MknrAREKklBlaVvjYo2jJk3i8oZoH3I+IksT3HBPmfeRk0S2xMKHnLiQsbLar1c33mLfMdvfvbip7BKkOXv4WGA8YfDpQK4a6Mc/zEWjOJUG1Fj3spFSFZnICtJikATGyRXJ1pJu7Jnc+qQ4ZX+GSrq7okJCNGi1+I/ZaNDwwCc+AbyApzqjN4ElTlGKMGw7gGs4LGHMqaRLcWPTIITbtBnkmTgEytHR12BEyesQZ/RJbLFH4Crqe0SILj+qpGOd4+HAd7x8bIemqPRHGg8s9jbg/0aAPc2s0Xnhpwy4oyvJJtBpGkverQdhLg0OnZcVq3mNV+7pCe0TSpMAm/QXNqVbJsqAYZW+Cd9D5DuSzdncPONBHXMkF10hbLmWDqlZPJLOTMAV69qGS++E/tS53pn+/cB7jO/19QRL4ceZH7gsHbgP9/O5dv3c3nj53iSgEnGBbyj/6g7w1ASEwnStZVtAoVkEQy3hOx94JGBVxkx+VwyatpxS2PgDtLJsnYvdLL1R9uwo9Ljjf5WpAmRgbyFx22NyxjB9a/5vWX4Y23kEPLHgpk30pnsrnSy+g2OmUN5GGAH4kW69i9iB43eMAhZLgx8ZvomAvl6mvl+PAEzv0RP8cdB+x8rGguDZRa6bBOg0rcImDo7T1PRVmGjdNkvFzzBh8h3BfvU8h7aceeaQRE5x7nyaWAFL3mK72CVwVNxJMA+f+7lzPYAfk+ByoiOpQX4SMNFCMoyg2B3xUAl61gqW8CYdTSd7QtHtRmlogH244tBdsMzY4inMUS6DWaaZ/DCz0TYIEZOlgeiXBapZsh6LKF45koChvx4hk271UQoGdtbje5YOkF0D538sKK76FsfBCBQ4A0fei3xIPjsZ3tUzQfvg6re6KRpIIc9a0HH8yrr9QipZB6MmYNnJsNLh0rdZpx8YOYRLQZzqlogq5k4adEXwR+j5hUSU0wOEwFNH6Xpp/UBSI4L0GSQFwdCo2YesTOmj07wE5M7gj1ugMTKNklwmKLX+iwMCesNnmZwAmunm+wBGyZXorIAJSSzXPcM2mLWSYAZl6KcR2THqBQZeGeQuWKVwXEtm8W/BnSFztGaPdo/V5Tigeoks3fEYG1MXU57PPZkcfd2V2RgwieI0R0KN/XDAKNzI3bfdA+WaiYH6MyZHZ05QIfnViHewGkT1IRCJumwV7MrvxB4WC7a8T/15y5UhRNy1GzOKv3L4Fiyb+PcqHnn8pZr11wMvDI4gc20kzwgMwQZD8h2/SagOzsjBohQ7InqptwHGGsUY3Mjem+gdbmJrRIgCTQ168iESWZIG5BAEmCDG5rjFNTBZDIEnPGUZFmFuAean5Uhav8mgHYyLjqzHhM/bCgjDluVgG1lBc7aIlxIAGX1b/Ctm5692trgPsCdp1Fn0APHpaSBzlordlASqwbMDnXs3KAlgDhDihRxhEoD1FnqLlEhV5ypMgkD4Fsw5h4s6LZbzR7WCCj7BNQL5EE64I/XSr+xXCs7doDrGKvH8en3HdSmp4l1/mk4YbfBfuTT0wAPn1twaxl1yT9GT+1TyIExHKFzCtxdgeB9sUEhmDtADHZ8S81IKQhQQNRB5K4YbHmIIAg7yjc1zZQ7Hl7jb/YIeNo4AJGswHAKkaDaGviosWQecm0XU+IIDwNsZ4o5S9ZCDPKgZED7mU6GhsHOQj8UVTaAYCa6LB+BvE0Y8zjQAgi+Z9zgiDFZldvfERJ4QpIaIdaGrSNAtw9hyIkLaSMtzuKij3JwhOHkbdS92mG7eo/7MfK9PAxw59HFwHY1ju1aQSvTPfOSMZ3YNHjDqfPUZhWuzgR46NCACMDfCgIh/vnaI6uSoZ/CJ30d9YktUaSAbN4mDBD11m2RjQSLtjYZsYcBdgbXmVPqCbROajmdTry5vZTKacS4qPEFA/fdlfyDlazAP7IPWZFw/v8+HOvw+7Z2wLzMFuF2BI8DjJQGDTSo+lRbFOSlE6nsVf4/fz8ufLrjE55vdl5ep2UmeGTyTZTV1aC1QHi1EuASlHpP2+PyhY2GOGWsipuu4Pz7iz4Ljn8P0h719jDAB0G9T0QO1N6oXhL4bMcCQc5OBNYKm3EBtiFLz40BJBPHG9zC1uI+nz+6g84C4LCoZMIGE9uNX7KUaWkPj7mOHjr+NlaxFZ5+dlgK/Xf8dkLk/NsAXz6z9fsAR3sLFFFbKYTVZO3DoKdcJ2A7egcPOrMvC+7LpHQRZMdiRUA5JmfYajVPaBr3UPQzpAchVObOZ/PCN2q/ifjpUDmBHxh4KZDPRJBimRhr+wEyEU4sXrsa9rBNhI7h203R5+6Wrq0H3aDdiKf52wB7oXYT55c5sos3+9wl6Qpndc5B8qsgmexZPeO2W8OMcbgMLAFg1DoBsZf9AJBDi8h13laZ6UOSHltsBgExXCAmECgyldfUAAPuxKSubWL2OVAmjAjq46sTbwI0gGEHQgwiixOUBNZxO6YArGflLsBmmx34lzfEpZz5KcSL+YWv9lzNiQNd6NDO4gVf/L+8+1fqRLr4ymutmA40UfTQbrhPBixJ5xH0pcMA3UIGDV+NARkzjWFbdmgg1gO8ZjEDSJLRRDbdtVZ7QogNFPAGUbIejjisthLkGXy3IeqJ2q0usOsPtYflLsBKpdP2sIl3dieKxV2Q6KtMp1ImEpZVx2+V/t0Zuc7HHX8QNPvlCcaxzTruxzYZX7X5CFp/YTcUHyjgqgpqhQ/S2rQIhhMEiULbJ5W0iSQAjfeYSa1PiLDcpWAfqhmvvWQ9TFdgcIhKsYYZJ1/84Ln/u3IaOD/2AGNX7gLM8NcOUUF0r2QXkHDEpw5KcQB2YpANpn+VWJltxhsTLbBoIIyfLBBt0oB0X/i0CEs/Vl7araXdhu2f6DCprl0DJMc6EF8xgLP6qU/2zvQaUcaaKnVEYUbGGkPqUIU/xgHL4WZsrjCt2zD4yu7hLsBN2SdiVdU21GA87ERHQNNpk2QfBYnTDARNRBg0QgaURkbhknVpNYsoKPgM1B08RNugQaAZ5AHJzD6ZyTS3AkA/MREfrVEDB6M0KyAQtat/zXfchKwurFaIAeaL/QiRbxzVsNkbGB2T0Smp7gIcKqoGxtM7ndEppLAMkoZaZ1hNQK1lGzoDS61OI/nEQfc36DE05MP67SPSPgDK1mMaPsgfRq5fowf/2w/HoHFrg6+iMq1Wp4FjyXcJhJu1FmiHsAfYyVy6WmuDb1veI7gLsM4EuvQIqBlj9rkFVPYzXOsSrXJgToa6oXTPZjzQAQdo3QbQmQn2HmdgUX7wQMwlL8c+aIregQFUzqubQbYL5Yegfhod5doY9Mj8BUD1EZeHOBcNEoPOtEGluRW00aAUJ8n4rIoduQtwp7d9stICKgG1Y+vNKXi9KwekA1IEcdSKHfrHcjrWnJaqRAPljsDwWd7SlBh2M3E8sqKsEfAP7QR/u2ty9gLAU9e1e2FfToKEsD2aPO2jOxAo3YQsIYlhysPyWqEPWxf4SwxQkfsQ7gOMVYNpLsU52mo2Wm9I0DCWGS9YCI4pkMxBtDlXmCz51Qdg3WDMfrMNi4LJ/jRzWgtCK4yMQh9jYHs+GUggtBm/SQqVnGB784bedKU6OmxA4NlyhlHQ5Nn446mu0oMR22eGYoQAAAH6SURBVPSjLPOHL01ST2KrNdfnXYBjgBG7JVScBGVF2Y2gnmbcZ9OthIAdKmFwDawd2la/jyBy949I9T6QpGmQtGOtfgMYLIOxFF0dDUoZddXfDqHNBL3iJ2Cg+dZHg6JzO0e8iun/joQQrZ1c88HrmWPnUIetj1ReXhLonbjkwF2AVye1yEwx5Ajao6FNxu4s6ZjQJgYHbDAgCkFTVcz6d6D1TSbd00yQqeOKdUCbA/AMf+z2Fsw6pYaK16j4ibGMIwweCgHq02qFdhBsayc4D8nMc0jag8Q+bZTgsL3Z3sNdgPfMhrce4pBoIzIqCm3M8i3GJwGije+WfzG4zdYw3Wpt6nhrjaddDPzL9U4pmYzpNZsxQjMB03FF94G2jchdUUdQUXlXrZN3K3gXYIUFhoysy8GsBN0V+XasQW8JGretg3bask9sp/QpyuTs+CzstGIz2Paw7+bboCFNV/ZJNYiHWp6BEJTxhqHAzHLVnskjT9oA6RmPCsJg3NTaFiZkjMMNu9wF+LX+KsJL+VWEH7Rv4df0qwiv9Uc5lR/lB+0hs+n+QP+r8KsMfWvtTstL9KfltfVRNxn9eqHfDZqvL8jY/yOIj/rZwT5O5bX8Qkew3xVWmRaLR/Ye0ezjtwG+Ffir/ecicJfBf87cX9q3EfgrwLcR+Te3/xcAAP//c/DJHAAAAAZJREFUAwC0uyIOrXPIdQAAAABJRU5ErkJggg==",
+  clock: "data:image/png;base64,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",
+  market: "data:image/png;base64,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",
+  basement: "data:image/png;base64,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",
+  beachside: "data:image/png;base64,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",
+  mountaintop: "data:image/png;base64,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",
+  space: "data:image/png;base64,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",
+  hollow: "data:image/png;base64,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",
   gym: "data:image/png;base64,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",
   final: "data:image/png;base64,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",
   cove: "data:image/png;base64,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",
@@ -36288,7 +46856,46 @@ function XPToast({ toast, onDone }) {
    is already the earn-rate for the standard chest tier (see CHEST_TIERS),
    so this is a real reward already granted, not something invented for
    the popup. */
-function LevelUpReveal({ info, onClose }) {
+const levelUnlocks = (from, to) =>
+  [
+    ...WALL_ORDER.map((key) => ({ kind: "NEW WALL", name: WALL_DEFS[key].label, level: WALL_DEFS[key].unlockLevel, picture: SCENE_PICTURES[key] })),
+    ...Object.values(HOME_SCENES).map(({ key, label, unlockLevel }) => ({ kind: "NEW SCENE", name: label, level: unlockLevel, picture: SCENE_PICTURES[key] })),
+    ...LEVEL_WEAR.map(([level, wear]) => ({ kind: "NEW CLOTHES", name: COSMETICS[wear].name, level, wear })),
+  ]
+    .filter(({ level }) => level > from && level <= to)
+    .sort((a, b) => a.level - b.level);
+const nextUnlock = (level) => Math.min(...levelUnlocks(level, TRAINING_LEVEL_MAX).map((u) => u.level));
+/* What a level brought. Clothes can go on right away. */
+function UnlockCard({ unlock: { kind, name, picture, wear }, look, onWear }) {
+  const isOn = !!wear && wornCosmetic(look, COSMETICS[wear].slot)?.def.id === wear;
+  const outfit = wear && outfitOf(wear);
+  const color = wear ? RARITY[COSMETICS[wear].rarity].color : C.cyan;
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 12, width: "min(320px, 100%)", boxSizing: "border-box", background: C.panel, border: `2px solid ${color}`, padding: 8, textAlign: "left" }}>
+      <div style={{ width: 66, flexShrink: 0, background: C.bgDeep }}>
+        {wear ? <CosmeticPicture id={wear} look={look} /> : <img src={picture} alt="" style={{ width: "100%", display: "block", imageRendering: "pixelated" }} />}
+      </div>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={pixelFont(7, color)}>{kind}</div>
+        <div style={{ ...textFont(20, C.bone), lineHeight: 1, marginTop: 6 }}>{name}</div>
+        {outfit && <div style={{ ...textFont(16, C.boneDim), lineHeight: 1, marginTop: 3 }}>{outfit.name}</div>}
+      </div>
+      {wear && (
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onWear(wear);
+          }}
+          disabled={isOn}
+          style={{ ...pixelFont(8, isOn ? C.green : C.bgDeep), background: isOn ? "transparent" : C.green, border: "none", padding: "10px 8px", cursor: isOn ? "default" : "pointer" }}
+        >
+          {isOn ? "ON" : "WEAR"}
+        </button>
+      )}
+    </div>
+  );
+}
+function LevelUpReveal({ info, look, onWear, onClose }) {
   useEffect(() => {
     if (!info) return;
     playJingle(LEVEL_UP_JINGLE);
@@ -36296,6 +46903,8 @@ function LevelUpReveal({ info, onClose }) {
 
   if (!info) return null;
   const color = C.magenta;
+  const { unlocked } = info;
+  const next = nextUnlock(info.level);
 
   return (
     <div
@@ -36308,7 +46917,8 @@ function LevelUpReveal({ info, onClose }) {
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
-        justifyContent: "center",
+        justifyContent: "safe center",
+        overflow: "auto",
         padding: 20,
         cursor: "pointer",
       }}
@@ -36317,7 +46927,8 @@ function LevelUpReveal({ info, onClose }) {
         style={{
           position: "relative",
           width: 240,
-          height: 240,
+          height: unlocked.length ? 170 : 240,
+          flexShrink: 0,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -36372,7 +46983,16 @@ function LevelUpReveal({ info, onClose }) {
         </div>
       </div>
 
-      <div style={{ fontFamily: "'VT323', monospace", fontSize: 14, color: C.boneDim, marginTop: 26 }}>
+      {unlocked.length > 0 && (
+        <div style={{ display: "grid", gap: 8, justifyItems: "center", width: "100%", marginTop: 18, position: "relative" }}>
+          {unlocked.map((unlock) => (
+            <UnlockCard key={unlock.wear || unlock.name} unlock={unlock} look={look} onWear={onWear} />
+          ))}
+        </div>
+      )}
+      {next <= TRAINING_LEVEL_MAX && <div style={{ ...textFont(17, C.boneDim), marginTop: 16 }}>Next unlock at level {next}</div>}
+
+      <div style={{ fontFamily: "'VT323', monospace", fontSize: 14, color: C.boneDim, marginTop: unlocked.length ? 14 : 26 }}>
         Tap anywhere to continue
       </div>
     </div>
