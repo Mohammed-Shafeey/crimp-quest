@@ -5873,6 +5873,7 @@ const compSheet = (key, stage, level, gym) => {
 const chanceOf = (x) => 1 / (1 + Math.exp(-x));
 const topChance = (ease) => chanceOf(ease * 1.35);
 const flashChance = (ease, knack = 0) => chanceOf(ease * 1.1 - 0.5 + knack);
+const WORLD_SPREAD = 1.6; // how far someone can be from how good their country is
 /* Everyone but you: { id, name, look, strength, likes, flash }. With a `host`, all but the six who travel with you are
    from there, or from everywhere on the world tour, where it's in `from` and they're in their team's kit. */
 const compField = (key, stage, level, host, kind = "boulder") => {
@@ -5893,7 +5894,10 @@ const compField = (key, stage, level, host, kind = "boulder") => {
     const place = HOSTS.find((h) => h.code === host);
     const shift = isWorld ? 0 : HOST_SHIFT[place[kind] - 1] * HOST_SHARE[stage];
     const pick = compRandom(key, stage, host);
-    const locals = peopleFrom(place, count, isWorld, pick).map(({ name, isWoman, from }, n) => {
+    const people = peopleFrom(place, count, isWorld, pick);
+    // They get stronger from first to last, so on the world tour the best teams go last, give or take a good or a bad year.
+    const inOrder = isWorld ? people.map((one) => ({ one, good: one.from[kind] + (pick() + pick() - 1) * WORLD_SPREAD })).sort((a, b) => a.good - b.good).map(({ one }) => one) : people;
+    const locals = inOrder.map(({ name, isWoman, from }, n) => {
       const [good, bad] = shuffled(Object.keys(COMP_STYLES), pick);
       const best = pick() < 0.55 ? from.likes : good;
       const hair = isWoman ? (pick() < (from.covered || 0) ? "hijab" : taken(["long", "bun", "long", "curly", "beanie"], pick())) : taken(["short", "short", "curly", "buzz", "beanie", "bun"], pick());
