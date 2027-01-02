@@ -350,7 +350,7 @@ const holdSize = (item) => {
   if (!item?.image || !(item.slot || "wall").startsWith("wall")) return null;
   const [w, h] = pngSize(item.image) || [item.w || 1, item.h || 1];
   const itemId = item.itemId || item.holdId || item.id;
-  const isPrefab = item.isPrefab || item.slot === "wallPrefab";
+  const isPrefab = !!item.isPrefab;
   const flat = (holdMeters({ isPrefab, w: item.w }) * 100) / (isPrefab ? 1 : HOLD_LARGER_THAN_LIFE);
   const long = HOLD_MODELS[itemId]?.long || flat * Math.max(1, h / w);
   const k = long / Math.max(w, h);
@@ -4702,16 +4702,10 @@ const withFound = (data) => {
 /* From before the gallery, only what's still there is known, and the set that was given away. */
 const migrateFound = (data) => withFound(data.found ? data : { ...data, found: giftPending(data) ? [] : HOLD_SETS[GIFT_SET].holds.map((h) => h.id) });
 
-/* Merges the built-in GEAR_CATALOG with anything the user has added
-   themselves via the in-app item manager (data.customItems). Custom
-   items are plain, already-transparent images — no processing needed,
-   they just slot into the same slot+rarity buckets as built-in items. */
 const CATALOG_SLOTS = ["shoes", "chalk", "harness", "trainingTool", "wall"];
 const RARITY_KEYS = ["common", "rare", "epic", "legendary"];
 
-/* Flattens the built-in GEAR_CATALOG into a plain list for browsing —
-   rollLoot uses the nested structure directly, but the Items page wants
-   a single filterable list across everything that exists. */
+/* Everything in GEAR_CATALOG and the hold sets, as one list. */
 const allBuiltInItems = () => {
   const out = [];
   // Built on top of the catalog entry rather than copied from it: a copy would
@@ -4720,42 +4714,23 @@ const allBuiltInItems = () => {
   CATALOG_SLOTS.forEach((slot) => {
     RARITY_KEYS.forEach((r) => {
       (GEAR_CATALOG[slot]?.[r] || []).forEach((it) => {
-        add(it, { slot, rarity: r, source: "built-in" });
+        add(it, { slot, rarity: r });
       });
     });
   });
   HOLD_SET_ORDER.forEach((setId) => {
     const set = HOLD_SETS[setId];
     set.holds.forEach((it) => {
-      add(it, { slot: "wallSet", rarity: set.rarity, source: "built-in", setName: set.name });
+      add(it, { slot: "wallSet", rarity: set.rarity, setName: set.name });
     });
   });
   return out;
 };
 
-const getEffectiveCatalog = (data) => {
-  const effective = {};
-  CATALOG_SLOTS.forEach((slot) => {
-    effective[slot] = {};
-    RARITY_KEYS.forEach((r) => {
-      effective[slot][r] = [...(GEAR_CATALOG[slot]?.[r] || [])];
-    });
-  });
-  effective.wallPrefabs = { legendary: [] };
-
-  (data?.customItems || []).forEach((it) => {
-    const bucket = it.slot === "wallPrefab" ? effective.wallPrefabs : effective[it.slot];
-    if (!bucket || !bucket[it.rarity]) return;
-    bucket[it.rarity].push({ id: it.id, name: it.name, image: it.image, w: it.w, h: it.h });
-  });
-  return effective;
-};
-
-/* What a slot + rarity can give. The app has no prefabs (whole boulders as
-   one picture) of its own any more, but ones the user added still drop. */
-const lootCandidates = (catalog, slot, rarity) => {
-  const prefabs = slot === "wall" && rarity === "legendary" ? catalog.wallPrefabs.legendary : [];
-  return { prefabs, candidates: [...(catalog[slot]?.[rarity] || []), ...prefabs] };
+/* A random piece of gear or hold, as it goes in the loot. */
+const rollItem = (slot, rarity, tier) => {
+  const list = GEAR_CATALOG[slot][rarity];
+  return { id: uid(), tier, rarity, slot, date: today(), ...fromCatalog(list[Math.floor(Math.random() * list.length)]) };
 };
 
 /* Something to wear, as what a chest gave. What's owned already, or only to be won, doesn't drop. */
@@ -4770,7 +4745,6 @@ const rollWear = (rarity, data) => {
   return { id: uid(), slot: "wear", wear: id, name, rarity, image };
 };
 const rollLoot = (tierKey = "standard", data) => {
-  const catalog = getEffectiveCatalog(data);
   const tier = CHEST_TIERS[tierKey] || CHEST_TIERS.standard;
   const total = tier.weights.reduce((s, [, w]) => s + w, 0);
   let r = Math.random() * total;
@@ -4788,23 +4762,7 @@ const rollLoot = (tierKey = "standard", data) => {
 
   // Mystery Hold Box only ever drops wall items — never rolls a gear slot.
   const slot = tierKey === "holdbox" ? "wall" : LOOT_SLOTS[Math.floor(Math.random() * LOOT_SLOTS.length)];
-
-  const { candidates, prefabs } = lootCandidates(catalog, slot, rarity);
-  const catalogItem = candidates.length
-    ? candidates[Math.floor(Math.random() * candidates.length)]
-    : null;
-
-  return {
-    id: uid(),
-    tier: tierKey,
-    rarity,
-    slot,
-    isPrefab: prefabs.includes(catalogItem),
-    date: today(),
-    ...(catalogItem
-      ? fromCatalog(catalogItem)
-      : {}),
-  };
+  return rollItem(slot, rarity, tierKey);
 };
 
 /* --------------------------- MERGING --------------------------------- */
@@ -4816,30 +4774,11 @@ const rollLoot = (tierKey = "standard", data) => {
    is the ceiling so it's excluded from selection entirely. */
 const RARITY_UPGRADE = { common: "rare", rare: "epic", epic: "legendary" };
 
-const rollMergeResult = (selected, data) => {
-  const catalog = getEffectiveCatalog(data);
-  const rarity = selected[0].rarity;
-  const nextRarity = RARITY_UPGRADE[rarity];
+const rollMergeResult = (selected) => {
   const isHoldMerge = selected.every((i) => i.slot === "wall");
   const gearSlots = LOOT_SLOTS.filter((s) => s !== "wall");
   const slot = isHoldMerge ? "wall" : gearSlots[Math.floor(Math.random() * gearSlots.length)];
-
-  const { candidates, prefabs } = lootCandidates(catalog, slot, nextRarity);
-  const catalogItem = candidates.length
-    ? candidates[Math.floor(Math.random() * candidates.length)]
-    : null;
-
-  return {
-    id: uid(),
-    tier: "merge",
-    rarity: nextRarity,
-    slot,
-    isPrefab: prefabs.includes(catalogItem),
-    date: today(),
-    ...(catalogItem
-      ? fromCatalog(catalogItem)
-      : {}),
-  };
+  return rollItem(slot, RARITY_UPGRADE[selected[0].rarity], "merge");
 };
 
 /* --------------------------- SHOP ------------------------------------ */
@@ -4849,10 +4788,9 @@ const rollMergeResult = (selected, data) => {
    (see the shop-refresh effect); each listing is snapshotted at
    generation time and is limited stock — buying it removes it from
    today's shop until the next refresh. */
-const generateShop = (data) => {
-  const catalog = getEffectiveCatalog(data);
+const generateShop = () => {
   const pick = (rarity, n) => {
-    const pool = [...(catalog.wall?.[rarity] || [])];
+    const pool = [...GEAR_CATALOG.wall[rarity]];
     const out = [];
     for (let i = 0; i < n && pool.length; i++) {
       const idx = Math.floor(Math.random() * pool.length);
@@ -4967,7 +4905,10 @@ const COLLECTOR_TITLES = [
   ["all_that_glitters", "ALL THAT GLITTERS", "Find 15 legendary items.", "epic", 15, (d) => foundKinds(d).filter((i) => i.rarity === "legendary").length],
   ["walk_in_wardrobe", "WALK-IN WARDROBE", "Get 60 clothes and accessories.", "rare", 60, (d) => ownedWear(d).length],
   ["fashion_week", "FASHION WEEK", "Get 200 clothes and accessories.", "legendary", 200, (d) => ownedWear(d).length],
-  ["scenic_route", "SCENIC ROUTE", "Unlock 10 main menu scenes.", "epic", 10, (d, bw) => HOME_ORDER.filter((key) => isSceneOpen(d, levelOf(d, bw).level, key)).length],
+  ["scenic_route", "SCENIC ROUTE", "Unlock 10 main menu scenes.", "epic", 10, (d, bw) => {
+    const { level } = levelOf(d, bw);
+    return HOME_ORDER.filter((key) => isSceneOpen(d, level, key)).length;
+  }],
 ].map(([id, name, desc, rarity, of, count]) => ({ id, group: "gallery", name, desc, rarity, of, count }));
 
 const TITLES = [
@@ -5493,9 +5434,10 @@ const TITLES = [
     id: "curator",
     group: "gear",
     name: "ONE OF A KIND",
-    desc: "Add an item of your own.",
+    desc: "Own a legendary piece of clothing.",
     rarity: "rare",
-    check: (d) => (d.customItems || []).length >= 1,
+    // it used to be for adding an item yourself, which went into customItems
+    check: (d) => d.customItems?.length > 0 || ownedWear(d).some((id) => COSMETICS[id].rarity === "legendary"),
   },
   {
     id: "first_hold",
@@ -6808,7 +6750,7 @@ const questXPEarned = (data, bw) =>
 /* --------------------------- SEED DATA ---------------------------- */
 
 // Starter items shown off across slots/rarities — restorable via the Reset
-// Items button in Profile, so a catalog art swap never leaves you stuck
+// items button in Settings, so a catalog art swap never leaves you stuck
 // with stale baked-in images and no way to get fresh ones yourself.
 const defaultLoot = () => [
   { id: "rental1", tier: "starter", rarity: "common", slot: "shoes", date: "2026-07-16", itemId: "rental", name: "Rental Shoe", image: GEAR_CATALOG.shoes.common[0].image },
@@ -6834,7 +6776,6 @@ const seed = () => ({
   loot: defaultLoot(), // opened chest items: [{ id, rarity, slot, date, itemId?, name?, image?, color? }]
   found: [], // ids of every item there ever was in the loot (see GALLERY)
   wallHolds: [], // placed holds: [{ id, lootItemId, x, y }] — x/y are 0-1 fractions of the wall image
-  customItems: [], // user-added catalog items: [{ id, slot, rarity, name, image, w, h }]
   rail: null, // what's in Babs's shop today (see freshRail)
   wardrobe: [], // ids of the clothes and accessories that are owned (see WARDROBE)
   equippedItems: {}, // manual gear-rack picks: { shoes: lootItemId, chalk: ..., harness: ..., trainingTool: ... } — falls back to highest-rarity owned if a slot has no entry
@@ -7364,7 +7305,7 @@ export default function CrimpQuest() {
   useEffect(() => {
     if (!data) return;
     if (!data.shop || data.shop.date !== today()) {
-      persist((prev) => ({ ...prev, shop: generateShop(prev) }));
+      persist((prev) => ({ ...prev, shop: generateShop() }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data && (!data.shop || data.shop.date === today())]);
@@ -7504,7 +7445,7 @@ export default function CrimpQuest() {
     <Shell>
       <Iris control={iris} />
       <PageBar title={PAGE_NAMES[page]} coins={data.coins ?? 50} err={err} solid={page === "wall"} onBack={back} />
-      {page === "items" && <ItemsPage data={data} persist={persist} />}
+      {page === "items" && <SettingsPage data={data} persist={persist} />}
       {page === "profile" && <ProfileTab data={data} bw={bw} persist={persist} />}
       {page === "progress" && (
         <ProgressPage data={data} bw={bw} persist={persist} rank={level}>
@@ -50428,16 +50369,10 @@ function ShopsPage({ data, persist }) {
   return shop === "clothes" ? <RailTab {...{ data, persist, top }} /> : <ShopTab {...{ data, persist, top }} />;
 }
 
-/* ------------------------- ITEM MANAGER ----------------------------- */
-/* Lets the user add their own catalog items directly — no round trip
-   needed for plain, already-transparent single images. Sheets that need
-   segmenting still go through chat; this just handles the simple case
-   entirely client-side via FileReader, merged into the effective catalog
-   by getEffectiveCatalog(). */
-
+/* ------------------------- ITEM PICTURES ---------------------------- */
 /* What goes in an item's tile. Holds are drawn bigger or smaller by their
-   real size, which is also in the corner. The tile must be `relative`. */
-/* `isPlain` leaves its size out. */
+   real size, which is also in the corner unless it's `isPlain`. The tile
+   must be `relative`. */
 function TilePicture({ item, isPlain }) {
   const size = holdSize(item);
   const share = `${size ? pictureShare(size) * 100 : 100}%`;
@@ -50537,452 +50472,29 @@ function ItemPicture({ item, isPlain }) {
   );
 }
 
-/* Every cosmetic there is, to try on. Nothing here is saved or given away. */
-const FITTING_SIZE = { w: 124, h: 184 };
-const FITTING_POSES = ["stand", "flex", "cheer", "reach"];
-const FITTING_TURNS = [0, 1.25, Math.PI, -0.9];
-function FittingRoom({ data }) {
-  const [isOpen, setOpen] = useState(false);
-  const [slot, setSlot] = useState("head");
-  const [look, setLook] = useState(() => climberLook(data.profile));
-  const [pose, setPose] = useState(0);
-  const [turn, setTurn] = useState(0);
-  const { show } = useClimber(data, { cups: NO_CUPS });
-  const canvasRef = useRef(null);
-  const climbers = useRef({});
-  useEffect(() => {
-    if (!isOpen) return;
-    const { w, h } = FITTING_SIZE;
-    const climber = (climbers.current[turn] = climbers.current[turn] || createClimber({ w, h, scale: 95, feet: h - 8, light: [-0.45, 0.8, 0.62], around: FITTING_TURNS[turn] }));
-    const timer = setTimeout(() => {
-      const image = new ImageData(w, h);
-      const at = { pose: FITTING_POSES[pose], look: turn ? "ahead" : "front" };
-      climber.dress(look, show.gear);
-      // a piece at a time
-      for (let i = 0; i < 2; i++) climber.draw(at, () => {});
-      climber.draw(at, (x, y, c) => x >= 0 && y >= 0 && x < w && y < h && image.data.set([...c.map((v) => v * 255), 255], (y * w + x) * 4));
-      canvasRef.current?.getContext("2d").putImageData(image, 0, 0);
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [isOpen, look, pose, turn, show.gear]);
-
-  const all = Object.values(COSMETICS);
-  const worn = wornCosmetic(look, slot);
-  const change = (parts) => setLook({ ...look, ...parts });
-  const on = Object.keys(WEAR_SLOTS).filter((key) => wornCosmetic(look, key));
-  return (
-    <Fold title="FITTING ROOM" note={`${all.length} things`} color={C.magenta} open={isOpen} onToggle={() => setOpen(!isOpen)}>
-      <div style={{ ...textFont(17, C.boneDim), marginBottom: 12 }}>Try on anything there is. Nothing here is saved.</div>
-      <div style={{ display: "flex", gap: 12, marginBottom: 14 }}>
-        <div style={{ width: "50%", flexShrink: 0, background: "#4a4480", border: `2px solid ${C.panelHi}` }}>
-          <canvas ref={canvasRef} {...{ width: FITTING_SIZE.w, height: FITTING_SIZE.h }} role="img" aria-label="Your climber trying things on" style={{ width: "100%", display: "block", imageRendering: "pixelated" }} />
-        </div>
-        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 10 }}>
-          <div style={{ minHeight: 84 }}>
-            {worn && <div style={{ ...pixelFont(8, RARITY[worn.def.rarity].color), marginBottom: 8 }}>{RARITY[worn.def.rarity].label}</div>}
-            <div style={{ ...textFont(21, worn ? C.bone : C.boneDim), lineHeight: 1.05 }}>{worn ? worn.def.name : `Pick something below`}</div>
-            {worn && <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.1, marginTop: 4 }}>{wearSource(worn.def.id)}</div>}
-          </div>
-          <div style={{ marginTop: "auto", display: "grid", gap: 8 }}>
-            <Btn small color={C.cyan} onClick={() => setTurn((turn + 1) % FITTING_TURNS.length)}>
-              Turn
-            </Btn>
-            <Btn small color={C.panelHi} onClick={() => setPose((pose + 1) % FITTING_POSES.length)}>
-              Pose
-            </Btn>
-            <Btn small color={C.panelHi} onClick={() => setLook({ ...look, wear: {} })}>
-              Clear
-            </Btn>
-          </div>
-        </div>
-      </div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 14 }}>
-        {Object.entries(WEAR_SLOTS).map(([key, label]) => (
-          <Chip key={key} picked={slot === key} onClick={() => setSlot(key)}>
-            {label}
-            {on.includes(key) && " •"}
-          </Chip>
-        ))}
-      </div>
-      <CosmeticPicker key={slot} look={look} slot={slot} ids={all.filter((d) => d.slot === slot).map((d) => d.id)} change={change} hideName />
-    </Fold>
-  );
-}
-
-function ItemsPage({ data, persist }) {
-  const [name, setName] = useState("");
-  const [slot, setSlot] = useState("shoes");
-  const [rarity, setRarity] = useState("common");
-  const [preview, setPreview] = useState(null);
-  const [error, setError] = useState("");
-  const [editingId, setEditingId] = useState(null);
-
-  const [filterSlot, setFilterSlot] = useState("all");
-  const [filterRarity, setFilterRarity] = useState("all");
-  const [filterSource, setFilterSource] = useState("all");
-  const [selectedKey, setSelectedKey] = useState(null);
-
-  const customItems = data.customItems || [];
-  const SLOT_SORT_ORDER = ["shoes", "chalk", "harness", "trainingTool", "wall", "volume", "wallPrefab", "wallSet"];
-  const RARITY_SORT_ORDER = ["common", "rare", "epic", "legendary"];
-  const allItems = [...allBuiltInItems(), ...customItems.map((i) => ({ ...i, source: "custom" }))].sort(
-    (a, b) => {
-      const slotDiff = SLOT_SORT_ORDER.indexOf(kindOf(a)) - SLOT_SORT_ORDER.indexOf(kindOf(b));
-      if (slotDiff !== 0) return slotDiff;
-      const rarityDiff = RARITY_SORT_ORDER.indexOf(a.rarity) - RARITY_SORT_ORDER.indexOf(b.rarity);
-      if (rarityDiff !== 0) return rarityDiff;
-      return (a.name || "").localeCompare(b.name || "");
-    }
-  );
-
-  // Set holds are system-only (never hand-uploaded), so they're excluded
-  // from the "add custom item" form's slot picker but still filterable
-  // and labeled correctly in the browsing list below.
-  const creatableSlotOptions = [
-    ["shoes", "SHOES"],
-    ["chalk", "CHALK"],
-    ["harness", "HARNESS"],
-    ["trainingTool", "TRAINING TOOL"],
-    ["wall", "WALL HOLD"],
-    ["wallPrefab", "WALL PREFAB"],
-  ];
-  const slotOptions = [...creatableSlotOptions, ["volume", "VOLUME"], ["wallSet", "SET HOLD"]];
-  const slotLabel = (key) => slotOptions.find((s) => s[0] === key)?.[1] || key.toUpperCase();
-
-
-  const handleFile = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setError("");
-    setPreview(null);
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = reader.result;
-      const img = new Image();
-      img.onload = () => setPreview({ dataUrl, w: img.naturalWidth, h: img.naturalHeight });
-      img.onerror = () => setError("Couldn't read that as an image.");
-      img.src = dataUrl;
-    };
-    reader.onerror = () => setError("Couldn't read that file.");
-    reader.readAsDataURL(file);
-  };
-
-  const canSave = name.trim().length > 0 && preview;
-
-  const startEdit = (item) => {
-    setEditingId(item.id);
-    setName(item.name || "");
-    setSlot(item.slot);
-    setRarity(item.rarity);
-    setPreview({ dataUrl: item.image, w: item.w, h: item.h });
-    setError("");
-  };
-
-  const cancelEdit = () => {
-    setEditingId(null);
-    setName("");
-    setSlot("shoes");
-    setRarity("common");
-    setPreview(null);
-    setError("");
-  };
-
-  const saveItem = () => {
-    if (!canSave) return;
-    if (editingId) {
-      persist((prev) => ({
-        ...prev,
-        customItems: (prev.customItems || []).map((i) =>
-          i.id === editingId
-            ? { ...i, slot, rarity, name: name.trim(), image: preview.dataUrl, w: preview.w, h: preview.h }
-            : i
-        ),
-      }));
-    } else {
-      const item = {
-        id: uid(),
-        slot,
-        rarity,
-        name: name.trim(),
-        image: preview.dataUrl,
-        w: preview.w,
-        h: preview.h,
-      };
-      persist((prev) => ({ ...prev, customItems: [...(prev.customItems || []), item] }));
-    }
-    cancelEdit();
-  };
-
-  const deleteItem = (id) => {
-    persist((prev) => ({ ...prev, customItems: (prev.customItems || []).filter((i) => i.id !== id) }));
-    if (editingId === id) cancelEdit();
-  };
-
-  const filtered = allItems.filter((i) => {
-    if (filterSlot !== "all" && kindOf(i) !== filterSlot) return false;
-    if (filterRarity !== "all" && i.rarity !== filterRarity) return false;
-    if (filterSource !== "all" && i.source !== filterSource) return false;
-    return true;
-  });
-
+/* A backup, and starting over with items. */
+function SettingsPage({ data, persist }) {
   // What they wear, in the nooks.
   const worn = GEAR_SLOTS.map(({ key }) => wornItem(data, key)?.image);
   const pictures = useSprites(worn.filter(Boolean));
   const gear = useMemo(() => worn.map((image) => image && fitPicture(image, [46, 42])), [pictures, worn.join()]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const [isSure, setIsSure] = useState(false);
+  const resetItems = () => {
+    if (isSure) persist((prev) => ({ ...prev, loot: defaultLoot(), wallHolds: [] }));
+    setIsSure(!isSure);
+  };
   return (
     <Page def={ROOMS.items} show={{ gear }}>
-      <FittingRoom data={data} />
-      <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.green}>
-        <div style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 10, color: C.green, marginBottom: 4 }}>
-          {editingId ? "EDIT ITEM" : "ADD CUSTOM ITEM"}
+      <DataPanel data={data} persist={persist} />
+      <Panel style={{ padding: 14 }} accent={C.red}>
+        <div style={{ ...pixelFont(9, C.red), marginBottom: 6 }}>START OVER</div>
+        <div style={{ ...textFont(16, C.boneDim), lineHeight: 1.1, marginBottom: 12 }}>
+          Takes away every item but the starter set. Opened chests don't come back. Coins, benchmarks, your log and the gallery stay.
         </div>
-        <div style={{ fontFamily: "'VT323', monospace", fontSize: 14, color: C.boneDim, marginBottom: 12 }}>
-          {editingId
-            ? "Change any field and save."
-            : "Upload an image with a transparent background. It can drop from chests right away."}
-        </div>
-
-        <Field label="NAME">
-          <input style={inputStyle} value={name} onChange={(e) => setName(e.target.value)} maxLength={40} />
-        </Field>
-
-        <Field label="SLOT">
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {creatableSlotOptions.map(([key, label]) => (
-              <Btn key={key} small color={slot === key ? C.green : C.panelHi} onClick={() => setSlot(key)}>
-                {label}
-              </Btn>
-            ))}
-          </div>
-        </Field>
-
-        <Field label="RARITY">
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {["common", "rare", "epic", "legendary"].map((r) => (
-              <Btn
-                key={r}
-                small
-                color={rarity === r ? RARITY[r].color : C.panelHi}
-                onClick={() => setRarity(r)}
-              >
-                {RARITY[r].label}
-              </Btn>
-            ))}
-          </div>
-        </Field>
-
-        <Field label="IMAGE — already-transparent PNG">
-          <input
-            type="file"
-            accept="image/*"
-            onChange={handleFile}
-            style={{ ...inputStyle, padding: 8, fontSize: 15 }}
-          />
-        </Field>
-
-        {error && (
-          <div style={{ fontFamily: "'VT323', monospace", fontSize: 14, color: C.red, marginBottom: 8 }}>
-            {error}
-          </div>
-        )}
-
-        {preview && (
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
-            <div
-              style={{
-                width: 60,
-                height: 60,
-                border: `2px solid ${C.panelHi}`,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                background: C.bgDeep,
-                flexShrink: 0,
-              }}
-            >
-              <img
-                src={preview.dataUrl}
-                alt="preview"
-                style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain", imageRendering: "pixelated" }}
-              />
-            </div>
-            <span style={{ fontFamily: "'VT323', monospace", fontSize: 14, color: C.boneDim }}>
-              {preview.w}×{preview.h}px
-            </span>
-          </div>
-        )}
-
-        <div style={{ display: "flex", gap: 8 }}>
-          <Btn onClick={saveItem} color={C.green} disabled={!canSave} full={!editingId}>
-            {editingId ? "Update item" : "Add to catalog"}
-          </Btn>
-          {editingId && (
-            <Btn onClick={cancelEdit} color={C.panelHi} small>
-              Cancel
-            </Btn>
-          )}
-        </div>
-      </Panel>
-
-      <Panel style={{ padding: 14 }}>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "baseline",
-            marginBottom: 10,
-          }}
-        >
-          <span style={{ fontFamily: "'Press Start 2P', monospace", fontSize: 10, color: C.bone }}>
-            ALL ITEMS
-          </span>
-          <span style={{ fontFamily: "'VT323', monospace", fontSize: 15, color: C.boneDim }}>
-            {filtered.length} / {allItems.length}
-          </span>
-        </div>
-
-        <Field label="SLOT">
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {[["all", "ALL"], ...slotOptions].map(([key, label]) => (
-              <Btn key={key} small color={filterSlot === key ? C.cyan : C.panelHi} onClick={() => setFilterSlot(key)}>
-                {label}
-              </Btn>
-            ))}
-          </div>
-        </Field>
-
-        <Field label="RARITY">
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {[["all", "ALL"], ["common", "COMMON"], ["rare", "RARE"], ["epic", "EPIC"], ["legendary", "LEGENDARY"]].map(
-              ([key, label]) => (
-                <Btn
-                  key={key}
-                  small
-                  color={filterRarity === key ? (key === "all" ? C.cyan : RARITY[key].color) : C.panelHi}
-                  onClick={() => setFilterRarity(key)}
-                >
-                  {label}
-                </Btn>
-              )
-            )}
-          </div>
-        </Field>
-
-        <Field label="SOURCE">
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {[["all", "ALL"], ["built-in", "BUILT-IN"], ["custom", "CUSTOM"]].map(([key, label]) => (
-              <Btn key={key} small color={filterSource === key ? C.cyan : C.panelHi} onClick={() => setFilterSource(key)}>
-                {label}
-              </Btn>
-            ))}
-          </div>
-        </Field>
-
-        <div style={{ marginTop: 14 }}>
-          {filtered.length === 0 ? (
-            <div style={{ fontFamily: "'VT323', monospace", fontSize: 16, color: C.boneDim }}>
-              No items match these filters.
-            </div>
-          ) : (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-              {filtered.map((item) => {
-                const key = item.source + "-" + item.id;
-                const isSelected = selectedKey === key;
-                return (
-                  <button
-                    key={key}
-                    onClick={() => setSelectedKey(isSelected ? null : key)}
-                    title={item.name}
-                    style={{
-                      position: "relative",
-                      width: 48,
-                      height: 48,
-                      border: `2px solid ${isSelected ? C.cyan : RARITY[item.rarity].color}`,
-                      background: C.bgDeep,
-                      padding: 3,
-                      cursor: "pointer",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <ItemPicture item={item} />
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {selectedKey &&
-          (() => {
-            const item = filtered.find((i) => i.source + "-" + i.id === selectedKey);
-            if (!item) return null;
-            return (
-              <div
-                style={{
-                  marginTop: 14,
-                  paddingTop: 14,
-                  borderTop: `1px solid ${C.panelHi}`,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 12,
-                }}
-              >
-                <img
-                  src={item.image}
-                  alt={item.name}
-                  style={{ width: 56, height: 56, objectFit: "contain", imageRendering: "pixelated", flexShrink: 0 }}
-                />
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontFamily: "'VT323', monospace", fontSize: 19, color: C.bone }}>
-                    {item.name || "(unnamed)"}
-                  </div>
-                  <div style={{ fontFamily: "'VT323', monospace", fontSize: 14, color: RARITY[item.rarity].color }}>
-                    {slotLabel(kindOf(item))} · {RARITY[item.rarity].label} · {item.source}
-                    {item.setName ? ` · ${item.setName}` : ""}
-                    {holdSize(item) ? ` · ${sizeText(holdSize(item))}` : ""}
-                  </div>
-                  {item.source === "custom" && (
-                    <div style={{ display: "flex", gap: 10, marginTop: 6 }}>
-                      <button
-                        onClick={() => startEdit(item)}
-                        style={{
-                          background: "transparent",
-                          border: "none",
-                          color: C.cyan,
-                          fontFamily: "'Press Start 2P', monospace",
-                          fontSize: 9,
-                          cursor: "pointer",
-                          padding: 4,
-                        }}
-                      >
-                        EDIT
-                      </button>
-                      <button
-                        onClick={() => {
-                          deleteItem(item.id);
-                          setSelectedKey(null);
-                        }}
-                        style={{
-                          background: "transparent",
-                          border: "none",
-                          color: C.red,
-                          fontFamily: "'Press Start 2P', monospace",
-                          fontSize: 9,
-                          cursor: "pointer",
-                          padding: 4,
-                        }}
-                      >
-                        DEL
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })()}
+        <Btn onClick={resetItems} color={isSure ? C.red : C.panelHi} small>
+          {isSure ? "Tap again to confirm reset" : "Reset items"}
+        </Btn>
       </Panel>
     </Page>
   );
@@ -51876,7 +51388,7 @@ const byRarity = (a, b) => RARITY_ORDER.indexOf(COSMETICS[a].rarity) - RARITY_OR
 /* The look with something else in a slot, or nothing. */
 const wearing = (look, slot, id) => ({ wear: { ...look.wear, [slot]: id || undefined } });
 /* Cosmetics for one slot to put on or take off, and the colors of the one that's on. */
-function CosmeticPicker({ look, slot, ids, change, hideName }) {
+function CosmeticPicker({ look, slot, ids, change }) {
   const worn = wornCosmetic(look, slot);
   const ways = worn ? waysOf(worn.def) : [];
   const tile = (picked, color) => ({
@@ -51887,7 +51399,7 @@ function CosmeticPicker({ look, slot, ids, change, hideName }) {
   });
   return (
     <div style={{ marginBottom: 10 }}>
-      {worn && !hideName && (
+      {worn && (
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, marginBottom: 10 }}>
           <span style={{ ...textFont(20, C.bone), lineHeight: 1 }}>{worn.def.name}</span>
           <span style={{ ...pixelFont(8, RARITY[worn.def.rarity].color), whiteSpace: "nowrap" }}>{RARITY[worn.def.rarity].label}</span>
@@ -52516,8 +52028,7 @@ function MainMenu({ data, bw, persist, trainingLevel, trainingPct, err, onGo }) 
 
 /* ----------------------------- GALLERY ------------------------------ */
 /* Everything there is to find, in wings. What was found once stays, with a picture, and the rest are black shapes with a
-   name and where to get them. `data.found` has the items, the wardrobe the clothes, and levels, chests and comps the scenes.
-   Items the user made themselves aren't in it. */
+   name and where to get them. `data.found` has the items, the wardrobe the clothes, and levels, chests and comps the scenes. */
 const GALLERY_LOCKED = "#57508c"; // what the black shapes are on
 const chestsWith = (chances) => {
   const names = Object.keys(chances).map((key) => properCase(CHEST_TIERS[key].label));
@@ -61007,16 +60518,6 @@ function ProfileTab({ data, bw, persist }) {
   const { open: openChest, showMerged, reveal } = useChests(data, bw, persist);
   const waiting = Object.values(unopenedByTier).reduce((a, b) => a + b, 0);
 
-  const [confirmingReset, setConfirmingReset] = useState(false);
-  const resetItems = () => {
-    if (!confirmingReset) {
-      setConfirmingReset(true);
-      return;
-    }
-    persist((prev) => ({ ...prev, loot: defaultLoot(), wallHolds: [] }));
-    setConfirmingReset(false);
-  };
-
   const [invFilterSlot, setInvFilterSlot] = useState("all");
   const [invFilterRarity, setInvFilterRarity] = useState("all");
   const [invSelectedId, setInvSelectedId] = useState(null);
@@ -61083,7 +60584,7 @@ function ProfileTab({ data, bw, persist }) {
   const doMerge = () => {
     if (!canMerge) return;
     const removeIds = new Set(mergeSelectedItems.map((i) => i.id));
-    const merged = rollMergeResult(mergeSelectedItems, data);
+    const merged = rollMergeResult(mergeSelectedItems);
     persist((prev) => ({ ...prev, loot: [...(prev.loot || []).filter((i) => !removeIds.has(i.id)), merged] }));
     showMerged(merged, mergeSelectedItems);
     setMergeSelected([]);
@@ -61390,17 +60891,6 @@ function ProfileTab({ data, bw, persist }) {
           </div>
         ))}
       </Fold>
-
-      <DataPanel data={data} persist={persist} />
-
-      <div style={{ padding: "0 14px" }}>
-        <Btn onClick={resetItems} color={confirmingReset ? C.red : C.panelHi} small>
-          {confirmingReset ? "Tap again to confirm reset" : "Reset items"}
-        </Btn>
-        <div style={{ ...textFont(15, C.boneDim), lineHeight: 1.1, marginTop: 6 }}>
-          Takes away every item but the starter set. Opened chests don't come back. Coins, benchmarks, your log and the gallery stay.
-        </div>
-      </div>
 
       {reveal}
       </ClimberPage>
