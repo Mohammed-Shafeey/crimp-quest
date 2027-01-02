@@ -5800,10 +5800,16 @@ const nextPlace = (comps, kind) => {
 const peopleFrom = (host, count, isWorld, random) => {
   const all = (h) => shuffled([...h.men.split(" ").map((name) => ({ name, from: h })), ...h.women.split(" ").map((name) => ({ name, from: h, isWoman: true }))], random);
   if (!isWorld) return all(host).slice(0, count);
+  // Three locals, some of the strongest teams, and the others with one climber each, in turns.
   const home = all(host).slice(0, 3);
-  const rest = shuffled(HOSTS.filter((h) => h !== host), random).flatMap((h) => all(h).slice(0, Math.max(1, h.boulder - 2))).sort((a, b) => b.from.boulder + b.from.lead - a.from.boulder - a.from.lead);
+  const others = shuffled(HOSTS.filter((h) => h !== host), random);
+  const [best, rest] = [others.filter((h) => h.boulder + h.lead > 7), others.filter((h) => h.boulder + h.lead < 8)];
+  const guests = [...best.slice(0, 5).flatMap((h) => all(h).slice(0, h.boulder > 4 ? 2 : 1)).slice(0, 7), ...rest.flatMap((h) => all(h).slice(0, 2))];
   const people = [];
-  for (const one of [...home, ...rest]) if (people.length < count && !people.some((other) => other.name === one.name)) people.push(one);
+  for (const one of [...home, ...guests]) {
+    const isTwin = people.some((other) => other.name === one.name || (rest.includes(one.from) && other.from === one.from));
+    if (people.length < count && !isTwin) people.push(one);
+  }
   return shuffled(people, random);
 };
 
@@ -5868,7 +5874,7 @@ const chanceOf = (x) => 1 / (1 + Math.exp(-x));
 const topChance = (ease) => chanceOf(ease * 1.35);
 const flashChance = (ease, knack = 0) => chanceOf(ease * 1.1 - 0.5 + knack);
 /* Everyone but you: { id, name, look, strength, likes, flash }. With a `host`, all but the six who travel with you are
-   from there, or from everywhere on the world tour, where it's in `from`. */
+   from there, or from everywhere on the world tour, where it's in `from` and they're in their team's kit. */
 const compField = (key, stage, level, host, kind = "boulder") => {
   const { field, behind, ahead } = COMP_STAGES[stage];
   const random = compRandom(key, stage, "field");
@@ -5897,8 +5903,9 @@ const compField = (key, stage, level, host, kind = "boulder") => {
         strength: level - behind + (ahead + behind) * ((n + 0.5 + pick() * 0.5) / count) * 0.95 + shift,
         look: {
           ...{ ...DEFAULT_LOOK, hair, skin: SKINS[taken(from.skins, pick())], hairColor: taken(HAIR_COLORS.slice(0, from.skins.startsWith("0") && from.skins.length > 3 ? 6 : 2), pick()) },
-          ...{ coverColor: taken(CLOTH_COLORS, pick()), topColor: isWorld ? from.colors[0] : taken(CLOTH_COLORS, pick()) },
+          ...{ coverColor: taken(CLOTH_COLORS, pick()), topColor: taken(CLOTH_COLORS, pick()) },
           beard: !isWoman && hair !== "bun" && pick() > 0.6 ? "beard" : "none",
+          ...(isWorld && { wear: wearOf(teamKit(from.code)) }),
         },
       };
     });
@@ -6207,10 +6214,12 @@ const withResult = (data, kind, comp, { place, of, score, form }) => {
   const { need } = COMP_STAGES[stage];
   const isUp = !!need && points >= need;
   const drops = compDrops(data, stage, place, `${comp.key}-${kind}`);
-  const result = { ...comp, place, of, score, points: won, form, isUp, isNewJersey: isUp && stage + 1 > jerseysOf(data), stamp, coins: Math.round(compCoins(stage, place) * pay) + stamp, ...(drops.length && { drops }) };
+  const wonKit = stage === WORLD_STAGE && place === 1 && comp.host && !hasKit(data, comp.host);
+  const result = { ...comp, place, of, score, points: won, form, isUp, isNewJersey: isUp && stage + 1 > jerseysOf(data), stamp, coins: Math.round(compCoins(stage, place) * pay) + stamp, ...(drops.length && { drops }), ...(wonKit && { kit: comp.host }) };
+  const worn = wonKit ? withKit(data, comp.host) : data;
   return {
-    ...data,
-    ...(drops.length && { wardrobe: [...(data.wardrobe || []), ...drops] }),
+    ...worn,
+    ...(drops.length && { wardrobe: [...(worn.wardrobe || []), ...drops] }),
     coins: (data.coins ?? 50) + result.coins,
     [COMP_KINDS[kind]]: { ...comps, now: null, stage: isUp ? stage + 1 : stage, points: isUp ? 0 : points, past: [result, ...comps.past] },
   };
@@ -15518,12 +15527,20 @@ const climberBody = (look, gear, pose, only) => {
   });
   return groups;
 };
+/* Where a tank top ends: its "strap" over the shoulder, or "bare" next to that and at the neck. */
+const tankGap = (x, y, z) => {
+  const u = Math.abs(x);
+  if (y > 0.945 || (y > 0.84 && u > 0.105 + (0.945 - y) * 0.6)) return Math.abs(u - 0.08) < 0.026 ? "strap" : "bare";
+  return z > 0 && y > 0.9 && u < 0.05 ? "bare" : null;
+};
 /* The color of the chest, with the neck of a tank top, and cords. */
 const chestPaint = (top, skin, strapAt) => (x, y, z) => {
   const over = strapAt(x, y, z);
   if (over) return over;
-  if (top.cut === "tank" && (y > 0.945 || (y > 0.84 && Math.abs(x) > 0.105 + (0.945 - y) * 0.6))) return Math.abs(Math.abs(x) - 0.08) < 0.026 ? top.main : skin;
-  if (top.cut === "tank" && z > 0 && y > 0.9 && Math.abs(x) < 0.05) return skin;
+  if (top.cut === "tank") {
+    const gap = tankGap(x, y, z);
+    if (gap) return gap === "strap" ? top.main : skin;
+  }
   if (top.cords && z > 0.05 && y > 0.8 && Math.abs(Math.abs(x) - 0.035) < 0.011) return top.cords;
   return top.paint(x, y, z);
 };
@@ -17038,6 +17055,10 @@ const topOf = (look) => {
     return { cut, main: topColor, paint: (x, y) => shirtColor(look, x, y), cuff: KIT_SLEEVES[kit] || topColor, hood: isHoodie && topColor, cords: isHoodie && "#fffaf0", sleeves: 0.5, hem: 0.03, marks: [] };
   }
   const { def, c } = worn;
+  if (def.under && look.hair === "hijab") {
+    const paint = (x, y, z) => ({ bare: def.under, strap: c.main })[tankGap(x, y, z)] || def.paint(x, y, z, c) || c.main;
+    return { cut: "long", main: c.main, paint, cuff: def.under, sleeve: () => def.under, puff: 0, sleevePuff: 0, sleeves: 0.5, hem: 0.03, shape: () => [], marks: [] };
+  }
   return {
     ...{ cut: def.cut || "tee", main: c.main, paint: (x, y, z) => def.paint?.(x, y, z, c) || c.main, cuff: c.main },
     sleeve: def.sleeve && ((t, out, front, s) => def.sleeve(t, out, front, s, c) || c.main),
@@ -17050,6 +17071,10 @@ const bottomOf = (look) => {
   const worn = wornCosmetic(look, "bottom");
   if (!worn) return { isShort: look.bottom === "shorts", main: look.bottomColor, waist: () => look.bottomColor, marks: [] };
   const { def, c } = worn;
+  if (def.under && look.hair === "hijab") {
+    const paint = (t, out, front, s) => (t > 0.45 ? def.under : def.paint(t, out, front, s, c) || c.main);
+    return { isShort: false, main: c.main, waist: (x, y, z) => def.waist(x, y, z, c) || c.main, paint, wide: (t) => (t < 0.45 ? def.wide(t) : 0), shape: () => [], marks: [] };
+  }
   return {
     ...{ isShort: def.cut === "shorts", main: c.main, waist: (x, y, z) => def.waist?.(x, y, z, c) || def.paint?.(0, x > 0 ? 0.5 : -0.5, z > 0 ? 0.9 : -0.9, x > 0 ? 1 : -1, c) || c.main },
     ...{ paint: def.paint && ((t, out, front, s) => def.paint(t, out, front, s, c) || c.main), wide: def.wide },
@@ -25168,7 +25193,472 @@ const WARDROBE_CLOSER = [
   },
 ];
 
-const COSMETICS = Object.fromEntries([...WARDROBE_BACK, ...WARDROBE_FACE, ...WARDROBE_HAIR, ...WARDROBE_HATS, ...WARDROBE_JACKETS, ...WARDROBE_LEGS, ...WARDROBE_SHIRTS, ...WARDROBE_SETS, ...WARDROBE_COMPS, ...WARDROBE_STORIES, ...WARDROBE_CLOSER].map((def) => [def.id, def]));
+/* ---- national teams ---- */
+/* What the teams of the HOSTS climb in, a jersey with its shorts, by the country's code. The ones from countries with a
+   known kit are made after it, and the others have the country's own patterns.
+
+   `ways` are its colors, and the second one of some is the kit they wear when it isn't the first. `art(x, y, z, c)` paints
+   the jersey, and `legs(t, out, front, s, c)` the shorts, which are `main` otherwise. `ink` is for the letters on the back,
+   and `flag` is on the chest: rows of FLAG_INK. Someone with a hijab has `under` under it, down to the wrists and ankles. */
+const FLAG_INK = { r: "#dc2f3c", w: "#f7f5ee", b: "#2f56b8", g: "#1f9a55", k: "#8fae9a", y: "#ffc72e", o: "#ff8f3c", s: "#5aa9e6" };
+const KIT_UNDER = "#2b2936";
+const kitDots = (x, y) => (((Math.floor(x * 100) + Math.floor(y * 100)) & 1) - 0.5) * 0.9;
+/* From the first color to the last as `v` goes from 0 to 1, with a checkered edge between two. */
+const kitFade = (v, colors, x, y) => colors[clamp(Math.floor(v * colors.length + kitDots(x, y)), 0, colors.length - 1)];
+/* The letter at a place in a pattern that repeats, with pixels of `size`. */
+const kitTile = (rows, size, x, y) => {
+  const [i, j] = [Math.floor(x / size), Math.floor(-y / size)];
+  const row = rows[((j % rows.length) + rows.length) % rows.length];
+  return row[((i % row.length) + row.length) % row.length];
+};
+/* And in a single picture around a place. */
+const kitStamp = (rows, size, x, y) => rows[Math.floor(rows.length / 2 - y / size)]?.[Math.floor(rows[0].length / 2 + x / size)];
+const KIT_SPLASH = (x, y, z) => [quickNoise(x * 16 + y * 9 + (z > 0 ? 3 : 30), y * 24 - x * 9), quickNoise(x * 34 + 9, y * 30 + x * 20 + (z > 0 ? 0 : 9))];
+const sideOf = (x, y) => Math.abs(x) - 0.165 + Math.max(0, y - 0.8) * 0.3; // above 0 is the side of the chest
+const KIT_LEAF = [".....#.....", "....###....", ".#..###..#.", ".##.###.##.", "..#######..", "#..#####..#", "###########", ".#########.", "..#######..", "...#####...", "..###.###..", ".....#.....", ".....#....."];
+const KIT_MAP = [".......#..", "...##..##.", "..#######.", ".#########", "##########", "##########", ".########.", ".##...###.", ".......#.."];
+const TEAM_KITS = {
+  SAU: {
+    ways: [{ main: "#1f8a50", dark: "#176c40", aqua: "#8fdccb", mint: "#a9dfa0", lime: "#c9e26c", pale: "#eef0ae", ink: "#d6e85a", shorts: "#1f8a50" }],
+    // plain, but for the panels down its sides, from the armpit to the hem
+    art: (x, y, z, c) => {
+      const s = sideOf(x, y);
+      if (s < -0.022) return null;
+      return s < -0.014 || s > 0.034 ? c.dark : kitFade((0.86 - y) / 0.27, [c.aqua, c.aqua, c.mint, c.lime, c.lime, c.pale], x, y);
+    },
+    legs: (t, out, front, s, c) => {
+      const far = Math.hypot(legsDown(t, 0.33), legsAcross(out, front, 0.5));
+      return s > 0 && far < 0.021 ? (far < 0.0115 ? "#8fae9a" : "#f7f5ee") : legsCord(t, out, front) ? c.ink : null;
+    },
+    flag: [".www.", "wwkww", "wkkkw", "wwkww", ".www."],
+  },
+  ARE: {
+    ways: [{ main: "#f6f3ea", dark: "#ddd6c4", red: "#dc2f3c", green: "#15894f", black: "#25222e", edge: "#f6f3ea", ink: "#25222e", shorts: "#f6f3ea" }],
+    // dunes, and the four colors along one side
+    art: (x, y, z, c) => {
+      const u = x * 0.9 + (y - 0.78) * 0.42;
+      if (u < -0.085) return u < -0.15 ? c.red : u < -0.125 ? c.green : u < -0.105 ? null : c.black;
+      const dune = (n, tall) => 0.655 + n * 0.033 + tall * Math.sin(x * (17 - n * 3) + n * 2.1);
+      return y < dune(0, 0.016) ? "#e2c48c" : y < dune(1, 0.014) ? "#ecd6a8" : y < dune(2, 0.012) ? "#f2e6c8" : null;
+    },
+    legs: (t, out, front, s, c) => (t > 0.46 ? c.red : out > 0.8 ? c.green : null),
+  },
+  JOR: {
+    ways: [{ main: "#f6f3ea", red: "#cf2f3c", green: "#1c8a50", black: "#25222e", ink: "#25222e", shorts: "#25222e" }],
+    // red checks like the headscarf's, thinning out toward the top
+    art: (x, y, z, c) => {
+      if (sideOf(x, y) > 0) return c.black;
+      if (sideOf(x, y) > -0.014) return c.green;
+      const k = (y - 0.62) / 0.24;
+      const ch = kitTile(["##..##..", "###..#..", ".##.....", "#......#", "##..##..", "##...#..", "...###..", "...#...#"], 0.01, x, y);
+      return ch === "#" && k < 0.45 ? c.red : ch === "#" && kitTile(["#...", "....", "..#.", "...."], 0.01, x, y) === "#" && k < 1 ? c.red : k < 0.02 ? c.red : null;
+    },
+    legs: (t, out, front, s, c) => (out > 0.84 ? c.red : out > 0.66 ? "#f6f3ea" : null),
+  },
+  EGY: {
+    ways: [{ main: "#c9283a", dark: "#8f1c34", gold: "#f2b632", blue: "#1f8fa8", black: "#25222e", light: "#f6f3ea", ink: "#f2b632", shorts: "#25222e" }],
+    // a wide collar of beads, gold and turquoise
+    art: (x, y, z, c) => {
+      const r = Math.hypot(x * 0.95, y - 0.985) + (z > 0 ? 0 : 0.09);
+      if (r < 0.222) {
+        const n = Math.floor((r - 0.05) / 0.0172);
+        const a = Math.floor(Math.atan2(x, 0.985 - y) * 13);
+        return n % 2 ? c.gold : n % 4 === 0 ? (a & 1 ? c.blue : "#2f5fb0") : a % 3 ? c.blue : c.light;
+      }
+      if (r < 0.234) return c.dark;
+      return y < 0.622 ? c.black : y < 0.65 ? c.light : null;
+    },
+    legs: (t, out, front, s, c) => (t > 0.46 ? c.gold : out > 0.8 ? c.main : null),
+  },
+  KEN: {
+    ways: [{ main: "#c8283a", dark: "#8c1a30", black: "#25222e", green: "#1c8648", light: "#f6f3ea", edge: "#25222e", ink: "#f6f3ea", shorts: "#25222e" }],
+    // the plaid of a shuka, with a row of beads
+    art: (x, y, z, c) => {
+      const s = sideOf(x, y);
+      if (s > 0) return c.green;
+      if (s > -0.012) return c.light;
+      const b = y - 0.815;
+      if (Math.abs(b) < 0.02) return Math.abs(b) > 0.012 ? c.black : [c.light, c.green, "#ffc72e", "#2f7fd0"][((Math.floor(x / 0.012) % 4) + 4) % 4];
+      const [i, j] = [((x + 1) % 0.07) / 0.07, ((y + 1) % 0.07) / 0.07];
+      const lines = (i < 0.36 ? 1 : 0) + (j < 0.36 ? 1 : 0);
+      return Math.abs(i - 0.68) < 0.07 || Math.abs(j - 0.68) < 0.07 ? c.black : lines === 2 ? "#5a1428" : lines ? c.dark : null;
+    },
+    legs: (t, out, front, s, c) => (out > 0.84 ? c.green : out > 0.72 ? c.light : t > 0.46 ? c.main : null),
+  },
+  RSA: {
+    ways: [{ main: "#0f7a50", dark: "#0a5a3c", gold: "#ffb92e", light: "#f6f3ea", ink: "#ffb92e", shorts: "#0f5f42" }],
+    art: (x, y, z, c) => {
+      if (Math.abs(x) < 0.07 && y > 0.885 - (z > 0 ? 0 : -0.03)) return c.gold;
+      const u = x * (z > 0 ? 1 : -1) + 0.02 - (0.84 - y) * 0.95 + Math.max(0, 0.72 - y) * 0.4;
+      if (u < -0.03) return c.gold;
+      if (u < -0.012) return c.light;
+      return y > 0.7 && kitTile(["#...", "....", "..#.", "...."], 0.02, x, y) === "#" ? c.dark : null;
+    },
+    legs: (t, out, front, s, c) => (out > 0.84 ? c.light : out > 0.64 ? c.gold : null),
+  },
+  TUR: {
+    ways: [{ main: "#d8283a", dark: "#b01c34", light: "#f6f3ea", ink: "#f6f3ea", shorts: "#f6f3ea" }],
+    // the diamonds of a kilim
+    art: (x, y, z, c) => {
+      if (sideOf(x, y) > 0) return c.light;
+      const v = y - 0.735;
+      if (Math.abs(v) < 0.055) return { "#": c.light, "+": "#f2a63c", "-": "#2f8fa8" }[kitTile(["...........", ".....#.....", "....###....", "...##.##...", "..##.-.##..", ".##.-+-.##.", "..##.-.##..", "...##.##...", "....###....", ".....#.....", "..........."], 0.01, x + 0.055, v - 0.055)] || c.dark;
+      return null;
+    },
+    low: 0.085,
+    legs: (t, out, front, s, c) => (out > 0.78 || t > 0.46 ? c.main : null),
+  },
+  GRE: {
+    ways: [{ main: "#f7f5ee", blue: "#1f62c4", dark: "#174a98", ink: "#1f62c4", shorts: "#1f62c4" }],
+    // its border of squared spirals
+    art: (x, y, z, c) => {
+      const v = y - 0.765;
+      if (Math.abs(v) < 0.045) return kitTile(["########", "........", "#######.", "#.....#.", "#.###.#.", "#.#...#.", "#.#####.", "........", "########"], 0.01, x, v - 0.045) === "." ? c.main : c.blue;
+      if (y < 0.7) return Math.floor((y - 0.6) / 0.02) % 2 ? c.main : c.blue;
+      return y > 0.925 || sideOf(x, y) > 0.004 ? c.blue : null;
+    },
+    low: 0.09,
+    legs: (t, out, front, s, c) => (out > 0.7 ? (Math.floor(t / 0.05) % 2 ? c.main : c.dark) : null),
+  },
+  ITA: {
+    ways: [
+      { main: "#f4f3ee", kind: "shards", dark: "#dcdde0", red: "#d8313c", green: "#1f8a52", edge: "#f4f3ee", ink: "#2b3c7a", shorts: "#26346c" },
+      { main: "#1f7896", kind: "blue", dark: "#175a78", light: "#3f9ab4", ink: "#f4f3ee", shorts: "#1a6684" },
+    ],
+    art: (x, y, z, c) => {
+      if (c.kind === "blue") return KIT_SPLASH(x, y * 0.6, z)[0] > 0.56 ? c.light : KIT_SPLASH(x + 2, y * 0.6, z)[1] > 0.6 ? c.dark : null;
+      // shards of the flag at the bottom
+      if (sideOf(x, y) > 0) return c.ink;
+      const s = z > 0 ? 1 : -1;
+      const k = y - 0.6;
+      const at = Math.floor((x * s + 0.18) / 0.06);
+      const edge = ((x * s + 0.18) % 0.06) / 0.06;
+      const tall = [0.05, 0.12, 0.09, 0.14, 0.1, 0.06][at] + (at % 2 ? edge : 1 - edge) * 0.04;
+      if (k < tall) return k > tall - 0.035 || (at + Math.floor(k / 0.045)) % 3 === 0 ? (at < 3 ? c.green : c.red) : (at + Math.floor(k / 0.05)) % 2 ? c.main : c.dark;
+      return null;
+    },
+    legs: (t, out, front, s, c) => (c.kind === "blue" ? (out > 0.85 ? c.light : null) : out > 0.9 ? c.main : out > 0.78 ? c.red : out > 0.62 ? c.green : null),
+    flag: ["ggwwrr", "ggwwrr", "ggwwrr", "ggwwrr"],
+  },
+  ESP: {
+    ways: [{ main: "#e23a34", dark: "#b8282f", gold: "#ffc235", ink: "#ffc235", shorts: "#4a4a58" }],
+    art: (x, y, z, c) => {
+      const s = sideOf(x, y);
+      if (s > 0.004) return c.dark;
+      if (s > -0.01) return c.gold;
+      const u = (y - 0.79 - x * 0.35 * (z > 0 ? 1 : -1)) / 0.016;
+      return Math.abs(u) < 3 && Math.floor(u) % 2 === 0 ? c.gold : y < 0.72 ? kitFade((y - 0.58) / 0.14, [c.dark, c.main], x, y) : null;
+    },
+    low: 0.12,
+    legs: (t, out, front, s, c) => (out > 0.86 ? c.gold : out > 0.7 ? c.main : null),
+    flag: ["rrrrr", "yyyyy", "yyyyy", "rrrrr"],
+  },
+  FRA: {
+    ways: [
+      { main: "#2f6fd6", kind: "burst", dark: "#2450a8", light: "#f7f5ee", pink: "#e8377a", red: "#dc2f3c", edge: "#f7f5ee", ink: "#26346c", shorts: "#26346c" },
+      { main: "#1f5fa8", kind: "blue", dark: "#15406f", light: "#3f86cc", ink: "#f7f5ee", shorts: "#25263a" },
+    ],
+    art: (x, y, z, c) => {
+      if (c.kind === "blue") return KIT_SPLASH(x, y, z)[1] > 0.6 ? c.dark : y > 0.86 ? kitFade((y - 0.84) / 0.1, [c.main, c.light], x, y) : null;
+      // one color runs into the next, from the left shoulder to the right hip
+      const s = z > 0 ? 1 : -1;
+      const edge = sideOf(x, y);
+      if (edge > -0.008 && edge < 0.006) return c.light;
+      if (edge >= 0.006) return x * s > 0 ? c.red : c.dark;
+      const v = 0.5 + x * s * 1.9 - (y - 0.775) * 1.9 + (quickNoise(x * 22, y * 22 + 5) - 0.5) * 0.24;
+      return kitFade(v, [c.dark, c.main, "#6fa4ea", c.light, "#f6a8c4", c.pink, c.red], x, y);
+    },
+    legs: (t, out, front, s, c) => (out > 0.9 ? (c.red || c.light) : out > 0.76 ? "#f7f5ee" : out > 0.6 ? c.main : null),
+  },
+  GBR: {
+    ways: [{ main: "#2c50d4", dark: "#2340ae", navy: "#1a2350", light: "#f7f5ee", red: "#e0364a", edge: "#2340ae", ink: "#f7f5ee", shorts: "#1a2350" }],
+    // a big corner of its flag, coming up from one hip
+    art: (x, y, z, c) => {
+      const [u, v] = [Math.abs(x * (z > 0 ? 1 : -1) + 0.075), Math.abs(y - 0.685)];
+      if (sideOf(x, y) > 0.002) return c.navy;
+      const cross = Math.min(u, v);
+      const slant = Math.abs(u * 0.78 - v * 0.62);
+      if (cross < 0.016) return c.red;
+      if (cross < 0.029) return c.light;
+      return slant < 0.0075 ? c.red : slant < 0.02 ? c.light : y < 0.83 ? kitFade((y - 0.7) / 0.13, [c.dark, c.main], x, y) : null;
+    },
+    low: 0.06,
+    legs: (t, out, front, s, c) => (out > 0.86 ? c.red : out > 0.74 ? c.light : null),
+  },
+  GER: {
+    ways: [{ main: "#7fa08c", dark: "#66877a", light: "#93b29e", black: "#25222e", red: "#d8313c", gold: "#ffc235", edge: "#66877a", ink: "#f4f3ea", shorts: "#2b3040" }],
+    art: (x, y, z, c) => {
+      const u = (y - 0.66 - x * 0.18 * (z > 0 ? 1 : -1)) / 0.014;
+      if (u > -1.5 && u < 1.5) return u < -0.5 ? c.gold : u < 0.5 ? c.red : c.black;
+      if (u <= -1.5) return c.dark;
+      return sideOf(x, y) > 0 ? c.dark : Math.abs(((x * 0.5 + y) % 0.05) - 0.025) < 0.004 ? c.light : null;
+    },
+    legs: (t, out, front, s, c) => (out > 0.72 ? (t > 0.4 ? c.gold : t > 0.34 ? c.red : t > 0.28 ? "#f4f3ea" : null) : null),
+  },
+  AUT: {
+    ways: [{ main: "#5c5f6c", dark: "#464955", light: "#f4f3ea", red: "#dc2f3c", ink: "#f4f3ea", shorts: "#25242e" }],
+    art: (x, y, z, c) => {
+      const s = sideOf(x, y);
+      if (s > -0.012) return s > 0.004 ? c.red : c.light;
+      // peaks, and the flag's stripes behind them
+      const peak = 0.66 + 0.05 * (1 - Math.abs(((x + 0.215) % 0.13) / 0.065 - 1)) + 0.03 * (1 - Math.abs(((x + 0.19) % 0.07) / 0.035 - 1));
+      if (y < peak) return y > peak - 0.014 ? c.light : c.dark;
+      const v = y - 0.79;
+      return Math.abs(v) < 0.0285 ? (Math.abs(v) < 0.0095 ? c.light : c.red) : null;
+    },
+    low: 0.1,
+    legs: (t, out, front, s, c) => (out > 0.84 ? c.light : out > 0.64 ? c.red : null),
+  },
+  SUI: {
+    ways: [{ main: "#dc2636", dark: "#b01a30", light: "#f7f5ee", ink: "#f7f5ee", shorts: "#2a2a34" }],
+    art: (x, y, z, c) => {
+      const [u, v] = [Math.abs(x), y - 0.765];
+      if (z > 0 && ((u < 0.02 && Math.abs(v) < 0.06) || (u < 0.06 && Math.abs(v) < 0.02))) return c.light;
+      if (sideOf(x, y) > 0) return c.dark;
+      // the same cross again, small, all over
+      return kitTile(["......", "..#...", ".###..", "..#...", "......", "......"], 0.01, x + 0.025, y) === "#" && (z < 0 || Math.max(u, Math.abs(v)) > 0.085) ? c.dark : null;
+    },
+    legs: (t, out, front, s, c) => (out > 0.72 ? c.main : null),
+  },
+  SLO: {
+    ways: [{ main: "#f7f6f2", dark: "#dfe2ea", ink: "#23232e", blue: "#2f6fd6", red: "#dc2f3c", green: "#57b04a", shorts: "#23232e" }],
+    // stripes down the sides, and the three peaks of Triglav
+    art: (x, y, z, c) => {
+      const s = sideOf(x, y);
+      if (s > -0.046) return s < 0.016 && Math.floor((s + 0.046) / 0.0125) % 2 === 0 ? c.ink : null;
+      const u = Math.abs(x);
+      const top = Math.max(0.755 - u * 1.25, 0.712 - Math.abs(u - 0.075) * 1.25);
+      const d = top - y;
+      return d < 0 ? null : d < 0.018 ? c.blue : d < 0.03 ? null : d < 0.046 ? c.green : d < 0.058 ? null : d < 0.072 ? c.red : null;
+    },
+    legs: (t, out, front, s, c) => (out > 0.7 && Math.floor((out - 0.7) / 0.1) % 2 ? c.main : null),
+  },
+  NOR: {
+    ways: [{ main: "#cf2836", dark: "#a81e30", light: "#f7f5ee", blue: "#23407e", ink: "#f7f5ee", shorts: "#23407e" }],
+    // knitted stars, as on a sweater
+    art: (x, y, z, c) => {
+      const v = y - 0.77;
+      if (Math.abs(v) < 0.055) return { "#": c.light, "+": "#dc4a50" }[kitTile([".............", "..##...##....", "..###.###....", "...#####.....", ".#######.#...", "..##...##....", ".#######.#...", "...#####.....", "..###.###....", "..##...##....", "............."], 0.01, x + 0.055, v - 0.055)] || c.blue;
+      if (Math.abs(v) < 0.065) return c.light;
+      if (Math.abs(v) < 0.085) return kitTile(["##..", "..##"], 0.01, x, v) === "#" ? c.light : null;
+      return y < 0.66 ? (kitTile(["#...", "....", "..#.", "...."], 0.01, x, y) === "#" ? c.light : null) : null;
+    },
+    low: 0.095,
+    legs: (t, out, front, s, c) => (t > 0.46 ? c.main : t > 0.43 ? c.light : null),
+  },
+  CZE: {
+    ways: [{ main: "#6f92d2", dark: "#5a7cc0", navy: "#33364a", light: "#f7f5ee", red: "#dc2f3c", edge: "#5a7cc0", ink: "#f7f5ee", shorts: "#33384e" }],
+    art: (x, y, z, c) => {
+      if (y > 0.865 - Math.abs(x) * (z > 0 ? 0.15 : -0.1)) return c.navy;
+      return sideOf(x, y) > 0 ? c.dark : y < 0.7 && quickNoise(x * 30, y * 8) > 0.55 ? c.dark : null;
+    },
+    legs: (t, out, front, s, c) => (out > 0.8 ? c.main : null),
+  },
+  USA: {
+    ways: [
+      { main: "#2446b8", kind: "blue", dark: "#1a2a66", red: "#dc2f3c", light: "#f7f5ee", ink: "#f7f5ee", shorts: "#1a2450" },
+      { main: "#2b2a36", kind: "black", dark: "#1e1d28", red: "#dc2f3c", light: "#f7f5ee", ink: "#f7f5ee", shorts: "#23222c" },
+    ],
+    art: (x, y, z, c) => {
+      const v = y - 0.835 + Math.abs(x) * 0.2;
+      if (Math.abs(v) < 0.007) return c.red;
+      const star = kitTile(["...........", "...#.......", "..###......", ".#####.....", "..###......", ".##.##.....", "...........", "........#..", "...........", "...........", "..........."], 0.01, x, y) === "#";
+      if (v > 0) return c.dark;
+      if (c.kind === "black") return v > -0.022 ? "#3a62d0" : star && y < 0.77 ? "#3d3c4a" : null;
+      return star && y < 0.78 ? "#3a62d8" : sideOf(x, y) > 0 ? c.dark : null;
+    },
+    legs: (t, out, front, s, c) => (out > 0.88 ? c.red : out > 0.78 ? c.light : null),
+  },
+  CAN: {
+    ways: [{ main: "#cf2f38", dark: "#8e1f30", black: "#2b2430", light: "#f7f5ee", edge: "#b02835", ink: "#f7f5ee", shorts: "#25222c" }],
+    art: (x, y, z, c) => {
+      if (z > 0 && kitStamp(KIT_LEAF, 0.0112, x, y - 0.785) === "#") return c.light;
+      const v = (y - 0.58) / 0.34 + (quickNoise(x * 18, y * 40) - 0.5) * 0.28;
+      return kitFade(v, [c.black, "#5a2030", c.dark, "#b02835", c.main, c.main, c.main], x, y);
+    },
+    legs: (t, out, front, s, c) => (out > 0.8 ? c.main : null),
+  },
+  MEX: {
+    ways: [{ main: "#0f7a4c", dark: "#0a5c3a", pop: "#1f9a60", light: "#f7f5ee", red: "#cf2836", ink: "#f7f5ee", shorts: "#f7f5ee" }],
+    // stepped spirals from the old temples
+    art: (x, y, z, c) => {
+      const s = sideOf(x, y);
+      if (s > 0.002) return c.red;
+      if (s > -0.01) return c.light;
+      const v = y - 0.69;
+      if (Math.abs(v) < 0.04) return kitTile(["..........", ".#######..", ".#.....#..", ".#.###.#.#", ".#.#.#.###", ".#...#...#", "######...#", ".........."], 0.01, x, v - 0.04) === "#" ? c.light : c.red;
+      return kitTile(["....#....", "...###...", "..##.##..", ".##...##.", "..##.##..", "...###...", "....#....", "........."], 0.01, x + 0.045, y) === "#" ? c.dark : null;
+    },
+    low: 0.05,
+    legs: (t, out, front, s, c) => (out > 0.86 ? c.red : out > 0.68 ? c.main : null),
+  },
+  BRA: {
+    ways: [{ main: "#ffd21f", dark: "#f2b61a", green: "#149a4e", blue: "#2450b4", light: "#f7f5ee", ink: "#149a4e", shorts: "#2450b4" }],
+    // the waves of Copacabana's promenade
+    art: (x, y, z, c) => {
+      if (sideOf(x, y) > 0 || (y > 0.875 && Math.abs(x) < 0.066)) return c.green;
+      const wave = (v) => ((v + 0.02 * Math.sin(x * 42)) / 0.05 + 40) % 1;
+      if (y < 0.72 + 0.02 * Math.sin(x * 42)) return wave(y) < 0.5 ? c.green : null;
+      return wave(y) < 0.3 ? "#ffdf5c" : null;
+    },
+    legs: (t, out, front, s, c) => (out > 0.84 ? c.light : t > 0.46 ? c.light : null),
+  },
+  CHI: {
+    ways: [{ main: "#33348a", dark: "#25276a", red: "#dc2f3c", orange: "#ff7a2e", gold: "#ffc235", light: "#f7f5ee", edge: "#25276a", ink: "#f7f5ee", shorts: "#2a2b70" }],
+    art: (x, y, z, c) => {
+      if (sideOf(x, y) > 0.002) return c.dark;
+      const s = z > 0 ? 1 : -1;
+      const u = (y - 0.775) * 0.72 + x * s * 0.85 + 0.02 * Math.sin((y - x * s) * 26);
+      const w = 0.03 + (x * s + 0.18) * 0.1;
+      return Math.abs(u) < w ? kitFade((u + w) / (2 * w), [c.red, c.red, c.orange, c.gold], x, y) : Math.abs(u) < w + 0.018 && u < 0 ? "#7a2f86" : null;
+    },
+    legs: (t, out, front, s, c) => (out > 0.8 ? c.orange : t > 0.45 ? c.red : null),
+  },
+  AUS: {
+    ways: [{ main: "#f4ea2c", dark: "#c6de30", green: "#1f8f48", mid: "#7cc63a", edge: "#f4ea2c", ink: "#1f8f48", shorts: "#1d2b33" }],
+    art: (x, y, z, c) => {
+      if (z > 0 && kitStamp(KIT_MAP, 0.0105, x, y - 0.825) === "#") return c.green;
+      const v = (y - 0.59) / 0.22 + (quickNoise(x * 16, y * 26) - 0.5) * 0.16;
+      return v > 1 ? null : kitFade(v, [c.green, "#4aac40", c.mid, c.dark, c.main], x, y);
+    },
+    legs: (t, out, front, s, c) => (out > 0.78 ? c.main : null),
+  },
+  JPN: {
+    ways: [{ main: "#27305f", dark: "#1d2548", light: "#f0f2f8", pop: "#f08a5a", sky: "#6fb0d4", blue: "#3d4f95", ink: "#f0f2f8", shorts: "#27305f" }],
+    // clouds of ink under a dark yoke
+    art: (x, y, z, c) => {
+      const yoke = 0.858 - Math.abs(x) * 0.12;
+      if (y > yoke) return null;
+      if (y > yoke - 0.014) return c.light;
+      const n = quickNoise(x * 13 + y * 12 + (z > 0 ? 3 : 30), y * 34 - x * 7);
+      const m = quickNoise(x * 24 + 9, y * 44 + x * 14 + (z > 0 ? 0 : 9));
+      return n > 0.66 ? c.pop : n > 0.61 ? "#f6b48c" : m > 0.6 ? c.sky : m > 0.55 ? "#a8d0e6" : n < 0.36 || m < 0.34 ? null : c.blue;
+    },
+    low: 0.1,
+    legs: (t, out, front, s, c) => (out > 0.84 ? c.light : t > 0.38 ? (quickNoise(t * 40 + s * 9, out * 5 + front * 5) > 0.55 ? c.pop : c.blue) : null),
+    flag: ["wwwwww", "wwrrww", "wwrrww", "wwwwww"],
+  },
+  KOR: {
+    ways: [
+      { main: "#f7f6f2", kind: "wave", dark: "#dde1ea", red: "#e0344c", blue: "#2a4cae", ink: "#26346c", shorts: "#23283c" },
+      { main: "#262c44", kind: "navy", dark: "#1c2136", red: "#d8303f", blue: "#f7f6f2", ink: "#f7f6f2", shorts: "#22263a" },
+    ],
+    art: (x, y, z, c) => {
+      const s = z > 0 ? 1 : -1;
+      const u = x * s;
+      if (c.kind === "navy") return y < 0.665 - u * 0.12 ? c.red : u > 0.075 + (y - 0.7) * 0.3 && y < 0.86 ? c.blue : null;
+      // the two halves of the flag's circle, as one long wave
+      const mid = 0.715 + 0.05 * Math.sin(u * 14 + 0.4);
+      const d = y - mid;
+      return d > 0 && d < 0.055 + u * 0.12 ? kitFade(d / (0.055 + u * 0.12), [c.red, c.red, c.red, "#f2788a"], x, y) : d <= 0 && d > -0.06 + u * 0.12 ? c.blue : null;
+    },
+    legs: (t, out, front, s, c) => (out > 0.86 ? c.blue : out > 0.7 ? c.red : null),
+  },
+  CHN: {
+    ways: [{ main: "#ff6a35", dark: "#16161f", red: "#d92f3a", purple: "#7a3fa8", gold: "#ffb03c", edge: "#ff8a35", ink: "#1c1b26", shorts: "#1c1b26" }],
+    // like the sun going down behind the hills
+    art: (x, y, z, c) => {
+      if (sideOf(x, y) > 0) return c.purple;
+      const hill = (n) => 0.03 * quickNoise(x * (10 + n * 4) + n * 5, n * 3 + 1);
+      if (y < 0.655 + hill(1)) return c.dark;
+      if (y < 0.69 + hill(2)) return "#4a1a3c";
+      if (y < 0.725 + hill(3)) return "#8c2240";
+      return kitFade((y - 0.72) / 0.2, [c.red, c.red, c.main, c.main, c.gold], x, y);
+    },
+    legs: (t, out, front, s, c) => (out > 0.84 ? c.main : out > 0.68 ? c.purple : null),
+    flag: ["ryrrrr", "yyyrry", "ryrryr", "rrrrrr"],
+  },
+  IND: {
+    ways: [{ main: "#1f5fd0", dark: "#184aa6", orange: "#ff8f2e", green: "#1c9a50", light: "#f7f5ee", ink: "#ff8f2e", shorts: "#1a3f94" }],
+    // the flag as three strokes of a wide brush
+    art: (x, y, z, c) => {
+      const s = z > 0 ? 1 : -1;
+      const u = (y - 0.74 - x * s * 0.55) / 0.028;
+      const rough = (quickNoise(x * 60, y * 60) - 0.5) * 0.9 * clamp(Math.abs(x) / 0.12);
+      if (u + rough > -1.6 && u + rough < 1.6) return u > 0.55 ? c.orange : u > -0.55 ? c.light : c.green;
+      if (sideOf(x, y) > 0) return c.orange;
+      return kitTile(["..#..", ".#.#.", "#...#", ".#.#."], 0.01, x, y) === "#" && y < 0.86 && y > 0.6 ? c.dark : null;
+    },
+    low: 0.09,
+    legs: (t, out, front, s, c) => (out > 0.84 ? c.green : out > 0.76 ? c.light : out > 0.62 ? c.orange : null),
+  },
+  SGP: {
+    ways: [{ main: "#e02c3c", dark: "#b81e34", light: "#f7f5ee", teal: "#35b0a8", pink: "#f59ab0", ink: "#f7f5ee", shorts: "#f7f5ee" }],
+    // the flowered tiles of its old shophouses
+    art: (x, y, z, c) => {
+      const s = z > 0 ? 1 : -1;
+      if (y > 0.735 + x * s * 0.35) return sideOf(x, y) > 0 ? c.light : null;
+      if (y > 0.72 + x * s * 0.35) return c.dark;
+      return { "#": c.main, "+": c.teal, o: "#ffc72e", p: c.pink }[kitTile(["#.....++.....", "....#....#...", "...###..###..", "...####.###..", "....##oo##...", ".+..#oooo#..+", ".+..#oooo#..+", "....##oo##...", "...###.####..", "...###..###..", "....#....#...", "#.....++.....", "##.........##"], 0.01, x, y)] || c.light;
+    },
+    legs: (t, out, front, s, c) => (out > 0.8 || t > 0.46 ? c.main : null),
+  },
+};
+const KIT_LETTER = 0.0175;
+/* The country's letters on the back. */
+const kitLetters = (code, x, y) => {
+  const [i, j] = [Math.floor((0.0965 - x) / KIT_LETTER), Math.floor((0.852 - y) / KIT_LETTER)];
+  return j >= 0 && j < 5 && i >= 0 && i < 11 && i % 4 < 3 && TINY[code[i >> 2]][j * 3 + (i % 4)] === "1";
+};
+const KIT_AROUND = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]].map((d) => d.map((v) => v * 0.0115));
+const kitId = (code) => `kit_${code.toLowerCase()}`;
+/* What's on the back and in the results: some have other letters in sports. */
+const teamCode = (code) => ({ SAU: "KSA", ARE: "UAE" })[code] || code;
+const WARDROBE_KITS = Object.entries(TEAM_KITS).flatMap(([code, { ways, art, legs, flag, low = 0 }]) => {
+  const team = properCase(HOSTS.find((h) => h.code === code).country);
+  const letters = teamCode(code);
+  return [
+    {
+      ...{ id: kitId(code), slot: "top", name: `Team ${team} Jersey`, rarity: "epic", cut: "tank", under: KIT_UNDER, ways },
+      paint: (x, y, z, c) => {
+        // patterns are lower on the back, under the letters, and those have an edge
+        if (z < 0 && y < 0.88) {
+          const isNear = y > 0.74 && y < 0.872;
+          if (isNear && kitLetters(letters, x, y)) return c.ink;
+          const color = art(x, !low || y > 0.86 ? y : Math.min(y + low, 0.87), z, c) || c.main;
+          return isNear && color !== (c.edge || c.main) && KIT_AROUND.some(([a, b]) => kitLetters(letters, x + a, y + b)) ? c.edge || c.main : color;
+        }
+        const ch = flag && z > 0 && kitStamp(flag, 0.01, x - 0.08, y - 0.845);
+        return ch ? FLAG_INK[ch] : art(x, y, z, c);
+      },
+    },
+    {
+      ...{ id: `${kitId(code)}_shorts`, slot: "bottom", name: `Team ${team} Shorts`, rarity: "rare", cut: "shorts", under: KIT_UNDER, ways: ways.map((c) => ({ ...c, main: c.shorts, body: c.main })) },
+      wide: (t) => legsShort(t, 0.01 + 0.026 * t),
+      paint: (t, out, front, s, c) => {
+        const color = legs(t, out, front, s, { ...c, main: c.body });
+        return color || c.shorts;
+      },
+      waist: (x, y, z, c) => (y > 0.64 ? c.shorts : null),
+    },
+  ];
+});
+/* What some teams wear between climbs comes along with the kit. */
+const KIT_JACKETS = [
+  {
+    ...{ id: "kit_sau_jacket", slot: "top", name: "Team Saudi Arabia Jacket", rarity: "epic", cut: "long", hem: 0.05 },
+    ways: [{ main: "#cfe38a", aqua: "#7fd3dc", mint: "#a6dfc4", lime: "#cfe477", pale: "#e9efc0", sand: "#ece6dc", zip: "#1d6b4a" }],
+    puff: (y) => 0.02 + 0.008 * Math.sin(y * 31),
+    sleevePuff: (t) => 0.018 + 0.012 * Math.sin(clamp((t - 0.1) / 0.84) * Math.PI) - 0.014 * smoothstep(0.93, 0.97, t),
+    paint: (x, y, z, c) => {
+      if (z > 0) {
+        if (Math.abs(x) < 0.01) return c.zip;
+        if (y > 0.62 && y < 0.73 && Math.abs(Math.abs(x) - 0.145 + (y - 0.62) * 0.4) < 0.009) return c.zip;
+        const far = Math.hypot(x - 0.088, y - 0.835);
+        if (far < 0.027) return far < 0.016 ? "#8fae9a" : "#f7f5ee";
+      }
+      const low = kitFade((0.76 - y) / 0.16 + (quickNoise(x * 16 + 4, y * 16) - 0.5) * 0.3, ["", "", c.pale, c.sand, c.sand], x, y);
+      return low || kitFade((x + 0.11) / 0.2 + (0.84 - y) * 0.5, [c.aqua, c.aqua, c.mint, c.lime, c.lime], x, y);
+    },
+    sleeve: (t, out, front, s, c) => (t > 0.95 ? c.zip : kitFade(t, s < 0 ? [c.aqua, c.aqua, c.aqua, c.pale, c.sand] : [c.lime, c.lime, c.lime, c.pale, c.sand], t * 0.4, Math.atan2(out, front) * 0.08)),
+    shape: ({ hoop }, c) => [{ parts: [[hoop([0, 0.985, 0.022], [0.1, 0.113], 0.021, 0.034, -0.1), (x, y, z) => (z > 0 && Math.abs(x) < 0.01 ? c.zip : x < 0 ? c.aqua : c.lime)]] }],
+  },
+];
+const isTeamWear = (id) => id.startsWith("kit_");
+const teamKit = (code) => [kitId(code), `${kitId(code)}_shorts`];
+const teamJacket = (code) => KIT_JACKETS.find(({ id }) => id === `${kitId(code)}_jacket`)?.id;
+
+const COSMETICS = Object.fromEntries([...WARDROBE_BACK, ...WARDROBE_FACE, ...WARDROBE_HAIR, ...WARDROBE_HATS, ...WARDROBE_JACKETS, ...WARDROBE_LEGS, ...WARDROBE_SHIRTS, ...WARDROBE_SETS, ...WARDROBE_COMPS, ...WARDROBE_STORIES, ...WARDROBE_CLOSER, ...WARDROBE_KITS, ...KIT_JACKETS].map((def) => [def.id, def]));
 
 /* What goes together. In their first color the parts match. */
 const OUTFITS = {
@@ -25233,8 +25723,8 @@ const LEVEL_WEAR = [
   [72, "summit_mitts"], [73, "summit_pants"], [74, "suit_8000"],
 ];
 const levelOfWear = (id) => LEVEL_WEAR.find(([, piece]) => piece === id)?.[0];
-/* Babs and the chests have everything that isn't for winning or for a level. */
-const isForSale = (id) => dropStage(id) < 0 && !levelOfWear(id);
+/* Babs and the chests have everything that isn't for winning, for a level or a team's. */
+const isForSale = (id) => dropStage(id) < 0 && !levelOfWear(id) && !isTeamWear(id);
 const wearDue = (data, level) => LEVEL_WEAR.filter(([from, id]) => from <= level && !(data.wardrobe || []).includes(id)).map(([, id]) => id);
 const ownedWear = (data) => (data.wardrobe || []).filter((id) => COSMETICS[id]);
 /* What a comp brings: two things for winning and one for the rest of the podium, as long as there's something left. Once a
@@ -25252,7 +25742,30 @@ const compDrops = (data, stage, place, key) => {
   return [first, second].filter(Boolean);
 };
 
-/* Babs's shop: six things a day, and an outfit that stays for the week. Whatever is owned, only to be won or for a level isn't there.
+/* ---- the teams' jerseys ---- */
+/* They only come from the internationals. Winning one brings the kit of the country it's in. With that one already owned,
+   or for second and third place, it's a swap, as climbers do after a final: with anyone who ended up behind you, for
+   a kit that isn't owned yet. The result keeps whose it was, as `kit` and, for a swap, `swapped`, a name. */
+const hasKit = (data, code) => (data.wardrobe || []).includes(kitId(code));
+const withKit = (data, code) => ({ ...data, wardrobe: [...new Set([...(data.wardrobe || []), ...teamKit(code), teamJacket(code)].filter(Boolean))] });
+/* Who there is to swap with after a comp, the best of every country. */
+const swapsFor = (data, result) => {
+  if (result.stage !== WORLD_STAGE || result.place > 3 || !result.host || result.kit) return [];
+  const ranking = compRanking(result);
+  const behind = ranking.slice(ranking.findIndex((c) => c.isYou) + 1).filter((c) => c.from && !hasKit(data, c.from));
+  return behind.filter((c, n) => behind.findIndex((other) => other.from === c.from) === n);
+};
+const withSwap = (data, kind, key, climber) => {
+  const comps = compsOf(data, kind);
+  const result = comps.past.find((r) => r.key === key);
+  if (!result || !swapsFor(data, result).some((c) => c.id === climber.id)) return data;
+  const past = comps.past.map((r) => (r === result ? { ...r, kit: climber.from, swapped: climber.name } : r));
+  return { ...withKit(data, climber.from), [COMP_KINDS[kind]]: { ...comps, past } };
+};
+/* The result each kit came from, by country. */
+const kitStories = (data) => Object.fromEntries(allComps(data).flatMap(({ past }) => past.filter((r) => r.kit).map((r) => [r.kit, r])));
+
+/* Babs's shop: six things a day, and an outfit that stays for the week. Whatever is owned or isn't for sale isn't there.
    `data.rail` is { date, ids, week, outfit }, with the outfit by its key. */
 const WEAR_PRICE = { common: 20, rare: 60, epic: 200, legendary: 1000 };
 const RAIL = ["common", "common", "rare", "rare", "epic"]; // and a last one from RAIL_LAST
@@ -40160,7 +40673,7 @@ const createPodium = (kit) => {
       const label = tinyName(name).slice(0, width) || "YOU";
       const [lx, ly] = project([(WINNERS.steps[n][0] + WINNERS.steps[n][1]) / 2, 0.02, WINNERS.z1]).map(Math.round);
       const late = age - PODIUM_TIMES[n];
-      if (late >= 0) drawTiny(f, c.from ? `${label} ${c.from}`.slice(0, 12) : label, lx, ly - 8, mix3(P.black, P.deep, 0.3));
+      if (late >= 0) drawTiny(f, c.from ? `${label} ${teamCode(c.from)}`.slice(0, 12) : label, lx, ly - 8, mix3(P.black, P.deep, 0.3));
       // drawn a piece at a time, before they're needed
       if (late < 0) {
         climber({ pixel: () => {} }, { look: c.isYou ? show.look : c.look, gear: c.isYou ? show.gear : shoes, pose: PODIUM_POSES[n] }, t, 0);
@@ -45485,6 +45998,7 @@ const babsGreeting = (outfit, isOwned, hour) => {
 /* Where something comes from. */
 const wearSource = (id) => {
   const stage = dropStage(id);
+  if (isTeamWear(id)) return "Won or swapped at an international comp";
   if (levelOfWear(id)) return `From level ${levelOfWear(id)}`;
   return stage < 0 ? "From Babs's shop or a chest" : `${COMP_DROPS[stage].win.includes(id) ? "For winning" : "For a podium at"} ${stage === 3 ? "an" : "a"} ${COMP_STAGES[stage].name.toLowerCase()} comp`;
 };
@@ -48263,7 +48777,7 @@ const Stamp = ({ host, stamp, big }) => {
         ...{ width: big ? 116 : "100%", height: big ? 74 : 54, border: `2px solid ${ink}`, outline: `1px solid ${ink}`, outlineOffset: 2, transform: `rotate(${Math.round(hash(host.at[0], host.at[1]) * 14 - 7)}deg)` },
       }}
     >
-      <span style={pixelFont(big ? 15 : 10, ink)}>{host.code}</span>
+      <span style={pixelFont(big ? 15 : 10, ink)}>{teamCode(host.code)}</span>
       <span style={{ ...textFont(big ? 17 : 14, ink), lineHeight: 1, whiteSpace: "nowrap" }}>{big ? shortMonth(stamp.key) : ordinal(stamp.best)}</span>
     </span>
   );
@@ -48278,7 +48792,7 @@ function Passport({ data }) {
             <Stamp key={h.code} host={h} stamp={stamps[h.code]} />
           ) : (
             <span key={h.code} aria-label={`${properCase(h.country)}, not yet`} style={{ ...pixelFont(9, "#5f588c"), height: 54, boxSizing: "border-box", border: "2px dashed #3a3466", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              {h.code}
+              {teamCode(h.code)}
             </span>
           )
         )}
@@ -48501,7 +49015,7 @@ function StandingsList({ list, look, name, short, cut }) {
             <span style={{ flex: 1, minWidth: 0 }}>
               <span style={{ ...pixelFont(8, c.isYou ? C.bone : c.isRival ? C.gold : C.bone), display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1.3 }}>
                 {c.isYou ? name : c.name}
-                {c.from && <span style={{ color: C.boneDim }}> {c.from}</span>}
+                {c.from && <span style={{ color: C.boneDim }}> {teamCode(c.from)}</span>}
               </span>
               {c.detail ? (
                 <span style={{ ...textFont(16, C.boneDim), display: "block", lineHeight: 1, marginTop: 3 }}>{c.detail}</span>
@@ -48794,8 +49308,165 @@ const PrizeTile = ({ id, look, isMine, note, color }) => (
     {note && <div style={{ ...pixelFont(7, color), marginTop: 6 }}>{note}</div>}
   </div>
 );
+const teamName = (host) => properCase(host.country);
+/* Someone down to the knees, in front of nothing, small in a list or `big`, and seen from behind with `isBack`. */
+const KIT_PICTURES = { small: { w: 92, h: 116, scale: 74, feet: 130 }, big: { w: 132, h: 166, scale: 106, feet: 186 } };
+const kitPictures = new Map();
+const kitClimbers = new Map();
+function KitPicture({ look, big, isBack, label }) {
+  const [ref, seen] = useSeen();
+  const canvasRef = useRef(null);
+  const size = KIT_PICTURES[big ? "big" : "small"];
+  const { w, h } = size;
+  const view = `${big ? "big" : "small"}${isBack ? "-back" : ""}`;
+  const key = JSON.stringify([look, view]);
+  useEffect(() => {
+    if (!seen) return;
+    if (!kitPictures.has(key)) {
+      if (!kitClimbers.has(view)) kitClimbers.set(view, createClimber({ ...size, light: [-0.45, 0.8, 0.62], ...(isBack && { around: Math.PI - CLIMBER_TURN }) }));
+      const climber = kitClimbers.get(view);
+      const image = new ImageData(w, h);
+      const at = { look: isBack ? "ahead" : "front" };
+      climber.dress(look, { ids: "" });
+      for (let i = 0; i < 2; i++) climber.draw(at, () => {});
+      climber.draw(at, (x, y, c) => x >= 0 && y >= 0 && x < w && y < h && image.data.set([...c.map((v) => v * 255), 255], (y * w + x) * 4));
+      if (kitPictures.size > 60) kitPictures.clear();
+      kitPictures.set(key, image);
+    }
+    canvasRef.current?.getContext("2d").putImageData(kitPictures.get(key), 0, 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seen, key]);
+  return (
+    <span ref={ref} style={{ display: "block" }}>
+      <canvas ref={canvasRef} width={w} height={h} {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })} style={{ display: "block", width: "100%", imageRendering: "pixelated" }} />
+    </span>
+  );
+}
+/* A kit from both sides, on you. */
+const KitView = ({ code, look }) => {
+  const worn = { ...look, wear: { ...look.wear, back: undefined, ...wearOf(teamKit(code)) } };
+  const name = teamName(HOSTS.find((h) => h.code === code));
+  const jacket = teamJacket(code);
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: `repeat(${jacket ? 3 : 2}, minmax(0, 132px))`, justifyContent: "center", background: "#4a4480" }}>
+      <KitPicture big look={worn} label={`Team ${name}'s kit`} />
+      <KitPicture big isBack look={worn} label="Its back" />
+      {jacket && <KitPicture big look={{ ...worn, wear: { ...worn.wear, top: jacket } }} label="The team's jacket" />}
+    </div>
+  );
+};
+const putKitOn = (code) => (data) => {
+  const look = climberLook(data.profile);
+  return { ...data, profile: { ...data.profile, look: { ...look, wear: { ...look.wear, ...wearOf(teamKit(code)) } } } };
+};
+const isInKit = (look, code) => teamKit(code).every((id) => look.wear?.[COSMETICS[id].slot]?.split(":")[0] === id);
+const KitButton = ({ code, look, persist }) => (
+  <Btn full small color={C.cyan} disabled={isInKit(look, code)} onClick={() => persist(putKitOn(code))}>
+    {isInKit(look, code) ? "You're wearing it" : "Put it on"}
+  </Btn>
+);
+const kitStory = (result) => `${result.swapped ? `Swapped with ${properCase(result.swapped)}` : "Won"} in ${properCase(hostOf(result).city)}, ${monthWords(result.key)}`;
+/* After an international: the kit it brought, or who there is to swap with. */
+function KitPrize({ result, data, persist }) {
+  const [picked, setPicked] = useState(null);
+  const list = useMemo(() => swapsFor(data, result), [data, result]);
+  const look = climberLook(data.profile);
+  const climber = list.find((c) => c.id === picked);
+  if (!result.kit && !list.length) return null;
+  const code = result.kit || climber?.from;
+  const team = code && teamName(HOSTS.find((h) => h.code === code));
+  return (
+    <div style={{ background: C.bgDeep, padding: 12, marginBottom: 16 }}>
+      <div style={{ ...pixelFont(9, C.gold), lineHeight: 1.5 }}>{result.kit ? `TEAM ${team.toUpperCase()}` : "JERSEY SWAP"}</div>
+      <div style={{ ...textFont(18, C.boneDim), lineHeight: 1.15, margin: "6px 0 10px" }}>
+        {result.kit ? `${kitStory(result)}. ${teamJacket(result.kit) ? "The jersey, the shorts and the team's jacket" : "The jersey and the shorts"} are in your wardrobe.` : "Pick someone you beat, and their team's kit is yours."}
+      </div>
+      {!result.kit && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 6, marginBottom: 10 }}>
+          {list.map((c) => (
+            <button
+              key={c.id}
+              className="cq-btn"
+              aria-pressed={c.id === picked}
+              aria-label={`${properCase(c.name)}, ${teamName(HOSTS.find((h) => h.code === c.from))}`}
+              onClick={() => setPicked(c.id)}
+              style={{ minWidth: 0, padding: 0, background: "#4a4480", border: `2px solid ${c.id === picked ? C.gold : C.panelHi}`, cursor: "pointer" }}
+            >
+              <KitPicture look={c.look} />
+              <span style={{ ...pixelFont(7, C.bone), display: "block", padding: "6px 2px", background: C.panelHi, lineHeight: 1.6, overflow: "hidden" }}>
+                {c.name}
+                <span style={{ display: "block", color: C.gold }}>{teamCode(c.from)}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+      {code && (
+        <>
+          <KitView {...{ code, look }} />
+          <div style={{ height: 10 }} />
+          {result.kit ? (
+            <KitButton {...{ code, look, persist }} />
+          ) : (
+            <Btn
+              full
+              color={C.gold}
+              onClick={() => {
+                persist((prev) => withSwap(prev, compKind(result), result.key, climber));
+                playJingle(COMP_JINGLE);
+              }}
+            >
+              Swap with {properCase(climber.name)}
+            </Btn>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+/* All the teams, with the kits that are yours. */
+function TeamKits({ data, persist }) {
+  const [picked, setPicked] = useState(null);
+  const look = climberLook(data.profile);
+  const stories = kitStories(data);
+  const host = HOSTS.find((h) => h.code === picked);
+  return (
+    <>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 8 }}>
+        {HOSTS.map(({ code, country }) =>
+          hasKit(data, code) ? (
+            <button
+              key={code}
+              className="cq-btn"
+              aria-label={`Team ${properCase(country)}`}
+              aria-pressed={picked === code}
+              onClick={() => setPicked(picked === code ? null : code)}
+              style={{ minWidth: 0, padding: 2, background: C.bgDeep, border: `2px solid ${picked === code ? C.bone : RARITY.epic.color}`, cursor: "pointer" }}
+            >
+              <CosmeticPicture id={kitId(code)} look={look} />
+              <span style={{ ...pixelFont(7, C.bone), display: "block", padding: "4px 0" }}>{teamCode(code)}</span>
+            </button>
+          ) : (
+            <span key={code} aria-label={`Team ${properCase(country)}, not yet`} style={{ ...pixelFont(8, "#5f588c"), minHeight: 74, border: "2px dashed #3a3466", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              {teamCode(code)}
+            </span>
+          )
+        )}
+      </div>
+      {host && (
+        <div style={{ marginTop: 12 }}>
+          <KitView {...{ code: picked, look }} />
+          <div style={{ ...textFont(20, C.bone), lineHeight: 1.1, margin: "10px 0 2px" }}>Team {teamName(host)}</div>
+          {stories[picked] && <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginBottom: 10 }}>{kitStory(stories[picked])}</div>}
+          <KitButton {...{ code: picked, look, persist }} />
+        </div>
+      )}
+      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 14 }}>Only from international comps. Win one for the kit of the country it's in, or get on the podium and swap with someone you beat.</div>
+    </>
+  );
+}
 /* On the poster: what this comp can bring that Babs doesn't sell. */
-function CompPrizes({ data, stage }) {
+function CompPrizes({ data, stage, host }) {
   const { win, podium } = COMP_DROPS[stage];
   const owned = ownedWear(data);
   const look = climberLook(data.profile);
@@ -48807,6 +49478,16 @@ function CompPrizes({ data, stage }) {
         ))}
       </div>
       <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15 }}>The top 3 each get one they don't have yet, and the winner gets two.</div>
+      {stage === WORLD_STAGE && (
+        <div style={{ display: "flex", alignItems: "center", gap: 12, background: C.bgDeep, padding: 10, marginTop: 10 }}>
+          <span style={{ width: 92, flexShrink: 0, background: "#4a4480" }}>
+            <KitPicture look={{ ...look, wear: wearOf(teamKit(host.code)) }} />
+          </span>
+          <span style={{ ...textFont(17, C.bone), lineHeight: 1.15 }}>
+            {hasKit(data, host.code) ? `Team ${teamName(host)}'s kit is yours already. Get on the podium, and you can swap jerseys with someone you beat.` : `Win, and you get the kit of Team ${teamName(host)}. In 2nd or 3rd, you can swap jerseys with someone you beat.`}
+          </span>
+        </div>
+      )}
       <div style={{ height: 6 }} />
     </Field>
   );
@@ -48814,7 +49495,7 @@ function CompPrizes({ data, stage }) {
 
 /* ---- how it went ---- */
 /* The place and the prizes. `facts` are three numbers, `missed` says how far off the final was. */
-function ResultHead({ result, data, facts, missed, onClose }) {
+function ResultHead({ result, data, persist, facts, missed, onClose }) {
   const { stage, place, of, key } = result;
   const { color } = COMP_STAGES[stage];
   const host = hostOf(result);
@@ -48891,13 +49572,14 @@ function ResultHead({ result, data, facts, missed, onClose }) {
           </div>
         </div>
       )}
+      <KitPrize {...{ result, data, persist }} />
       <Btn full color={color} onClick={() => Date.now() - opened.current > 600 && onClose()}>
         Done
       </Btn>
     </Panel>
   );
 }
-function CompResult({ result, data, onClose }) {
+function CompResult({ result, data, persist, onClose }) {
   const { stage, place, key } = result;
   const { score, tops, flashes, counted } = compScore(result.sheet, yourTops(result));
   const { final } = result;
@@ -48917,7 +49599,7 @@ function CompResult({ result, data, onClose }) {
   const missed = final && !final.isIn && (qualified[finalists - 1].score - score ? `${qualified[finalists - 1].score - score} points short of the final.` : "Out of the final on flashes.");
   return (
     <>
-      <ResultHead {...{ result, data, facts, missed, onClose }} />
+      <ResultHead {...{ result, data, persist, facts, missed, onClose }} />
       <Panel style={{ padding: 14, marginBottom: 14 }}>
         <PanelHead title="FINAL RESULT" note={monthWords(key)} color={C.cyan} />
         <StandingsList list={ranking} cut={final && finalists} look={climberLook(data.profile)} name={data.profile.name || "YOU"} />
@@ -49068,7 +49750,7 @@ function CompPoster({ data, persist, onGym, onTravel }) {
       <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, marginBottom: 14 }}>
         Qualifiers: 20 boulders, 2 hours, and your best {COMP_COUNTED} count. The best {finalists} of {field} go on to the final: 4 boulders, {FINAL_MINUTES} minutes for each. {daysLeft(key)}
       </div>
-      <CompPrizes {...{ data, stage }} />
+      <CompPrizes {...{ data, stage, host }} />
       <Field label="THE GYM YOU CLIMB AT">
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {gyms.map((g) => (
@@ -49480,7 +50162,7 @@ function LeadPoster({ data, persist, onTravel }) {
       <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, margin: "0 0 14px" }}>
         {LEAD_ON[on].about} Two in the qualifiers, and one more for the best {finalists} of {field}. {days}
       </div>
-      <CompPrizes {...{ data, stage }} />
+      <CompPrizes {...{ data, stage, host }} />
       {level === null || isAsking ? (
         <>
           {level !== null && isUnderway(leads) && <LevelLock year={leads.season} onKeep={() => setIsAsking(false)} />}
@@ -49533,7 +50215,7 @@ function LeadPoster({ data, persist, onTravel }) {
   );
 }
 
-function LeadResult({ result, data, onClose }) {
+function LeadResult({ result, data, persist, onClose }) {
   const { circuits, runs, final, stage, score, key } = result;
   const { finalists } = COMP_STAGES[stage];
   const list = leadQualifiers(result);
@@ -49541,7 +50223,7 @@ function LeadResult({ result, data, onClose }) {
   return (
     <>
       <ResultHead
-        {...{ result, data, onClose }}
+        {...{ result, data, persist, onClose }}
         facts={circuits.map((c, n) => [n === 2 ? "FINAL" : `${leadUnit(result)} ${n + 1}`, runs[n] ? leadWords(c, runs[n]) : "-"])}
         missed={!final.isIn && `${finalPoints(short)} points short of the final.`}
       />
@@ -49792,6 +50474,7 @@ function CompsTab({ data, persist, isCovered }) {
           key={result.key}
           result={result}
           data={data}
+          persist={persist}
           onClose={() => {
             setFresh(null);
             setViewed(null);
@@ -49835,6 +50518,7 @@ function CompsTab({ data, persist, isCovered }) {
         <>
           <CompSeason data={data} kind={kind} />
           {fold("passport", "PASSPORT", `${Object.keys(stampsOf(data)).length} of ${HOSTS.length} countries`, C.magenta, <Passport data={data} />)}
+          {fold("teams", "TEAM JERSEYS", `${HOSTS.filter((h) => hasKit(data, h.code)).length} of ${HOSTS.length}`, C.gold, <TeamKits {...{ data, persist }} />)}
           {fold("rivals", "RIVALS", "six familiar faces", C.gold, <RivalList comps={comps} kind={kind} />)}
           {past.length > 0 &&
             fold(
@@ -49862,6 +50546,7 @@ function CompsTab({ data, persist, isCovered }) {
                       {COMP_STAGES[r.stage].name[0] + COMP_STAGES[r.stage].name.slice(1).toLowerCase()}, {r.host ? properCase(hostOf(r).city) : r.gym ? r.gym.name : r.circuits.flatMap((c, n) => (r.runs[n] ? leadWords(c, r.runs[n]) : [])).join(" · ")}
                     </span>
                   </span>
+                  {swapsFor(data, r).length > 0 && <span style={{ ...pixelFont(7, C.gold), lineHeight: 1.5, textAlign: "right" }}>SWAP A JERSEY</span>}
                   {r.place <= 3 && <PixelPicture picture={compTrophy(r)} size={1} label="Trophy" />}
                 </button>
               ))
