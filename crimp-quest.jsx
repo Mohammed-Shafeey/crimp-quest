@@ -37,11 +37,11 @@ const SCALES = {
     key: "send",
     name: "HARDEST SEND",
     sub: "the hardest boulder you've topped, in any number of tries",
-    how: "Fills itself in when you mark a climb as sent in a gym session or on one of your gym's walls.",
+    how: "Fills in when you mark a climb as sent.",
     unit: "V",
     metricLabel: "GRADE",
     color: C.magenta,
-    source: "REAL GRADES, from your gym. Gyms grade differently, so compare yourself with yourself.",
+    source: "REAL GRADES, from your gym. Gyms grade differently, so only compare your own.",
     sourceTone: "derived",
     metric: (v) => v.grade,
     fmt: (m) => `V${m}`,
@@ -55,11 +55,11 @@ const SCALES = {
     key: "flash",
     name: "BEST FLASH",
     sub: "the hardest boulder you've topped on your first try",
-    how: "Fills itself in when you mark a climb as a flash in a gym session or on one of your gym's walls. When this gets close to your hardest send, you read well and need strength. When it's far behind, work on reading.",
+    how: "Fills in when you mark a climb as a flash. Close to your hardest send? Work on strength. Far behind it? Work on reading.",
     unit: "V",
     metricLabel: "GRADE",
     color: C.gold,
-    source: "REAL GRADES, from your gym. Gyms grade differently, so compare yourself with yourself.",
+    source: "REAL GRADES, from your gym. Gyms grade differently, so only compare your own.",
     sourceTone: "derived",
     metric: (v) => v.grade,
     fmt: (m) => `V${m}`,
@@ -73,11 +73,11 @@ const SCALES = {
     key: "powerHour",
     name: "POWER HOUR",
     sub: "your 10 best sends in 60 minutes, grades added up",
-    how: "Warm up, then start the clock. Repeats of the same climb don't count. Ten V3s make 30 points. In a gym session it fills itself in once you've sent 10 climbs within an hour.",
+    how: "Warm up, then start the clock. Repeats don't count. Ten V3s make 30 points. Fills in when you send 10 climbs within an hour in a gym session.",
     unit: "points",
     metricLabel: "POINTS",
     color: C.green,
-    source: "YOUR OWN SCALE: the rank is simply the average grade of the ten climbs.",
+    source: "YOUR OWN SCALE: the rank is the average grade of the ten.",
     sourceTone: "invented",
     metric: (v) => v.points,
     fmt: (m) => `${m}`,
@@ -90,11 +90,11 @@ const SCALES = {
     key: "fourByFour",
     name: "4×4",
     sub: "4 climbs in a row, 4 rounds, 4 minutes between rounds",
-    how: "Pick 4 climbs about two grades under your best flash. Climb all 4 without resting, rest 4 minutes, and do that 4 times. Count the tops, out of 16. A top is worth 1 point on V0, 2 on V1, 3 on V2 and so on.",
+    how: "Pick 4 climbs about two grades under your best flash. Climb all 4 without resting, rest 4 minutes, and do that 4 times. A top is worth 1 point on V0, 2 on V1, 3 on V2 and so on.",
     unit: "points",
     metricLabel: "POINTS",
     color: C.cyan,
-    source: "YOUR OWN SCALE: the 4×4 is a classic power endurance workout. The rank is the grade where 16 out of 16 gives your points.",
+    source: "YOUR OWN SCALE: the rank is the grade where 16 tops out of 16 give your points.",
     sourceTone: "invented",
     metric: (v) => gradePoints(v.grade, v.tops),
     fmt: (m) => `${m}`,
@@ -107,7 +107,7 @@ const SCALES = {
     key: "dyno",
     name: "LONGEST DYNO",
     sub: "both hands on one hold, jump, stick the next one",
-    how: "Start from a big hold and jump to another big hold straight above it. It counts once you've stopped the swing. Measure from hold to hold. On most boards the bolt holes are 20 cm apart. Warm up first, and check that the landing is clear.",
+    how: "Jump from a big hold to another one straight above it. It counts once you've stopped the swing. Measure from hold to hold: on most boards the bolt holes are 20 cm apart. Warm up first, and check that the landing is clear.",
     unit: "cm",
     metricLabel: "DISTANCE",
     color: C.violet,
@@ -134,11 +134,11 @@ const SCALES = {
     key: "cleanFeet",
     name: "CLEAN FEET",
     sub: "10 climbs, and every foot stays where you first put it",
-    how: "Pick 10 climbs about two grades under your best flash. A climb is clean when no foot slips, scrapes or moves after you've placed it. Film yourself or ask a friend to judge. A clean climb is worth 1 point on V0, 2 on V1, 3 on V2 and so on.",
+    how: "Pick 10 climbs about two grades under your best flash. One is clean when no foot slips or moves after you've placed it. Film it, or ask a friend to judge. A clean climb is worth 1 point on V0, 2 on V1, 3 on V2 and so on.",
     unit: "points",
     metricLabel: "POINTS",
     color: C.gold,
-    source: "YOUR OWN SCALE, made up for fun. Nobody has data on noisy feet.",
+    source: "YOUR OWN SCALE, made up for fun.",
     sourceTone: "invented",
     metric: (v) => gradePoints(v.grade, v.clean),
     fmt: (m) => `${m}`,
@@ -163,7 +163,7 @@ const SCALES = {
     unit: "reps",
     metricLabel: "REPS",
     color: C.gold,
-    source: "YOUR OWN SCALE — French grades borrowed for flavor. No repeater-to-redpoint-grade link exists in research; pure gamification.",
+    source: "YOUR OWN SCALE — French grades, just for fun. No research links repeaters to a grade.",
     sourceTone: "invented",
     // value entered = reps
     metric: (v) => v.reps,
@@ -193,7 +193,7 @@ const SCALES = {
     metricLabel: "TOTAL LOAD",
     color: C.magenta,
     source:
-      "LATTICE-DERIVED (est.) — via your assumed 0.90 edge coefficient. V12+ is linear extrapolation and gets shakier the higher it goes.",
+      "LATTICE-DERIVED (est.) — with your 0.90 edge coefficient. From V12 up it's a guess.",
     sourceTone: "derived",
     // value entered = added kg. metric = total load as % bodyweight
     metric: (v, bw) => ((bw + v.added) / bw) * 100,
@@ -223,7 +223,7 @@ const SCALES = {
     unit: "% BW",
     metricLabel: "FORCE",
     color: C.cyan,
-    source: "LATTICE-DERIVED (est.) — one-arm chart converted via your 0.90 coefficient. V4–V13 follows the original ~3.6%/grade curve; V14–V17 steepened per your own estimate (V17 ≈ 130% BW) rather than the flatter linear extrapolation. Still speculative.",
+    source: "LATTICE-DERIVED (est.) — the one-arm chart with your 0.90 edge coefficient. From V14 up it's your own estimate.",
     sourceTone: "derived",
     // value entered = assist kg + hand. metric = (bw - assist) / bw * 100
     metric: (v, bw) => ((bw - v.assist) / bw) * 100,
@@ -257,7 +257,7 @@ const SCALES = {
     unit: "% BW",
     metricLabel: "LOAD",
     color: C.green,
-    source: "YOUR OWN SCALE — V-grade labels invented purely for fun. No pinch-to-grade data exists anywhere, unlike the other two ladders.",
+    source: "YOUR OWN SCALE — V-grades, just for fun. No data links pinch strength to a grade.",
     sourceTone: "invented",
     metric: (v, bw) => (v.load / bw) * 100,
     fmt: (m) => `${m.toFixed(0)}%`,
@@ -6062,8 +6062,8 @@ const GRADED = {
 };
 const LEAD_ON = {
   spray: { label: "SPRAY WALL", unit: "CIRCUIT", list: "MOVES TO GO FOR", about: "Circuits on a spray wall, and the move you get to is your score." },
-  route: { label: "ROUTES", unit: "ROUTE", list: "ROUTES TO CLIMB", about: "The gym's own routes, picked by grade. How far up you get is your score, as moves out of 40." },
-  boulder: { label: "BOULDERS", unit: "SET", list: "BOULDERS IN A ROW", about: "For a gym without either: boulders back to back, picked by grade. How many you top is your score." },
+  route: { label: "ROUTES", unit: "ROUTE", list: "ROUTES TO CLIMB", about: "Your gym's routes, by grade. How far up you get is your score, out of 40." },
+  boulder: { label: "BOULDERS", unit: "SET", list: "BOULDERS IN A ROW", about: "Boulders back to back, by grade. How many you top is your score." },
 };
 const leadOn = (comp) => (LEAD_ON[comp.on] ? comp.on : "spray");
 const leadUnit = (comp) => LEAD_ON[leadOn(comp)].unit;
@@ -6357,7 +6357,7 @@ const QUEST_POOL = [
   quest("mv_silent", "movement", "SILENT FEET", 10, "Climb 10 easy climbs without a sound from your feet.", "Watch the foothold until your shoe is on it. If you hear it, it doesn't count."),
   quest("mv_glue", "movement", "GLUED DOWN", 8, "Climb 8 climbs where no foot moves once you've placed it.", "Pick the exact spot first. Fidgeting on a foothold is wasted strength."),
   quest("mv_ways", "movement", "THREE WAYS UP", 3, "Climb 3 climbs in three different ways each.", "Change the feet, the order or the hip. The first way you find is rarely the easiest."),
-  quest("mv_repeat", "movement", "MAKE IT LOOK EASY", 5, "Take 5 climbs you've already sent and repeat each until it feels a grade easier.", "Sending it was step one. Smoother, slower, softer grip: that's where you get better."),
+  quest("mv_repeat", "movement", "MAKE IT LOOK EASY", 5, "Take 5 climbs you've already sent and repeat each until it feels a grade easier.", "Smoother, slower, softer grip: that's where you get better."),
   quest("mv_hips", "movement", "HIPS IN", 6, "Climb 6 overhanging climbs with a hip turned to the wall on every big reach.", "Stand on the outside edge of your shoe. The arm on the same side as that hip reaches further."),
   quest("mv_flag", "movement", "FLAG DAY", 8, "Use a flag to stay balanced on 8 climbs.", "Try all three: out to the side, behind you, and between you and the wall."),
   quest("mv_straight", "movement", "LONG ARMS", 8, "Climb 8 climbs and come back to straight arms after every move.", "Hang from your bones, push from your legs."),
@@ -6366,12 +6366,12 @@ const QUEST_POOL = [
   quest("mv_hook", "movement", "HOOKED", 5, "Send 5 climbs where a heel or toe hook does real work.", "Pull with the hook as if it were a third hand. Ease into heel hooks if your hamstrings are cold."),
   quest("mv_down", "movement", "REVERSE GEAR", 8, "Climb down 8 climbs after topping them.", "You have to look at your feet, and your knees get a day off."),
 
-  quest("rd_exact", "reading", "EXACTLY AS READ", 5, "Read 5 new climbs from the ground, then climb each one exactly as you read it.", "Name every hand and every foot before you pull on. If the plan changes on the wall, it doesn't count."),
-  quest("rd_flash", "reading", "FLASH HUNT", 4, "Flash 4 climbs no more than one grade under your best flash.", "Look at it from both sides. Find the crux, the rest and the finish before you touch it."),
-  quest("rd_onetry", "reading", "ONE SHOT EACH", 5, "Give 5 new climbs one try each, then walk away.", "One try means you read harder and hold on longer. Come back for them next week."),
+  quest("rd_exact", "reading", "EXACTLY AS READ", 5, "Read 5 new climbs from the ground, then climb each one exactly as you read it.", "Name every hand and foot first. If the plan changes on the wall, it doesn't count."),
+  quest("rd_flash", "reading", "FLASH HUNT", 4, "Flash 4 climbs no more than one grade under your best flash.", "Find the crux, the rest and the finish before you touch it."),
+  quest("rd_onetry", "reading", "ONE SHOT EACH", 5, "Give 5 new climbs one try each, then walk away.", "One try makes you read harder. Come back for the rest next week."),
   quest("rd_crux", "reading", "CALL THE CRUX", 6, "Before you climb, point at the hardest move. Get it right 6 times.", "Bad holds, long reaches, missing feet: something always gives it away."),
-  quest("rd_less", "reading", "ONE HOLD LESS", 4, "Send 4 climbs, then send each one again without one of its holds.", "Leave out the hold you like best, and read the new way before you pull on. Start with climbs that feel easy."),
-  quest("rd_film", "reading", "GAME TAPE", 3, "Film 3 tries at something hard. Find one thing to fix in each, then fix it.", "Look at the second before you fell. The mistake is usually one move earlier than you think."),
+  quest("rd_less", "reading", "ONE HOLD LESS", 4, "Send 4 climbs, then send each one again without one of its holds.", "Leave out the hold you like best. Start with climbs that feel easy."),
+  quest("rd_film", "reading", "GAME TAPE", 3, "Film 3 tries at something hard. Find one thing to fix in each, then fix it.", "The mistake is usually one move earlier than you think."),
   quest("rd_memory", "reading", "EYES CLOSED", 4, "Learn 4 climbs by heart: turn around and talk through every move, then send.", "Can't remember a foot? That's the one you'll miss on the wall."),
   quest("rd_planb", "reading", "PLAN B", 4, "Find two ways through the crux of 4 climbs before you leave the ground.", "If the first way fails, switch at once instead of hanging there thinking."),
   quest("rd_setter", "reading", "SETTER FOR A DAY", 3, "Make up 3 climbs of your own on the spray wall or board, and send them.", "Build each around one move you want to get better at.", {
@@ -6379,12 +6379,12 @@ const QUEST_POOL = [
   }),
   quest("rd_commit", "reading", "NO LETTING GO", 5, "Go for the next move 5 times when you'd rather jump off.", "Falling while trying counts. Letting go doesn't. Only where the landing is clear."),
 
-  quest("pw_dynos", "power", "LEAP OF FAITH", 3, "Stick 3 different dynos.", "Swing low, push with your legs, and keep your eyes on the target until you're holding it."),
+  quest("pw_dynos", "power", "LEAP OF FAITH", 3, "Stick 3 different dynos.", "Swing low, push with your legs, and keep your eyes on the target."),
   quest("pw_throws", "power", "FREQUENT FLYER", 12, "Jump for a dyno 12 times. Falling counts.", "Rest a minute between jumps. Touch it first, then hold it, then stop the swing."),
   quest("pw_dead", "power", "WEIGHTLESS", 10, "Catch 10 holds at the dead point: the still moment at the top of the move.", "Start the move from your hips. Caught right, the hold feels bigger than it is."),
   quest("pw_coord", "power", "PARKOUR", 2, "Stick 2 coordination climbs: a run and jump, a double catch, or a paddle.", "Learn it in halves. First only the jump, then the catch."),
   quest("pw_limit", "power", "THE IMPOSSIBLE MOVE", 3, "Pick 3 moves you can't do. Give each 5 real tries.", "Rest 3 minutes between tries. Getting closer is the win here."),
-  quest("pw_rest", "power", "PATIENCE", 10, "Rest 3 full minutes before 10 hard tries.", "Strength comes back slowly. Most climbers rest half as long as they should."),
+  quest("pw_rest", "power", "PATIENCE", 10, "Rest 3 full minutes before 10 hard tries.", "Most climbers rest half as long as they should."),
   quest("pw_board", "power", "BOARD MEETING", 8, "Send 8 climbs on a board or spray wall.", "Pull hard with your toes. On a board, when your feet cut, it's usually over.", {
     adds: (d, wk) => wallTops(d, wk).length + wallSessions(d, wk).flatMap((s) => s.climbs || []).filter((c) => c.on && isTop(c)).length,
   }),
@@ -6403,7 +6403,7 @@ const QUEST_POOL = [
   quest("en_sideways", "engine", "SIDEWAYS", 3, "Traverse for 5 minutes without stepping off, 3 times.", "Good for the end of a session. Keep out of other people's way."),
   quest("en_link", "engine", "LINK-UP", 4, "Top a climb, get down and start another one straight away. Do 4 pairs.", "Put the harder one second."),
   quest("en_pyramid", "engine", "PYRAMID", 10, "Climb a pyramid: 4 easy, 3 medium, 2 hard and 1 at your limit.", "Tap once per top. Take as many tries as you need on the last one."),
-  quest("en_circuit", "engine", "ROUND AND ROUND", 3, "Finish 3 circuits of 20 moves or more.", "Number the holds on one of your gym's walls, or follow one that's already there. Shake out on the good holds.", {
+  quest("en_circuit", "engine", "ROUND AND ROUND", 3, "Finish 3 circuits of 20 moves or more.", "Number the holds on one of your gym's walls, or follow one that's there. Shake out on the good ones.", {
     adds: (d, wk) => longCircuits(d, wk).length,
   }),
   quest("en_hour", "engine", "BEAT THE CLOCK", 1, "Do the POWER HOUR benchmark.", "Your 10 best sends in 60 minutes. A gym session fills it in for you.", loggedScale("powerHour")),
@@ -6412,7 +6412,7 @@ const QUEST_POOL = [
     adds: (d, wk) => daysWith(d, wk, "pushUps", "pullAparts"),
   }),
   quest("bd_hips", "body", "OPEN HIPS", 3, "Stretch your hips for 10 minutes, 3 times.", "Frog, deep lunge and pancake. Open hips bring you closer to the wall."),
-  quest("bd_limber", "body", "LOOSEN UP", 3, "Do the STRETCH routine on 3 days.", "It's five minutes, on the Train page. Best when you're warm, so right after climbing.", {
+  quest("bd_limber", "body", "LOOSEN UP", 3, "Do the STRETCH routine on 3 days.", "Five minutes, on the Train page. Best right after climbing.", {
     count: (d, wk) => new Set(weekSessions(d.sessions, wk).filter((s) => hasType(s, "STRETCH")).map((s) => s.date)).size,
   }),
   quest("bd_core", "body", "HOLLOW", 2, "Do 3 rounds of leg raises and hollow holds, on 2 days.", "This is what keeps your feet on when the wall gets steep.", {
@@ -6437,11 +6437,11 @@ const QUEST_POOL = [
 
   quest("bs_grudge", "boss", "THE GRUDGE", 1, "Send a climb that beat you on another day.", "You know the one. Rest well, and give it your first good tries."),
   quest("bs_nemesis", "boss", "YOUR NEMESIS", 3, "Send 3 climbs in the style you like least.", "Slab, roof, slopers, jumps: the one you always walk past is the one you need."),
-  quest("bs_final", "boss", "FINALS NIGHT", 3, "Pick 5 new climbs. You get 5 minutes for each and 5 minutes of rest between them. Top 3.", "Just like in a competition. Read first, and don't waste tries."),
+  quest("bs_final", "boss", "FINALS NIGHT", 3, "Top 3 of 5 new climbs: 5 minutes for each, and 5 minutes of rest between them.", "Read first, and don't waste tries."),
   quest("bs_decathlon", "boss", "THE DECATHLON", 5, "In one session, send a slab, a straight wall, an overhang, a dyno and an arete or a corner.", "Tap once per style. Start with the one you're worst at."),
   quest("bs_choice", "boss", "SOMEONE ELSE'S CHOICE", 3, "Let someone else pick 3 climbs for you, and send them all.", "No complaining. They can see what you've been avoiding."),
   quest("bs_giant", "boss", "THE GIANT", 1, "Send something a grade harder than you send on a normal day.", "Choose one that suits you, and rest 5 minutes between tries."),
-  quest("bs_ten", "boss", "TEN IN A ROW", 10, "Send 10 different climbs in one session, all within two grades of your hardest.", "Rest well between them. Start again from zero next session if you don't make it."),
+  quest("bs_ten", "boss", "TEN IN A ROW", 10, "Send 10 different climbs in one session, all within two grades of your hardest.", "Rest well between them. A new session starts from zero."),
   quest("bs_leap", "boss", "THE BIG ONE", 1, "Stick a dyno that has thrown you off at least 5 times.", "Film it. You're probably looking away too early or jumping out instead of up."),
 ];
 
@@ -42822,13 +42822,13 @@ function ScanWall({ last, onDone, onClose }) {
           <>
             <Note color={C.bone}>
               {last
-                ? `Scan ${last.name} with its new holds. Season ${seasonOf(last)} moves to your past seasons, with everything you climbed.`
-                : "One photo of the whole wall turns into a pixel art copy, with every hold on it."}
+                ? `Scan ${last.name} with its new holds. Season ${seasonOf(last)} moves to your past seasons.`
+                : "One photo turns the whole wall into pixel art, with every hold on it."}
             </Note>
             <Panel style={{ padding: 14, marginBottom: 14 }}>
               {[
-                "Stand in front of the middle of the wall, far enough back to see all four corners.",
-                "Turn the lights on, and get people and pads out of the way.",
+                "Stand in front of the middle, far enough back to see all four corners.",
+                "Lights on, people and pads out of the way.",
                 "Get the foot panel in too, if there is one.",
               ].map((tip, i) => (
                 <div key={tip} style={{ display: "flex", gap: 12, ...textFont(19, C.bone), lineHeight: 1.1, padding: "6px 0" }}>
@@ -43493,7 +43493,7 @@ function GymWallScreen({ wall: given, open: givenOpen, past, data, persist, onNe
           </div>
           {!past && (
             <>
-              <Note>All new holds? Scan the wall again. This season is kept, with its boulders and circuits.</Note>
+              <Note>All new holds? Scan the wall again. This season is kept.</Note>
               <Btn onClick={() => onNewSeason(wall)} color={C.cyan} small>
                 Start a new season
               </Btn>
@@ -45314,7 +45314,7 @@ function BoulderCards({ data, persist, onCover, onCards, opener }) {
       )}
       {canStore && !cards.length && (
         <div style={{ ...textFont(17, C.boneDim), marginTop: 10 }}>
-          Take a photo of any boulder and tap its holds. Then rate it, log your tries and keep your projects together.
+          Take a photo of any boulder and tap its holds. Then rate it and log your tries.
         </div>
       )}
       <input ref={input} type="file" accept="image/*" onChange={choose} data-card-photo="" style={{ display: "none" }} />
@@ -46368,7 +46368,7 @@ function FittingRoom({ data }) {
   const on = Object.keys(WEAR_SLOTS).filter((key) => wornCosmetic(look, key));
   return (
     <Fold title="FITTING ROOM" note={`${all.length} things`} color={C.magenta} open={isOpen} onToggle={() => setOpen(!isOpen)}>
-      <div style={{ ...textFont(17, C.boneDim), marginBottom: 12 }}>Try on anything there is. Babs and chests have most of it, the rest is won at comps. Nothing here is saved.</div>
+      <div style={{ ...textFont(17, C.boneDim), marginBottom: 12 }}>Try on anything there is. Nothing here is saved.</div>
       <div style={{ display: "flex", gap: 12, marginBottom: 14 }}>
         <div style={{ width: "50%", flexShrink: 0, background: "#4a4480", border: `2px solid ${C.panelHi}` }}>
           <canvas ref={canvasRef} {...{ width: FITTING_SIZE.w, height: FITTING_SIZE.h }} role="img" aria-label="Your climber trying things on" style={{ width: "100%", display: "block", imageRendering: "pixelated" }} />
@@ -46535,8 +46535,8 @@ function ItemsPage({ data, persist }) {
         </div>
         <div style={{ fontFamily: "'VT323', monospace", fontSize: 14, color: C.boneDim, marginBottom: 12 }}>
           {editingId
-            ? "Change any field and save — updates in place, no new entry created."
-            : "Upload an already-transparent image — it becomes a real possible chest drop immediately, same as anything built in."}
+            ? "Change any field and save."
+            : "Upload an image with a transparent background. It can drop from chests right away."}
         </div>
 
         <Field label="NAME">
@@ -46851,9 +46851,7 @@ function DataPanel({ data, persist }) {
         EXPORT / IMPORT
       </div>
       <div style={{ fontFamily: "'VT323', monospace", fontSize: 14, color: C.boneDim, marginBottom: 12 }}>
-        Download your whole save — custom items, scanned walls and boulder cards included — as a file, or load one back in. Handy for
-        moving to a new device or keeping a backup. Doesn't sync automatically — you move the file
-        yourself.
+        Download everything as one file, or load one back in, as a backup or for a new device.
       </div>
 
       {message && (
@@ -48451,7 +48449,7 @@ function QuestsTab({ data, bw, persist, onChest }) {
       <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, margin: "14px 2px 8px" }}>Finish all five for a gold chest. Beat the boss for another one.</div>
       <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, margin: "4px 2px 0" }}>
         {swaps > 0
-          ? `Gym doesn't have it, or something hurts? Swap it for another of the same kind. ${swaps} ${swaps === 1 ? "swap" : "swaps"} left this week.`
+          ? `Can't do one? Swap it for another of the same kind. ${swaps} ${swaps === 1 ? "swap" : "swaps"} left this week.`
           : "No swaps left this week."}
       </div>
       {past.length > 0 && (
@@ -48801,7 +48799,7 @@ function Passport({ data }) {
           )
         )}
       </div>
-      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 14 }}>A stamp for every country you compete in, in gold, silver or bronze if you get on the podium there. The first one is worth {STAMP_COINS} coins.</div>
+      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 14 }}>A stamp for every country you compete in, worth {STAMP_COINS} coins. A podium there turns it gold, silver or bronze.</div>
     </>
   );
 }
@@ -49106,7 +49104,7 @@ function CompGoing({ comp, now, data, persist, onEnd }) {
         <Btn full color={COMP_STAGES[stage].color} onClick={() => (isOver || asking === "end" ? onEnd() : setAsking("end"))}>
           {asking === "end" && !isOver ? "Yes, I'm done" : "Hand in your card"}
         </Btn>
-        {asking === "end" && !isOver && <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>There's still time. The others keep climbing until the end, and this can't be undone.</div>}
+        {asking === "end" && !isOver && <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>The others keep climbing until the end, and this can't be undone.</div>}
       </Panel>
       <Panel style={{ padding: 14, marginBottom: 14 }}>
         <PanelHead title="RIGHT NOW" note={`top ${finalists} make the final`} color={C.cyan} />
@@ -49264,7 +49262,7 @@ function CompFinal({ comp, now, data, persist, onEnd }) {
           <>
             <div style={{ ...pixelFont(14, C.bone), lineHeight: 1.45, margin: "8px 0 10px" }}>YOU'RE IN THE FINAL!</div>
             <div style={{ ...textFont(19, C.bone), lineHeight: 1.15 }}>
-              You came {ordinal(standings(comp).findIndex((c) => c.isYou) + 1)}, and the best {finalists} start again from zero. Rest for an hour, or come back fresh on another day: it waits for you.
+              You came {ordinal(standings(comp).findIndex((c) => c.isYou) + 1)} of the {finalists} who made it. Everyone starts again from zero. Rest first, or come back another day.
             </div>
           </>
         )}
@@ -49273,7 +49271,7 @@ function CompFinal({ comp, now, data, persist, onEnd }) {
           {COMP_STYLES[boulder.style].label}, {boulder.name}
         </div>
         <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, marginBottom: 14 }}>
-          Find a {styleWord(boulder.style)} boulder you've never tried, {boulder.name} or harder. Pick a hold about halfway as the zone. Then you have {FINAL_MINUTES} minutes: 25 points for the top, 10 for the zone, and every extra try costs 0.1.
+          Find a {styleWord(boulder.style)} boulder you've never tried, {boulder.name} or harder, and pick a hold about halfway as the zone. You have {FINAL_MINUTES} minutes. The top gives 25 points, the zone 10, and every extra try costs 0.1.
         </div>
         {last && (
           <div style={{ ...textFont(19, C.gold), lineHeight: 1.15, marginBottom: 14 }}>
@@ -49465,7 +49463,7 @@ function TeamKits({ data, persist }) {
           <KitButton {...{ code: picked, look, persist }} />
         </div>
       )}
-      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 14 }}>Only from international comps. Win one for the kit of the country it's in, or get on the podium and swap with someone you beat.</div>
+      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 14 }}>Only from international comps. Win for the host's kit, or get on the podium and swap with someone you beat.</div>
     </>
   );
 }
@@ -49481,14 +49479,14 @@ function CompPrizes({ data, stage, host }) {
           <PrizeTile key={id} id={id} look={look} isMine={owned.includes(id)} note={win.includes(id) ? "1ST" : "TOP 3"} color={win.includes(id) ? C.gold : C.boneDim} />
         ))}
       </div>
-      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15 }}>The top 3 each get one they don't have yet, and the winner gets two.</div>
+      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15 }}>The top 3 get one, the winner two.</div>
       {stage === WORLD_STAGE && (
         <div style={{ display: "flex", alignItems: "center", gap: 12, background: C.bgDeep, padding: 10, marginTop: 10 }}>
           <span style={{ width: 92, flexShrink: 0, background: "#4a4480" }}>
             <KitPicture look={{ ...look, wear: wearOf(teamKit(host.code)) }} />
           </span>
           <span style={{ ...textFont(17, C.bone), lineHeight: 1.15 }}>
-            {hasKit(data, host.code) ? `Team ${teamName(host)}'s kit is yours already. Get on the podium, and you can swap jerseys with someone you beat.` : `Win, and you get the kit of Team ${teamName(host)}. In 2nd or 3rd, you can swap jerseys with someone you beat.`}
+            {hasKit(data, host.code) ? `Team ${teamName(host)}'s kit is yours already. On the podium, you can swap jerseys with someone you beat.` : `Win for Team ${teamName(host)}'s kit. In 2nd or 3rd, you can swap jerseys with someone you beat.`}
           </span>
         </div>
       )}
@@ -49541,7 +49539,7 @@ function ResultHead({ result, data, persist, facts, missed, onClose }) {
       {result.isUp && (
         <div style={{ background: COMP_STAGES[stage + 1].color, padding: 12, marginBottom: 12, textAlign: "center" }}>
           <div style={{ ...pixelFont(10, C.bgDeep), lineHeight: 1.5 }}>YOU'RE THROUGH TO {COMP_STAGES[stage + 1].name}!</div>
-          <div style={{ ...textFont(18, C.bgDeep), lineHeight: 1.1, marginTop: 6 }}>{result.isNewJersey === false ? "The others are stronger there, and your level stays the same." : "You got the jersey too. Put it on in your profile, under LOOK, TOP."}</div>
+          <div style={{ ...textFont(18, C.bgDeep), lineHeight: 1.1, marginTop: 6 }}>{result.isNewJersey === false ? "The others are stronger there, and your level stays the same." : "The jersey is in your profile, under LOOK, TOP."}</div>
         </div>
       )}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8, marginBottom: 10 }}>
@@ -49572,7 +49570,7 @@ function ResultHead({ result, data, persist, facts, missed, onClose }) {
                 {COSMETICS[id].name}
               </div>
             ))}
-            <div style={{ ...textFont(16, C.boneDim), lineHeight: 1.1 }}>Only from comps. Put {drops.length > 1 ? "them" : "it"} on in your profile, under LOOK.</div>
+            <div style={{ ...textFont(16, C.boneDim), lineHeight: 1.1 }}>In your profile, under LOOK.</div>
           </div>
         </div>
       )}
@@ -49692,7 +49690,7 @@ function GymForm({ gym, onSave, onDelete, onClose }) {
             if (next.length >= 3) setStyles(next);
           }}
         />
-        <Note>Turn off what you can't find there, like slab on a board. Comps will use the others.</Note>
+        <Note>Turn off what you can't find there, like slab on a board.</Note>
         {msg && <Note color={C.red}>{msg}</Note>}
         <Btn full color={C.cyan} onClick={save}>
           Save gym
@@ -49715,7 +49713,7 @@ const daysLeft = (key) => {
 /* Whether to pick another level, which starts a season that's underway over. */
 const LevelLock = ({ year, onKeep }) => (
   <div style={{ background: C.bgDeep, borderLeft: `4px solid ${C.gold}`, padding: "10px 12px 12px", marginBottom: 14 }}>
-    <div style={{ ...textFont(18, C.bone), lineHeight: 1.15, marginBottom: 10 }}>Your level is set for {year}. Picking another one starts your season over, at the local comps with no points. Your results, trophies and jerseys stay.</div>
+    <div style={{ ...textFont(18, C.bone), lineHeight: 1.15, marginBottom: 10 }}>Your level is set for {year}. Another one starts your season over. What you've won stays.</div>
     <Btn small color={C.gold} onClick={onKeep}>
       Keep my level
     </Btn>
@@ -49728,7 +49726,7 @@ const LevelChips = ({ comps, on, levels, onPick }) => {
   return (
     <>
       <ChipRow options={levels} value={by} onPick={onPick} />
-      {by !== null && <div style={{ ...textFont(17, C.cyan), lineHeight: 1.15, marginTop: 8 }}>By your last comps, you're closest to the marked one now.</div>}
+      {by !== null && <div style={{ ...textFont(17, C.cyan), lineHeight: 1.15, marginTop: 8 }}>The marked one fits your last comps.</div>}
     </>
   );
 };
@@ -49752,7 +49750,7 @@ function CompPoster({ data, persist, onGym, onTravel }) {
       <div style={{ ...pixelFont(14, C.bone), lineHeight: 1.45, margin: "8px 0 10px" }}>{compTitle({ key, stage, host: host.code })}</div>
       <HostCard {...{ host, stage, kind: "boulder", onClick: onTravel }} />
       <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, marginBottom: 14 }}>
-        Qualifiers: 20 boulders, 2 hours, and your best {COMP_COUNTED} count. The best {finalists} of {field} go on to the final: 4 boulders, {FINAL_MINUTES} minutes for each. {daysLeft(key)}
+        Qualifiers: 20 boulders in 2 hours, and your best {COMP_COUNTED} count. Final for the best {finalists} of {field}: 4 boulders, {FINAL_MINUTES} minutes each. {daysLeft(key)}
       </div>
       <CompPrizes {...{ data, stage, host }} />
       <Field label="THE GYM YOU CLIMB AT">
@@ -49779,7 +49777,7 @@ function CompPoster({ data, persist, onGym, onTravel }) {
               else if (v !== closestLevel(levels, level)) change({ level: v, stage: 0, points: 0 });
             }}
           />
-          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>The others will be around that level, and the best a bit above it. It stays like that all season, for you to outgrow.</div>
+          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>The others will be around that level, all season.</div>
         </Field>
       )}
       {isReady && (
@@ -49797,7 +49795,7 @@ function CompPoster({ data, persist, onGym, onTravel }) {
           >
             Start the clock
           </Btn>
-          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 10 }}>Start when you're warm and at the gym. The final can wait for another day. You get one go a month.</div>
+          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 10 }}>Start when you're warm. The final can wait for another day. One go a month.</div>
           <TextLink onClick={() => setIsAsking(true)}>{isUnderway(comps) ? "START THE SEASON OVER" : "TOO EASY OR TOO HARD FOR YOU?"}</TextLink>
         </>
       )}
@@ -49809,9 +49807,9 @@ function CompPoster({ data, persist, onGym, onTravel }) {
 /* What a climb is called, and what there is to say about it. */
 const circuitWords = ({ on = "spray", kind, moves, grade }) =>
   ({
-    spray: { big: moves, label: LEAD_KINDS[kind].label, title: `${moves} ${LEAD_KINDS[kind].label}`, all: `all ${moves} moves`, go: `${LEAD_KINDS[kind].what} Find or make a circuit like that on any spray wall, and go round again if it's shorter than ${moves} moves.`, rule: "Count your moves. One go, and shaking out on the wall is fine." },
-    route: { big: grade, label: null, title: `A ${grade} ROUTE`, all: "all the way up", go: `Any ${grade} in the gym, on lead or top rope, and best one you haven't done yet.`, rule: "One go. It ends when you fall or sit on the rope." },
-    boulder: { big: grade, label: `${moves} IN A ROW`, title: `${moves} IN A ROW, ${grade}`, all: `all ${moves} of them`, go: `${moves} boulders of ${grade}, back to back without a rest. Two or three you know well are enough, going round and round.`, rule: "Off one and straight onto the next. It ends when you fall." },
+    spray: { big: moves, label: LEAD_KINDS[kind].label, title: `${moves} ${LEAD_KINDS[kind].label}`, all: `all ${moves} moves`, go: `${LEAD_KINDS[kind].what} Find or make one like that on any spray wall. If it's shorter than ${moves} moves, go round again.`, rule: "Count your moves. Shaking out is fine." },
+    route: { big: grade, label: null, title: `A ${grade} ROUTE`, all: "all the way up", go: `Any ${grade}, on lead or top rope. Best one you haven't done yet.`, rule: "One go. It ends when you fall or sit on the rope." },
+    boulder: { big: grade, label: `${moves} IN A ROW`, title: `${moves} IN A ROW, ${grade}`, all: `all ${moves} of them`, go: `${moves} boulders of ${grade}, back to back. Two or three you know well are enough, going round and round.`, rule: "Off one and straight onto the next. It ends when you fall." },
   })[on];
 const CircuitCard = ({ circuit, n, run, isNext, isFinal }) => {
   const { color } = LEAD_KINDS[circuit.kind];
@@ -50036,7 +50034,7 @@ function LeadGoing({ comp, now, data, persist, onEnd }) {
             <>
               <div style={{ ...pixelFont(14, C.bone), lineHeight: 1.45, margin: "8px 0 10px" }}>YOU'RE IN THE FINAL!</div>
               <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, marginBottom: 12 }}>
-                You came {ordinal(list[you].rank + 1)} of the {finalists} who made it. Rest for an hour, or come back fresh on another day: it waits for you.
+                You came {ordinal(list[you].rank + 1)} of the {finalists} who made it. Rest first, or come back another day.
               </div>
             </>
           )}
@@ -50164,7 +50162,7 @@ function LeadPoster({ data, persist, onTravel }) {
         />
       </Field>
       <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, margin: "0 0 14px" }}>
-        {LEAD_ON[on].about} Two in the qualifiers, and one more for the best {finalists} of {field}. {days}
+        {LEAD_ON[on].about} Two in the qualifiers, one more for the best {finalists} of {field}. {days}
       </div>
       <CompPrizes {...{ data, stage, host }} />
       {level === null || isAsking ? (
@@ -50192,7 +50190,7 @@ function LeadPoster({ data, persist, onTravel }) {
                 else if (n !== closestLevel(levels, level)) change({ ...parts, stage: 0, points: 0 });
               }}
             />
-            <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>It sets {on === "spray" ? "how long the circuits are, and how good the others" : "the grades you get"}, and stays like that all season, for you to outgrow.</div>
+            <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>It sets {on === "spray" ? "how long the circuits are and how good the others are" : "the grades you get"}, all season.</div>
           </Field>
         </>
       ) : (
@@ -50211,7 +50209,7 @@ function LeadPoster({ data, persist, onTravel }) {
           >
             Enter
           </Btn>
-          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 10 }}>Hardly anybody tops them all, so don't worry if they look hard. The clock only starts at the wall. You get one go a month.</div>
+          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 10 }}>Hardly anybody tops them all. The clock only starts at the wall. One go a month.</div>
           <TextLink onClick={() => setIsAsking(true)}>{on !== "spray" ? "OTHER GRADES" : isUnderway(leads) ? "START THE SEASON OVER" : "TOO EASY OR TOO HARD FOR YOU?"}</TextLink>
         </>
       )}
@@ -50300,7 +50298,7 @@ function CompSeason({ data, kind }) {
         </div>
       )}
       <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: level ? 8 : 12 }}>
-        {need ? `A win is worth 100, third place 65, the middle about 45. Fill the bar for the ${COMP_STAGES[stage + 1].name.toLowerCase()} comps.` : "The top stage. There's nowhere left to go but first."} In January it starts over at the local ones, with a new level.
+        {need ? `A win is worth 100, third place 65, the middle about 45. Fill the bar for the ${COMP_STAGES[stage + 1].name.toLowerCase()} comps.` : "The top stage."} It starts over in January.
       </div>
     </Panel>
   );
@@ -50315,7 +50313,7 @@ function SeasonNews({ comps, kind }) {
       <PanelHead title={`SEASON ${season}`} note="a new start" color={C.gold} />
       <div style={{ ...textFont(19, C.bone), lineHeight: 1.15 }}>
         {then.length > 0 && `In ${before} you got to the ${COMP_STAGES[highestOf(then)].name.toLowerCase()} comps${kind === "lead" ? " in lead" : ""}: ${then.length} ${then.length === 1 ? "comp" : "comps"}, ${wins ? `${wins} won` : `${ordinal(Math.min(...then.map((r) => r.place)))} at best`}. `}
-        Everybody is back at the local ones now. Pick your level for the year, and see how far you get.
+        Everybody starts over at the local ones. Pick your level for the year.
       </div>
     </Panel>
   );
@@ -53486,7 +53484,7 @@ const planToday = (data, readiness) => {
     return {
       workout: missed.workout,
       label: `FROM ${dayName(missed.date).toUpperCase()}`,
-      reason: "Not done yet. Do it today, move it, or skip it. You don't lose anything.",
+      reason: "Not done yet. Do it today, move it, or skip it.",
       slot: missed,
     };
   const next = open.find((s) => s.date > now) || slotsOf(data, addDays(now, 7)).find(isOpen);
@@ -55072,7 +55070,7 @@ function WeekPicker({ program, onChange }) {
       <Note color={isClose ? C.gold : C.boneDim}>
         {isClose
           ? "Some of these days are back to back. Hard sessions work best with a day off in between."
-          : "Tap a day to change it. The bonus day is for when you feel like it."}
+          : "Tap a day to change it. The bonus day is optional."}
       </Note>
     </div>
   );
@@ -56648,8 +56646,7 @@ function ProfileTab({ data, bw, persist }) {
         {mergeMode && (
           <div style={{ marginTop: 12 }}>
             <div style={{ ...textFont(16, C.boneDim), lineHeight: 1.1, marginBottom: 8 }}>
-              Pick 5 items of the same rarity to fuse into 1 random item of the next rarity up. Wall holds only
-              fuse with other wall holds, volumes included. Legendary items can't be merged.
+              5 items of the same rarity become 1 random item of the next. Wall holds and volumes only merge with each other. Legendaries can't be merged.
             </div>
             <div style={{ ...textFont(17, mergeError ? C.red : C.bone), marginBottom: 8 }}>
               {mergeSelected.length}/5 selected{mergeError ? ` — ${mergeError}` : ""}
@@ -56782,10 +56779,10 @@ function ProfileTab({ data, bw, persist }) {
 
       <Fold title="TRAINING XP" note={`${xpBreakdown.total} XP`} color={C.magenta} open={xpOpen} onToggle={() => setXpOpen(!xpOpen)}>
         {[
-          ["Sessions & benchmarks logged", xpBreakdown.activity, `capped at ${DAILY_ACTIVITY_XP_CAP}/day — rest days count too`],
+          ["Sessions & benchmarks logged", xpBreakdown.activity, `up to ${DAILY_ACTIVITY_XP_CAP} a day`],
           ["New ranks reached", xpBreakdown.rankUps, `${RANK_UP_XP} XP each, once per new best`],
-          ["Weeks trained", xpBreakdown.consistency, `${CONSISTENCY_XP_PER_WEEK} XP per distinct week active`],
-          ["Weekly quests completed", xpBreakdown.quests, "varies per quest — see WEEKLY QUESTS above"],
+          ["Weeks trained", xpBreakdown.consistency, `${CONSISTENCY_XP_PER_WEEK} XP for each week you train`],
+          ["Weekly quests completed", xpBreakdown.quests, "depends on the quest"],
           ["Competitions", xpBreakdown.comps, `${COMP_XP} XP each, more for the final and the podium`],
         ].map(([label, val, note]) => (
           <div
@@ -56808,8 +56805,7 @@ function ProfileTab({ data, bw, persist }) {
           {confirmingReset ? "Tap again to confirm reset" : "Reset items"}
         </Btn>
         <div style={{ ...textFont(15, C.boneDim), lineHeight: 1.1, marginTop: 6 }}>
-          Permanently clears all unlocked items and placed wall holds back to the starter set. Chests you've
-          already opened don't come back. Doesn't touch your coins, benchmarks or training log.
+          Takes away every item but the starter set. Opened chests don't come back. Coins, benchmarks and your log stay.
         </div>
       </div>
 
@@ -57675,7 +57671,7 @@ function GoalCard({ data, goal, persist, open, onToggle, onEdit, onNext }) {
         <div style={{ marginTop: 14 }}>
           {mark != null && (
             <Note>
-              The white mark is where an even pace would have you today:{" "}
+              At an even pace, you'd be at the white mark today:{" "}
               {say(goalMeter(goal).isGrade || goalMeter(goal).step === 1 ? Math.floor(expected) : Math.round(expected * 10) / 10)}
               .
             </Note>
@@ -57881,8 +57877,7 @@ function GoalsView({ data, bw, persist, children }) {
       {!goals.length && (
         <Panel style={{ padding: 16, marginBottom: 12 }}>
           <div style={{ ...textFont(20, C.bone), lineHeight: 1.2 }}>
-            Pick something to work towards. Your sessions and tests fill it in by themselves, and you'll see whether you're on
-            pace.
+            Pick something to work towards. Your sessions and tests fill it in.
           </div>
         </Panel>
       )}
@@ -58043,10 +58038,7 @@ function StatsTab({ data, bw, persist, rank, children }) {
         </div>
       ))}
       <div style={{ ...textFont(15, C.boneDim), marginTop: 24, borderTop: `2px solid ${C.panel}`, paddingTop: 12, lineHeight: 1.5 }}>
-        Ranks marked YOUR OWN SCALE are invented for motivation — they're not
-        population data. The V-grade ladder is derived from a third-party
-        reconstruction of Lattice's chart, converted with your assumed 0.90
-        edge coefficient. Treat all of it as a training signal, not a ranking.
+        Ranks marked YOUR OWN SCALE are made up for fun. The V-grades are estimates, from a copy of Lattice's chart and your 0.90 edge coefficient.
       </div>
     </Page>
   );
@@ -58717,8 +58709,8 @@ function StretchTab({ data, persist, block, onClose }) {
             <div style={{ ...textFont(19, C.bone), lineHeight: 1.1, marginBottom: 14 }}>
               {
                 {
-                  session: "Well done. It goes into the log with the rest of your session.",
-                  logged: "It's in your log. Come back tomorrow: a few minutes most days beats an hour once a month.",
+                  session: "Well done. It's logged with your session.",
+                  logged: "It's in your log. A few minutes most days beats an hour once a month.",
                   again: "Second round today. It's already in your log.",
                   short: "You skipped most of it, so this one isn't in your log.",
                 }[result]
@@ -58803,7 +58795,7 @@ function StretchTab({ data, persist, block, onClose }) {
       )}
       {!run && (
         <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, margin: "14px 2px 0" }}>
-          You need a wall and a stick. Stretch until it pulls, not until it hurts, and keep breathing.
+          You need a wall and a stick. Stretch until it pulls, not until it hurts.
         </div>
       )}
     </Page>
@@ -59352,7 +59344,7 @@ function LogTab({ data, persist }) {
       {planned.length > 0 && !grouped[picked] ? null : !dates.length || (picked && !grouped[picked]) ? (
         <Panel style={{ padding: 20, textAlign: "center" }}>
           <div style={textFont(20, C.boneDim)}>
-            {picked ? "Nothing on this day." : "Nothing here yet. Sessions from the Train page land here by themselves."}
+            {picked ? "Nothing on this day." : "Nothing here yet. Sessions from the Train page show up here."}
           </div>
         </Panel>
       ) : (
