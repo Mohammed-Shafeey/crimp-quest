@@ -37,11 +37,11 @@ const SCALES = {
     key: "send",
     name: "HARDEST SEND",
     sub: "the hardest boulder you've topped, in any number of tries",
-    how: "Fills itself in when you mark a climb as sent in a gym session or on one of your gym's walls.",
+    how: "Fills in when you mark a climb as sent.",
     unit: "V",
     metricLabel: "GRADE",
     color: C.magenta,
-    source: "REAL GRADES, from your gym. Gyms grade differently, so compare yourself with yourself.",
+    source: "REAL GRADES, from your gym. Gyms grade differently, so only compare your own.",
     sourceTone: "derived",
     metric: (v) => v.grade,
     fmt: (m) => `V${m}`,
@@ -55,11 +55,11 @@ const SCALES = {
     key: "flash",
     name: "BEST FLASH",
     sub: "the hardest boulder you've topped on your first try",
-    how: "Fills itself in when you mark a climb as a flash in a gym session or on one of your gym's walls. When this gets close to your hardest send, you read well and need strength. When it's far behind, work on reading.",
+    how: "Fills in when you mark a climb as a flash. Close to your hardest send? Work on strength. Far behind it? Work on reading.",
     unit: "V",
     metricLabel: "GRADE",
     color: C.gold,
-    source: "REAL GRADES, from your gym. Gyms grade differently, so compare yourself with yourself.",
+    source: "REAL GRADES, from your gym. Gyms grade differently, so only compare your own.",
     sourceTone: "derived",
     metric: (v) => v.grade,
     fmt: (m) => `V${m}`,
@@ -73,11 +73,11 @@ const SCALES = {
     key: "powerHour",
     name: "POWER HOUR",
     sub: "your 10 best sends in 60 minutes, grades added up",
-    how: "Warm up, then start the clock. Repeats of the same climb don't count. Ten V3s make 30 points. In a gym session it fills itself in once you've sent 10 climbs within an hour.",
+    how: "Warm up, then start the clock. Repeats don't count. Ten V3s make 30 points. Fills in when you send 10 climbs within an hour in a gym session.",
     unit: "points",
     metricLabel: "POINTS",
     color: C.green,
-    source: "YOUR OWN SCALE: the rank is simply the average grade of the ten climbs.",
+    source: "YOUR OWN SCALE: the rank is the average grade of the ten.",
     sourceTone: "invented",
     metric: (v) => v.points,
     fmt: (m) => `${m}`,
@@ -90,11 +90,11 @@ const SCALES = {
     key: "fourByFour",
     name: "4×4",
     sub: "4 climbs in a row, 4 rounds, 4 minutes between rounds",
-    how: "Pick 4 climbs about two grades under your best flash. Climb all 4 without resting, rest 4 minutes, and do that 4 times. Count the tops, out of 16. A top is worth 1 point on V0, 2 on V1, 3 on V2 and so on.",
+    how: "Pick 4 climbs about two grades under your best flash. Climb all 4 without resting, rest 4 minutes, and do that 4 times. A top is worth 1 point on V0, 2 on V1, 3 on V2 and so on.",
     unit: "points",
     metricLabel: "POINTS",
     color: C.cyan,
-    source: "YOUR OWN SCALE: the 4×4 is a classic power endurance workout. The rank is the grade where 16 out of 16 gives your points.",
+    source: "YOUR OWN SCALE: the rank is the grade where 16 tops out of 16 give your points.",
     sourceTone: "invented",
     metric: (v) => gradePoints(v.grade, v.tops),
     fmt: (m) => `${m}`,
@@ -107,7 +107,7 @@ const SCALES = {
     key: "dyno",
     name: "LONGEST DYNO",
     sub: "both hands on one hold, jump, stick the next one",
-    how: "Start from a big hold and jump to another big hold straight above it. It counts once you've stopped the swing. Measure from hold to hold. On most boards the bolt holes are 20 cm apart. Warm up first, and check that the landing is clear.",
+    how: "Jump from a big hold to another one straight above it. It counts once you've stopped the swing. Measure from hold to hold: on most boards the bolt holes are 20 cm apart. Warm up first, and check that the landing is clear.",
     unit: "cm",
     metricLabel: "DISTANCE",
     color: C.violet,
@@ -134,11 +134,11 @@ const SCALES = {
     key: "cleanFeet",
     name: "CLEAN FEET",
     sub: "10 climbs, and every foot stays where you first put it",
-    how: "Pick 10 climbs about two grades under your best flash. A climb is clean when no foot slips, scrapes or moves after you've placed it. Film yourself or ask a friend to judge. A clean climb is worth 1 point on V0, 2 on V1, 3 on V2 and so on.",
+    how: "Pick 10 climbs about two grades under your best flash. One is clean when no foot slips or moves after you've placed it. Film it, or ask a friend to judge. A clean climb is worth 1 point on V0, 2 on V1, 3 on V2 and so on.",
     unit: "points",
     metricLabel: "POINTS",
     color: C.gold,
-    source: "YOUR OWN SCALE, made up for fun. Nobody has data on noisy feet.",
+    source: "YOUR OWN SCALE, made up for fun.",
     sourceTone: "invented",
     metric: (v) => gradePoints(v.grade, v.clean),
     fmt: (m) => `${m}`,
@@ -163,7 +163,7 @@ const SCALES = {
     unit: "reps",
     metricLabel: "REPS",
     color: C.gold,
-    source: "YOUR OWN SCALE — French grades borrowed for flavor. No repeater-to-redpoint-grade link exists in research; pure gamification.",
+    source: "YOUR OWN SCALE — French grades, just for fun. No research links repeaters to a grade.",
     sourceTone: "invented",
     // value entered = reps
     metric: (v) => v.reps,
@@ -193,7 +193,7 @@ const SCALES = {
     metricLabel: "TOTAL LOAD",
     color: C.magenta,
     source:
-      "LATTICE-DERIVED (est.) — via your assumed 0.90 edge coefficient. V12+ is linear extrapolation and gets shakier the higher it goes.",
+      "LATTICE-DERIVED (est.) — with your 0.90 edge coefficient. From V12 up it's a guess.",
     sourceTone: "derived",
     // value entered = added kg. metric = total load as % bodyweight
     metric: (v, bw) => ((bw + v.added) / bw) * 100,
@@ -223,7 +223,7 @@ const SCALES = {
     unit: "% BW",
     metricLabel: "FORCE",
     color: C.cyan,
-    source: "LATTICE-DERIVED (est.) — one-arm chart converted via your 0.90 coefficient. V4–V13 follows the original ~3.6%/grade curve; V14–V17 steepened per your own estimate (V17 ≈ 130% BW) rather than the flatter linear extrapolation. Still speculative.",
+    source: "LATTICE-DERIVED (est.) — the one-arm chart with your 0.90 edge coefficient. From V14 up it's your own estimate.",
     sourceTone: "derived",
     // value entered = assist kg + hand. metric = (bw - assist) / bw * 100
     metric: (v, bw) => ((bw - v.assist) / bw) * 100,
@@ -257,7 +257,7 @@ const SCALES = {
     unit: "% BW",
     metricLabel: "LOAD",
     color: C.green,
-    source: "YOUR OWN SCALE — V-grade labels invented purely for fun. No pinch-to-grade data exists anywhere, unlike the other two ladders.",
+    source: "YOUR OWN SCALE — V-grades, just for fun. No data links pinch strength to a grade.",
     sourceTone: "invented",
     metric: (v, bw) => (v.load / bw) * 100,
     fmt: (m) => `${m.toFixed(0)}%`,
@@ -5288,10 +5288,18 @@ const TITLES = [
     check: (d) => jerseysOf(d) >= 2,
   },
   {
+    id: "continental_team",
+    group: "comps",
+    name: "ON THE PLANE",
+    desc: "Get to the continental comps.",
+    rarity: "epic",
+    check: (d) => jerseysOf(d) >= CONTINENT_STAGE,
+  },
+  {
     id: "world_class",
     group: "comps",
     name: "WORLD CLASS",
-    desc: "Get to the international comps.",
+    desc: "Get to the World Cups.",
     rarity: "epic",
     check: (d) => jerseysOf(d) >= WORLD_STAGE,
   },
@@ -5299,7 +5307,7 @@ const TITLES = [
     id: "world_champion",
     group: "comps",
     name: "WORLD CUP WINNER",
-    desc: "Win an international comp.",
+    desc: "Win a World Cup.",
     rarity: "legendary",
     check: (d) => resultsOf(d).some((c) => c.stage === WORLD_STAGE && c.place === 1),
   },
@@ -5658,11 +5666,19 @@ const FINAL_MINUTES = 4; // for each of its boulders
 /* `need` is the ranking points for the next stage, `ahead` how much stronger than `level` the best of the field are, and
    `behind` how much weaker the last. The best `finalists` get to the final. `pay` is what coins are multiplied by. */
 const COMP_STAGES = [
-  { key: "local", name: "LOCAL", field: 12, finalists: 6, need: 200, behind: 1.7, ahead: 0.5, pay: 1, color: C.cyan },
-  { key: "regional", name: "REGIONAL", field: 16, finalists: 6, need: 250, behind: 1.5, ahead: 0.6, pay: 1.5, color: C.green },
-  { key: "national", name: "NATIONAL", field: 20, finalists: 8, need: 300, behind: 1.4, ahead: 0.7, pay: 2, color: C.gold },
-  { key: "world", name: "INTERNATIONAL", field: 24, finalists: 8, behind: 1.3, ahead: 0.8, pay: 3, color: C.magenta },
+  { key: "local", name: "LOCAL", field: 12, finalists: 6, need: 100, behind: 1.7, ahead: 0.5, pay: 1, color: C.cyan },
+  { key: "regional", name: "REGIONAL", field: 16, finalists: 6, need: 200, behind: 1.5, ahead: 0.6, pay: 1.5, color: C.green },
+  { key: "national", name: "NATIONAL", field: 20, finalists: 8, need: 200, behind: 1.4, ahead: 0.7, pay: 2, color: C.gold },
+  { key: "continent", name: "CONTINENTAL", field: 22, finalists: 8, need: 270, behind: 1.3, ahead: 0.8, pay: 2.5, color: C.violet },
+  { key: "world", name: "WORLD CUP", field: 24, finalists: 8, behind: 1.2, ahead: 1, pay: 3, color: C.magenta },
 ];
+const CONTINENT_STAGE = 3;
+const WORLD_STAGE = 4;
+/* In a sentence: all of a stage's comps, or one of them. */
+const stageComps = (stage) => (stage === WORLD_STAGE ? "World Cups" : `${COMP_STAGES[stage].name.toLowerCase()} comps`);
+const stageComp = (stage) => (stage === WORLD_STAGE ? "World Cup" : `${COMP_STAGES[stage].name.toLowerCase()} comp`);
+/* And in capitals, with "COMP", "LEAD COMP", "FINAL" or "LEAD FINAL". */
+const stageTitle = (stage, what) => (stage === WORLD_STAGE ? `${what.startsWith("LEAD") ? "LEAD " : ""}WORLD CUP${what.endsWith("FINAL") ? " FINAL" : ""}` : `${COMP_STAGES[stage].name} ${what}`);
 const PLACE_POINTS = [100, 80, 65, 55, 50, 45, 40, 35, 30, 25, 20, 15];
 const placePoints = (place) => PLACE_POINTS[place - 1] ?? 10;
 const COMP_COINS = [150, 100, 75];
@@ -5686,6 +5702,7 @@ const COMP_TITLES = [
   ["CHALK THE HALLS", "FRIDAY NIGHT SENDS", "THE BRUSH OFF", "TOP OUT TUESDAY", "SKIN & BONES", "THE BETA BALL", "FALL GUYS", "GLUE FINGERS", "MAT SHARKS", "THE LAST HOLD", "TAPE UP", "BUCKETS & CRUMBS"],
   ["THE BIG SQUEEZE", "RIVER VALLEY OPEN", "STEEL CITY BASH", "HARBOR BLOCK CUP", "NORTH WALL OPEN", "THE COAST CUP"],
   ["NATIONAL BLOCK SERIES", "THE CHAMPIONSHIP", "GRAND BLOCK OPEN", "THE SUMMIT SERIES"],
+  ["CONTINENTAL BLOCK SERIES", "THE CROSSING"],
   ["WORLD BLOCK TOUR", "THE GOLDEN HOLD", "CONTINENTAL CUP", "THE WORLD MASTERS"],
 ];
 
@@ -5718,7 +5735,7 @@ const boulderPoints = (v) => Math.round((v + 1) * 10) * 10;
 /* The countries to compete in, each with a city, a gym there and `at`, its latitude and longitude. You climb at your own
    gym, whatever the country: it decides who else is in the field. `boulder` and `lead` are how good they are at it, from
    1 to 5: the best teams of the last seasons have a 5, and the rest is an estimate. `likes` is the style many of them
-   are good at. Those without a gym are only on the world tour. */
+   are good at. Those without a gym only have a World Cup. */
 const HOSTS = [
   { code: "SAU", country: "SAUDI ARABIA", city: "JEDDAH", gym: "Jigsaw", at: [21.5, 39.2], zone: "Asia/Riyadh", boulder: 1, lead: 1, colors: ["#1f9a55", "#f2f0e6"], likes: "crimp", line: "A young scene with plenty of granite to learn on.", skins: "2345", covered: 0.6, men: "FAHAD SULTAN TURKI NAWAF BANDAR MAJED YAZEED RAKAN", women: "NOURA LAMA REEM HESSA JOUD GHADA RAGHAD" },
   { code: "ARE", country: "UNITED ARAB EMIRATES", city: "DUBAI", gym: "Rock Republic", at: [25.2, 55.3], zone: "Asia/Dubai", boulder: 1, lead: 1, colors: ["#e0434a", "#f2f0e6", "#2c9a5c"], likes: "crimp", line: "Limestone wadis in winter, air conditioning in summer.", skins: "12345", covered: 0.3, men: "RASHID HAMDAN SAIF MANSOUR OBAID ZAYED KHALIFA", women: "SHAMMA MAITHA ALIA MARYAM LATIFA SALAMA HIND" },
@@ -5749,27 +5766,65 @@ const HOSTS = [
   { code: "CHN", country: "CHINA", city: "SHANGHAI", gym: "Banana Climbing", at: [31.2, 121.5], zone: "Asia/Shanghai", boulder: 4, lead: 4, colors: ["#e0434a", "#ffc53d"], likes: "dynamic", line: "More climbers every month, and all of them keen.", skins: "012", men: "YUFEI PAN HAO JIANGUO LEI BOWEN ZIHAN", women: "YUETONG LINGLING XIN ZHILU MEILIN YITING RUI" },
   { code: "IND", country: "INDIA", city: "BENGALURU", gym: "Equilibrium", at: [13.0, 77.6], zone: "Asia/Kolkata", boulder: 1, lead: 1, colors: ["#ff8f3c", "#f2f0e6", "#2f9a55"], likes: "crimp", line: "Hampi and its sharp granite are a night train away.", skins: "3456", men: "ARJUN ROHAN VIKRAM ADITYA KABIR DHRUV NIKHIL", women: "PRIYA ANANYA DIYA MEERA KAVYA ISHA SHIVANI" },
   { code: "SGP", country: "SINGAPORE", city: "SINGAPORE", gym: "Boulder+", at: [1.35, 103.8], zone: "Asia/Singapore", boulder: 2, lead: 2, colors: ["#e0434a", "#f2f0e6"], likes: "dynamic", line: "No mountains, so the gyms had to be good.", skins: "01234", men: "WEI JUNWEI DARREN HARITH MARCUS DANISH ZHIHAO", women: "HUIMIN LITING RACHEL NURUL XINYI VANESSA PRIYA" },
+  { code: "LBN", country: "LEBANON", city: "BEIRUT", gym: "U Rock", at: [33.9, 35.5], zone: "Asia/Beirut", boulder: 1, lead: 1, colors: ["#e0434a", "#f2f0e6", "#2c9a5c"], likes: "crimp", line: "Limestone in the cedars, an hour up from the sea.", skins: "1234", covered: 0.2, men: "KARIM ELIE ZIAD RAMI FADI MARWAN WALID", women: "MAYA YARA TALIA RITA CARLA NAYLA JOELLE" },
+  { code: "OMA", country: "OMAN", city: "MUSCAT", gym: "Adventure World", at: [23.6, 58.4], zone: "Asia/Muscat", boulder: 1, lead: 1, colors: ["#d8444c", "#f2f0e6", "#2f9a55"], likes: "power", line: "They jump off sea cliffs after a climb, and call it a rest day.", skins: "2345", covered: 0.6, men: "HILAL QASIM AZZAN SAID MAZIN HAITHAM YAHYA", women: "BUTHAINA SHAIMA MAYYA ASMA ZAHRA LUBNA HIND" },
+  { code: "MAR", country: "MOROCCO", city: "CASABLANCA", gym: "Tla3", at: [33.6, -7.6], zone: "Africa/Casablanca", boulder: 1, lead: 1, colors: ["#cf3f45", "#2f8f5b"], likes: "crimp", line: "Patience, learned on the big walls of Taghia.", skins: "12345", covered: 0.3, men: "YOUNES ACHRAF BILAL REDA ANASS SOUFIANE ILYAS", women: "SALMA HAJAR IMANE KENZA GHITA WIAM SOUKAINA" },
+  { code: "ARG", country: "ARGENTINA", city: "BUENOS AIRES", gym: "Boulder CABA", at: [-34.6, -58.4], zone: "America/Argentina/Buenos_Aires", boulder: 2, lead: 2, colors: ["#6fb7e8", "#f2f0e6", "#ffc53d"], likes: "power", line: "Summers in Patagonia, on granite and in the wind.", skins: "0123", men: "FACUNDO GONZALO NAHUEL RAMIRO LAUTARO AGUSTIN IGNACIO", women: "FLORENCIA MICAELA ROCIO JULIETA ABRIL CANDELA MILAGROS" },
+  { code: "COL", country: "COLOMBIA", city: "BOGOTÁ", gym: "Roca Sólida", at: [4.7, -74.1], zone: "America/Bogota", boulder: 2, lead: 2, colors: ["#ffc53d", "#3d6fd0", "#e0434a"], likes: "slab", line: "Suesca's sandstone is an hour away, and up where the air is thin.", skins: "12345", men: "ANDRES CAMILO SEBASTIAN JULIAN FELIPE ESTEBAN JHON", women: "VALENTINA DANIELA PAULA LAURA MANUELA JIMENA ANGELA" },
+  { code: "INA", country: "INDONESIA", city: "JAKARTA", gym: "IndoClimb", at: [-6.2, 106.8], zone: "Asia/Jakarta", boulder: 2, lead: 2, colors: ["#e0434a", "#f2f0e6"], likes: "dynamic", line: "World class at speed climbing, so expect them to jump.", skins: "2345", covered: 0.5, men: "BAGUS DIMAS RIZKY WAHYU ADI BAYU GALIH", women: "PUTRI DEWI AYU RATNA SINTA KARTIKA LESTARI" },
+  { code: "THA", country: "THAILAND", city: "BANGKOK", gym: "Stonegoat", at: [13.75, 100.5], zone: "Asia/Bangkok", boulder: 2, lead: 2, colors: ["#3d5fc0", "#f2f0e6", "#e0434a"], likes: "sloper", line: "Weekends are for the steep tufas of Railay.", skins: "1234", men: "SOMCHAI ANAN KRIT NATTAPONG THANAWAT CHAI PAKORN", women: "SIRIPORN MALEE PLOY KANYA NARIN FAH DUANG" },
+  { code: "NZL", country: "NEW ZEALAND", city: "AUCKLAND", gym: "Northern Rocks", at: [-36.85, 174.75], zone: "Pacific/Auckland", boulder: 2, lead: 2, colors: ["#3a3646", "#f2f0e6"], likes: "sloper", line: "Castle Hill taught them to trust a smooth, round nothing.", skins: "012345", men: "TANE WIREMU HAMISH JOSH CAMERON NIKAU LIAM", women: "ANAHERA MERE HOLLY BRIDGET AROHA TESSA GEORGIA" },
 ];
-/* Where the real series has been lately, which is where the international comps are. */
+/* The continental comps, two at each level. `of` are the countries in it. Each month it's in another of `at`, or of `of`
+   without one. Who's from a country in two of them can be in both, as in the real ones. */
+const AREAS = [
+  { area: "WAS", name: "WEST ASIA", title: "WEST ASIAN", level: 1, of: "SAU ARE JOR LBN OMA", line: "The neighbors. Everybody knows everybody." },
+  { area: "AFR", name: "AFRICA", title: "AFRICAN", level: 1, of: "EGY KEN RSA MAR", line: "From the Atlas to Table Mountain. The South Africans are the ones to watch." },
+  { area: "SAM", name: "SOUTH AMERICA", title: "SOUTH AMERICAN", level: 2, of: "BRA CHI ARG COL", line: "Loud crowds, and nobody gives up on a boulder." },
+  { area: "SEA", name: "SOUTHERN ASIA", title: "SOUTHERN ASIAN", level: 2, of: "IND SGP INA THA", line: "India, Southeast Asia, and a lot of jumping." },
+  { area: "OCE", name: "OCEANIA", title: "OCEANIA", level: 3, of: "AUS NZL", line: "Two teams that have been at it for years. Australia usually wins." },
+  { area: "MED", name: "MEDITERRANEAN", title: "MEDITERRANEAN", level: 3, of: "ESP ITA GRE TUR", line: "Limestone people. They don't let go of small holds." },
+  { area: "NAM", name: "NORTH AMERICA", title: "NORTH AMERICAN", level: 4, of: "USA CAN MEX", line: "To win it, you have to get past the Americans." },
+  { area: "CEU", name: "CENTRAL EUROPE", title: "CENTRAL EUROPEAN", level: 4, of: "GER AUT SUI SLO CZE", line: "All from around the Alps, and it shows." },
+  { area: "EUR", name: "EUROPE", title: "EUROPEAN", level: 5, of: "FRA GBR NOR GER AUT SUI SLO CZE ITA ESP GRE TUR", at: "FRA GBR NOR", line: "The best of twelve countries. As close to a World Cup as it gets." },
+  { area: "EAS", name: "EAST ASIA", title: "EAST ASIAN", level: 5, of: "JPN KOR CHN", line: "Japan, South Korea and China. Good luck." },
+].map((a) => ({ ...a, of: a.of.split(" "), at: (a.at || a.of).split(" ") }));
+/* The HOSTS as they're listed, next to their neighbors. */
+const HOSTS_BY_AREA = [...new Set(AREAS.flatMap(({ of }) => of))].map((code) => HOSTS.find((h) => h.code === code));
+/* Where the real series has been lately, which is where the World Cups are. */
 const WORLD_TOUR = {
   boulder: { JPN: ["TOKYO"], CHN: ["KEQIAO", 30.1, 120.5], SUI: ["BERN", 46.9, 7.4], ESP: ["MADRID", 40.5, -3.6], CZE: ["PRAGUE"], AUT: ["INNSBRUCK"], USA: ["SALT LAKE CITY"] },
   lead: { CHN: ["WUJIANG", 31.2, 120.6], CZE: ["PRAGUE"], AUT: ["INNSBRUCK"], FRA: ["CHAMONIX", 45.9, 6.9], SLO: ["KOPER", 45.5, 13.7], CHI: ["SANTIAGO"] },
 };
-const WORLD_STAGE = 3;
-const placesFor = (stage, kind) =>
-  stage < WORLD_STAGE
+/* Who has a continental comp in a month: the country, with the comp's own `area`, name, line and level. */
+const areaPlace = ({ at, of, level, ...about }, key, kind, code = at[(monthNumber(key) + (kind === "lead" ? 1 : 0)) % at.length]) => {
+  const host = HOSTS.find((h) => h.code === code);
+  return { ...host, ...about, of, boulder: level, lead: level, gym: null };
+};
+/* Everywhere there is a comp of a stage in a month. */
+const placesFor = (stage, kind, key = monthKey()) =>
+  stage < CONTINENT_STAGE
     ? HOSTS.filter((h) => h.gym)
+    : stage === CONTINENT_STAGE
+    ? AREAS.map((a) => areaPlace(a, key, kind))
     : HOSTS.flatMap((h) => {
         const stop = WORLD_TOUR[kind][h.code];
         return stop ? [{ ...h, city: stop[0], at: stop.length > 1 ? stop.slice(1) : h.at, gym: null }] : [];
       });
 /* The place of a comp, if it has one: those from before there were any don't. */
 const compKind = (comp) => (comp.circuits ? "lead" : "boulder");
-const hostOf = (comp) => (comp.host ? placesFor(comp.stage, compKind(comp)).find((h) => h.code === comp.host) || HOSTS.find((h) => h.code === comp.host) : null);
+const hostOf = (comp) => {
+  if (!comp.host) return null;
+  const area = AREAS.find((a) => a.area === comp.area);
+  if (area) return areaPlace(area, comp.key, compKind(comp), comp.host);
+  return placesFor(comp.stage, compKind(comp), comp.key).find((h) => h.code === comp.host) || HOSTS.find((h) => h.code === comp.host);
+};
+/* What a comp keeps of its place. */
+const placeKeys = ({ code, area }) => ({ host: code, ...(area && { area }) });
 /* How much better the locals are than they'd be elsewhere, in V-grades, and how much more points and coins it's worth, by
-   how good the country is. The world tour has the best from everywhere, so it's the same wherever it stops. */
+   how good the country is. The World Cups have the best from everywhere, so they're the same wherever they are. */
 const HOST_SHIFT = [-0.35, -0.1, 0.15, 0.45, 0.75];
-const HOST_SHARE = [1, 0.7, 0.5]; // how much of it, by stage: the bigger ones have more locals
+const HOST_SHARE = [1, 0.7, 0.35, 0.3]; // how much of it, by stage: the bigger ones have more locals
 const HOST_PAY = [0, 0.1, 0.2, 0.35, 0.5];
 const HOST_WORDS = ["Friendly", "Solid", "Strong", "Very strong", "World class"];
 const hostPay = (host, stage, kind) => (host && stage < WORLD_STAGE ? HOST_PAY[host[kind] - 1] : 0);
@@ -5792,24 +5847,36 @@ const nearestHost = (places) => {
   return places.find((h) => h.zone === zone) || places.reduce((a, b) => (Math.abs(b.at[1] - lon) < Math.abs(a.at[1] - lon) ? b : a));
 };
 /* The place picked for the next comp. */
-const nextPlace = (comps, kind) => {
-  const places = placesFor(comps.stage, kind);
-  return places.find((h) => h.code === comps.host) || nearestHost(places);
+const nextPlace = (comps, kind, key = monthKey()) => {
+  const places = placesFor(comps.stage, kind, key);
+  if (comps.stage !== CONTINENT_STAGE) return places.find((h) => h.code === comps.host) || nearestHost(places);
+  // The smallest one of where you are
+  const home = nearestHost(HOSTS).code;
+  return places.find((h) => h.area === comps.area) || places.find((h) => h.of.includes(home));
 };
-/* `count` people from a country, or from all over for the world tour: { name, isWoman, from }. */
-const peopleFrom = (host, count, isWorld, random) => {
+/* `count` people for a comp: { name, isWoman, from }. They're from its country, from every country of a continental one,
+   more of them the better it is, or from all over for a World Cup. */
+const WORLD_CLASS = 6; // what a country's two levels have to add up to, to have anybody there
+const peopleFrom = (host, count, { stage, area, kind }, random) => {
   const all = (h) => shuffled([...h.men.split(" ").map((name) => ({ name, from: h })), ...h.women.split(" ").map((name) => ({ name, from: h, isWoman: true }))], random);
-  if (!isWorld) return all(host).slice(0, count);
-  // Three locals, some of the strongest teams, and the others with one climber each, in turns.
-  const home = all(host).slice(0, 3);
-  const others = shuffled(HOSTS.filter((h) => h !== host), random);
-  const [best, rest] = [others.filter((h) => h.boulder + h.lead > 7), others.filter((h) => h.boulder + h.lead < 8)];
-  const guests = [...best.slice(0, 5).flatMap((h) => all(h).slice(0, h.boulder > 4 ? 2 : 1)).slice(0, 7), ...rest.flatMap((h) => all(h).slice(0, 2))];
-  const people = [];
-  for (const one of [...home, ...guests]) {
-    const isTwin = people.some((other) => other.name === one.name || (rest.includes(one.from) && other.from === one.from));
-    if (people.length < count && !isTwin) people.push(one);
+  if (stage < CONTINENT_STAGE) return all(host).slice(0, count);
+  let queue;
+  if (area) {
+    const teams = AREAS.find((a) => a.area === area).of.map((code) => HOSTS.find((h) => h.code === code));
+    const sum = teams.reduce((n, h) => n + h[kind] + 1, 0);
+    // One from each, and then whoever has the most left of their share.
+    queue = teams.flatMap((h) => all(h).map((one, n) => ({ one, turn: n ? n / ((count * (h[kind] + 1)) / sum) : h[kind] / -10 }))).sort((a, b) => a.turn - b.turn).map(({ one }) => one);
+  } else {
+    // Three locals, and then the others: most of the best teams with one or two, and a couple more with one.
+    const others = shuffled(HOSTS.filter((h) => h.code !== host.code && h.boulder + h.lead >= WORLD_CLASS), random);
+    const best = others.filter((h) => h.boulder + h.lead > 7).slice(0, 8);
+    const rest = others.filter((h) => h.boulder + h.lead < 8).slice(0, 2);
+    const teams = [...best, ...rest].map(all);
+    const seconds = [...teams.slice(0, best.length)].sort((a, b) => b[0].from[kind] - a[0].from[kind]);
+    queue = [...all(host).slice(0, 3), ...teams.map((t) => t[0]), ...seconds.map((t) => t[1]), ...teams.map((t) => t[2])];
   }
+  const people = [];
+  for (const one of queue) if (people.length < count && !people.some((other) => other.name === one.name)) people.push(one);
   return shuffled(people, random);
 };
 
@@ -5840,13 +5907,14 @@ const compTitle = (comp) => {
   if (!place) return titleOf(titles, key, stage);
   if (!stage) return titles[0][(monthNumber(key) + HOSTS.findIndex((h) => h.code === place.code) * 5) % titles[0].length];
   const lead = circuits ? "LEAD " : "";
-  return stage === WORLD_STAGE ? `WORLD ${lead}TOUR ${place.city}` : stage === 1 ? `${place.city} ${lead}OPEN` : `${place.country} ${lead}CHAMPIONSHIP`;
+  if (place.area) return `${place.title} ${lead}CHAMPIONSHIP`;
+  return stage === WORLD_STAGE ? `${lead}WORLD CUP ${place.city}` : stage === 1 ? `${place.city} ${lead}OPEN` : `${place.country} ${lead}CHAMPIONSHIP`;
 };
 const properCase = (text) => text.toLowerCase().replace(/(^|[ -])\S/g, (c) => c.toUpperCase());
 /* For the log: what it was called and where. */
 const compWords = (comp) => {
   const place = hostOf(comp);
-  return compTitle(comp) + (place && !comp.stage ? ` in ${properCase(place.city)}` : "");
+  return compTitle(comp) + (place && (!comp.stage || place.area) ? ` in ${properCase(place.city)}` : "");
 };
 
 // How far each boulder is from the level, and how many there are of each style.
@@ -5875,8 +5943,9 @@ const topChance = (ease) => chanceOf(ease * 1.35);
 const flashChance = (ease, knack = 0) => chanceOf(ease * 1.1 - 0.5 + knack);
 const WORLD_SPREAD = 1.6; // how far someone can be from how good their country is
 /* Everyone but you: { id, name, look, strength, likes, flash }. With a `host`, all but the six who travel with you are
-   from there, or from everywhere on the world tour, where it's in `from` and they're in their team's kit. */
-const compField = (key, stage, level, host, kind = "boulder") => {
+   from there. In a continental one, with its `area`, and in a World Cup they're from different countries: it's in `from`
+   then, and they're in their team's kit. */
+const compField = (key, stage, level, { host, area } = {}, kind = "boulder") => {
   const { field, behind, ahead } = COMP_STAGES[stage];
   const random = compRandom(key, stage, "field");
   const taken = (list, from) => list[Math.floor(from * list.length)];
@@ -5890,12 +5959,13 @@ const compField = (key, stage, level, host, kind = "boulder") => {
   }));
   const count = field - 1 - rivals.length;
   if (host) {
-    const isWorld = stage === WORLD_STAGE;
+    const isWorld = stage >= CONTINENT_STAGE;
     const place = HOSTS.find((h) => h.code === host);
-    const shift = isWorld ? 0 : HOST_SHIFT[place[kind] - 1] * HOST_SHARE[stage];
-    const pick = compRandom(key, stage, host);
-    const people = peopleFrom(place, count, isWorld, pick);
-    // They get stronger from first to last, so on the world tour the best teams go last, give or take a good or a bad year.
+    const good = area ? AREAS.find((a) => a.area === area).level : place[kind];
+    const shift = stage === WORLD_STAGE ? 0 : HOST_SHIFT[good - 1] * HOST_SHARE[stage];
+    const pick = compRandom(key, stage, area || host);
+    const people = peopleFrom(place, count, { stage, area, kind }, pick);
+    // They get stronger from first to last, so with teams the best ones go last, give or take a good or a bad year.
     const inOrder = isWorld ? people.map((one) => ({ one, good: one.from[kind] + (pick() + pick() - 1) * WORLD_SPREAD })).sort((a, b) => a.good - b.good).map(({ one }) => one) : people;
     const locals = inOrder.map(({ name, isWoman, from }, n) => {
       const [good, bad] = shuffled(Object.keys(COMP_STYLES), pick);
@@ -5953,8 +6023,8 @@ const compScore = (sheet, tops) => {
 const yourTops = (comp) => Object.entries(comp.tops).map(([n, top]) => ({ n: Number(n), ...top }));
 /* Everyone at a moment of the qualifiers, best first. Equal scores go to more flashes, then to you. */
 const standings = (comp, minute = COMP_MINUTES) => {
-  const { key, stage, level, sheet, host } = comp;
-  const others = compField(key, stage, level, host).map((bot) => {
+  const { key, stage, level, sheet } = comp;
+  const others = compField(key, stage, level, comp).map((bot) => {
     const tops = botTops(key, stage, sheet, bot);
     const done = tops.filter((t) => t.at <= minute);
     return { ...bot, ...compScore(sheet, done), last: done.at(-1) };
@@ -6062,8 +6132,8 @@ const GRADED = {
 };
 const LEAD_ON = {
   spray: { label: "SPRAY WALL", unit: "CIRCUIT", list: "MOVES TO GO FOR", about: "Circuits on a spray wall, and the move you get to is your score." },
-  route: { label: "ROUTES", unit: "ROUTE", list: "ROUTES TO CLIMB", about: "The gym's own routes, picked by grade. How far up you get is your score, as moves out of 40." },
-  boulder: { label: "BOULDERS", unit: "SET", list: "BOULDERS IN A ROW", about: "For a gym without either: boulders back to back, picked by grade. How many you top is your score." },
+  route: { label: "ROUTES", unit: "ROUTE", list: "ROUTES TO CLIMB", about: "Your gym's routes, by grade. How far up you get is your score, out of 40." },
+  boulder: { label: "BOULDERS", unit: "SET", list: "BOULDERS IN A ROW", about: "Boulders back to back, by grade. How many you top is your score." },
 };
 const leadOn = (comp) => (LEAD_ON[comp.on] ? comp.on : "spray");
 const leadUnit = (comp) => LEAD_ON[leadOn(comp)].unit;
@@ -6074,10 +6144,11 @@ const LEAD_TITLES = [
   ["ONE MORE MOVE", "THE LONG HAUL", "SHAKE IT OUT", "FOREARM FIRE", "ROUND IN CIRCLES", "THE JUG LIFE", "FULL PUMP", "NO TAKES", "HANG ON IN THERE", "THE LAST SHAKE", "CLIP HAPPY", "THE SLOW BURN"],
   ["RIVER VALLEY LEAD OPEN", "THE PUMP CUP", "HARBOR ROPE CUP", "THE ENDLESS WALL", "NORTH WALL LEAD", "THE COAST CLASSIC"],
   ["NATIONAL LEAD SERIES", "THE LONG CHAMPIONSHIP", "GRAND LEAD OPEN", "THE HEADWALL SERIES"],
+  ["CONTINENTAL LEAD SERIES", "THE LONG CROSSING"],
   ["WORLD LEAD TOUR", "THE GOLDEN ROPE", "CONTINENTAL LEAD CUP", "THE WORLD HEADWALL"],
 ];
 /* How far under and over `level` the field goes, by stage, as a share of it. */
-const LEAD_SPREAD = [[0.42, 0.14], [0.36, 0.17], [0.32, 0.2], [0.28, 0.23]];
+const LEAD_SPREAD = [[0.42, 0.14], [0.36, 0.17], [0.32, 0.2], [0.3, 0.22], [0.27, 0.27]];
 /* Three circuits, one of each kind. Which one is the final changes every month. */
 const leadCircuits = (key, level) => {
   const kinds = Object.keys(LEAD_KINDS);
@@ -6096,10 +6167,10 @@ const gradedCircuits = (on, level, grades) =>
   });
 /* How many moves someone usually gets, as a share of their level. */
 const usualOf = (circuit) => circuit.usual ?? LEAD_KINDS[circuit.kind].usual;
-const leadField = (key, stage, level, host) => {
+const leadField = (key, stage, level, place) => {
   const { ahead, behind } = COMP_STAGES[stage];
   const [under, over] = LEAD_SPREAD[stage];
-  return compField(`${key}-lead`, stage, 0, host, "lead").map((c) => {
+  return compField(`${key}-lead`, stage, 0, place, "lead").map((c) => {
     const share = c.isRival ? 1 + c.lead.off * 0.7 : (c.strength + behind) / (ahead + behind);
     const likes = c.isRival ? c.lead.likes : Object.fromEntries(Object.values(c.likes).map((v, i) => [["easy", "hard"][(i + c.name.length) % 2], v]));
     return { ...c, likes, strength: level * (1 - under + (under + over) * share) };
@@ -6118,10 +6189,10 @@ const botLead = (key, stage, circuit, n, bot) => {
 const leadScore = (circuits, runs) => runs.reduce((sum, run, n) => sum + Math.min(1000, Math.round((1000 * leadReach(run)) / circuits[n].moves)), 0);
 /* Everyone after as many circuits of the qualifiers as you've done. */
 const leadQualifiers = (comp) => {
-  const { key, stage, level, circuits, host } = comp;
+  const { key, stage, level, circuits } = comp;
   const yours = comp.runs.slice(0, 2).filter((run) => run.endedAt);
   const of = (c, runs) => ({ ...c, runs, score: leadScore(circuits, runs) });
-  const others = leadField(key, stage, level, host).map((bot) => of(bot, yours.map((_, n) => botLead(key, stage, circuits[n], n, bot))));
+  const others = leadField(key, stage, level, comp).map((bot) => of(bot, yours.map((_, n) => botLead(key, stage, circuits[n], n, bot))));
   return [of({ id: "you", isYou: true }, yours), ...others].sort((a, b) => b.score - a.score || (b.isYou ? 1 : 0) - (a.isYou ? 1 : 0));
 };
 /* And by the final: whoever gets the furthest, and if that's the same, whoever did better in the qualifiers. The last of
@@ -6178,7 +6249,7 @@ const compNews = (data) => {
   return all.some(({ past, seen }) => seen !== key && !past.some((r) => r.key === key)) ? "NEW" : null;
 };
 const newComp = (comps, gym, key = monthKey()) => ({
-  ...{ key, stage: comps.stage, level: comps.level, host: nextPlace(comps, "boulder").code, gym: { id: gym.id, name: gym.name }, sheet: compSheet(key, comps.stage, comps.level, gym) },
+  ...{ key, stage: comps.stage, level: comps.level, ...placeKeys(nextPlace(comps, "boulder", key)), gym: { id: gym.id, name: gym.name }, sheet: compSheet(key, comps.stage, comps.level, gym) },
   ...{ startedAt: Date.now(), tops: {} },
 });
 /* A save with a part of a comp in the log, if anything was climbed in it. */
@@ -6186,7 +6257,7 @@ const withCompLogged = (data, { key, stage }, { name, startedAt, endedAt, most, 
   if (!climbs.length && !circuits?.length && !isLogged) return data;
   const date = localDateStr(new Date(startedAt));
   const minutes = clamp(Math.round((endedAt - startedAt) / 60000), 1, most);
-  const session = { id: uid(), date, type: circuits ? "BOARD / SPRAY" : "CLIMBING", name: `${COMP_STAGES[stage].name} ${name}`, color: COMP_STAGES[stage].color, comp: key, minutes, climbs, ...(circuits && { circuits }), note };
+  const session = { id: uid(), date, type: circuits ? "BOARD / SPRAY" : "CLIMBING", name: stageTitle(stage, name), color: COMP_STAGES[stage].color, comp: key, minutes, climbs, ...(circuits && { circuits }), note };
   return { ...data, sessions: [session, ...data.sessions], entries: [...data.entries, ...newGymBests(climbs, data.entries, date).map((e) => ({ ...e, note: "From a comp" }))] };
 };
 /* The save after the qualifiers: on to the final, or the end of it. */
@@ -6218,7 +6289,7 @@ const withResult = (data, kind, comp, { place, of, score, form }) => {
   const { need } = COMP_STAGES[stage];
   const isUp = !!need && points >= need;
   const drops = compDrops(data, stage, place, `${comp.key}-${kind}`);
-  const wonKit = stage === WORLD_STAGE && place === 1 && comp.host && !hasKit(data, comp.host);
+  const wonKit = stage >= CONTINENT_STAGE && place === 1 && comp.host && !hasKit(data, comp.host);
   const result = { ...comp, place, of, score, points: won, form, isUp, isNewJersey: isUp && stage + 1 > jerseysOf(data), stamp, coins: Math.round(compCoins(stage, place) * pay) + stamp, ...(drops.length && { drops }), ...(wonKit && { kit: comp.host }) };
   const worn = wonKit ? withKit(data, comp.host) : data;
   return {
@@ -6265,7 +6336,7 @@ const leadLevel = (data) => {
 const newLead = (leads, key = monthKey(), data = {}) => {
   const { stage, level } = leads;
   const on = leadOn(leads);
-  const comp = { key, stage, level, host: nextPlace(leads, "lead").code, circuits: [], runs: [] };
+  const comp = { key, stage, level, ...placeKeys(nextPlace(leads, "lead", key)), circuits: [], runs: [] };
   if (on === "spray") return { ...comp, circuits: leadCircuits(key, level) };
   const grades = on === "route" ? (ROUTE_GRADES[leads.system] || ROUTE_GRADES.french).names : pickedGrades(data).grades;
   return { ...comp, on, level: GRADED_LEVEL, from: leadLevel(data), circuits: gradedCircuits(on, leadLevel(data), grades) };
@@ -6357,7 +6428,7 @@ const QUEST_POOL = [
   quest("mv_silent", "movement", "SILENT FEET", 10, "Climb 10 easy climbs without a sound from your feet.", "Watch the foothold until your shoe is on it. If you hear it, it doesn't count."),
   quest("mv_glue", "movement", "GLUED DOWN", 8, "Climb 8 climbs where no foot moves once you've placed it.", "Pick the exact spot first. Fidgeting on a foothold is wasted strength."),
   quest("mv_ways", "movement", "THREE WAYS UP", 3, "Climb 3 climbs in three different ways each.", "Change the feet, the order or the hip. The first way you find is rarely the easiest."),
-  quest("mv_repeat", "movement", "MAKE IT LOOK EASY", 5, "Take 5 climbs you've already sent and repeat each until it feels a grade easier.", "Sending it was step one. Smoother, slower, softer grip: that's where you get better."),
+  quest("mv_repeat", "movement", "MAKE IT LOOK EASY", 5, "Take 5 climbs you've already sent and repeat each until it feels a grade easier.", "Smoother, slower, softer grip: that's where you get better."),
   quest("mv_hips", "movement", "HIPS IN", 6, "Climb 6 overhanging climbs with a hip turned to the wall on every big reach.", "Stand on the outside edge of your shoe. The arm on the same side as that hip reaches further."),
   quest("mv_flag", "movement", "FLAG DAY", 8, "Use a flag to stay balanced on 8 climbs.", "Try all three: out to the side, behind you, and between you and the wall."),
   quest("mv_straight", "movement", "LONG ARMS", 8, "Climb 8 climbs and come back to straight arms after every move.", "Hang from your bones, push from your legs."),
@@ -6366,12 +6437,12 @@ const QUEST_POOL = [
   quest("mv_hook", "movement", "HOOKED", 5, "Send 5 climbs where a heel or toe hook does real work.", "Pull with the hook as if it were a third hand. Ease into heel hooks if your hamstrings are cold."),
   quest("mv_down", "movement", "REVERSE GEAR", 8, "Climb down 8 climbs after topping them.", "You have to look at your feet, and your knees get a day off."),
 
-  quest("rd_exact", "reading", "EXACTLY AS READ", 5, "Read 5 new climbs from the ground, then climb each one exactly as you read it.", "Name every hand and every foot before you pull on. If the plan changes on the wall, it doesn't count."),
-  quest("rd_flash", "reading", "FLASH HUNT", 4, "Flash 4 climbs no more than one grade under your best flash.", "Look at it from both sides. Find the crux, the rest and the finish before you touch it."),
-  quest("rd_onetry", "reading", "ONE SHOT EACH", 5, "Give 5 new climbs one try each, then walk away.", "One try means you read harder and hold on longer. Come back for them next week."),
+  quest("rd_exact", "reading", "EXACTLY AS READ", 5, "Read 5 new climbs from the ground, then climb each one exactly as you read it.", "Name every hand and foot first. If the plan changes on the wall, it doesn't count."),
+  quest("rd_flash", "reading", "FLASH HUNT", 4, "Flash 4 climbs no more than one grade under your best flash.", "Find the crux, the rest and the finish before you touch it."),
+  quest("rd_onetry", "reading", "ONE SHOT EACH", 5, "Give 5 new climbs one try each, then walk away.", "One try makes you read harder. Come back for the rest next week."),
   quest("rd_crux", "reading", "CALL THE CRUX", 6, "Before you climb, point at the hardest move. Get it right 6 times.", "Bad holds, long reaches, missing feet: something always gives it away."),
-  quest("rd_less", "reading", "ONE HOLD LESS", 4, "Send 4 climbs, then send each one again without one of its holds.", "Leave out the hold you like best, and read the new way before you pull on. Start with climbs that feel easy."),
-  quest("rd_film", "reading", "GAME TAPE", 3, "Film 3 tries at something hard. Find one thing to fix in each, then fix it.", "Look at the second before you fell. The mistake is usually one move earlier than you think."),
+  quest("rd_less", "reading", "ONE HOLD LESS", 4, "Send 4 climbs, then send each one again without one of its holds.", "Leave out the hold you like best. Start with climbs that feel easy."),
+  quest("rd_film", "reading", "GAME TAPE", 3, "Film 3 tries at something hard. Find one thing to fix in each, then fix it.", "The mistake is usually one move earlier than you think."),
   quest("rd_memory", "reading", "EYES CLOSED", 4, "Learn 4 climbs by heart: turn around and talk through every move, then send.", "Can't remember a foot? That's the one you'll miss on the wall."),
   quest("rd_planb", "reading", "PLAN B", 4, "Find two ways through the crux of 4 climbs before you leave the ground.", "If the first way fails, switch at once instead of hanging there thinking."),
   quest("rd_setter", "reading", "SETTER FOR A DAY", 3, "Make up 3 climbs of your own on the spray wall or board, and send them.", "Build each around one move you want to get better at.", {
@@ -6379,12 +6450,12 @@ const QUEST_POOL = [
   }),
   quest("rd_commit", "reading", "NO LETTING GO", 5, "Go for the next move 5 times when you'd rather jump off.", "Falling while trying counts. Letting go doesn't. Only where the landing is clear."),
 
-  quest("pw_dynos", "power", "LEAP OF FAITH", 3, "Stick 3 different dynos.", "Swing low, push with your legs, and keep your eyes on the target until you're holding it."),
+  quest("pw_dynos", "power", "LEAP OF FAITH", 3, "Stick 3 different dynos.", "Swing low, push with your legs, and keep your eyes on the target."),
   quest("pw_throws", "power", "FREQUENT FLYER", 12, "Jump for a dyno 12 times. Falling counts.", "Rest a minute between jumps. Touch it first, then hold it, then stop the swing."),
   quest("pw_dead", "power", "WEIGHTLESS", 10, "Catch 10 holds at the dead point: the still moment at the top of the move.", "Start the move from your hips. Caught right, the hold feels bigger than it is."),
   quest("pw_coord", "power", "PARKOUR", 2, "Stick 2 coordination climbs: a run and jump, a double catch, or a paddle.", "Learn it in halves. First only the jump, then the catch."),
   quest("pw_limit", "power", "THE IMPOSSIBLE MOVE", 3, "Pick 3 moves you can't do. Give each 5 real tries.", "Rest 3 minutes between tries. Getting closer is the win here."),
-  quest("pw_rest", "power", "PATIENCE", 10, "Rest 3 full minutes before 10 hard tries.", "Strength comes back slowly. Most climbers rest half as long as they should."),
+  quest("pw_rest", "power", "PATIENCE", 10, "Rest 3 full minutes before 10 hard tries.", "Most climbers rest half as long as they should."),
   quest("pw_board", "power", "BOARD MEETING", 8, "Send 8 climbs on a board or spray wall.", "Pull hard with your toes. On a board, when your feet cut, it's usually over.", {
     adds: (d, wk) => wallTops(d, wk).length + wallSessions(d, wk).flatMap((s) => s.climbs || []).filter((c) => c.on && isTop(c)).length,
   }),
@@ -6403,7 +6474,7 @@ const QUEST_POOL = [
   quest("en_sideways", "engine", "SIDEWAYS", 3, "Traverse for 5 minutes without stepping off, 3 times.", "Good for the end of a session. Keep out of other people's way."),
   quest("en_link", "engine", "LINK-UP", 4, "Top a climb, get down and start another one straight away. Do 4 pairs.", "Put the harder one second."),
   quest("en_pyramid", "engine", "PYRAMID", 10, "Climb a pyramid: 4 easy, 3 medium, 2 hard and 1 at your limit.", "Tap once per top. Take as many tries as you need on the last one."),
-  quest("en_circuit", "engine", "ROUND AND ROUND", 3, "Finish 3 circuits of 20 moves or more.", "Number the holds on one of your gym's walls, or follow one that's already there. Shake out on the good holds.", {
+  quest("en_circuit", "engine", "ROUND AND ROUND", 3, "Finish 3 circuits of 20 moves or more.", "Number the holds on one of your gym's walls, or follow one that's there. Shake out on the good ones.", {
     adds: (d, wk) => longCircuits(d, wk).length,
   }),
   quest("en_hour", "engine", "BEAT THE CLOCK", 1, "Do the POWER HOUR benchmark.", "Your 10 best sends in 60 minutes. A gym session fills it in for you.", loggedScale("powerHour")),
@@ -6412,7 +6483,7 @@ const QUEST_POOL = [
     adds: (d, wk) => daysWith(d, wk, "pushUps", "pullAparts"),
   }),
   quest("bd_hips", "body", "OPEN HIPS", 3, "Stretch your hips for 10 minutes, 3 times.", "Frog, deep lunge and pancake. Open hips bring you closer to the wall."),
-  quest("bd_limber", "body", "LOOSEN UP", 3, "Do the STRETCH routine on 3 days.", "It's five minutes, on the Train page. Best when you're warm, so right after climbing.", {
+  quest("bd_limber", "body", "LOOSEN UP", 3, "Do the STRETCH routine on 3 days.", "Five minutes, on the Train page. Best right after climbing.", {
     count: (d, wk) => new Set(weekSessions(d.sessions, wk).filter((s) => hasType(s, "STRETCH")).map((s) => s.date)).size,
   }),
   quest("bd_core", "body", "HOLLOW", 2, "Do 3 rounds of leg raises and hollow holds, on 2 days.", "This is what keeps your feet on when the wall gets steep.", {
@@ -6437,11 +6508,11 @@ const QUEST_POOL = [
 
   quest("bs_grudge", "boss", "THE GRUDGE", 1, "Send a climb that beat you on another day.", "You know the one. Rest well, and give it your first good tries."),
   quest("bs_nemesis", "boss", "YOUR NEMESIS", 3, "Send 3 climbs in the style you like least.", "Slab, roof, slopers, jumps: the one you always walk past is the one you need."),
-  quest("bs_final", "boss", "FINALS NIGHT", 3, "Pick 5 new climbs. You get 5 minutes for each and 5 minutes of rest between them. Top 3.", "Just like in a competition. Read first, and don't waste tries."),
+  quest("bs_final", "boss", "FINALS NIGHT", 3, "Top 3 of 5 new climbs: 5 minutes for each, and 5 minutes of rest between them.", "Read first, and don't waste tries."),
   quest("bs_decathlon", "boss", "THE DECATHLON", 5, "In one session, send a slab, a straight wall, an overhang, a dyno and an arete or a corner.", "Tap once per style. Start with the one you're worst at."),
   quest("bs_choice", "boss", "SOMEONE ELSE'S CHOICE", 3, "Let someone else pick 3 climbs for you, and send them all.", "No complaining. They can see what you've been avoiding."),
   quest("bs_giant", "boss", "THE GIANT", 1, "Send something a grade harder than you send on a normal day.", "Choose one that suits you, and rest 5 minutes between tries."),
-  quest("bs_ten", "boss", "TEN IN A ROW", 10, "Send 10 different climbs in one session, all within two grades of your hardest.", "Rest well between them. Start again from zero next session if you don't make it."),
+  quest("bs_ten", "boss", "TEN IN A ROW", 10, "Send 10 different climbs in one session, all within two grades of your hardest.", "Rest well between them. A new session starts from zero."),
   quest("bs_leap", "boss", "THE BIG ONE", 1, "Stick a dyno that has thrown you off at least 5 times.", "Film it. You're probably looking away too early or jumping out instead of up."),
 ];
 
@@ -6657,6 +6728,7 @@ const seed = () => ({
   equippedItems: {}, // manual gear-rack picks: { shoes: lootItemId, chalk: ..., harness: ..., trainingTool: ... } — falls back to highest-rarity owned if a slot has no entry
   loginDates: [], // calendar dates the app was opened — earn-rate for the Mystery Hold Box, independent of logging a session
   openedChests: { daily: 0, standard: 0, rankup: 0, holdbox: 0 }, // lifetime chests opened per tier — never goes down
+  compStages: 5, // how many there were when it was saved (see migrateStages)
   levelHeadStart: 0, // XP towards levels for saves from when they took less (see levelOf)
   coins: 50, // shop currency — earned by selling inventory items, spent in the Shop tab
   shop: null, // today's rotating listings — regenerated by the shop-refresh effect: { date, singles, boughtSingleIds, setId, setBought }
@@ -6764,9 +6836,32 @@ const migrateLevels = (data) => {
 
 const isValidSave = (d) => !!d && typeof d === "object" && !!d.profile && Array.isArray(d.entries);
 
+/* There used to be four stages, without the continental comps, and it took more points to get through the first ones. What's
+   after them moves up by one, and whoever has enough points by now is through. */
+const migrateStages = (data) => {
+  if (data.compStages) return data;
+  const up = (stage) => (stage >= CONTINENT_STAGE ? stage + 1 : stage);
+  const moved = (comps) => {
+    if (!comps) return comps;
+    const stage = up(comps.stage || 0);
+    const isThrough = !comps.now && comps.points >= COMP_STAGES[stage].need;
+    return {
+      ...{ ...comps, past: (comps.past || []).map((r) => ({ ...r, stage: up(r.stage) })) },
+      ...(comps.now && { now: { ...comps.now, stage: up(comps.now.stage) } }),
+      ...(isThrough ? { stage: stage + 1, points: 0 } : { stage }),
+    };
+  };
+  const { look } = data.profile;
+  return {
+    ...{ ...data, compStages: COMP_STAGES.length },
+    ...Object.fromEntries(Object.values(COMP_KINDS).filter((k) => data[k]).map((k) => [k, moved(data[k])])),
+    ...(look?.kit >= CONTINENT_STAGE && { profile: { ...data.profile, look: { ...look, kit: up(look.kit) } } }),
+  };
+};
+
 /* Everything a stored or imported save goes through before use. */
 const migrateSave = (data) =>
-  [migrateStarterLootTier, migrateOpenedChests, migrateRetiredHolds, migrateSetPictures, migrateNames, migrateOpenWalls, migrateLevels].reduce(
+  [migrateStarterLootTier, migrateOpenedChests, migrateRetiredHolds, migrateSetPictures, migrateNames, migrateOpenWalls, migrateLevels, migrateStages].reduce(
     // In this order: opened chests may be counted from holds that go next.
     (save, migrate) => migrate(save),
     { ...data, sessions: data.sessions || [] }
@@ -15333,10 +15428,10 @@ const DEFAULT_LOOK = {
 };
 /* Jerseys from the bigger competitions: a T-shirt in the top's color with something painted on it. `look.kit` is the
    stage it's from, or 0. */
-const KIT_NAMES = [null, "Regional jersey", "National jersey", "World jersey"];
+const KIT_NAMES = [null, "Regional jersey", "National jersey", "Continental jersey", "World jersey"];
 const KIT_LIGHT = "#fbf4e6";
 const KIT_DARK = "#2a2340";
-const KIT_SLEEVES = [null, KIT_LIGHT, KIT_DARK, "#ffbf34"];
+const KIT_SLEEVES = [null, KIT_LIGHT, KIT_DARK, KIT_LIGHT, "#ffbf34"];
 /* The color of the top at a spot on the body, which is upright and stands at 0. */
 const shirtColor = ({ kit, topColor }, x, y) => {
   if (kit === 1) {
@@ -15348,6 +15443,13 @@ const shirtColor = ({ kit, topColor }, x, y) => {
     return d > 0.05 ? KIT_DARK : d > 0.005 ? KIT_LIGHT : topColor;
   }
   if (kit === 3) {
+    // a globe's lines
+    const [u, v] = [x, y - 0.775];
+    const far = Math.hypot(u, v);
+    if (far > 0.105) return y > 0.9 ? KIT_DARK : topColor;
+    return far > 0.088 || Math.abs(v) < 0.008 || Math.abs(u) < 0.008 || Math.abs(Math.hypot(u / 0.52, v) - 0.088) < 0.011 ? KIT_LIGHT : KIT_DARK;
+  }
+  if (kit === 4) {
     const d = y - 0.84 + Math.abs(x) * 0.75;
     return Math.abs(x) > 0.125 ? KIT_DARK : Math.abs(d) < 0.022 ? "#ffbf34" : d > 0 ? KIT_DARK : Math.abs(d + 0.06) < 0.014 ? "#ffbf34" : topColor;
   }
@@ -23540,6 +23642,17 @@ const compLeaves = ({ stick, ball }, colors, berry) =>
 /* Whether a place is on some rows of pixels around 0, `size` metres each. */
 const compPrint = (rows, size, x, y) => rows[Math.floor(rows.length / 2 - y / size)]?.[Math.floor(rows[0].length / 2 + x / size)] === "#";
 
+const ATLAS_KIT = [
+  { main: "#ecdcb0", land: "#cfa86a", line: "#b98a52", dark: "#6b4230", light: "#f7efd8", pop: "#d8303a" },
+  { main: "#2c4f8f", land: "#4f9a6a", line: "#8fc49a", dark: "#1c2f5c", light: "#f2efe6", pop: "#ffc53d" },
+  { main: "#35304a", land: "#6d5bb0", line: "#9a8ae0", dark: "#211d33", light: "#f2efe6", pop: "#5fdfe8" },
+];
+/* A map of nowhere: land with a line along its coast, and the sea around it in squares. */
+const atlasColor = (x, y, c) => {
+  const h = quickNoise(x * 15 + 20, y * 15 + 20) * 0.75 + quickNoise(x * 38, y * 38) * 0.25;
+  if (h > 0.55) return h < 0.58 ? c.line : c.land;
+  return ((x + 9) % 0.085) < 0.0065 || ((y + 9) % 0.085) < 0.0065 ? c.line : c.main;
+};
 const WARDROBE_COMPS = [
   {
     id: "comp_bib",
@@ -23770,6 +23883,96 @@ const WARDROBE_COMPS = [
       },
     ],
     straps: (x, y, z, c) => backStraps(x, y, z, { strap: c.edge }, 0.014),
+  },
+  {
+    id: "atlas_jacket",
+    slot: "top",
+    name: "Old Map Jacket",
+    rarity: "epic",
+    cut: "long",
+    ways: ATLAS_KIT,
+    puff: 0.011,
+    sleevePuff: 0.011,
+    hem: 0.04,
+    paint: (x, y, z, c) => {
+      if (y < 0.55) return c.dark;
+      if (z > 0 && Math.abs(x) < 0.008) return c.dark;
+      // the way from one cross to the next
+      const s = z > 0 ? 1 : -1;
+      const route = y - 0.74 - 0.05 * Math.sin(x * s * 22 + 0.6);
+      if (Math.hypot(x * s - 0.11, y - 0.79) < 0.03) return Math.abs(Math.abs(x * s - 0.11) - Math.abs(y - 0.79)) < 0.008 ? c.pop : atlasColor(x * s, y, c);
+      if (Math.abs(x) < 0.12 && Math.abs(route) < 0.007 && Math.sin(x * 170) > -0.35) return c.pop;
+      return atlasColor(x * s + (z > 0 ? 0 : 0.7), y, c);
+    },
+    sleeve: (t, out, front, s, c) => (t > 0.94 ? c.dark : atlasColor(Math.atan2(out, front) * 0.07 + s, t * 0.45, c)),
+    shape: ({ hoop }, c) => [{ parts: [[hoop([0, 0.99, 0], [0.093, 0.091], 0.017, 0.024, -0.1), (x, y, z) => (z > 0 && Math.abs(x) < 0.008 ? c.light : c.dark)]] }],
+    marks: (c) => [[[-0.085, 0.84, 0.19], ["...#...", "..###..", ".##.##.", "##...##", ".##.##.", "..###..", "...#..."], { "#": c.pop }]],
+  },
+  {
+    id: "atlas_pants",
+    slot: "bottom",
+    name: "Old Map Pants",
+    rarity: "epic",
+    cut: "pants",
+    ways: ATLAS_KIT,
+    wide: (t) => 0.006 + 0.006 * t,
+    waist: (x, y, z, c) => legsString(x, y, z, c.dark, c.light),
+    paint: (t, out, front, s, c) => {
+      if (t > 0.95) return c.dark;
+      const u = legsAcross(out, front, 1.2);
+      if (Math.abs(u - 0.02 * Math.sin(t * 14)) < 0.008 && Math.sin(t * 80) > -0.35) return c.pop;
+      return atlasColor(Math.atan2(out, front) * 0.07 + s * 0.6, t * 0.5 + 2, c);
+    },
+  },
+  {
+    id: "neck_pillow",
+    slot: "neck",
+    name: "Jet Lag Pillow",
+    rarity: "epic",
+    ways: [
+      { main: "#7c6cf0", dark: "#5a4ac0", light: "#f2efe6", pop: "#ffc53d" },
+      { main: "#2fb5a8", dark: "#21857c", light: "#f2efe6", pop: "#ff4d8d" },
+      { main: "#e5484d", dark: "#a92f40", light: "#f2efe6", pop: "#ffc53d" },
+    ],
+    shape: ({ bone, egg }, c) => {
+      // around the neck, and open at the front
+      const at = (a) => [Math.sin(a) * 0.145, 0.985 - Math.cos(a) * 0.025, Math.cos(a) * 0.135 + 0.01];
+      const cloth = (x, y, z) => (Math.abs(y - 0.985 + z * 0.18) < 0.007 ? c.dark : Math.hypot(((x + 1) % 0.07) - 0.035, ((z + 1) % 0.07) - 0.035) < 0.012 ? c.light : c.main);
+      return [
+        { blend: 0.03, parts: Array.from({ length: 10 }, (_, n) => [bone(at(0.55 + n * 0.518), at(0.55 + (n + 1) * 0.518), 0.058), cloth]) },
+        { parts: [[egg([0.1, 0.915, 0.18], [0.014, 0.03, 0.01]), c.pop]] },
+      ];
+    },
+  },
+  {
+    id: "atlas_globe",
+    slot: "back",
+    name: "World on Your Shoulders",
+    rarity: "legendary",
+    ways: [
+      { main: "#2f6fd0", land: "#5fae52", ice: "#f2f6fa", ring: "#ffc53d", strap: "#7c4a34" },
+      { main: "#e6d3a3", land: "#a5713c", ice: "#f7efd8", ring: "#8a5a34", strap: "#7c4a34" },
+      { main: "#2a2340", land: "#ffc53d", ice: "#fff3b0", ring: "#dde0ea", strap: "#3a3850" },
+    ],
+    shape: ({ egg, bone, solid: shape }, c) => {
+      const [cy, cz, r] = [0.84, -0.37, 0.215];
+      const paint = (x, y, z) => {
+        const [lat, lon] = [Math.asin(clamp((y - cy) / r, -1, 1)), Math.atan2(x, z - cz)];
+        if (Math.abs(lat) > 1.22) return c.ice;
+        return quickNoise(lon * 1.7 + 9, lat * 2.4 + 4) * 0.7 + quickNoise(lon * 4.5, lat * 5.5 + 7) * 0.3 > 0.53 ? c.land : c.main;
+      };
+      // its stand goes around it, leaning as the earth does
+      const hoop = shape([0, cy, cz], r + 0.06, (x, y, z) => {
+        const [u, v] = [x * 0.92 + (y - cy) * 0.39, (y - cy) * 0.92 - x * 0.39];
+        return Math.hypot(Math.hypot(u, v) - r - 0.028, z - cz) - 0.014;
+      });
+      return [
+        { parts: [[egg([0, cy, cz], [r, r, r]), paint]] },
+        { parts: [[hoop, c.ring]] },
+        { parts: [1, -1].map((s) => [bone([s * 0.082, cy + s * 0.2, cz], [s * 0.107, cy + s * 0.262, cz], 0.02), c.ring]) },
+      ];
+    },
+    straps: (x, y, z, c) => backStraps(x, y, z, c, 0.018),
   },
   {
     id: "gold_jacket",
@@ -25221,6 +25424,7 @@ const KIT_SPLASH = (x, y, z) => [quickNoise(x * 16 + y * 9 + (z > 0 ? 3 : 30), y
 const sideOf = (x, y) => Math.abs(x) - 0.165 + Math.max(0, y - 0.8) * 0.3; // above 0 is the side of the chest
 const KIT_LEAF = [".....#.....", "....###....", ".#..###..#.", ".##.###.##.", "..#######..", "#..#####..#", "###########", ".#########.", "..#######..", "...#####...", "..###.###..", ".....#.....", ".....#....."];
 const KIT_MAP = [".......#..", "...##..##.", "..#######.", ".#########", "##########", "##########", ".########.", ".##...###.", ".......#.."];
+const KIT_CEDAR = ["......#......", ".....###.....", "...#######...", ".....###.....", "..#########..", "....#####....", ".###########.", "...#######...", "#############", "......#......", "......#......", "....#####...."];
 const TEAM_KITS = {
   SAU: {
     ways: [{ main: "#1f8a50", dark: "#176c40", aqua: "#8fdccb", mint: "#a9dfa0", lime: "#c9e26c", pale: "#eef0ae", ink: "#d6e85a", shorts: "#1f8a50" }],
@@ -25597,6 +25801,120 @@ const TEAM_KITS = {
     },
     legs: (t, out, front, s, c) => (out > 0.8 || t > 0.46 ? c.main : null),
   },
+  LBN: {
+    ways: [{ main: "#f7f5ee", red: "#dc2f3c", dark: "#b01e32", green: "#1f8a4c", edge: "#dc2f3c", ink: "#f7f5ee", shorts: "#dc2f3c" }],
+    // the flag, with the cedar in the middle
+    art: (x, y, z, c) => {
+      if (y > 0.868 - (z > 0 ? 0 : 0.13)) return c.red;
+      if (y < 0.655) return y < 0.615 ? c.dark : c.red;
+      return z > 0 && kitStamp(KIT_CEDAR, 0.0125, x, y - 0.765) === "#" ? c.green : sideOf(x, y) > 0 ? c.red : null;
+    },
+    legs: (t, out, front, s, c) => (out > 0.84 ? c.green : out > 0.72 ? c.main : null),
+  },
+  OMA: {
+    ways: [{ main: "#b3202e", dark: "#8a1726", light: "#f7f5ee", green: "#1f8a4c", gold: "#e0b04a", edge: "#8a1726", ink: "#f7f5ee", shorts: "#f7f5ee" }],
+    // stitched like a kumma, the round cap
+    art: (x, y, z, c) => {
+      const s = sideOf(x, y);
+      if (s > 0.002) return c.green;
+      if (s > -0.01) return c.light;
+      const v = y - 0.705;
+      if (Math.abs(v) < 0.06) return { "#": c.main, "+": c.green, o: c.gold }[kitTile(["############", "............", ".....##.....", "..#.#..#.#..", ".#.#.oo.#.#.", "+.#.o++o.#.+", "+.#.o++o.#.+", ".#.#.oo.#.#.", "..#.#..#.#..", ".....##.....", "............", "############"], 0.01, x + 0.06, v - 0.06)] || c.light;
+      return y > 0.8 && kitTile(["#...", "....", "..#.", "...."], 0.01, x, y) === "#" ? c.dark : null;
+    },
+    low: 0.06,
+    legs: (t, out, front, s, c) => (out > 0.84 ? c.green : out > 0.66 ? c.main : null),
+  },
+  MAR: {
+    ways: [{ main: "#c1272d", dark: "#971c28", green: "#0f7a50", mint: "#3fa67a", light: "#f4ead2", edge: "#971c28", ink: "#f4ead2", shorts: "#0f6a46" }],
+    // zellige, the star tiles of its fountains, breaking off toward the top
+    art: (x, y, z, c) => {
+      if (sideOf(x, y) > 0) return c.green;
+      const tile = kitTile(["......#......", ".....###.....", ".##.#####.##.", ".###.....###.", "..#..+++..#..", ".#..+ooo+..#.", "##.+ooooo+.##", ".#..+ooo+..#.", "..#..+++..#..", ".###.....###.", ".##.#####.##.", ".....###.....", "......#......"], 0.01, x + 0.065, y);
+      const high = 0.74 + (quickNoise(Math.floor(x / 0.03) * 7 + 2, Math.floor(y / 0.03) * 5) - 0.5) * 0.17;
+      if (y > high) return y < high + 0.012 ? c.dark : null;
+      return { "#": c.green, "+": c.main, o: c.mint }[tile] || c.light;
+    },
+    low: 0.07,
+    legs: (t, out, front, s, c) => (t > 0.46 ? c.main : out > 0.8 ? c.light : null),
+  },
+  ARG: {
+    ways: [{ main: "#74bdec", light: "#f7f5ee", dark: "#4a93cc", gold: "#ffc235", navy: "#22305e", edge: "#f7f5ee", ink: "#22305e", shorts: "#22305e" }],
+    art: (x, y, z, c) => {
+      if (sideOf(x, y) > 0.012) return c.navy;
+      // the sun on the chest, and the stripes everybody knows
+      const [u, v] = [x + 0.078, y - 0.845];
+      const far = Math.hypot(u, v);
+      if (z > 0 && far < 0.03) return far < 0.014 || Math.cos(Math.atan2(u, v) * 8) > 0.1 ? c.gold : c.light;
+      const k = Math.abs(((x + 0.3275) % 0.131) / 0.131 - 0.5);
+      return y > 0.935 ? c.light : k < 0.25 ? null : k < 0.275 ? c.dark : c.light;
+    },
+    legs: (t, out, front, s, c) => (out > 0.84 ? c.main : out > 0.72 ? c.light : null),
+  },
+  COL: {
+    ways: [{ main: "#ffcb1f", dark: "#f0ae12", blue: "#1f3f94", red: "#d8283a", light: "#f7f5ee", edge: "#ffcb1f", ink: "#1f3f94", shorts: "#1f3f94" }],
+    // the zigzags of a woven mochila
+    art: (x, y, z, c) => {
+      if (sideOf(x, y) > 0) return c.blue;
+      const zig = Math.abs(((x + 0.3) % 0.06) / 0.06 - 0.5) * 0.06;
+      const v = y - 0.7 - zig;
+      const band = Math.floor((v + 0.06) / 0.02);
+      if (v > -0.06 && v < 0.06) return [c.red, c.red, c.main, c.blue, c.blue, c.red][band];
+      return v <= -0.06 ? (y < 0.585 ? c.red : c.blue) : kitTile(["..#..", ".#.#.", "#...#"], 0.01, x, y) === "#" && y < 0.8 ? c.dark : null;
+    },
+    low: 0.085,
+    legs: (t, out, front, s, c) => (t > 0.46 ? c.red : out > 0.8 ? c.main : null),
+  },
+  INA: {
+    ways: [{ main: "#d3202f", dark: "#a5172c", light: "#f7f2e6", gold: "#e0a83c", brown: "#7c2a24", edge: "#a5172c", ink: "#f7f2e6", shorts: "#f7f2e6" }],
+    // kawung, the four petals of an old batik
+    art: (x, y, z, c) => {
+      const s = z > 0 ? 1 : -1;
+      const line = 0.745 + x * s * 0.55;
+      if (sideOf(x, y) > 0) return y > line ? c.light : c.main;
+      if (y > line) return null;
+      if (y > line - 0.014) return c.gold;
+      return { "#": c.main, o: c.gold }[kitTile(["..........", ".##....##.", ".###..###.", "..##..##..", "....oo....", "....oo....", "..##..##..", ".###..###.", ".##....##.", ".........."], 0.01, x, y)] || c.light;
+    },
+    low: 0.03,
+    legs: (t, out, front, s, c) => (out > 0.84 ? c.gold : out > 0.62 ? c.main : null),
+  },
+  THA: {
+    ways: [{ main: "#26347c", dark: "#1a2460", red: "#d8283a", light: "#f7f5ee", gold: "#f2b632", edge: "#1a2460", ink: "#f7f5ee", shorts: "#26347c" }],
+    // golden flames over the stripes of the flag
+    art: (x, y, z, c) => {
+      if (sideOf(x, y) > 0) return c.red;
+      const v = y - 0.58;
+      if (v < 0.075) return v < 0.028 ? c.red : v < 0.048 ? c.light : c.red;
+      if (v < 0.095) return c.light;
+      const at = ((x + 0.3) % 0.075) / 0.075 - 0.5;
+      const k = (v - 0.095) / 0.1;
+      const lean = at - 0.16 * Math.sin(k * 2.6);
+      const wide = 0.42 * (1 - k) * (0.55 + 0.45 * Math.cos(k * 2));
+      if (k < 1 && Math.abs(lean) < wide) return Math.abs(lean) < wide - 0.2 ? c.red : c.gold;
+      return y < 0.9 && y > 0.78 && kitTile(["..#..", ".#.#.", "..#..", "....."], 0.01, x, y) === "#" ? c.dark : null;
+    },
+    low: 0.02,
+    legs: (t, out, front, s, c) => (out > 0.88 ? c.light : out > 0.7 ? c.red : null),
+  },
+  NZL: {
+    ways: [{ main: "#23222b", dark: "#16151c", light: "#f7f5ee", grey: "#45444f", ink: "#f7f5ee", shorts: "#16151c" }],
+    // a fern from the hip to the shoulder, and a plain back
+    art: (x, y, z, c) => {
+      if (sideOf(x, y) > 0.004) return c.dark;
+      // along the stem and across it
+      const v = y - 0.745;
+      const a = x * 0.5 + v * 0.866;
+      const b = x * 0.866 - v * 0.5 + a * a * 1.2 - 0.008;
+      if (z < 0 || a < -0.16 || a > 0.155) return null;
+      if (Math.abs(b) < 0.005) return c.light;
+      const long = 0.085 * Math.sin(clamp((0.155 - a) / 0.25) * 1.9 + 0.12);
+      const leaf = (((a - Math.abs(b) * 0.75) / 0.026) % 1 + 1) % 1;
+      return a > -0.115 && Math.abs(b) < long && leaf < 0.58 ? c.light : null;
+    },
+    low: 0.02,
+    legs: (t, out, front, s, c) => (out > 0.86 ? c.light : null),
+  },
 };
 const KIT_LETTER = 0.0175;
 /* The country's letters on the back. */
@@ -25697,6 +26015,7 @@ const OUTFITS = {
   candy: { name: "Sugar Rush", parts: ["critter_hat", "sky_tee", "sky_shorts", "noodle_pack"] },
   lightning: { name: "Lightning Kit", parts: ["comp_tank", "comp_shorts", "comp_towel"] },
   podium: { name: "Podium Kit", parts: ["laurel_wreath", "podium_jacket", "podium_pants"] },
+  atlas: { name: "Around the World", parts: ["atlas_jacket", "atlas_pants", "neck_pillow", "atlas_globe"] },
   champion: { name: "World Champion", parts: ["gold_jacket", "gold_pants", "golden_cup", "champion_medal", "midas_hands"] },
 };
 /* The look with something new on, as "id" or "id:n". A hat that would hide it comes off. */
@@ -25713,6 +26032,7 @@ const COMP_DROPS = [
   { win: ["foam_finger"], podium: ["comp_bib", "comp_war_paint", "comp_visor"] },
   { win: ["giant_brush"], podium: ["comp_tank", "comp_shorts", "comp_towel"] },
   { win: ["prize_cheque"], podium: ["podium_jacket", "podium_pants", "laurel_wreath"] },
+  { win: ["atlas_globe"], podium: ["atlas_jacket", "atlas_pants", "neck_pillow"] },
   { win: ["golden_cup", "champion_medal"], podium: ["gold_jacket", "gold_pants", "midas_hands"] },
 ];
 const dropStage = (id) => COMP_DROPS.findIndex(({ win, podium }) => [...win, ...podium].includes(id));
@@ -25747,14 +26067,14 @@ const compDrops = (data, stage, place, key) => {
 };
 
 /* ---- the teams' jerseys ---- */
-/* They only come from the internationals. Winning one brings the kit of the country it's in. With that one already owned,
-   or for second and third place, it's a swap, as climbers do after a final: with anyone who ended up behind you, for
+/* They only come from continental comps and World Cups. Winning one brings the kit of the country it's in. With that one
+   already owned, or for second and third place in a World Cup, it's a swap, as climbers do after a final: with anyone who ended up behind you, for
    a kit that isn't owned yet. The result keeps whose it was, as `kit` and, for a swap, `swapped`, a name. */
 const hasKit = (data, code) => (data.wardrobe || []).includes(kitId(code));
 const withKit = (data, code) => ({ ...data, wardrobe: [...new Set([...(data.wardrobe || []), ...teamKit(code), teamJacket(code)].filter(Boolean))] });
 /* Who there is to swap with after a comp, the best of every country. */
 const swapsFor = (data, result) => {
-  if (result.stage !== WORLD_STAGE || result.place > 3 || !result.host || result.kit) return [];
+  if (result.stage < CONTINENT_STAGE || result.place > (result.stage === WORLD_STAGE ? 3 : 1) || !result.host || result.kit) return [];
   const ranking = compRanking(result);
   const behind = ranking.slice(ranking.findIndex((c) => c.isYou) + 1).filter((c) => c.from && !hasKit(data, c.from));
   return behind.filter((c, n) => behind.findIndex((other) => other.from === c.from) === n);
@@ -38978,7 +39298,7 @@ const drawFrameCorners = (f, x0, y0, x1, y1, long, color = hexColor(C.gold)) => 
 /* Better ranks earn a bigger trophy in a better metal: a medal, a cup, a cup
    with handles, and one with a star on top. All carry the benchmark's color. */
 const TROPHY_METALS = ["#d07f3e", "#b9c4dc", "#ffbe32", "#5fdfe8"];
-const trophyShape = (level, own, metal = TROPHY_METALS[level]) => {
+const trophyShape = (level, own, metal = TROPHY_METALS[level], isGlobe) => {
   const [WOOD, DARK] = ["#7c4a34", "#4e2c26"];
   // Turned on a lathe: rows of [height, radius].
   const turned = (rows, color, hollow) => {
@@ -39022,6 +39342,11 @@ const trophyShape = (level, own, metal = TROPHY_METALS[level]) => {
   if (level === 3) {
     const y0 = foot + tall;
     groups.push({ parts: [turned([[y0, wide * 0.9], [y0 + 0.06, wide * 0.7], [y0 + 0.1, 0.05], [y0 + 0.14, 0.04]], metal)] });
+    if (isGlobe) {
+      const at = [0, y0 + 0.27, 0];
+      const land = (x, y, z) => (quickNoise(Math.atan2(x, z) * 1.8 + 5, (y - at[1]) * 12 + 3) > 0.52 ? "#ffcf3f" : own);
+      return [...groups, { parts: [[solid(at, 0.15, (x, y, z) => Math.hypot(x, y - at[1], z) - 0.15), land]] }];
+    }
     const points = Array.from({ length: 10 }, (_, i) => [Math.sin((i / 5) * Math.PI) * (i % 2 ? 0.065 : 0.15), y0 + 0.26 + Math.cos((i / 5) * Math.PI) * (i % 2 ? 0.065 : 0.15)]);
     const outline = lineDistance(points, true);
     groups.push({ parts: [[solid([0, y0 + 0.26, 0], 0.17, (x, y, z) => Math.max(outline(x, y), Math.abs(z) - 0.035) * 0.85), "#ffcf3f"]] });
@@ -39029,10 +39354,10 @@ const trophyShape = (level, own, metal = TROPHY_METALS[level]) => {
   return groups;
 };
 const trophyPictures = {};
-const trophyPicture = (level, own, metal) =>
-  (trophyPictures[`${level}${own}${metal}`] = trophyPictures[`${level}${own}${metal}`] || (() => {
+const trophyPicture = (level, own, metal, isGlobe) =>
+  (trophyPictures[`${level}${own}${metal}${isGlobe}`] = trophyPictures[`${level}${own}${metal}${isGlobe}`] || (() => {
     const [w, h] = [44, 48];
-    const { pixels } = drawFigure(trophyShape(level, own, metal), { w, h, scale: 38, origin: [w / 2, h - 4], turn: -0.35, nod: -0.16, vivid: true, ledge: 0.03, light: ITEM_LIGHT });
+    const { pixels } = drawFigure(trophyShape(level, own, metal, isGlobe), { w, h, scale: 38, origin: [w / 2, h - 4], turn: -0.35, nod: -0.16, vivid: true, ledge: 0.03, light: ITEM_LIGHT });
     const data = new Uint8ClampedArray(w * h * 4);
     pixels.forEach((c, o) => c && data.set([...c.map((v) => v * 255), 255], o * 4));
     return trimRender({ left: 0, top: 0, w, h, data });
@@ -42822,13 +43147,13 @@ function ScanWall({ last, onDone, onClose }) {
           <>
             <Note color={C.bone}>
               {last
-                ? `Scan ${last.name} with its new holds. Season ${seasonOf(last)} moves to your past seasons, with everything you climbed.`
-                : "One photo of the whole wall turns into a pixel art copy, with every hold on it."}
+                ? `Scan ${last.name} with its new holds. Season ${seasonOf(last)} moves to your past seasons.`
+                : "One photo turns the whole wall into pixel art, with every hold on it."}
             </Note>
             <Panel style={{ padding: 14, marginBottom: 14 }}>
               {[
-                "Stand in front of the middle of the wall, far enough back to see all four corners.",
-                "Turn the lights on, and get people and pads out of the way.",
+                "Stand in front of the middle, far enough back to see all four corners.",
+                "Lights on, people and pads out of the way.",
                 "Get the foot panel in too, if there is one.",
               ].map((tip, i) => (
                 <div key={tip} style={{ display: "flex", gap: 12, ...textFont(19, C.bone), lineHeight: 1.1, padding: "6px 0" }}>
@@ -43493,7 +43818,7 @@ function GymWallScreen({ wall: given, open: givenOpen, past, data, persist, onNe
           </div>
           {!past && (
             <>
-              <Note>All new holds? Scan the wall again. This season is kept, with its boulders and circuits.</Note>
+              <Note>All new holds? Scan the wall again. This season is kept.</Note>
               <Btn onClick={() => onNewSeason(wall)} color={C.cyan} small>
                 Start a new season
               </Btn>
@@ -45314,7 +45639,7 @@ function BoulderCards({ data, persist, onCover, onCards, opener }) {
       )}
       {canStore && !cards.length && (
         <div style={{ ...textFont(17, C.boneDim), marginTop: 10 }}>
-          Take a photo of any boulder and tap its holds. Then rate it, log your tries and keep your projects together.
+          Take a photo of any boulder and tap its holds. Then rate it and log your tries.
         </div>
       )}
       <input ref={input} type="file" accept="image/*" onChange={choose} data-card-photo="" style={{ display: "none" }} />
@@ -46002,9 +46327,9 @@ const babsGreeting = (outfit, isOwned, hour) => {
 /* Where something comes from. */
 const wearSource = (id) => {
   const stage = dropStage(id);
-  if (isTeamWear(id)) return "Won or swapped at an international comp";
+  if (isTeamWear(id)) return "Won or swapped at a continental comp or a World Cup";
   if (levelOfWear(id)) return `From level ${levelOfWear(id)}`;
-  return stage < 0 ? "From Babs's shop or a chest" : `${COMP_DROPS[stage].win.includes(id) ? "For winning" : "For a podium at"} ${stage === 3 ? "an" : "a"} ${COMP_STAGES[stage].name.toLowerCase()} comp`;
+  return stage < 0 ? "From Babs's shop or a chest" : `${COMP_DROPS[stage].win.includes(id) ? "For winning" : "For a podium at"} a ${stageComp(stage)}`;
 };
 const WaySwatches = ({ name, ways, picked, onPick }) =>
   ways.length > 1 && (
@@ -46368,7 +46693,7 @@ function FittingRoom({ data }) {
   const on = Object.keys(WEAR_SLOTS).filter((key) => wornCosmetic(look, key));
   return (
     <Fold title="FITTING ROOM" note={`${all.length} things`} color={C.magenta} open={isOpen} onToggle={() => setOpen(!isOpen)}>
-      <div style={{ ...textFont(17, C.boneDim), marginBottom: 12 }}>Try on anything there is. Babs and chests have most of it, the rest is won at comps. Nothing here is saved.</div>
+      <div style={{ ...textFont(17, C.boneDim), marginBottom: 12 }}>Try on anything there is. Nothing here is saved.</div>
       <div style={{ display: "flex", gap: 12, marginBottom: 14 }}>
         <div style={{ width: "50%", flexShrink: 0, background: "#4a4480", border: `2px solid ${C.panelHi}` }}>
           <canvas ref={canvasRef} {...{ width: FITTING_SIZE.w, height: FITTING_SIZE.h }} role="img" aria-label="Your climber trying things on" style={{ width: "100%", display: "block", imageRendering: "pixelated" }} />
@@ -46535,8 +46860,8 @@ function ItemsPage({ data, persist }) {
         </div>
         <div style={{ fontFamily: "'VT323', monospace", fontSize: 14, color: C.boneDim, marginBottom: 12 }}>
           {editingId
-            ? "Change any field and save — updates in place, no new entry created."
-            : "Upload an already-transparent image — it becomes a real possible chest drop immediately, same as anything built in."}
+            ? "Change any field and save."
+            : "Upload an image with a transparent background. It can drop from chests right away."}
         </div>
 
         <Field label="NAME">
@@ -46851,9 +47176,7 @@ function DataPanel({ data, persist }) {
         EXPORT / IMPORT
       </div>
       <div style={{ fontFamily: "'VT323', monospace", fontSize: 14, color: C.boneDim, marginBottom: 12 }}>
-        Download your whole save — custom items, scanned walls and boulder cards included — as a file, or load one back in. Handy for
-        moving to a new device or keeping a backup. Doesn't sync automatically — you move the file
-        yourself.
+        Download everything as one file, or load one back in, as a backup or for a new device.
       </div>
 
       {message && (
@@ -48451,7 +48774,7 @@ function QuestsTab({ data, bw, persist, onChest }) {
       <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, margin: "14px 2px 8px" }}>Finish all five for a gold chest. Beat the boss for another one.</div>
       <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, margin: "4px 2px 0" }}>
         {swaps > 0
-          ? `Gym doesn't have it, or something hurts? Swap it for another of the same kind. ${swaps} ${swaps === 1 ? "swap" : "swaps"} left this week.`
+          ? `Can't do one? Swap it for another of the same kind. ${swaps} ${swaps === 1 ? "swap" : "swaps"} left this week.`
           : "No swaps left this week."}
       </div>
       {past.length > 0 && (
@@ -48474,7 +48797,8 @@ function QuestsTab({ data, bw, persist, onChest }) {
 /* --------------------------- COMPETITIONS PAGE ------------------------- */
 const COMP_JINGLE = [523.25, 659.25, 783.99, 1046.5, [783.99, 1046.5, 1318.51]];
 const PLACE_METALS = ["#ffbe32", "#b9c4dc", "#d07f3e"];
-const compTrophy = ({ stage, place }) => trophyPicture(stage, COMP_STAGES[stage].color, PLACE_METALS[place - 1]);
+/* The continental ones have a globe on top, where a World Cup has a star. */
+const compTrophy = ({ stage, place }) => trophyPicture(Math.min(stage, 3), COMP_STAGES[stage].color, PLACE_METALS[place - 1], stage === CONTINENT_STAGE);
 const monthLabel = (key) => `${MONTH_NAMES[Number(key.slice(5)) - 1]} ${key.slice(0, 4)}`;
 const monthWords = (key) => monthLabel(key).toLowerCase().replace(/^./, (c) => c.toUpperCase());
 const shortMonth = (key) => `${MONTH_ABBR[Number(key.slice(5)) - 1]} ${key.slice(0, 4)}`;
@@ -48498,16 +48822,16 @@ const TextLink = ({ color = C.boneDim, onClick, children }) => (
 /* The world in squares of one degree, from the north pole and the date line on: a letter for what's there, and how many of
    them in base 36 if it's more than one. A is the sea, B land, C ice, and from D on the countries of HOSTS. */
 const LAND_RUNS =
-  "A1rzC8A8jWkAfC2ACmA84WnAWA4C14ACA2C5A1xBA5qW7A9WbA2C1eA1rBAB2A9B2AvB5A4nWnA8C1aAuT2ATAT3AT6A1vB7A43W4A4W5A2W3A2W4A2WbA4C1fAwT3AT4AT2A26B5A3uWA3W3A4WA9W3A2WA2W2A2W2AW3A8CA3C19AzT4A3TATA27B3A3pW2AWA7WA4W2A2W3A2W5AWAWAW7AaC1bA2fB4AxBbA3nWaA6W6A2W5AW6AmC13A25B5ArBoAnB5AB2ABA2jWA7W2AeWA9WAvC11A23B3AsBoABA3fW9A8W2A3W4A2W5A3W2A2W7AlCvAC3A23B3AiB2A4BqA3B3AB5A4B3ABAcB3A2kW6AW9AW3A3W6AWA4W4AW4A3W3AkCuAC2A23B2AeB4A2BABA3B1cAcB5AyB2A1iW3A3W2AWbA5WA3W2A3WgAWAhCACqAC3A24B3AcB4AB2A2B6AB19A3BA2B4ABbA1dV8A2VA11W9A7W4A3WlAeC2ACmACA3CA1aT2AT5A10B6AB9AB24A11VmW2A6WAW5AWAW2A4WeA5WAWAW3A6W2A4WAW9AeC2ACrA15TAT7B3TB2AsB4A4B5AB2mA3B7A2B2AcVpWrAWA4W4A7WA2W3AW2A2W4A8W7AeCpA17TATBTBiA6B2A7BAB4AB8AB8AB2zAbVnWwAWcAW7AW6A4W2A3W8AaClA1dBpA3BA3BoA2B37A6VA4VjW1iA2W2A9WcA8CjA1cT2BiA2B6A3BqA2B31A3B4A4VrW1gAWAWAbW7A2W2AaCdAgBAB8AqT3B7A3BaA5B3wA6B2AbVkW1hA2W4A4W2A3W8AeCbAiB8ApT3B7A3BbA2B3wAbV2A9VkW1eA5W2AdW2AW3AeCaAlB2AqT2ATB8A2B4dAgVoW1cA9W2A4WA8W2A2WAeC8A1cT6B6A3B3yA2BcABAfVpW1bAgW6AnC7A1bT8B4A5B3rA3B2A2B9AmVdAV3A2V5W1aAhW8AoC2A16OA6T8B5A4B4ABAB3iA7B6AB2ArV8AeV2W2VW14AhW8A5WA1xT5ATB6A7B2AB3dABAB3A5B3A14V3AVAfV3W15AfWaAW4A1mO2A9T3A2B6A5BAB39AiB3A15VAV3AgV3W14AgWfA1jO5AeB5ABA3BAB38AhB6A11V2AoVAVW17AbWfA1lO2AbB3A2B4A4B39AiB7A1rVAV2W18A9WhA1jO3AaB4ABA7B37AkB6AxVAyW1cA2WmA1eO3AO3AaPA3PA2B3AB39AjB5A1uWA2W1cA3WnA1aB4A3O3A7PAP5B31%BhAfB4A1wWA3W1aA3WnA1aB4A2O6A3B2P8B2y%5BfABAdB2A22W1zAWA1fO5A3B2P9B2x%7BeABAdB2A22WA2W1tA3WA1fOA6NB3P7U3B2v%8BdA2B2A2hW2AW1lA3W2A4W2AWA1gNAN6P7U6B2p%dBbA2B2A2kWVuWoAW4A6W5A1cNdP5Q4B1x%2Bs%fB9A2BA2lVAV10WlA9WAWA1fN9R3Q7B1x%4Bt%gB4A3BA2lV13WfV2W3AWA2WA1mN8R4L4QSBfAB4A2BbA4Bu%8Bq%hB4A5BA2kV15WcV4W6A1oN8L6ABgA3B2A3BaA5Bt%9Bp%hB4A2rV16W6V8A2W2A1rN8L5A3BeA9B9A3Bu%eBh%kB5A6#A2lV16W3V9A1qM3A3N9A3L4A3BcAbB8A3Bu%fBg%jB4A6#4A2jV15W3V9A1qMaBNA6NAL3A4BaAeB6A5Br%mB8%kBAb#A2lV1hA1qB3M8AbL3A3B5KBKJA4J4A5JB7A5Bp%1dB2A2yV1eA1tB2M8A7L2A5L3AB2K3A5JfB6A3Bm%B%18A%3B4Ab#2A2mV1eA1tB2M7A2MA5L2A6LA3K3A4JhB5A4Bl%19A2%2A2B3Ac#2A2nV1cA1aBAjB2M7AgLA4K3A2JiB5A5Bl%17A7B3Ac#2A2oV1aA1vB2M6AeL2A7KA4JiB4A5Bl%18A%2A5$2Aa#2A2pV1aA1yMA6BaAiJ2AJ2A2JB13%19A6$2A7#5A2qV19A1yBA4BcApB15%17A6$3A5#6A2rV18A1yBhAqB12&5%15A6$A4#3A#2A2xV13A1zBjAoB13&5%16A5$A3#4A31X2VyA20BoA5B3AcB2F2B10&3%17Aa#A33X2AX2V4X2VpA1zBqA4B5G2A7BF2D4By&4%16A9#A35XA2X8VoA1zBtAB5GaF3D5Bv&6%15A3gX2AX8VX2V6A4VA7V2A1zBzG7AG2FD8B4A3Bm&7B3%13A3gXAXcV3AeV2A1yB10GaDdA3Bl&9B4%8&3%qA3fX3AXcV2AeV3A1vB12G9A2DdA4Bh&dB5&B3&5B2%mA3iX2A2XaV2AfV2A1uB13G9A2DeA7Bd&hB2&6B4%lA3kXA2XcAgVA1tB14GaA2DdA9B7AB4&iB&5B3%mA3kXA3XaA2bB14GaA2DeA4EBAaB4&hB4&2B4%kA3BA3kXA2X9A2aB15GbA3DdE3B4A9&lB2&2B6%iA3BA3pX8AeBAB4A1qB15GbA3DgB5Aa&jBa%3B5%7A6BA3qX7A9XA9B2A1oB1iA2DgB4Ab&2A&eA5B8%2B6A2%A3zX9A7X3AaB2A1nB1hA3DfB4Ae&eA6BeA3%A2lVA1eX9A5X4AeB3A1iB1hA4DcB5Af&cA9BcA3%2A41X9A2XAX3AeB6A1gB1iA3D8B8Ag&bAaBcA3%A45XaB3A20B1jA3DBD4B7Ai&aAcBcAdB2A3vX8B3A20B1jA4BaAk&9AcB2A2BaAcB2A41XB8A1vB1lA3B9Am&6AiBbAbBA43B9A1uB1mA2B6Ap&6AiBbAbB2A45B5A1vB1nAB4As&5AiB2AB8AbBAB2A45B3A1vB1oAaBAl&5AjBA2B7AfBA45B2AbBA2BA1iB1mA7BAp&4AjBA3B6AdBAB2A44B3A7B4AB5A2BA1cB1nAB6Ap&4AiBA5B3AcBA4cB2A2BA3B4ABaA1bB1tAp&3ABAhBA6BAcBA6BA46B4A2BiA1bB1rAr&A2BAhB2AnB3A49BA2BjA1bB1qAuB2AhBAoB3A4cBjA1bBeAB19AvB2AiB2AeB2A6B2A4dBnNA17BaA5B18A1aBA4B3AcB4A4kBgYB6N2A18BAdBA2BpH2BcA1cB2A3B2AbB5A4kBdY4B6N2YA1pBoH5BH2B5A1eB2A2B2AaB4A4lBeY4B6NY2A1pBpH6B5A1gB2A2B2A7B7AaBA48B9Y3B3Y5BY8A1oBpH6B3A1jB3ABA5B9AaBA47BaYjA1oBpH7B2A1kB4A6B9A3B3A4BA47BaYmA1lBpH7BA1mB3ABA4B9A9BA2BABA42BcYgAY3AY3A1iBqH6BA1nB3A6B7A2B3A5BA4B2A41BbYkAY4A1jBrH4A1oB6A3B7A2B3AeB5A3uBbYvA1eBrH2A1qB4A9BA3BABA4BA3BA2BbA3rB9YyA1eBrA1sB3AuB9A3qB8Y12A1bBrA1tB2AdBAeBA3B8A2BAB2A3kB7Y12A1bBrA1vB3ApBA4B9A7BA3gB6Y13A1cBqA1wB6AiBA6B9A3qB6Y12A1cBqA24B6AB2A2BAdB3A3B2A3qB6Y10A1dBrA27BA4BAmB2ABA3nB7Y3B3YtA1eBqA32BA3oBcYsA1fBqA2i!A!A9!AaBA3lBdYqA1fBsA8BA29!6A5!A18BA2oBeYnA1gBsA7B2A28!6A6!2A3wBgYlA1fBtA7B2A24!2A2!6A6!3A3wBfYlA1fBtA5B4A22!cA5!4A3yBfYjA1fBsA4B6A21!fA!A!4AmBAbBAuBA26BdYjA1fBqA6B5A21!iA!5A40ZBbYiA1gBpA7B5A21!oA40ZBbYiA1hBmA9B5A20!rA3yZBbYiA1hBmA9B5A8BA1o!vAfBA3hZ2BaYhA1jBlA8B5A1v!yAgBA3gZ2BcYeA1kBfI2B5A7B5A1u!10A3wZ3BbYbA1nBdI5B3A9B4A1u!11A3uZ3BeY7A1qBcI5B3A9B3A1u!13A3tZ2BeY6A1sB5IB2IB2I6BAcBA1w!13A3sZ2BfY5A1sB5IBI9B2A28!14A3sZ2BeY7A1rB5IdA29!14A3rZBeY7A1tB4IcA2b!13A3rZBdY7A1vIaB2I2A2c!12A3rZ2BeY6A1vIeA2c!12A3rZBgY3A1yIcA2e!11A3sZBhYA1yIbA2f!aA8!iA3sZ2BbAB4YA1zI9A2h!8Ab!2A!dA3tZ2BcAB3A21IA2o!3Ag!A!eA3sZ3BdA5f!cAnBA35Z2BeA5h!aAoBA33Z3BeA5h!aApBA32Z3BdA5l!A!2AsB3A31ZBaA6kB3A31Z2BaA6lB2A31Z2B7A5u!3AoB2ABA33ZB8A5t!3AnB3A35ZB7A5v!AnB3A36Z2B6A6hB3A36Z3B5A6iB4A36Z3B5A6jB2A38Z2B6A9qZAZB6A9sZB6A3tBA5zZ2B4A9vZ2B3A9B2A9kZ5A9vZAZA2BA9wZAZB3AtBA2heCA9tCA2CA9wC2A4iCA5dC2A36C7A17C7A4C4AaC2A3C8AoCA3kC3A34CA2CcAmC1pA45C2ACA2wCtA9C20A3sC3AC6A2oC2A5CtA7C2cA3lC2AC6A1xC3A2C7A2CA7C14A4C2gACA3gC5AC5A1eC3AC7AC1wA3C2sA2iC3AnC4A2C6A1dC27A2C2sA1sCAqCfA4C2ACA2CACcA19C53A1pCA3CA8C6AC2AaC13A17C51ACA1iC25A17CAC51A1fC25A15C5cA13C7A3C22A14C5iA2C3AzC20A2C5A9CAhC6A8C5nAuC4A8C23A4C2AkC7AdC5aA1eC22AaC6A6C7AeC5eA10C2A6C2iAnC5nA1aC2iA7C65AqC7ACAC96AgC9A1nk";
-const LAND_CODES = "SAU ARE JOR EGY KEN RSA TUR GRE ITA ESP FRA GBR GER AUT SUI SLO NOR CZE USA CAN MEX BRA CHI AUS JPN KOR CHN IND SGP".split(" ");
-const LAND_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ!#$%&(";
+  "A1rzC8A8jWkAfC2ACmA84WnAWA4C14ACA2C5A1xBA5qW7A9WbA2C1eA1rBAB2A9B2AvB5A4nWnA8C1aAuT2ATAT3AT6A1vB7A43W4A4W5A2W3A2W4A2WbA4C1fAwT3AT4AT2A26B5A3uWA3W3A4WA9W3A2WA2W2A2W2AW3A8CA3C19AzT4A3TATA27B3A3pW2AWA7WA4W2A2W3A2W5AWAWAW7AaC1bA2fB4AxBbA3nWaA6W6A2W5AW6AmC13A25B5ArBoAnB5AB2ABA2jWA7W2AeWA9WAvC11A23B3AsBoABA3fW9A8W2A3W4A2W5A3W2A2W7AlCvAC3A23B3AiB2A4BqA3B3AB5A4B3ABAcB3A2kW6AW9AW3A3W6AWA4W4AW4A3W3AkCuAC2A23B2AeB4A2BABA3B1cAcB5AyB2A1iW3A3W2AWbA5WA3W2A3WgAWAhCACqAC3A24B3AcB4AB2A2B6AB19A3BA2B4ABbA1dV8A2VA11W9A7W4A3WlAeC2ACmACA3CA1aT2AT5A10B6AB9AB24A11VmW2A6WAW5AWAW2A4WeA5WAWAW3A6W2A4WAW9AeC2ACrA15TAT7B3TB2AsB4A4B5AB2mA3B7A2B2AcVpWrAWA4W4A7WA2W3AW2A2W4A8W7AeCpA17TATBTBiA6B2A7BAB4AB8AB8AB2zAbVnWwAWcAW7AW6A4W2A3W8AaClA1dBpA3BA3BoA2B37A6VA4VjW1iA2W2A9WcA8CjA1cT2BiA2B6A3BqA2B31A3B4A4VrW1gAWAWAbW7A2W2AaCdAgBAB8AqT3B7A3BaA5B3wA6B2AbVkW1hA2W4A4W2A3W8AeCbAiB8ApT3B7A3BbA2B3wAbV2A9VkW1eA5W2AdW2AW3AeCaAlB2AqT2ATB8A2B4dAgVoW1cA9W2A4WA8W2A2WAeC8A1cT6B6A3B3yA2BcABAfVpW1bAgW6AnC7A1bT8B4A5B3rA3B2A2B9AmVdAV3A2V5W1aAhW8AoC2A16OA6T8B5A4B4ABAB3iA7B6AB2ArV8AeV2W2VW14AhW8A5WA1xT5ATB6A7B2AB3dABAB3A5B3A14V3AVAfV3W15AfWaAW4A1mO2A9T3A2B6A5BAB39AiB3A15VAV3AgV3W14AgWfA1jO5AeB5ABA3BAB38AhB6A11V2AoVAVW17AbWfA1lO2AbB3A2B4A4B39AiB7A1rVAV2W18A9WhA1jO3AaB4ABA7B37AkB6AxVAyW1cA2WmA1eO3AO3AaPA3PA2B3AB39AjB5A1uWA2W1cA3WnA1aB4A3O3A7PAP5B31%BhAfB4A1wWA3W1aA3WnA1aB4A2O6A3B2P8B2y%5BfABAdB2A22W1zAWA1fO5A3B2P9B2x%7BeABAdB2A22WA2W1tA3WA1fOA6NB3P7U3B2v%8BdA2B2A2hW2AW1lA3W2A4W2AWA1gNAN6P7U6B2p%dBbA2B2A2kWVuWoAW4A6W5A1cNdP5Q4B1x%2Bs%fB9A2BA2lVAV10WlA9WAWA1fN9R3Q7B1x%4Bt%gB4A3BA2lV13WfV2W3AWA2WA1mN8R4L4QSBfAB4A2BbA4Bu%8Bq%hB4A5BA2kV15WcV4W6A1oN8L6ABgA3B2A3BaA5Bt%9Bp%hB4A2rV16W6V8A2W2A1rN8L5A3BeA9B9A3Bu%eBh%kB5A6#A2lV16W3V9A1qM3A3N9A3L4A3BcAbB8A3Bu%fBg%jB4A6#4A2jV15W3V9A1qMaBNA6NAL3A4BaAeB6A5Br%mB8%kBAb#A2lV1hA1qB3M8AbL3A3B5KBKJA4J4A5JB7A5Bp%1dB2A2yV1eA1tB2M8A7L2A5L3AB2K3A5JfB6A3Bm%B%18A%3B4Ab#2A2mV1eA1tB2M7A2MA5L2A6LA3K3A4JhB5A4Bl%19A2%2A2B3Ac#2A2nV1cA1aBAjB2M7AgLA4K3A2JiB5A5Bl%17A7B3Ac#2A2oV1aA1vB2M6AeL2A7KA4JiB4A5Bl%18A%2A5$2Aa#2A2pV1aA1yMA6BaAiJ2AJ2A2JB13%19A6$2A7#5A2qV19A1y+A4BcApB15%17A6$3A5#6A2rV18A1y+5BcAqB12&5%15A6$A4#3A#2A2xV13A1z+6BdAo)B12&5%16A5$A3#4A31X2VyA20+8BgA5B3AcB2F2B10&3%17Aa#A33X2AX2V4X2VpA1z+6BkA4B5G2A7BF2D4By&4%16A9#A35XA2X8VoA1z+5BoAB5GaF3D5Bv&6%15A3gX2AX8VX2V6A4VA7V2A1z+3BwG7AG2FD8B4A3Bm&7B3%13A3gXAXcV3AeV2A1y+2ByGaDdA3Bl&9B4%8&3%qA3fX3AXcV2AeV3A1v+4ByG9A2DdA4Bh&dB5&B3&5B2%mA3iX2A2XaV2AfV2A1u+3B10G9A2DeA7Bd&hB2&6B4%lA3kXA2XcAgVA1t+3B11GaA2DdA9B7AB4&iB&5B3%mA3kXA3XaA2b+2B12GaA2DeA4E*AaB4&hB4&2B4%kA3BA3kXA2X9A2a+2B13GbA3DdE3*4A9&lB2&2B6%iA3BA3pX8AeBAB4A1q+2B13GbA3Dg*5Aa&jBa%3B5%7A6BA3qX7A9XA9B2A1o+2B1gA2Dg*4Ab&2A&eA5B8%2B6A2%A3zX9A7X3AaB2A1nB1hA3Df*4Ae&eA6BeA3%A2lVA1eX9A5X4AeB3A1iB1hA4Dc*5Af&cA9B4=3B5A3%2A41X9A2XAX3AeB6A1gB1iA3D8B3*5Ag&bAaB4=3B5A3%A45XaB3A20B1jA3DBD4B5*2Ai&aAcB3=7B2AdB2A3vX8B3A20B1jA4BaAk&9AcB2A2B=6B3AcB2A41XB8A1vB1lA3B9Am&6AiB=7B3AbBA43B9A1uB1mA2B6Ap&6Ai=7B4AbB2A45B5A1vB1nAB4As&5AiB=A=B7AbBAB2A45B3A1vB1oAaBAl&5Aj=A2=B6AfBA45B2Ab:A2BA1iB1mA7BAp&4Aj=A3B6AdBAB2A44B3A7:3BAB5A2BA1cB1nAB6Ap&4AiBA5B3AcBA4cB2A2BA3:3BABaA1bB1tAp&3ABAh=A6BAcBA6BA46B4A2B:4BdA1bB1rAr&A2BAh=2AnB3A49BA2:6BdA1bB1qAuB2Ah=AoB3A4c:7BcA1bBeAB19AvB2Ai=2AeB2A6B2A4d:9BeNA17BaA5B18A1a;A4B3AcB4A4k:9B7YB6N2A18BAdBA2BpH2BcA1c;2A3B2AbB5A4k:aB3Y4B6N2YA1pBoH5BH2B5A1e;2A2B2AaB3;A4l:bB3Y4B6NY2A1pBpH6B5A1g;2A2B2A7B4;3Aa;A48:9Y3B3Y5BY8A1oBpH6B3A1j;3ABA5;B2;B2;3Aa;A47B3:7YjA1oBpH7B2A1k;4A6;9A3;3A4;A47B6:4YmA1lBpH7BA1m;3A;A4;9A9;A2;A;A42B7:5YgAY3AY3A1iBqH6BA1n;3A6;7A2;3A5;A4;2A41BbYkAY4A1jBrH4A1o;6A3;7A2;3Ae;5A3uBa:YvA1eBrH2A1q;4A9;A3;A;A4;A3;A2;8B3A3rB9YyA1eBrA1s;3Au;5B4A3qB8Y12A1bBrA1t;2Ad;Ae;A3;3B5A2BAB2A3kB7Y12A1bBrA1v;3Ap;A4;2B7A7BA3gB6Y13A1cBqA1w;6Ai;A6;3B6A3qB6Y12A1cBqA24;6A;2A2BAd;B2A3B2A3qB6Y10A1dBrA27;A4;AmB2ABA3nB7Y3B3YtA1eBqA32BA3oBcYsA1fBqA2i!A!A9!AaBA3lBdYqA1fBsA8BA29!6A5!A18BA2oBeYnA1gBsA7B2A28!6A6!2A3wBgYlA1fBtA7B2A24!2A2!6A6!3A3wBfYlA1fBtA5B4A22!cA5!4A3yBfYjA1fBsA4B6A21!fA!A!4AmBAbBAuBA26BdYjA1fBqA6B5A21!iA!5A40ZBbYiA1gBpA7B5A21!oA40ZBbYiA1hBmA9B5A20!rA3yZBbYiA1hBmA9B5A8BA1o!vAfBA3hZ2BaYhA1jBlA8B5A1v!yAgBA3gZ2B,5B6YeA1kBfI2B5A7B5A1u!10A3wZ3,6B5YbA1nBdI5B3A9B4A1u!11A3uZ3,9B5Y7A1qBcI5B3A9B3A1u!13A3tZ2,bB3Y6A1sB5IB2IB2I6BAcBA1w!13A3sZ2,bB3,Y5A1sB5IBI9B2A28!14A3sZ2,eY7A1rB5IdA29!14A3rZ,eY7A1tB4IcA2b!13A3rZ,dY7A1vIaB2I2A2c!12A3rZ2,cB2Y6A1vIeA2c!12A3rZ,dB3Y3A1yIcA2e!11A3sZ,cB5YA1yIbA2f!aA8!iA3sZ2,bAB4YA1zI9A2h!8Ab!2A!dA3tZ2,cAB3A21IA2o!3Ag!A!eA3sZ3,dA5f!cAn?A35Z2,eA5h!aAo?A33Z3,eA5h!aAp?A32Z3,dA5l!A!2As?3A31Z,aA6k?3A31Z2,aA6l?2A31Z2,7A5u!3Ao?2A?A33Z,8A5t!3An?3A35Z,7A5v!An?3A36Z2,6A6h?3A36Z3,5A6i?4A36Z3,5A6j?2A38Z2,6A9qZAZ,6A9sZ,6A3tBA5zZ2,4A9vZ2,3A9B2A9kZ5A9vZAZA2,A9wZAZ,3AtBA2heCA9tCA2CA9wC2A4iCA5dC2A36C7A17C7A4C4AaC2A3C8AoCA3kC3A34CA2CcAmC1pA45C2ACA2wCtA9C20A3sC3AC6A2oC2A5CtA7C2cA3lC2AC6A1xC3A2C7A2CA7C14A4C2gACA3gC5AC5A1eC3AC7AC1wA3C2sA2iC3AnC4A2C6A1dC27A2C2sA1sCAqCfA4C2ACA2CACcA19C53A1pCA3CA8C6AC2AaC13A17C51ACA1iC25A17CAC51A1fC25A15C5cA13C7A3C22A14C5iA2C3AzC20A2C5A9CAhC6A8C5nAuC4A8C23A4C2AkC7AdC5aA1eC22AaC6A6C7AeC5eA10C2A6C2iAnC5nA1aC2iA7C65AqC7ACAC96AgC9A1nk";
+const LAND_CODES = "SAU ARE JOR EGY KEN RSA TUR GRE ITA ESP FRA GBR GER AUT SUI SLO NOR CZE USA CAN MEX BRA CHI AUS JPN KOR CHN IND SGP LBN OMA MAR ARG COL INA THA NZL".split(" ");
+const LAND_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ!#$%&()*+,:;=?";
 /* What's in each square, and its color. */
 let worldMap = null;
 const readWorld = () => {
   if (worldMap) return worldMap;
   const ids = new Uint8Array(360 * 180);
   let at = 0;
-  for (const [, letter, many] of LAND_RUNS.matchAll(/([A-Z!#$%&(])([a-z0-9]*)/g)) {
+  for (const [, letter, many] of LAND_RUNS.matchAll(/([A-Z!#$%&()*+,:;=?])([a-z0-9]*)/g)) {
     const end = at + (many ? parseInt(many, 36) : 1);
     ids.fill(LAND_LETTERS.indexOf(letter), at, end);
     at = end;
@@ -48607,7 +48931,7 @@ const GlobePicture = ({ host, size = 2 }) => {
     canvas.width = canvas.height = 28;
     const g = canvas.getContext("2d");
     const image = g.createImageData(28, 28);
-    paintGlobe(image, { view: [host.at[0] * 0.75, host.at[1]], center: [14, 14], r: 13.5, lit: { [host.code]: [...hexColor(C.cyan), 0.85] } });
+    paintGlobe(image, { view: [host.at[0] * 0.75, host.at[1]], center: [14, 14], r: 13.5, lit: { ...Object.fromEntries((host.of || []).map((code) => [code, [...hexColor(C.cyan), 0.5]])), [host.code]: [...hexColor(C.cyan), 0.85] } });
     g.putImageData(image, 0, 0);
     const [x, y] = turnTo([host.at[0] * 0.75, host.at[1]], onSphere(host.at));
     g.fillStyle = "#ffffff";
@@ -48676,12 +49000,13 @@ function Globe({ places, picked, stamps, flight, onPick, onLanded }) {
         if (k === 1) s.target = null;
       }
       const isMoving = !!finger || !!s.target || progress !== null;
-      const state = `${s.view.map((v) => v.toFixed(2))}|${s.picked.code}|${s.places.length}|${Object.keys(s.stamps).length}|${Math.floor(calm ? 0 : t * 12)}`;
+      const state = `${s.view.map((v) => v.toFixed(2))}|${s.picked.code}|${s.picked.area}|${s.places.length}|${Object.keys(s.stamps).length}|${Math.floor(calm ? 0 : t * 12)}`;
       if (state === drawn || (!isMoving && now - last < 80)) return; // clouds and twinkles don't need more
       last = now;
       drawn = state;
       const gold = [...hexColor(C.gold), 0.6];
       const lit = Object.fromEntries(Object.keys(s.stamps).map((code) => [code, gold]));
+      for (const code of s.picked.of || []) lit[code] = [...hexColor(C.cyan), 0.45];
       lit[s.picked.code] = [...hexColor(C.cyan), 0.72 + (calm ? 0 : 0.14 * Math.sin(t * 4))];
       paintGlobe(image, { view: s.view, center, r, lit, t, space: true });
       g.putImageData(image, 0, 0);
@@ -48791,7 +49116,7 @@ function Passport({ data }) {
   return (
     <>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "14px 12px", padding: "6px 4px" }}>
-        {HOSTS.map((h) =>
+        {HOSTS_BY_AREA.map((h) =>
           stamps[h.code] ? (
             <Stamp key={h.code} host={h} stamp={stamps[h.code]} />
           ) : (
@@ -48801,7 +49126,7 @@ function Passport({ data }) {
           )
         )}
       </div>
-      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 14 }}>A stamp for every country you compete in, in gold, silver or bronze if you get on the podium there. The first one is worth {STAMP_COINS} coins.</div>
+      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 14 }}>A stamp for every country you compete in, worth {STAMP_COINS} coins. A podium there turns it gold, silver or bronze.</div>
     </>
   );
 }
@@ -48811,7 +49136,10 @@ function WorldMap({ data, kind, onPick, onClose }) {
   const isWorld = stage === WORLD_STAGE;
   const places = useMemo(() => placesFor(stage, kind).sort((a, b) => a.at[1] - b.at[1]), [stage, kind]); // from west to east
   const stamps = useMemo(() => stampsOf(data), [data]);
-  const [from] = useState(() => places.find((h) => h.code === nextPlace(comps, kind).code));
+  const [from] = useState(() => {
+    const { code, area } = nextPlace(comps, kind);
+    return places.find((h) => h.code === code && h.area === area);
+  });
   const [host, setHost] = useState(from);
   const [flight, setFlight] = useState(null);
   const list = useRef(null);
@@ -48829,25 +49157,29 @@ function WorldMap({ data, kind, onPick, onClose }) {
     <FullScreen title="WHERE TO?" buttons={<CloseBtn onClick={onClose} />}>
       <div ref={list} style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
         <div style={{ maxWidth: PAGE_WIDTH, margin: "0 auto" }}>
-          <Globe {...{ places, picked: host, stamps, flight, onPick: setHost, onLanded: () => onPick(host.code) }} />
+          <Globe {...{ places, picked: host, stamps, flight, onPick: setHost, onLanded: () => onPick(host) }} />
           <div style={{ padding: "0 14px 24px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "12px 0" }}>
               {arrow(-1, "◀", "Further west")}
               <div style={{ flex: 1, minWidth: 0, textAlign: "center" }}>
-                <div style={{ ...pixelFont(host.city.length > 11 ? 11 : 14, C.bone), lineHeight: 1.3 }}>{host.city}</div>
-                {host.city !== host.country && <div style={{ ...pixelFont(7, C.cyan), lineHeight: 1.5, marginTop: 5 }}>{host.country}</div>}
+                <div style={{ ...pixelFont((host.name || host.city).length > 11 ? 11 : 14, C.bone), lineHeight: 1.3 }}>{host.name || host.city}</div>
+                {host.area ? (
+                  <div style={{ ...pixelFont(7, C.cyan), lineHeight: 1.5, marginTop: 5 }}>THIS MONTH IN {host.city}</div>
+                ) : (
+                  host.city !== host.country && <div style={{ ...pixelFont(7, C.cyan), lineHeight: 1.5, marginTop: 5 }}>{host.country}</div>
+                )}
               </div>
               {arrow(1, "▶", "Further east")}
             </div>
             <Panel style={{ padding: 14, marginBottom: 12 }}>
-              <div style={{ ...pixelFont(9, C.gold), lineHeight: 1.5, marginBottom: 8 }}>{host.gym ? host.gym.toUpperCase() : "WORLD TOUR STOP"}</div>
+              <div style={{ ...pixelFont(9, C.gold), lineHeight: 1.5, marginBottom: 8 }}>{host.gym ? host.gym.toUpperCase() : host.of ? host.of.map(teamCode).join(" ") : "WORLD CUP"}</div>
               <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, minHeight: 44 }}>{host.line}</div>
               {isWorld ? (
-                <div style={{ ...textFont(18, C.boneDim), lineHeight: 1.15, marginTop: 10 }}>The best from everywhere come to these, so they're equally hard.</div>
+                <div style={{ ...textFont(18, C.boneDim), lineHeight: 1.15, marginTop: 10 }}>The best teams come to all of these, so they're equally hard.</div>
               ) : (
                 <div style={{ marginTop: 12, ...textFont(18, C.bone), lineHeight: 1 }}>
                   <span style={{ display: "flex", gap: 12, alignItems: "center" }}>
-                    <HostLevel level={host[kind]} /> {HOST_WORDS[host[kind] - 1]} locals
+                    <HostLevel level={host[kind]} /> {HOST_WORDS[host[kind] - 1]} {host.area ? "teams" : "locals"}
                   </span>
                   {pay > 0 && <span style={{ color: C.gold, display: "block", marginTop: 9 }}>+{pay}% ranking points and coins</span>}
                 </div>
@@ -48859,7 +49191,7 @@ function WorldMap({ data, kind, onPick, onClose }) {
               color={C.magenta}
               disabled={!!flight}
               onClick={() => {
-                if (host === from) return onPick(host.code);
+                if (host === from) return onPick(host);
                 playJingle([392, 523.25, 659.25, 783.99], { step: 110 });
                 setFlight({ from, to: host });
                 showGlobe();
@@ -48869,17 +49201,17 @@ function WorldMap({ data, kind, onPick, onClose }) {
             </Btn>
             <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, margin: "10px 0 18px" }}>You climb at your own gym. Where you go decides who you're up against.</div>
             {levels.map((n) => (
-              <Field key={n} label={n ? HOST_WORDS[n - 1].toUpperCase() : "THE STOPS"}>
+              <Field key={n} label={n ? HOST_WORDS[n - 1].toUpperCase() : "THE WORLD CUPS"}>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                   {places
                     .filter((h) => !n || h[kind] === n)
                     .map((h) => (
-                      <Chip key={h.code} picked={h === host} onClick={() => {
+                      <Chip key={h.area || h.code} picked={h === host} onClick={() => {
                           if (flight) return;
                           setHost(h);
                           showGlobe();
                         }}>
-                        {h.city}
+                        {h.name || h.city}
                       </Chip>
                     ))}
                 </div>
@@ -49106,7 +49438,7 @@ function CompGoing({ comp, now, data, persist, onEnd }) {
         <Btn full color={COMP_STAGES[stage].color} onClick={() => (isOver || asking === "end" ? onEnd() : setAsking("end"))}>
           {asking === "end" && !isOver ? "Yes, I'm done" : "Hand in your card"}
         </Btn>
-        {asking === "end" && !isOver && <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>There's still time. The others keep climbing until the end, and this can't be undone.</div>}
+        {asking === "end" && !isOver && <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>The others keep climbing until the end, and this can't be undone.</div>}
       </Panel>
       <Panel style={{ padding: 14, marginBottom: 14 }}>
         <PanelHead title="RIGHT NOW" note={`top ${finalists} make the final`} color={C.cyan} />
@@ -49264,7 +49596,7 @@ function CompFinal({ comp, now, data, persist, onEnd }) {
           <>
             <div style={{ ...pixelFont(14, C.bone), lineHeight: 1.45, margin: "8px 0 10px" }}>YOU'RE IN THE FINAL!</div>
             <div style={{ ...textFont(19, C.bone), lineHeight: 1.15 }}>
-              You came {ordinal(standings(comp).findIndex((c) => c.isYou) + 1)}, and the best {finalists} start again from zero. Rest for an hour, or come back fresh on another day: it waits for you.
+              You came {ordinal(standings(comp).findIndex((c) => c.isYou) + 1)} of the {finalists} who made it. Everyone starts again from zero. Rest first, or come back another day.
             </div>
           </>
         )}
@@ -49273,7 +49605,7 @@ function CompFinal({ comp, now, data, persist, onEnd }) {
           {COMP_STYLES[boulder.style].label}, {boulder.name}
         </div>
         <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, marginBottom: 14 }}>
-          Find a {styleWord(boulder.style)} boulder you've never tried, {boulder.name} or harder. Pick a hold about halfway as the zone. Then you have {FINAL_MINUTES} minutes: 25 points for the top, 10 for the zone, and every extra try costs 0.1.
+          Find a {styleWord(boulder.style)} boulder you've never tried, {boulder.name} or harder, and pick a hold about halfway as the zone. You have {FINAL_MINUTES} minutes. The top gives 25 points, the zone 10, and every extra try costs 0.1.
         </div>
         {last && (
           <div style={{ ...textFont(19, C.gold), lineHeight: 1.15, marginBottom: 14 }}>
@@ -49370,7 +49702,7 @@ const KitButton = ({ code, look, persist }) => (
   </Btn>
 );
 const kitStory = (result) => `${result.swapped ? `Swapped with ${properCase(result.swapped)}` : "Won"} in ${properCase(hostOf(result).city)}, ${monthWords(result.key)}`;
-/* After an international: the kit it brought, or who there is to swap with. */
+/* After a comp with teams: the kit it brought, or who there is to swap with. */
 function KitPrize({ result, data, persist }) {
   const [picked, setPicked] = useState(null);
   const list = useMemo(() => swapsFor(data, result), [data, result]);
@@ -49437,7 +49769,7 @@ function TeamKits({ data, persist }) {
   return (
     <>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 8 }}>
-        {HOSTS.map(({ code, country }) =>
+        {HOSTS_BY_AREA.map(({ code, country }) =>
           hasKit(data, code) ? (
             <button
               key={code}
@@ -49465,7 +49797,7 @@ function TeamKits({ data, persist }) {
           <KitButton {...{ code: picked, look, persist }} />
         </div>
       )}
-      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 14 }}>Only from international comps. Win one for the kit of the country it's in, or get on the podium and swap with someone you beat.</div>
+      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 14 }}>Win a continental comp or a World Cup for the host's kit. On a World Cup's podium, you can also swap with someone you beat.</div>
     </>
   );
 }
@@ -49481,14 +49813,16 @@ function CompPrizes({ data, stage, host }) {
           <PrizeTile key={id} id={id} look={look} isMine={owned.includes(id)} note={win.includes(id) ? "1ST" : "TOP 3"} color={win.includes(id) ? C.gold : C.boneDim} />
         ))}
       </div>
-      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15 }}>The top 3 each get one they don't have yet, and the winner gets two.</div>
-      {stage === WORLD_STAGE && (
+      <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15 }}>The top 3 get one, the winner two.</div>
+      {stage >= CONTINENT_STAGE && (
         <div style={{ display: "flex", alignItems: "center", gap: 12, background: C.bgDeep, padding: 10, marginTop: 10 }}>
           <span style={{ width: 92, flexShrink: 0, background: "#4a4480" }}>
             <KitPicture look={{ ...look, wear: wearOf(teamKit(host.code)) }} />
           </span>
           <span style={{ ...textFont(17, C.bone), lineHeight: 1.15 }}>
-            {hasKit(data, host.code) ? `Team ${teamName(host)}'s kit is yours already. Get on the podium, and you can swap jerseys with someone you beat.` : `Win, and you get the kit of Team ${teamName(host)}. In 2nd or 3rd, you can swap jerseys with someone you beat.`}
+            {hasKit(data, host.code)
+              ? `Team ${teamName(host)}'s kit is yours already. ${stage === WORLD_STAGE ? "On the podium" : "If you win"}, you can swap jerseys with someone you beat.`
+              : `Win for Team ${teamName(host)}'s kit. ${stage === WORLD_STAGE ? "In 2nd or 3rd, you can swap jerseys with someone you beat." : "Only first place gets one."}`}
           </span>
         </div>
       )}
@@ -49540,8 +49874,8 @@ function ResultHead({ result, data, persist, facts, missed, onClose }) {
       )}
       {result.isUp && (
         <div style={{ background: COMP_STAGES[stage + 1].color, padding: 12, marginBottom: 12, textAlign: "center" }}>
-          <div style={{ ...pixelFont(10, C.bgDeep), lineHeight: 1.5 }}>YOU'RE THROUGH TO {COMP_STAGES[stage + 1].name}!</div>
-          <div style={{ ...textFont(18, C.bgDeep), lineHeight: 1.1, marginTop: 6 }}>{result.isNewJersey === false ? "The others are stronger there, and your level stays the same." : "You got the jersey too. Put it on in your profile, under LOOK, TOP."}</div>
+          <div style={{ ...pixelFont(10, C.bgDeep), lineHeight: 1.5 }}>YOU'RE THROUGH TO THE {stageComps(stage + 1).toUpperCase()}!</div>
+          <div style={{ ...textFont(18, C.bgDeep), lineHeight: 1.1, marginTop: 6 }}>{result.isNewJersey === false ? "The others are stronger there, and your level stays the same." : "The jersey is in your profile, under LOOK, TOP."}</div>
         </div>
       )}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8, marginBottom: 10 }}>
@@ -49560,19 +49894,19 @@ function ResultHead({ result, data, persist, facts, missed, onClose }) {
         ))}
       </div>
       {drops.length > 0 && (
-        <div style={{ display: "flex", alignItems: "center", gap: 12, background: C.bgDeep, padding: 12, marginBottom: 16 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12, background: C.bgDeep, padding: 12, marginBottom: 16 }}>
           {drops.map((id) => (
             <div key={id} style={{ width: 76, flexShrink: 0 }}>
               <PrizeTile id={id} look={climberLook(data.profile)} />
             </div>
           ))}
-          <div style={{ minWidth: 0 }}>
+          <div style={{ flex: "1 1 120px", minWidth: 0 }}>
             {drops.map((id) => (
               <div key={id} style={{ ...textFont(20, RARITY[COSMETICS[id].rarity].color), lineHeight: 1.05, marginBottom: 5 }}>
                 {COSMETICS[id].name}
               </div>
             ))}
-            <div style={{ ...textFont(16, C.boneDim), lineHeight: 1.1 }}>Only from comps. Put {drops.length > 1 ? "them" : "it"} on in your profile, under LOOK.</div>
+            <div style={{ ...textFont(16, C.boneDim), lineHeight: 1.1 }}>In your profile, under LOOK.</div>
           </div>
         </div>
       )}
@@ -49692,7 +50026,7 @@ function GymForm({ gym, onSave, onDelete, onClose }) {
             if (next.length >= 3) setStyles(next);
           }}
         />
-        <Note>Turn off what you can't find there, like slab on a board. Comps will use the others.</Note>
+        <Note>Turn off what you can't find there, like slab on a board.</Note>
         {msg && <Note color={C.red}>{msg}</Note>}
         <Btn full color={C.cyan} onClick={save}>
           Save gym
@@ -49715,7 +50049,7 @@ const daysLeft = (key) => {
 /* Whether to pick another level, which starts a season that's underway over. */
 const LevelLock = ({ year, onKeep }) => (
   <div style={{ background: C.bgDeep, borderLeft: `4px solid ${C.gold}`, padding: "10px 12px 12px", marginBottom: 14 }}>
-    <div style={{ ...textFont(18, C.bone), lineHeight: 1.15, marginBottom: 10 }}>Your level is set for {year}. Picking another one starts your season over, at the local comps with no points. Your results, trophies and jerseys stay.</div>
+    <div style={{ ...textFont(18, C.bone), lineHeight: 1.15, marginBottom: 10 }}>Your level is set for {year}. Another one starts your season over. What you've won stays.</div>
     <Btn small color={C.gold} onClick={onKeep}>
       Keep my level
     </Btn>
@@ -49728,7 +50062,7 @@ const LevelChips = ({ comps, on, levels, onPick }) => {
   return (
     <>
       <ChipRow options={levels} value={by} onPick={onPick} />
-      {by !== null && <div style={{ ...textFont(17, C.cyan), lineHeight: 1.15, marginTop: 8 }}>By your last comps, you're closest to the marked one now.</div>}
+      {by !== null && <div style={{ ...textFont(17, C.cyan), lineHeight: 1.15, marginTop: 8 }}>The marked one fits your last comps.</div>}
     </>
   );
 };
@@ -49739,7 +50073,7 @@ function CompPoster({ data, persist, onGym, onTravel }) {
   const gym = gyms.find((g) => g.id === comps.gym) || gyms[0];
   const key = monthKey();
   const { stage, level } = comps;
-  const { name, color, field, finalists } = COMP_STAGES[stage];
+  const { color, field, finalists } = COMP_STAGES[stage];
   const change = (parts) => persist((prev) => ({ ...prev, comps: { ...compsOf(prev), ...parts } }));
   const isReady = gym && level !== null && !isAsking;
   const host = nextPlace(comps, "boulder");
@@ -49747,12 +50081,12 @@ function CompPoster({ data, persist, onGym, onTravel }) {
   return (
     <Panel style={{ padding: 14, marginBottom: 14 }} accent={color}>
       <div style={{ ...pixelFont(8, color), lineHeight: 1.5 }}>
-        {name} COMP, {monthLabel(key)}
+        {stageTitle(stage, "COMP")}, {monthLabel(key)}
       </div>
-      <div style={{ ...pixelFont(14, C.bone), lineHeight: 1.45, margin: "8px 0 10px" }}>{compTitle({ key, stage, host: host.code })}</div>
+      <div style={{ ...pixelFont(14, C.bone), lineHeight: 1.45, margin: "8px 0 10px" }}>{compTitle({ key, stage, ...placeKeys(host) })}</div>
       <HostCard {...{ host, stage, kind: "boulder", onClick: onTravel }} />
       <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, marginBottom: 14 }}>
-        Qualifiers: 20 boulders, 2 hours, and your best {COMP_COUNTED} count. The best {finalists} of {field} go on to the final: 4 boulders, {FINAL_MINUTES} minutes for each. {daysLeft(key)}
+        Qualifiers: 20 boulders in 2 hours, and your best {COMP_COUNTED} count. Final for the best {finalists} of {field}: 4 boulders, {FINAL_MINUTES} minutes each. {daysLeft(key)}
       </div>
       <CompPrizes {...{ data, stage, host }} />
       <Field label="THE GYM YOU CLIMB AT">
@@ -49779,7 +50113,7 @@ function CompPoster({ data, persist, onGym, onTravel }) {
               else if (v !== closestLevel(levels, level)) change({ level: v, stage: 0, points: 0 });
             }}
           />
-          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>The others will be around that level, and the best a bit above it. It stays like that all season, for you to outgrow.</div>
+          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>The others will be around that level, all season.</div>
         </Field>
       )}
       {isReady && (
@@ -49797,7 +50131,7 @@ function CompPoster({ data, persist, onGym, onTravel }) {
           >
             Start the clock
           </Btn>
-          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 10 }}>Start when you're warm and at the gym. The final can wait for another day. You get one go a month.</div>
+          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 10 }}>Start when you're warm. The final can wait for another day. One go a month.</div>
           <TextLink onClick={() => setIsAsking(true)}>{isUnderway(comps) ? "START THE SEASON OVER" : "TOO EASY OR TOO HARD FOR YOU?"}</TextLink>
         </>
       )}
@@ -49809,9 +50143,9 @@ function CompPoster({ data, persist, onGym, onTravel }) {
 /* What a climb is called, and what there is to say about it. */
 const circuitWords = ({ on = "spray", kind, moves, grade }) =>
   ({
-    spray: { big: moves, label: LEAD_KINDS[kind].label, title: `${moves} ${LEAD_KINDS[kind].label}`, all: `all ${moves} moves`, go: `${LEAD_KINDS[kind].what} Find or make a circuit like that on any spray wall, and go round again if it's shorter than ${moves} moves.`, rule: "Count your moves. One go, and shaking out on the wall is fine." },
-    route: { big: grade, label: null, title: `A ${grade} ROUTE`, all: "all the way up", go: `Any ${grade} in the gym, on lead or top rope, and best one you haven't done yet.`, rule: "One go. It ends when you fall or sit on the rope." },
-    boulder: { big: grade, label: `${moves} IN A ROW`, title: `${moves} IN A ROW, ${grade}`, all: `all ${moves} of them`, go: `${moves} boulders of ${grade}, back to back without a rest. Two or three you know well are enough, going round and round.`, rule: "Off one and straight onto the next. It ends when you fall." },
+    spray: { big: moves, label: LEAD_KINDS[kind].label, title: `${moves} ${LEAD_KINDS[kind].label}`, all: `all ${moves} moves`, go: `${LEAD_KINDS[kind].what} Find or make one like that on any spray wall. If it's shorter than ${moves} moves, go round again.`, rule: "Count your moves. Shaking out is fine." },
+    route: { big: grade, label: null, title: `A ${grade} ROUTE`, all: "all the way up", go: `Any ${grade}, on lead or top rope. Best one you haven't done yet.`, rule: "One go. It ends when you fall or sit on the rope." },
+    boulder: { big: grade, label: `${moves} IN A ROW`, title: `${moves} IN A ROW, ${grade}`, all: `all ${moves} of them`, go: `${moves} boulders of ${grade}, back to back. Two or three you know well are enough, going round and round.`, rule: "Off one and straight onto the next. It ends when you fall." },
   })[on];
 const CircuitCard = ({ circuit, n, run, isNext, isFinal }) => {
   const { color } = LEAD_KINDS[circuit.kind];
@@ -50036,7 +50370,7 @@ function LeadGoing({ comp, now, data, persist, onEnd }) {
             <>
               <div style={{ ...pixelFont(14, C.bone), lineHeight: 1.45, margin: "8px 0 10px" }}>YOU'RE IN THE FINAL!</div>
               <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, marginBottom: 12 }}>
-                You came {ordinal(list[you].rank + 1)} of the {finalists} who made it. Rest for an hour, or come back fresh on another day: it waits for you.
+                You came {ordinal(list[you].rank + 1)} of the {finalists} who made it. Rest first, or come back another day.
               </div>
             </>
           )}
@@ -50132,7 +50466,7 @@ function LeadPoster({ data, persist, onTravel }) {
   const leads = compsOf(data, "lead");
   const key = monthKey();
   const { stage } = leads;
-  const { name, color, field, finalists } = COMP_STAGES[stage];
+  const { color, field, finalists } = COMP_STAGES[stage];
   const [isAsking, setIsAsking] = useState(false); // for another level
   const change = (parts) => persist((prev) => ({ ...prev, leads: { ...compsOf(prev, "lead"), ...parts } }));
   const days = daysLeft(key);
@@ -50149,9 +50483,9 @@ function LeadPoster({ data, persist, onTravel }) {
   return (
     <Panel style={{ padding: 14, marginBottom: 14 }} accent={color}>
       <div style={{ ...pixelFont(8, color), lineHeight: 1.5 }}>
-        {name} LEAD COMP, {monthLabel(key)}
+        {stageTitle(stage, "LEAD COMP")}, {monthLabel(key)}
       </div>
-      <div style={{ ...pixelFont(14, C.bone), lineHeight: 1.45, margin: "8px 0 10px" }}>{compTitle({ key, stage, circuits: [], host: host.code })}</div>
+      <div style={{ ...pixelFont(14, C.bone), lineHeight: 1.45, margin: "8px 0 10px" }}>{compTitle({ key, stage, circuits: [], ...placeKeys(host) })}</div>
       <HostCard {...{ host, stage, kind: "lead", onClick: onTravel }} />
       <Field label="WHAT YOUR GYM HAS">
         <ChipRow
@@ -50164,7 +50498,7 @@ function LeadPoster({ data, persist, onTravel }) {
         />
       </Field>
       <div style={{ ...textFont(19, C.bone), lineHeight: 1.15, margin: "0 0 14px" }}>
-        {LEAD_ON[on].about} Two in the qualifiers, and one more for the best {finalists} of {field}. {days}
+        {LEAD_ON[on].about} Two in the qualifiers, one more for the best {finalists} of {field}. {days}
       </div>
       <CompPrizes {...{ data, stage, host }} />
       {level === null || isAsking ? (
@@ -50192,7 +50526,7 @@ function LeadPoster({ data, persist, onTravel }) {
                 else if (n !== closestLevel(levels, level)) change({ ...parts, stage: 0, points: 0 });
               }}
             />
-            <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>It sets {on === "spray" ? "how long the circuits are, and how good the others" : "the grades you get"}, and stays like that all season, for you to outgrow.</div>
+            <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 8 }}>It sets {on === "spray" ? "how long the circuits are and how good the others are" : "the grades you get"}, all season.</div>
           </Field>
         </>
       ) : (
@@ -50211,7 +50545,7 @@ function LeadPoster({ data, persist, onTravel }) {
           >
             Enter
           </Btn>
-          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 10 }}>Hardly anybody tops them all, so don't worry if they look hard. The clock only starts at the wall. You get one go a month.</div>
+          <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: 10 }}>Hardly anybody tops them all. The clock only starts at the wall. One go a month.</div>
           <TextLink onClick={() => setIsAsking(true)}>{on !== "spray" ? "OTHER GRADES" : isUnderway(leads) ? "START THE SEASON OVER" : "TOO EASY OR TOO HARD FOR YOU?"}</TextLink>
         </>
       )}
@@ -50269,13 +50603,13 @@ function CompSeason({ data, kind }) {
   return (
     <Panel style={{ padding: 14, marginBottom: 14 }}>
       <PanelHead title={`SEASON ${season}`} note={need ? `${points} of ${need} points` : `${points} points`} color={color} />
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 4 }}>
+      <div style={{ display: "grid", gridTemplateColumns: `repeat(${COMP_STAGES.length}, minmax(0, 1fr))`, gap: 4 }}>
         {COMP_STAGES.map((s, n) => (
           <div key={s.key} style={{ minWidth: 0 }}>
             <div style={{ height: 12, background: C.bgDeep }}>
               <div style={{ height: "100%", width: `${n < stage ? 100 : n > stage ? 0 : need ? (100 * points) / need : 100}%`, background: s.color, boxShadow: "inset 0 -3px 0 rgba(0,0,0,0.35)" }} />
             </div>
-            <div style={{ ...textFont(15, n === stage ? C.bone : C.boneDim), marginTop: 6, lineHeight: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{s.name[0] + s.name.slice(1).toLowerCase()}</div>
+            <div style={{ ...textFont(14, n === stage ? C.bone : C.boneDim), marginTop: 6, lineHeight: 1, whiteSpace: "nowrap" }}>{properCase(s.key)}</div>
           </div>
         ))}
       </div>
@@ -50285,7 +50619,7 @@ function CompSeason({ data, kind }) {
           const result = past.find((r) => r.key === key);
           const isNow = key === thisMonth;
           return (
-            <div key={key} role="listitem" aria-label={`${properCase(name)}: ${result ? `${ordinal(result.place)}, ${COMP_STAGES[result.stage].name.toLowerCase()}` : key < thisMonth ? "no comp" : isNow ? "now" : "to come"}`} style={{ minWidth: 0, textAlign: "center" }}>
+            <div key={key} role="listitem" aria-label={`${properCase(name)}: ${result ? `${ordinal(result.place)}, ${stageComp(result.stage)}` : key < thisMonth ? "no comp" : isNow ? "now" : "to come"}`} style={{ minWidth: 0, textAlign: "center" }}>
               <div style={{ height: 30, boxSizing: "border-box", display: "flex", alignItems: "center", justifyContent: "center", background: C.bgDeep, borderTop: `4px solid ${result ? COMP_STAGES[result.stage].color : key < thisMonth ? C.bgDeep : C.panelHi}`, outline: isNow ? `2px solid ${C.bone}` : "none" }}>
                 <span style={pixelFont(result?.place > 9 ? 7 : 9, result ? PLACE_METALS[result.place - 1] || C.bone : "#5f588c")}>{result ? result.place : key < thisMonth ? "-" : ""}</span>
               </div>
@@ -50300,7 +50634,7 @@ function CompSeason({ data, kind }) {
         </div>
       )}
       <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, marginTop: level ? 8 : 12 }}>
-        {need ? `A win is worth 100, third place 65, the middle about 45. Fill the bar for the ${COMP_STAGES[stage + 1].name.toLowerCase()} comps.` : "The top stage. There's nowhere left to go but first."} In January it starts over at the local ones, with a new level.
+        {need ? `A win is worth 100, third place 65, the middle about 45. Fill the bar for the ${stageComps(stage + 1)}.` : "The top stage."} It starts over in January.
       </div>
     </Panel>
   );
@@ -50314,8 +50648,8 @@ function SeasonNews({ comps, kind }) {
     <Panel style={{ padding: 14, marginBottom: 14 }} accent={C.gold}>
       <PanelHead title={`SEASON ${season}`} note="a new start" color={C.gold} />
       <div style={{ ...textFont(19, C.bone), lineHeight: 1.15 }}>
-        {then.length > 0 && `In ${before} you got to the ${COMP_STAGES[highestOf(then)].name.toLowerCase()} comps${kind === "lead" ? " in lead" : ""}: ${then.length} ${then.length === 1 ? "comp" : "comps"}, ${wins ? `${wins} won` : `${ordinal(Math.min(...then.map((r) => r.place)))} at best`}. `}
-        Everybody is back at the local ones now. Pick your level for the year, and see how far you get.
+        {then.length > 0 && `In ${before} you got to the ${stageComps(highestOf(then))}${kind === "lead" ? " in lead" : ""}: ${then.length} ${then.length === 1 ? "comp" : "comps"}, ${wins ? `${wins} won` : `${ordinal(Math.min(...then.map((r) => r.place)))} at best`}. `}
+        Everybody starts over at the local ones. Pick your level for the year.
       </div>
     </Panel>
   );
@@ -50547,7 +50881,7 @@ function CompsTab({ data, persist, isCovered }) {
                       {ordinal(r.place).toUpperCase()} OF {r.of}
                     </span>
                     <span style={{ ...textFont(17, C.boneDim), display: "block", lineHeight: 1.05, marginTop: 4 }}>
-                      {COMP_STAGES[r.stage].name[0] + COMP_STAGES[r.stage].name.slice(1).toLowerCase()}, {r.host ? properCase(hostOf(r).city) : r.gym ? r.gym.name : r.circuits.flatMap((c, n) => (r.runs[n] ? leadWords(c, r.runs[n]) : [])).join(" · ")}
+                      {properCase(COMP_STAGES[r.stage].name)}, {r.host ? properCase(hostOf(r).city) : r.gym ? r.gym.name : r.circuits.flatMap((c, n) => (r.runs[n] ? leadWords(c, r.runs[n]) : [])).join(" · ")}
                     </span>
                   </span>
                   {swapsFor(data, r).length > 0 && <span style={{ ...pixelFont(7, C.gold), lineHeight: 1.5, textAlign: "right" }}>SWAP A JERSEY</span>}
@@ -50561,8 +50895,8 @@ function CompsTab({ data, persist, isCovered }) {
         <WorldMap
           data={data}
           kind={kind}
-          onPick={(code) => {
-            persist((prev) => ({ ...prev, [COMP_KINDS[kind]]: { ...compsOf(prev, kind), host: code } }));
+          onPick={({ code, area }) => {
+            persist((prev) => ({ ...prev, [COMP_KINDS[kind]]: { ...compsOf(prev, kind), ...(area ? { area } : { host: code }) } }));
             setIsAway(false);
           }}
           onClose={() => setIsAway(false)}
@@ -53486,7 +53820,7 @@ const planToday = (data, readiness) => {
     return {
       workout: missed.workout,
       label: `FROM ${dayName(missed.date).toUpperCase()}`,
-      reason: "Not done yet. Do it today, move it, or skip it. You don't lose anything.",
+      reason: "Not done yet. Do it today, move it, or skip it.",
       slot: missed,
     };
   const next = open.find((s) => s.date > now) || slotsOf(data, addDays(now, 7)).find(isOpen);
@@ -55072,7 +55406,7 @@ function WeekPicker({ program, onChange }) {
       <Note color={isClose ? C.gold : C.boneDim}>
         {isClose
           ? "Some of these days are back to back. Hard sessions work best with a day off in between."
-          : "Tap a day to change it. The bonus day is for when you feel like it."}
+          : "Tap a day to change it. The bonus day is optional."}
       </Note>
     </div>
   );
@@ -56648,8 +56982,7 @@ function ProfileTab({ data, bw, persist }) {
         {mergeMode && (
           <div style={{ marginTop: 12 }}>
             <div style={{ ...textFont(16, C.boneDim), lineHeight: 1.1, marginBottom: 8 }}>
-              Pick 5 items of the same rarity to fuse into 1 random item of the next rarity up. Wall holds only
-              fuse with other wall holds, volumes included. Legendary items can't be merged.
+              5 items of the same rarity become 1 random item of the next. Wall holds and volumes only merge with each other. Legendaries can't be merged.
             </div>
             <div style={{ ...textFont(17, mergeError ? C.red : C.bone), marginBottom: 8 }}>
               {mergeSelected.length}/5 selected{mergeError ? ` — ${mergeError}` : ""}
@@ -56782,10 +57115,10 @@ function ProfileTab({ data, bw, persist }) {
 
       <Fold title="TRAINING XP" note={`${xpBreakdown.total} XP`} color={C.magenta} open={xpOpen} onToggle={() => setXpOpen(!xpOpen)}>
         {[
-          ["Sessions & benchmarks logged", xpBreakdown.activity, `capped at ${DAILY_ACTIVITY_XP_CAP}/day — rest days count too`],
+          ["Sessions & benchmarks logged", xpBreakdown.activity, `up to ${DAILY_ACTIVITY_XP_CAP} a day`],
           ["New ranks reached", xpBreakdown.rankUps, `${RANK_UP_XP} XP each, once per new best`],
-          ["Weeks trained", xpBreakdown.consistency, `${CONSISTENCY_XP_PER_WEEK} XP per distinct week active`],
-          ["Weekly quests completed", xpBreakdown.quests, "varies per quest — see WEEKLY QUESTS above"],
+          ["Weeks trained", xpBreakdown.consistency, `${CONSISTENCY_XP_PER_WEEK} XP for each week you train`],
+          ["Weekly quests completed", xpBreakdown.quests, "depends on the quest"],
           ["Competitions", xpBreakdown.comps, `${COMP_XP} XP each, more for the final and the podium`],
         ].map(([label, val, note]) => (
           <div
@@ -56808,8 +57141,7 @@ function ProfileTab({ data, bw, persist }) {
           {confirmingReset ? "Tap again to confirm reset" : "Reset items"}
         </Btn>
         <div style={{ ...textFont(15, C.boneDim), lineHeight: 1.1, marginTop: 6 }}>
-          Permanently clears all unlocked items and placed wall holds back to the starter set. Chests you've
-          already opened don't come back. Doesn't touch your coins, benchmarks or training log.
+          Takes away every item but the starter set. Opened chests don't come back. Coins, benchmarks and your log stay.
         </div>
       </div>
 
@@ -57675,7 +58007,7 @@ function GoalCard({ data, goal, persist, open, onToggle, onEdit, onNext }) {
         <div style={{ marginTop: 14 }}>
           {mark != null && (
             <Note>
-              The white mark is where an even pace would have you today:{" "}
+              At an even pace, you'd be at the white mark today:{" "}
               {say(goalMeter(goal).isGrade || goalMeter(goal).step === 1 ? Math.floor(expected) : Math.round(expected * 10) / 10)}
               .
             </Note>
@@ -57881,8 +58213,7 @@ function GoalsView({ data, bw, persist, children }) {
       {!goals.length && (
         <Panel style={{ padding: 16, marginBottom: 12 }}>
           <div style={{ ...textFont(20, C.bone), lineHeight: 1.2 }}>
-            Pick something to work towards. Your sessions and tests fill it in by themselves, and you'll see whether you're on
-            pace.
+            Pick something to work towards. Your sessions and tests fill it in.
           </div>
         </Panel>
       )}
@@ -58043,10 +58374,7 @@ function StatsTab({ data, bw, persist, rank, children }) {
         </div>
       ))}
       <div style={{ ...textFont(15, C.boneDim), marginTop: 24, borderTop: `2px solid ${C.panel}`, paddingTop: 12, lineHeight: 1.5 }}>
-        Ranks marked YOUR OWN SCALE are invented for motivation — they're not
-        population data. The V-grade ladder is derived from a third-party
-        reconstruction of Lattice's chart, converted with your assumed 0.90
-        edge coefficient. Treat all of it as a training signal, not a ranking.
+        Ranks marked YOUR OWN SCALE are made up for fun. The V-grades are estimates, from a copy of Lattice's chart and your 0.90 edge coefficient.
       </div>
     </Page>
   );
@@ -58717,8 +59045,8 @@ function StretchTab({ data, persist, block, onClose }) {
             <div style={{ ...textFont(19, C.bone), lineHeight: 1.1, marginBottom: 14 }}>
               {
                 {
-                  session: "Well done. It goes into the log with the rest of your session.",
-                  logged: "It's in your log. Come back tomorrow: a few minutes most days beats an hour once a month.",
+                  session: "Well done. It's logged with your session.",
+                  logged: "It's in your log. A few minutes most days beats an hour once a month.",
                   again: "Second round today. It's already in your log.",
                   short: "You skipped most of it, so this one isn't in your log.",
                 }[result]
@@ -58803,7 +59131,7 @@ function StretchTab({ data, persist, block, onClose }) {
       )}
       {!run && (
         <div style={{ ...textFont(17, C.boneDim), lineHeight: 1.15, margin: "14px 2px 0" }}>
-          You need a wall and a stick. Stretch until it pulls, not until it hurts, and keep breathing.
+          You need a wall and a stick. Stretch until it pulls, not until it hurts.
         </div>
       )}
     </Page>
@@ -59352,7 +59680,7 @@ function LogTab({ data, persist }) {
       {planned.length > 0 && !grouped[picked] ? null : !dates.length || (picked && !grouped[picked]) ? (
         <Panel style={{ padding: 20, textAlign: "center" }}>
           <div style={textFont(20, C.boneDim)}>
-            {picked ? "Nothing on this day." : "Nothing here yet. Sessions from the Train page land here by themselves."}
+            {picked ? "Nothing on this day." : "Nothing here yet. Sessions from the Train page show up here."}
           </div>
         </Panel>
       ) : (
